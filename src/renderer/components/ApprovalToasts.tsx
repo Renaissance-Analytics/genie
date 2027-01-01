@@ -11,6 +11,7 @@ import { workspaceLabel } from '../../core/workspace-label.js';
 import { ToastFold } from '../toast-fold.js';
 import { WorkspaceSwatch } from '../workspace-colors.js';
 import { ApprovalCard } from './ApprovalCard.js';
+import { DeployPlanCard } from './DeployPlanCard.js';
 
 /**
  * THE APPROVAL TOASTS (Tynn #730; the owner, 2026-11-14) — everything waiting in the Deck for an approval, answered from
@@ -82,7 +83,7 @@ function ToastCard({ item, refusedAnswer: refused, answering, onAnswer, onOpenAg
                     <Button type="button" size="xs" variant="ghost" data-toast-open={item.id} onClick={() => onOpenAgent(item)} title={isCouncilRoute(item.link) ? 'Open it in its council' : "Open this agent's chat"}>Open</Button>
                 ) : null}
             </div>
-            <ApprovalCard
+            {item.deploy ? <DeployPlanCard item={item} plan={item.deploy} bounded {...refusedOn(refused, item)} onAnswer={(it, optionId) => onAnswer(it, optionId, '')} /> : <ApprovalCard
                 key={item.request}
                 flat
                 compact
@@ -101,7 +102,7 @@ function ToastCard({ item, refusedAnswer: refused, answering, onAnswer, onOpenAg
                 read={onOpenAgent && readsOnPage(item) ? <Button type="button" size="xs" icon="book-open" data-toast-open={item.id} onClick={() => onOpenAgent(item)} title="All of it, on its council's page">Read it</Button> : undefined}
                 onAnswer={(optionId, note) => onAnswer(item, optionId, note)}
                 onTrustWorkspace={onTrustWorkspace && item.workspaceId ? () => onTrustWorkspace(item.workspaceId!) : undefined}
-            />
+            />}
         </div>
     );
 }

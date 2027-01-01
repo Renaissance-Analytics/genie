@@ -28,6 +28,7 @@ import { timeLeftWords } from '../../core/pair-confirm.js';
 import { useArrived } from '../arrived.js';
 import { useNow } from '../use-now.js';
 import { ApprovalCard } from './ApprovalCard.js';
+import { DeployPlanCard } from './DeployPlanCard.js';
 import { MobileKeep, type MobileKeepProps } from './MobileKeep.js';
 import { ChatActivityLine } from './ChatActivityLine.js';
 import { PinnedTab } from './PinnedTab.js';
@@ -39,6 +40,7 @@ import type { PhoneOlder } from '../older-chat.js';
 import { ChatProse } from './ChatProse.js';
 import { ProviderLogo } from './ProviderLogo.js';
 import { StartHeld } from './StartHeld.js';
+import { KeptAnswer, type KeptAnswerProps } from './KeptAnswer.js';
 import { QuestionForm } from './QuestionForm.js';
 import type { LockedOut } from '../../core/machine-lock.js';
 import { LockedOutPanel } from './LockedOutPanel.js';
@@ -94,6 +96,8 @@ export interface MobileShellProps {
     locked: boolean;
     /** The host's last refusal of something this screen did (a write without the baton, changes blocked there). */
     refusal: string | null;
+    /** The last answer waits for its agent, which the person stopped (Tynn #1771). */
+    kept?: KeptAnswerProps | null | undefined;
     /** `null` until the first snapshot arrived. */
     items: readonly DeckItem[] | null;
     answering: string | null;
@@ -169,7 +173,7 @@ function Reconnecting() {
     );
 }
 
-export function MobileShell({ host, locked, refusal, items: reportedItems, answering, refusedAnswer, onAnswer, onAnswerForm, onTell, onDisconnect, agents, workspaces: registeredWorkspaces, selectedWorkspace: requestedWorkspace = null, onSelectWorkspace, onOpenFiles, onOpenCouncils, onOpenPinned, onOpenCompliance, reconnecting = false, keep = null }: MobileShellProps) {
+export function MobileShell({ host, locked, refusal, kept = null, items: reportedItems, answering, refusedAnswer, onAnswer, onAnswerForm, onTell, onDisconnect, agents, workspaces: registeredWorkspaces, selectedWorkspace: requestedWorkspace = null, onSelectWorkspace, onOpenFiles, onOpenCouncils, onOpenPinned, onOpenCompliance, reconnecting = false, keep = null }: MobileShellProps) {
     const hibernated = new Set((registeredWorkspaces ?? []).filter((workspace) => workspace.asleep === true).map((workspace) => workspace.id));
     const workspaces = registeredWorkspaces?.filter((workspace) => !hibernated.has(workspace.id)) ?? registeredWorkspaces;
     const selectedWorkspace = requestedWorkspace !== null && hibernated.has(requestedWorkspace) ? null : requestedWorkspace;
@@ -195,6 +199,7 @@ export function MobileShell({ host, locked, refusal, items: reportedItems, answe
             {refusal ? (
                 <p data-refusal className="shrink-0 border-b border-[var(--border-1)] px-4 py-2 text-xs text-[var(--danger)]">{refusal}</p>
             ) : null}
+            {kept ? <KeptAnswer {...kept} touch /> : null}
 
             {onSelectWorkspace && workspaces ? (
                 <MobileWorkspaces workspaces={workspaces} agents={agents?.rows ?? []} items={items ?? []} selected={selectedWorkspace} onSelect={onSelectWorkspace} />
@@ -267,6 +272,8 @@ function NeedsYou({ item, onOpenCouncils, host, answering, refused, onAnswer, on
                     {(says.lines ?? []).map((line, i) => <p key={i} data-deck-line="" className="flex flex-col text-xs text-[var(--fg-3)] [overflow-wrap:anywhere]">{line.label ? <span className="font-medium text-[var(--fg-1)]">{line.label}</span> : null}<span>{line.text}</span></p>)}
                     <DeckPress item={item} onAnswer={onAnswer} className={TOUCH} />
                 </div>
+            ) : item.deploy ? (
+                <DeployPlanCard item={item} plan={item.deploy} touch {...refusedOn(refused, item)} onAnswer={(it, optionId) => onAnswer(it, optionId)} />
             ) : item.answer.kind === 'inline' ? (
                 <ApprovalCard key={item.request} keys={false} heldAs={heldAs(item)} compact={item.source === 'agent-question'} noNote={item.noNote} noteHint={item.noteHint} {...refusedOn(refused, item)} approval={{ question: item.title, options: item.answer.options, why: whyBesides(says, refused) }} lines={says.lines} weights={item.weights && { item: item.id, members: item.weights }} answering={answering} onAnswer={(optionId, note) => onAnswer(item, optionId, note)} />
             ) : (
@@ -451,6 +458,8 @@ export interface MobileAgentProps {
     onAnswer?: ((item: DeckItem, optionId: string, note?: string) => unknown) | undefined;
     /** Why the last send did not land, in words (the message and its files are kept to send again). */
     sendRefusal?: string | null | undefined;
+    /** The last answer waits for this agent, which the person stopped (Tynn #1771). */
+    kept?: KeptAnswerProps | null | undefined;
     reconnecting?: boolean | undefined;
     /** A question form answered here (the desktop's QuestionForm and call). */
     onAnswerForm?: ((item: DeckItem, selections: string[][], notes: string[], images?: readonly QuestionImageDraft[]) => void) | undefined;
@@ -532,7 +541,7 @@ function ownsSideways(target: EventTarget | null, stop: Element): boolean {
  *
  * Only the panel in view is drawn, so the screen keeps its one bounded scroller (mobile-scroll.test.tsx).
  */
-export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack, onSend, onStart, onFixStart, onRenewTynnKey, onSettleSync, hostName, fullControl = true, readOnly = false, onResumeLimit, needs = [], refusedAnswer, answering = null, onAnswer, onAnswerForm, onTell, sendRefusal = null, reconnecting = false, agents, workspaces, initialPanel = 'chat', loadToolOutput, loadAttachment, older, readProblem, draft = '', onDraftTaken }: MobileAgentProps) {
+export function MobileAgent({ detail, kept = null, coming: comingSaid = null, sending, onBack, onSend, onStart, onFixStart, onRenewTynnKey, onSettleSync, hostName, fullControl = true, readOnly = false, onResumeLimit, needs = [], refusedAnswer, answering = null, onAnswer, onAnswerForm, onTell, sendRefusal = null, reconnecting = false, agents, workspaces, initialPanel = 'chat', loadToolOutput, loadAttachment, older, readProblem, draft = '', onDraftTaken }: MobileAgentProps) {
     const [pending, setPending] = useState<File[]>([]);
     // THE UNSENT MESSAGE STAYS (Tynn #1159): the box emptied on every send, refused or not. `unsent` = the last send failed, so
     // the box is kept on screen though the agent is not running; `heldSend` = its agent was held, with why, until the words go;
@@ -555,7 +564,7 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
     const openHelper = (id: string) => { if (detail) setOpened({ agentId: detail.agent.id, id }); setPanel('work'); };
     const touchFrom = useRef<{ x: number; y: number } | null>(null);
     const chatScroll = useRef<HTMLElement | null>(null);
-    const { on: following, toEnd, scrolled } = useFollowEnd(chatScroll);
+    const { on: following, toEnd, scrolled, hold } = useFollowEnd(chatScroll);
     const place = useRef<Place>([]);
     const agentRows = agents?.rows ?? null;
     // Keyed on what the thread reads of the agents (ids, names, fidelity), not on the snapshot's array, which is new
@@ -595,7 +604,7 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
     const broken = !coming && detail.session?.turnState === 'failed';
     /** Claude Code did not start: the desktop chat's own card, above the composer where it is always in view. */
     const start = coming ? null : detail.session?.failure?.start ?? null;
-    const heldWords = detail.refusal && detail.refusalHeld === true ? detail.refusal : coming?.tone === 'muted' && !detail.refusal ? coming.detail : null;
+    const heldWords = detail.refusal && detail.refusalHeld === true ? detail.refusal : coming && comingSaid?.phase !== 'not-started' && !detail.refusal ? coming.detail : null;
     // SIGNED OUT is put right on the machine Genie runs on, whose browser opens the sign-in page, and what is that machine's own
     // takes full control of it: said by its name, never a button here that could only refuse.
     const instead = start && hostName ? insteadOnPhone(start, hostName, readOnly ? 'look' : fullControl ? 'all' : 'workspace') : undefined;
@@ -674,7 +683,8 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
             {reconnecting ? <Reconnecting /> : null}
             <TynnKeyStrip key={detail.agent.id} state={detail.tynnKey} onRenew={readOnly ? undefined : onRenewTynnKey} className="px-4 py-2" touch={TOUCH} />
             <TynnSyncStrip key={`${detail.agent.id} sync`} agentId={detail.agent.id} sync={detail.tynnSync} onSettle={readOnly ? undefined : onSettleSync} className="px-4 py-2" touch={TOUCH} />
-            {heldWords ? <StartHeld words={heldWords} className="shrink-0 border-b border-[var(--border-1)] px-4 py-2" />
+            {kept ? <KeptAnswer {...kept} touch /> : null}
+            {heldWords ? <StartHeld words={heldWords} spin={detail.refusalHeld === true || comingSaid?.phase === 'starting' || comingSaid?.phase === 'ending'} className="shrink-0 border-b border-[var(--border-1)] px-4 py-2" />
                 : detail.refusal ? <p data-refusal className="shrink-0 border-b border-[var(--border-1)] px-4 py-2 text-xs text-[var(--danger)]">{detail.refusal}</p> : null}
             {held ? (
                 <div data-mobile-limit className="flex shrink-0 items-center gap-3 border-b border-[var(--border-1)] px-4 py-2 text-xs">
@@ -713,7 +723,7 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
                     ) : (
                         <div data-chat-log="" className="flex min-h-full min-w-0 flex-col justify-end gap-3 px-3 py-3 text-[14px] [overflow-wrap:anywhere]">
                             <ChatEarlier thread={thread} undrawn={0} behind={thread.earlier} onShow={() => older?.showEarlier()} onRetry={older?.retry} touch />
-                            <ChatMessages messages={messages} thread={thread} refs={PHONE_CHAT_REFS} mailOnly={thread?.fidelity === 'observed'} loadAttachment={loadAttachment} onOpenHelper={openHelper} />
+                            <ChatMessages messages={messages} thread={thread} refs={PHONE_CHAT_REFS} mailOnly={thread?.fidelity === 'observed'} loadAttachment={loadAttachment} onHold={(draw) => { hold(draw); if (chatScroll.current) place.current = following.current ? [] : messagesInView(chatScroll.current); }} onOpenHelper={openHelper} touch />
                             <ChatActivityLine activity={thread?.activity} />
                         </div>
                     )}

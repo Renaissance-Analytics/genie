@@ -14,6 +14,7 @@ import { ageLabel, type DeckItem } from '../../core/deck.js';
 import { activeQuestion, queueWithLeft, type QuestionDraft, type QuestionDrafts } from '../../core/question-drafts.js';
 import { isRemoteQuestionId } from '../../core/remote-question-id.js';
 import { resetScrollOnQuestionChange } from '../../core/question-scroll.js';
+import { KeptAnswer, type KeptAnswerProps } from './KeptAnswer.js';
 import { QuestionForm } from './QuestionForm.js';
 import { QuestionVisualsContext } from './QuestionVisuals.js';
 import { MaximizeButton, PreviewFullButton, PreviewFullFrame } from './PreviewFull.js';
@@ -102,6 +103,8 @@ export interface QuestionAppProps {
     /** The whole window maximized (Tynn #1019): main grows it to its display's work area (core/question-maximize.ts). */
     readonly maximized?: boolean;
     readonly onMaximize?: (on: boolean) => void;
+    /** The last answer waits for its agent, which the person stopped (Tynn #1771): said at the foot, or alone when nothing else is asked. */
+    readonly kept?: KeptAnswerProps | null;
 }
 
 /** The extensions the drawer shows as prose (Genie 1's: what its Document plugin claimed, minus binary .docx). */
@@ -172,12 +175,13 @@ function MediaBody({ path, media, onOpenInFiles }: { path: string; media: Questi
 const DRAG = { WebkitAppRegion: 'drag' } as CSSProperties;
 const NO_DRAG = { WebkitAppRegion: 'no-drag' } as CSSProperties;
 
-export function QuestionApp({ view, sending, refusal, onAnswer, onLater, onDismiss, onTell, onLetGo, picked = null, onPick, drafts, onDraft, now = Date.now(), existing = null, drawer = null, onOpenFile, onCloseFile, onOpenInFiles, drawerFull = false, onDrawerFull, visuals = null, maximized = false, onMaximize }: QuestionAppProps) {
+export function QuestionApp({ view, kept = null, sending, refusal, onAnswer, onLater, onDismiss, onTell, onLetGo, picked = null, onPick, drafts, onDraft, now = Date.now(), existing = null, drawer = null, onOpenFile, onCloseFile, onOpenInFiles, drawerFull = false, onDrawerFull, visuals = null, maximized = false, onMaximize }: QuestionAppProps) {
     // ESC IS LATER (Tynn #759; Genie 1's "PARK, never kill"): the question stays in Pending Questions with its draft;
     // Dismiss, which tells the agent, is never a key. Re-bound every render so it acts on the question now shown.
     useEffect(() => {
-        if (!view) return;
+        if (!view && !kept) return;
         const onKey = (e: KeyboardEvent): void => {
+            if (!view) { if (e.key === 'Escape') { e.preventDefault(); kept?.onClose(); } return; }
             // Esc closes the file drawer first (Genie 1's), then is Later.
             // A drawer filling the window is put back before it is closed (core/preview-full.ts).
             const action = questionWindowAction({ key: e.key, ctrlKey: e.ctrlKey, metaKey: e.metaKey, altKey: e.altKey, shiftKey: e.shiftKey, typing: false }, { drawerOpen: drawer !== null, drawerFull, maximized });
@@ -212,6 +216,14 @@ export function QuestionApp({ view, sending, refusal, onAnswer, onLater, onDismi
         resetScrollOnQuestionChange(scrollRef.current, shownRef.current, shownId);
         shownRef.current = shownId;
     }, [shownId]);
+    if ((!view || !item) && kept) {
+        return (
+            <div data-question-window="kept" className="flex h-screen flex-col bg-[var(--bg-0)] text-[var(--fg-1)]">
+                <header data-question-drag="" style={DRAG} className="flex h-11 shrink-0 items-center border-b border-[var(--border-1)] px-4 text-[14px] font-semibold">Your answer</header>
+                <KeptAnswer {...kept} />
+            </div>
+        );
+    }
     if (!view || !item) return <div data-question-window="empty" className="h-screen bg-[var(--bg-0)]" />;
     // The shown question's visuals (Tynn #835), by post id, for the form's gallery and option cards.
     const visualPosts = visuals ? new Map(visuals.posts.map((p) => [p.id, p])) : null;
@@ -290,6 +302,7 @@ export function QuestionApp({ view, sending, refusal, onAnswer, onLater, onDismi
                 </aside>
             ) : null}
             </div>
+            {kept ? <KeptAnswer {...kept} /> : null}
         </div>
     );
 }

@@ -9,7 +9,7 @@ import { providerLogin } from '../core/provider-login.js';
 import type { CopyUsed } from '../core/provider-copies.js';
 import { ownCopies } from '../core/provider-own-copies.js';
 import { providerChoiceFile, readProviderChoice } from './provider-choice.js';
-import { barredProgram, npmShimTarget, occupiedBy, providerCopy, providerOnPath, resolveProviderProgram } from '../core/provider-program.js';
+import { barredProgram, npmShimTarget, occupiedBy, providerCopy, providerOnPath, resolveProviderProgram, terminalProgram } from '../core/provider-program.js';
 import { platformArgv, type Platform } from '../core/toolchain.js';
 
 /**
@@ -111,10 +111,22 @@ async function answer(ports: ProviderHealthPorts, binary: string, args: readonly
     }
 }
 
-/** How to run the located program with `args`: a native program directly; an npm shim through cmd.exe, as a person's would. */
+/**
+ * How to run the located program with `args`: a native program directly; an npm shim through cmd.exe, as a person's would. A script that
+ * Genie found behind another wrapper is not what the name on PATH would start, so it gets its node (Tynn #1730); so does a shim in a
+ * folder whose name cmd would read as its own.
+ */
 export function argvFor(provider: string, program: ProgramFile, args: readonly string[], ports: ProviderHealthPorts): [string, string[]] {
     if (ports.platform !== 'win32') return [program.via ?? program.path, [...args]];
     if (RUNS_DIRECTLY.test(program.path)) return [program.path, [...args]];
+    const shim = program.via !== undefined && /[.](cmd|bat)$/i.test(program.via) ? program.via : null;
+    const behind = shim === null ? undefined : npmShimTarget(ports.readText(shim));
+    const npms = shim !== null && behind !== undefined && win32.join(win32.dirname(shim), behind) === program.path;
+    if (!npms || /[&%^]/.test(shim)) {
+        const start = terminalProgram(provider, npms ? shim : program.path, ports);
+        // Refused, or a batch file: the one on PATH says for itself what is wrong. The script is never given to cmd.
+        if (start.refused === undefined && start.itself !== null) return [start.itself[0]!, [...start.itself.slice(1), ...args]];
+    }
     return platformArgv(provider, args, 'win32' as Platform, { platform: 'win32', env: ports.env as NodeJS.ProcessEnv, isFile: ports.isFile });
 }
 
@@ -154,16 +166,16 @@ async function measure(provider: string, ports: ProviderHealthPorts, program: Lo
  * check has answered it claims nothing (installed, signed in), as before; a check that throws leaves it not measured, with why.
  */
 export class ProviderHealthBook {
-    readonly #check: (provider: string, own: boolean) => Promise<ProviderHealth>;
+    readonly #check: (provider: string, own: boolean, signal?: AbortSignal) => Promise<ProviderHealth>;
     readonly #latest = new Map<string, ProviderHealth>();
-    readonly #inFlight = new Map<string, { answer: Promise<ProviderHealth | null> }>();
+    readonly #inFlight = new Map<string, { answer: Promise<ProviderHealth | null>; readonly end: AbortController }>();
     /** Why the last check of a provider came to no answer (Tynn #1259). */
     readonly #unchecked = new Map<string, string>();
 
     readonly #log: (line: string) => void;
 
-    /** `own`: asked by the update or repair that holds the CLI, which must not wait for that hold (Tynn #1163). `log`: told why a check came to no answer. */
-    constructor(check: (provider: string, own: boolean) => Promise<ProviderHealth>, log: (line: string) => void = () => {}) {
+    /** `own`: asked by the update or repair that holds the CLI, which must not wait for that hold (Tynn #1163). `signal`: ends what it runs (`askAnew`). `log`: told why a check came to no answer. */
+    constructor(check: (provider: string, own: boolean, signal?: AbortSignal) => Promise<ProviderHealth>, log: (line: string) => void = () => {}) {
         this.#check = check;
         this.#log = log;
     }
@@ -207,7 +219,7 @@ export class ProviderHealthBook {
     refresh(provider: string): Promise<ProviderHealth | null> {
         const running = this.#inFlight.get(provider);
         if (running) return running.answer;
-        const mine = { answer: Promise.resolve<ProviderHealth | null>(null) };
+        const mine = { answer: Promise.resolve<ProviderHealth | null>(null), end: new AbortController() };
         /** Its answer counts only while it is the check in flight (`outdated`). */
         const settle = (health: ProviderHealth | null, error?: unknown): ProviderHealth | null => {
             if (this.#inFlight.get(provider) !== mine) return this.latest(provider);
@@ -216,7 +228,7 @@ export class ProviderHealthBook {
             return health;
         };
         this.#inFlight.set(provider, mine);
-        mine.answer = this.#check(provider, false).then((health) => settle(health), (error: unknown) => settle(null, error));
+        mine.answer = this.#check(provider, false, mine.end.signal).then((health) => settle(health), (error: unknown) => settle(null, error));
         return mine.answer;
     }
 
@@ -234,6 +246,13 @@ export class ProviderHealthBook {
      */
     outdated(provider: string): void {
         this.#inFlight.delete(provider);
+    }
+
+    /** The person asks again while a check still runs: that one is ended, so the CLI does not run once for each press (Tynn #1769). */
+    askAnew(provider: string): void {
+        const running = this.#inFlight.get(provider);
+        this.outdated(provider);
+        running?.end.abort();
     }
 
     /** Measure it now, for the update or repair of that CLI: beside a check that waits for the update to end. */

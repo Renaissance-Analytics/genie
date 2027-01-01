@@ -128,6 +128,16 @@ describe('the cleanup ends the run and waits for it, within a bound', () => {
         expect([...w.rows.keys()].sort((a, b) => a - b)).toEqual([1, 50, 60]);
     });
 
+    it("GATE 1231-151042: another Genie's host, whose starter had this host's pid before it, is not ended, also not once this host has gone", async () => {
+        // The other host (30) was started by a process with pid 20, which had ended; Windows then gave 20 to this run's own host.
+        const other = [row(30, 20, 'electron.exe', 'electron.exe other-genie-host', SINCE + 1), row(31, 30, 'electron.exe', 'electron.exe spawn-host', SINCE + 2)];
+        const { w, ports } = world([...run(), ...other], { killTakesMs: (pid) => (pid === 22 ? 300 : 0) });
+        const r = await endOwnTree({ roots, treeRoot: 10, since: SINCE, ports });
+        expect([r.ok, w.reads > 1]).toEqual([true, true]);
+        expect(w.killed).not.toContain(30);
+        expect([...w.rows.keys()].sort((a, b) => a - b)).toEqual([1, 30, 31, 50, 60]);
+    });
+
     it("taskkill's status and what it ended are in the log when it works, too", async () => {
         const { w, ports } = world(run());
         await endOwnTree({ roots, treeRoot: 10, since: SINCE, ports });

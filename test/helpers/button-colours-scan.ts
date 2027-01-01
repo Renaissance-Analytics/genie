@@ -5,8 +5,9 @@ import { parseAst } from 'vite';
 /**
  * BUTTONS THAT PAINT THEMSELVES (Tynn #1357), read in the renderer's syntax tree. Fancy's plain Button carries its own
  * `dark:bg-zinc-800`, and a `bg-…` class does not replace a `dark:bg-…` one: a Button made blue by a class is blue in the light
- * theme and grey in the dark one. Its colour is Fancy's to give (`color="blue"`), or the Button is a ghost, which has no dark
- * background of its own.
+ * theme and grey in the dark one. Its colour is Fancy's to give (`color="blue"`). A ghost has no dark background of its own, so a
+ * tint on it holds; a solid colour serves there only with a text of its own for the dark theme too, or the ghost's soft text stays on it
+ * (Tynn #1720).
  */
 export interface Painted {
     file: string;
@@ -74,7 +75,8 @@ export function paintedButtons(files: ReadonlyMap<string, string>): Painted[] {
                 const inDark = new Set(classes.filter((c) => c.startsWith('dark:')).map((c) => hue(c.slice('dark:'.length))));
                 const paint = classes.filter((c) => c.startsWith('bg-') && !PLAIN.test(c));
                 const own = paint.filter((c) => !(TINT.test(c) && inDark.has(hue(c))));
-                if (!ghost && own.length > 0) found.push({ file, line, what: 'background', classes: own });
+                const wrong = !ghost ? own : classes.some((c) => c.startsWith('dark:') && TEXT_COLOUR.test(c)) ? [] : own.filter((c) => !TINT.test(c));
+                if (wrong.length > 0) found.push({ file, line, what: 'background', classes: wrong });
                 const edges = classes.filter((c) => COLOURED_EDGE.test(c) && !inDark.has(hue(c)));
                 if (!ghost && paint.length > 0 && own.length === 0 && edges.length > 0) found.push({ file, line, what: 'edge', classes: edges });
                 const over = classes.filter((c) => TEXT_COLOUR.test(c));

@@ -37,6 +37,8 @@ export interface StallWatchdogOptions {
     readonly routeOf?: () => string | null;
     /** Told after each main block is logged, with its length: main's stack sample is read then (stall-profile.ts). */
     readonly onMainStall?: (ms: number) => void;
+    /** Told with every beat that the loop goes on (genie-host's `hold-stack.ts`, Tynn #1629). */
+    readonly onBeat?: () => void;
 }
 
 interface Pending { readonly what: string; readonly at: number; told: boolean }
@@ -54,6 +56,7 @@ export class StallWatchdog {
     readonly #every: (fn: () => void, ms: number) => () => void;
     readonly #routeOf: () => string | null;
     readonly #onMainStall: (ms: number) => void;
+    readonly #onBeat: () => void;
     readonly #ipc = new Set<Pending>();
     readonly #net = new Set<Pending>();
     readonly #hung = new Map<string, number>();
@@ -66,6 +69,7 @@ export class StallWatchdog {
         this.#every = options.every ?? ((fn, ms) => { const t = setInterval(fn, ms); t.unref?.(); return () => clearInterval(t); });
         this.#routeOf = options.routeOf ?? (() => null);
         this.#onMainStall = options.onMainStall ?? (() => {});
+        this.#onBeat = options.onBeat ?? (() => {});
     }
 
     start(): void {
@@ -130,6 +134,7 @@ export class StallWatchdog {
     }
 
     #beat(): void {
+        this.#onBeat();
         const now = this.#now();
         const gap = now - this.#last - HEARTBEAT_MS;
         this.#last = now;

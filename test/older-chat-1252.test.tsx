@@ -238,7 +238,8 @@ describe('the chat', () => {
         expect(box.querySelector('[data-chat-loading]')).not.toBeNull();
         log.letGo();
         await flush();
-        expect(shown()).toEqual([...span(800, 1000).map((r) => r.id), 'mail1200']);
+        // The mail is one line, named by what it stands under (Tynn #1772).
+        expect(shown()).toEqual([...span(800, 1000).map((r) => r.id), `mail after ${span(800, 1000).at(-1)!.id}`]);
         expect(top()!.textContent).toContain('Earlier messages · show more');
         // It asked once: the rest is there when the person wants it.
         expect(log.asks).toHaveLength(1);

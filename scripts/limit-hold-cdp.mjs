@@ -70,6 +70,8 @@ class Cdp {
 const SPENT = `account_${'e'.repeat(32)}`, ROOMY = `account_${'f'.repeat(32)}`;
 const SESSION = '5b0c6a1e-84d2-4c3f-9e7a-1089aaaa0001';
 const HOUR = 3_600_000;
+// A long name (Tynn #1735): with it the stream's limit line has no room to spare.
+const LONG = 'Spent, the account of the whole harbour team';
 
 let app, page, root, failure = null, code = 1;
 try {
@@ -101,7 +103,7 @@ try {
         // The machine-default Claude login the book always has (no reading of its own: its room is unknown, never offered).
         { id: 'account_legacy_claude', provider: 'claude', legacy: true, label: 'Default', labelEdited: true, home: join(root, '.claude'), identity: { name: null, email: null, plan: null }, createdAt: created },
         { id: 'account_legacy_codex', provider: 'codex', legacy: true, label: 'Account 1', labelEdited: false, home: join(root, '.codex'), identity: { name: null, email: null, plan: null }, createdAt: created },
-        { id: SPENT, provider: 'claude', legacy: false, label: 'Spent', labelEdited: true, home: join(root, '.claude'), identity: { name: null, email: 'spent@example.invalid', plan: 'max' }, createdAt: created, configDir: spentDir, method: 'subscription' },
+        { id: SPENT, provider: 'claude', legacy: false, label: LONG, labelEdited: true, home: join(root, '.claude'), identity: { name: null, email: 'spent@example.invalid', plan: 'max' }, createdAt: created, configDir: spentDir, method: 'subscription' },
         { id: ROOMY, provider: 'claude', legacy: false, label: 'Roomy', labelEdited: true, home: join(root, '.claude'), identity: { name: null, email: 'roomy@example.invalid', plan: 'max' }, createdAt: created, configDir: roomyDir, method: 'subscription' },
     ] }, null, 2));
     // Each account's own last reading, as the host saves them (Tynn #1070): Spent's week used up, Roomy's 65 % left.
@@ -154,10 +156,10 @@ try {
         await press('[data-action="start-agent"]');
     }
     const outLine = await maybe('the active-out line', () => text(`${CHAT} [data-chat-active-out]`), 90_000);
-    check('L1a', /^Spent is out until .+ · Roomy has room\./.test(outLine ?? ''), 'held: the chat line says Spent is out until its reset and Roomy has room', outLine);
+    check('L1a', (outLine ?? '').startsWith(`${LONG} is out until `) && /· Roomy has room\./.test(outLine), 'held: the chat line says Spent is out until its reset and Roomy has room', outLine);
     check('L1b', /has room[.]Switch$/.test(outLine ?? '') && await call((sel) => document.querySelector(sel)?.getAttribute('aria-label'), `${CHAT} [data-chat-active-out] [data-action="switch-account"]`) === 'Switch to Roomy', 'with one click, Switch, named Switch to Roomy on hover and aloud', outLine);
     const chipLine = await maybe('the chip line', () => text('[data-accounts-active-out]'), 15_000);
-    check('L1c', /Spent is out until .+ · Roomy has room\./.test(chipLine ?? '') && /Switch to Roomy/.test(chipLine ?? ''), 'the Accounts chip says the same, with Switch to Roomy', chipLine);
+    check('L1c', (chipLine ?? '').includes(`${LONG} is out until `) && /· Roomy has room\./.test(chipLine) && /Switch to Roomy/.test(chipLine ?? ''), 'the Accounts chip says the same, with Switch to Roomy', chipLine);
     check('L1d', /weekly limit/.test((await chatText()) ?? ''), 'the provider\'s own words are in the chat');
     check('L1e', !calls().some((c) => c.dir === roomyDir && !c.probe && c.args?.includes('--print')), 'Ask me: nothing switched by itself (no run on Roomy)');
     // The sidebar's mark of the pause: there while atlas is held, gone once it runs on Roomy (L3h).
@@ -320,6 +322,36 @@ try {
     check('L4s', Boolean(went) && after.text === '35% used' && !(await there(`${weekRow} [data-account-out]`)), 'what waited is sent, and pill and panel say the share again', { went: Boolean(went), pill: after, panel: await text(weekRow) });
     await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
     await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+
+    // L6: the stream's own line of the week that ran out says the DAY it resets, six days away, whole beside a long account name (Tynn #1735).
+    await call((id) => { window.location.hash = '#genie://agent/' + id + '?tab=stream'; return true; }, atlas.id);
+    /** The line in the stream: its words, and whether all of them are seen. */
+    const limitLine = () => call((name) => {
+        const row = [...document.querySelectorAll('[data-main]')].filter((e) => /7d window/.test(e.textContent ?? '') && e.textContent.includes(name) && !/Account switched/.test(e.textContent));
+        const at = row.sort((a, b) => a.textContent.length - b.textContent.length)[0];
+        // It is of the first turn, and only rows near the view are on the page: up to the top, then look again.
+        if (!at) { let box = document.querySelector('[data-main]')?.parentElement; while (box && !(/auto|scroll/.test(getComputedStyle(box).overflowY) && box.scrollHeight > box.clientHeight + 1)) box = box.parentElement; if (box) box.scrollTop = 0; return null; }
+        at.scrollIntoView({ block: 'center' });
+        const walk = document.createTreeWalker(at, NodeFilter.SHOW_TEXT); let node = null;
+        for (let n = walk.nextNode(); n; n = walk.nextNode()) if (/resets/.test(n.data)) node = n;
+        if (!node) return { words: at.textContent, whole: false };
+        const range = document.createRange(); range.selectNodeContents(node);
+        let box = node.parentElement; const cut = [];
+        while (box && box !== document.body) { const c = getComputedStyle(box); if (c.overflowX !== 'visible' && box.scrollWidth > box.clientWidth + 1 || c.overflowY === 'hidden' && at.contains(box) && box.scrollHeight > box.clientHeight + 1) cut.push(box.className); box = box.parentElement; }
+        const last = [...range.getClientRects()].pop();
+        const seen = last ? document.elementFromPoint(last.right - 3, last.top + last.height / 2) : null;
+        return { words: node.data, whole: cut.length === 0 && last.right <= innerWidth && Boolean(seen && (at.contains(seen) || seen.contains(at))), cut, right: Math.round(last?.right ?? -1), lines: new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size };
+    }, LONG);
+    for (const width of [1440, 480]) {
+        await page.send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false }); await sleep(1_000);
+        // In a narrow window the chat stands over the page: closed, as a person closes it to read the stream.
+        if (width === 480 && await call(() => Boolean(document.querySelector('[data-chat="pinned"] [aria-label="Close chat"]')))) { await press('[data-chat="pinned"] [aria-label="Close chat"]'); await sleep(600); }
+        const line = await maybe('the limit line', limitLine, 20_000); await sleep(400); const now = await limitLine();
+        check(`L6-${width}`, line && /resets \w{3}, \w{3} \d{1,2}, \d{1,2}:\d{2} [AP]M$/.test(now?.words ?? '') && now.whole, 'the stream says the day the week resets, and the line is whole', now);
+        for (const look of ['light', 'dark']) { await looks(look); await limitLine(); await sleep(300); await shot(`11-limit-line-${width}-${look}`); }
+        await looks('light');
+    }
+    await page.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }); await sleep(800);
 
     // L5: the setting.
     await page.evaluate(`window.location.hash = '#genie://settings'; true`);

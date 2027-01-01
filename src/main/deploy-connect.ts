@@ -100,14 +100,25 @@ export async function checkAccount(sessions: ProviderSessions, book: CloudAccoun
 /** What is left at the provider, or here, after an account was disconnected, and where the person can end it. */
 export interface Stays { readonly reason: string; readonly pageUrl: string | null }
 
-/** The person disconnects: Genie forgets the sign-in, and says what it cannot end. */
+/**
+ * The person disconnects. Where the provider lets Genie, the access is ended there too; else the sign-in would go on being valid at the
+ * provider. When that fails Genie forgets it all the same, and says what stays and where the person can end it.
+ */
 export async function disconnectAccount(sessions: ProviderSessions, book: CloudAccountBook, adapter: ProviderAdapter, accountId: string): Promise<{ readonly ok: true; readonly stays: Stays | null } | { readonly ok: false; readonly reason: string }> {
+    const before = book.list().find((a) => a.id === accountId), name = CLOUD_NAMES[adapter.provider], way = adapter.ways.find((w) => w.how === before?.how);
+    const end = way?.how === 'browser' ? way.end : undefined;
+    let ended = false;
+    if (end) {
+        const kept = await book.keptFor(accountId);
+        if (kept.kind === 'value') { try { ended = (await end.now(kept.value, { http: sessions.withoutSignIn(adapter, new AbortController().signal), now: sessions.now })).ok; } catch { /* said below */ } }
+    }
     const gone = await book.remove(accountId);
     if (!gone.ok) return gone;
     sessions.close(accountId);
     if (!gone.was) return { ok: true, stays: null };
-    const { how, signIn } = gone.was, name = CLOUD_NAMES[adapter.provider], way = adapter.ways.find((w) => w.how === how);
+    const { how, signIn } = gone.was, left = how === 'tool' && !await sessions.leave(signIn);
+    if (end) return { ok: true, stays: ended ? null : { reason: 'Genie forgot this sign-in, but could not end it at the provider. End it there.', pageUrl: end.pageUrl } };
     if (how === 'key') return { ok: true, stays: { reason: `Genie deleted this key here. It still works at ${name}. Delete it there too if you do not need it any more.`, pageUrl: way?.how === 'key' ? way.pageUrl : null } };
-    if (how === 'tool' && !await sessions.leave(signIn)) return { ok: true, stays: { reason: `The program of ${name} is still signed in, in Genie's own folder: Genie could not delete it now. It tries again when it starts.`, pageUrl: null } };
+    if (left) return { ok: true, stays: { reason: `The program of ${name} is still signed in, in Genie's own folder: Genie could not delete it now. It tries again when it starts.`, pageUrl: null } };
     return { ok: true, stays: { reason: `Genie deleted this sign-in here. ${name} may accept it until it ends. You can end it there.`, pageUrl: null } };
 }

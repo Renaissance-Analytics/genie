@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { genieCatalog, RELAY_HOST_ELEMENT } from '../src/main/genie-catalog.js';
 import { RelayHostService, type RelayHostServicePorts } from '../src/main/relay-host-service.js';
 import { startRelayHost, type RelayHostStatus } from '../src/main/tynn-network.js';
+import { TynnUnreached } from '../src/main/tynn-unreached.js';
 
 /*
  * THIS MACHINE ON THE TYNN RELAY, AS A HOST, IS GENIE-HOST'S (Tynn #410, host split P5d.3). Its registration with Tynn, the
@@ -19,7 +20,7 @@ function rig(over: Partial<RelayHostServicePorts> = {}, state: { signedIn?: bool
     const ensured: unknown[] = [];
     const starts: Array<{ host: string; workstationId: string; fingerprint: string; onStatus: (status: RelayHostStatus) => void }> = [];
     let changes = 0;
-    const handle = { status: () => ({ state: 'connecting' }) as RelayHostStatus, stop: () => { calls.push('stop'); }, revalidate: async () => { calls.push('revalidate'); } };
+    const handle = { status: () => ({ state: 'connecting' }) as RelayHostStatus, stop: () => { calls.push('stop'); }, revalidate: async () => { calls.push('revalidate'); }, judge: () => { calls.push('judge'); } };
     const ports: RelayHostServicePorts = {
         account: () => ({ host: () => TYNN, status: () => ({ signedIn: s.signedIn }), request: async () => ({ ok: true, status: 200, json: async () => ({}) }) as never }),
         workstation: {
@@ -141,6 +142,10 @@ describe('the relay host, in genie-host, with no window', () => {
         await refused.service.register();
         expect(refused.service.status().workstation).toMatchObject({ registered: false, reason: 'Tynn said no' });
         expect(refused.calls).toEqual([]);
+        expect(refused.service.status().workstation).not.toHaveProperty('unreached');
+        const unreached = rig({ workstation: { identity: async () => null, legacyDone: async () => null, ensure: async () => { throw new TynnUnreached('through the proxy old.example:3128 (WHY)', 'old.example:3128'); } } });
+        await unreached.service.register();
+        expect(unreached.service.status().workstation, 'said apart from a refusal, so that a page can word it').toMatchObject({ registered: false, unreached: { proxy: 'old.example:3128' } });
     });
 
     it('Genie 1\'s record, handed over by a window: settled once, even when it arrives during the boot\'s own registration', async () => {
@@ -174,6 +179,8 @@ describe('the relay host, in genie-host, with no window', () => {
         expect(r.service.status().relay).toEqual({ state: 'connecting' });
         await r.service.call('revalidate', []);
         expect(r.calls).toContain('revalidate');
+        r.service.judge();
+        expect(r.calls).toContain('judge');
     });
 });
 
