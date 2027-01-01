@@ -236,7 +236,7 @@ try {
     }
 
     // THE ASK: the agent's turn calls ForceTheQuestion with its own key and its visuals, and ends.
-    writeFileSync(ASK_MARKER, JSON.stringify({ owner: process.pid, questions: QUESTIONS }));
+    writeFileSync(ASK_MARKER, JSON.stringify({ owner: process.pid, questions: QUESTIONS, quiet: true }));
     await main.evaluate((id) => window.genieTest.agents.restart(id, 'graceful').then((r) => JSON.stringify(r)), AGENT.id);
     await waitOn(main, `${AGENT.key}'s session`, [(id) => window.genieTest.agentDetail(id).then((d) => d?.session?.running === true), AGENT.id], 60_000);
     await main.evaluate((id) => window.genieTest.prompt(id, 'ask me which layout to use').then((r) => JSON.stringify(r)), AGENT.id);
@@ -316,7 +316,7 @@ try {
     ask.close();
     ask = null;
     for (const f of [`${ASK_MARKER}.asked`, `${ASK_MARKER}.result`]) rmSync(f, { force: true });
-    writeFileSync(ASK_MARKER, JSON.stringify({ owner: process.pid, questions: QUESTIONS }));
+    writeFileSync(ASK_MARKER, JSON.stringify({ owner: process.pid, questions: QUESTIONS, quiet: true }));
     await main.evaluate((id) => window.genieTest.prompt(id, 'ask me once more').then((r) => JSON.stringify(r)), AGENT.id);
     let again = null;
     for (const until = Date.now() + 60_000; !again && Date.now() < until;) { try { again = await questionTarget(); } catch { /* not up */ } if (!again) await sleep(500); }

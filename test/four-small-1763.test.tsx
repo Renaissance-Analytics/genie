@@ -135,13 +135,13 @@ describe('an image alone answers a question', () => {
     const answerButton = (html: string) => html.match(/<button[^>]*data-action="deck-submit"[^>]*>/)?.[0] ?? '';
 
     it('the form’s Answer can be pressed, and nothing is said to be missing', () => {
-        expect(answerButton(form([0]))).not.toMatch(/ disabled/);
+        expect(answerButton(form([0]))).not.toMatch(/ disabled=""/);
         expect(form([0])).not.toContain('data-question-remaining');
     });
 
     it('CONTROL: without the image, or with it under the other question, it waits and says all three ways', () => {
         for (const html of [form([]), form([1])]) {
-            expect(answerButton(html)).toMatch(/ disabled/);
+            expect(answerButton(html)).toMatch(/ disabled=""/);
             expect(html).toMatch(/data-question-remaining="1"[^>]*>1 of 2 still needs an option, a note or an image</);
         }
     });

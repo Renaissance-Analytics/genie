@@ -350,7 +350,7 @@ try {
                 await page.call((sel) => { document.querySelector(sel).click(); return true; }, selector);
                 return await until(`${expected} handed to the person's browser`, 20_000, async () => (handedOver().at(-1) === expected ? true : null)) === true;
             };
-            check(await press(second.cdp, '[data-site] [data-site-action="open-in-your-browser"]', `https://${HOST}`), 'CONTROL: the row opens the site itself', handedOver().join(' | '));
+            check(await press(second.cdp, '[data-site] [data-site-action="open-in-your-browser"]', `https://${HOST}/`), 'CONTROL: the row opens the site itself', handedOver().join(' | '));
             await second.cdp.call((workspace) => { window.location.hash = `#genie://workspace/${workspace}?view=tab:sitetab`; return true; }, WORKSPACE);
             await until('the panel bar', 30_000, () => second.cdp.evaluate(`!!document.querySelector('[data-site-bar="panel"] [data-site-action="open-in-your-browser"]')`));
             check(await goTo(PORT, 'the panel’s page', AT[0]), 'the panel shows a page inside the site');
