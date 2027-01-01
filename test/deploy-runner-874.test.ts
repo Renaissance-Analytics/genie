@@ -38,10 +38,10 @@ function world(setup: Setup = {}) {
     const clock = { now: NOW };
     /** What is there, and what was sent. `answer`: the status of a change, by its path. */
     const cloud = { live: { commit: 'c-1' } as Record<string, string>, /** The variables it has: a state holds their marks. */ vars: {} as Record<string, string>, who: 'team-1', sent: [] as string[], bodies: [] as string[], answer: (_path: string): number => 200, first: [] as { what: string; pageUrl: string }[], trial: null as string | null, follow: [] as ('working' | 'done' | 'failed' | 'signed out')[], begun: false, down: false, signedOut: false };
-    const held = setup.held ?? new Map<string, string>(), lock = { closed: false };
+    const held = setup.held ?? new Map<string, string>(), lock = { closed: false, full: false };
     const keychain = {
         get: async (n: SecretName): Promise<KeychainRead> => (lock.closed ? { kind: 'unavailable', reason: 'It is locked.' } : held.has(n) ? { kind: 'value', value: held.get(n)! } : { kind: 'missing' }),
-        set: async (n: SecretName, v: string): Promise<KeychainResult> => { if (lock.closed) return { ok: false, reason: 'It is locked.' }; held.set(n, v); return { ok: true }; },
+        set: async (n: SecretName, v: string): Promise<KeychainResult> => { if (lock.closed || lock.full) return { ok: false, reason: 'It is locked.' }; held.set(n, v); return { ok: true }; },
         delete: async (n: SecretName): Promise<KeychainResult> => { held.delete(n); return { ok: true }; },
     };
     const sessions = new ProviderSessions({
@@ -768,7 +768,7 @@ describe('what was asked for is on the plan, in the host\'s own words (Tynn #875
         expect([runner.items(), apartOf(w)]).toEqual([[], []]);
     });
     it('the keychain takes nothing: there is no such plan, and it says why in plain words', async () => {
-        const w = world(withKey()), runner = await w.start(); await w.sessions.ready(); w.lock.closed = true;
+        const w = world(withKey()), runner = await w.start(); await w.sessions.ready(); w.lock.full = true; // It gives what it has (the account's own sign-in), and takes nothing new.
         const open = w.accounts.forWorkspace('ws-1').length, done = await runner.propose(ask(be({ start: START }), person));
         expect([open, done, runner.items()]).toEqual([1, { kind: 'refused', reason: 'A command or field here has a key in it. Genie keeps keys only in this computer’s keychain, and that does not take it now. Nothing was done.' }, []]);
         // CONTROL: one without a key in it waits as ever.
