@@ -60,7 +60,9 @@ describe('approvals and alerts share one column', () => {
         expect(opening('data-toast-column')).toMatch(/\babsolute\b[^"]*\bbottom-4\b[^"]*\bleft-4\b|\bleft-4\b[^"]*\bbottom-4\b/);
         expect(opening('data-toast-column')).toMatch(/\bflex\b[^"]*\bflex-col-reverse\b[^"]*\bgap-2\b/);
         for (const attr of ['data-approval-toasts', 'data-alert-toasts']) {
-            expect(opening(attr), attr).not.toMatch(/\b(fixed|absolute|left-|right-|top-|bottom-)/);
+            // Only the alerts hold on to the top of what is seen of the column (Tynn #1768): sticky keeps its place in the flow.
+            const placed = attr === 'data-alert-toasts' ? opening(attr).replace(' sticky top-0 ', ' ') : opening(attr);
+            expect(placed, attr).not.toMatch(/\b(fixed|absolute|sticky|left-|right-|top-|bottom-)/);
             expect(opening(attr), attr).toMatch(/\bflex-col-reverse\b/);
         }
         // COUNTED: every toast card is a plain block in the flow of its stack.

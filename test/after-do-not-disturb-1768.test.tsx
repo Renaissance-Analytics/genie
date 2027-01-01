@@ -512,7 +512,9 @@ describe('what still needs the person comes up once when Do Not Disturb ends', (
         expect(outside).toEqual([]);
         front = false;
         await host.turned(true);
-        await host.items([asks(1), { ...asks(7), id: 'q_7', title: 'Which pictures?', answer: { kind: 'form', fields: 1 } }]);
+        const question: DeckItem = { ...asks(7), id: 'q_7', title: 'Which pictures?', answer: { kind: 'form', fields: 1 } };
+        // The second one's agent has no row here: it is a question all the same.
+        await host.items([asks(1), question, { ...question, id: 'q_8', agentId: 'agent_gone', agentName: 'gone' }]);
         await host.turned(false);
         expect(outside).toEqual([]);
     });
