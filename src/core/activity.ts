@@ -358,7 +358,7 @@ const TRACK: Readonly<Record<ActivityColumn, string>> = {
  */
 export function activityGridTemplate(columns: readonly ActivityColumn[], actions = false, longest = 0): string {
     // Without the agent's column it is the narrowest board there is (382 px in a 480 px window): the row stays inside it, beside an Answer.
-    const what = columns.includes('context') ? (columns.includes('agent') ? TRACK.what : `minmax(${nameLinePx(longest)}px,5fr)`) : columns.includes('agent') ? 'minmax(150px,10fr)' : 'minmax(120px,10fr)';
+    const what = columns.includes('context') ? (columns.includes('agent') ? TRACK.what : `minmax(${nameLinePx(longest)}px,5fr)`) : columns.includes('agent') ? 'minmax(150px,10fr)' : 'minmax(112px,10fr)';
     // Beside Genie's chat the workspace has folded: a name is cut there and the context has room over, so the two share alike (Tynn #1134).
     const beside = columns.includes('context') && !columns.includes('workspace');
     return columns.map((c) => (c === 'what' ? what : c === 'agent' ? `minmax(${nameColumnPx(longest)}px,${beside ? 5 : 3}fr)` : beside && c === 'context' ? 'minmax(100px,5fr)' : c === 'actions' && actions ? `minmax(${ACTIONS_PX.withAction + RIGHT_EDGE_PX}px,auto)` : TRACK[c])).join(' ');
