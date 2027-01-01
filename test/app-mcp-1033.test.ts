@@ -2,7 +2,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { createServer as createSecure } from 'node:https';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
-import { APP_MCP_WORDS, appMcpAddress, appMcpOf, appMcpPlaces, appMcpReach, PROCESS_PORTS_MOST, appMcpServersFor, parseAppMcpEntry, processPorts, withAppMcp, withoutAppMcp, type AppMcpEntry } from '../src/core/app-mcp.js';
+import { APP_MCP_WORDS, appMcpAddress, appMcpOf, appMcpPlaces, appMcpReach, PROCESS_PORTS_MOST, appMcpServersFor, parseAppMcpEntry, processPorts, withAppMcp, withoutAppMcp, type AppMcpEntry, type AppProcess } from '../src/core/app-mcp.js';
 import { issueCa, issueLeaf } from '../src/main/x509.js';
 import { askMcp, lookForAppMcp, type AppMcpLookPorts } from '../src/main/app-mcp-look.js';
 
@@ -134,6 +134,16 @@ describe('where Genie looks', () => {
         const said = Array.from({ length: 200 }, (_, i) => `proxy http://127.0.0.1:${9000 + i}`).join('\n');
         expect(processPorts({ id: 'p', name: 'p', command: 'node proxy.js --port 7000', said })).toEqual([7000, ...Array.from({ length: PROCESS_PORTS_MOST - 1 }, (_, i) => 9000 + i)]);
         expect(PROCESS_PORTS_MOST).toBeLessThanOrEqual(10);
+    });
+
+    it('a port the process’s own command names is kept when a process of another workspace only prints it', () => {
+        const api: AppProcess = { id: 'p1', name: 'api', command: 'node api.js --port 7300' }, quiet: AppProcess = { id: 'p2', name: 'web', command: 'node web.js', said: 'on http://localhost:7300' };
+        const prints: AppProcess = { id: 'x1', name: 'their web', command: 'node site.js', said: 'proxying http://127.0.0.1:7300' };
+        const urls = (mine: AppProcess, other: AppProcess) => appMcpPlaces({}, [], [], [mine], [other]).map((p) => p.url);
+        expect(urls(api, prints), 'named here, printed there').toEqual(['http://127.0.0.1:7300/mcp']);
+        expect(urls(quiet, prints), 'printed by both').toEqual([]);
+        expect(urls(api, { ...prints, command: 'PORT=7300 node site.js' }), 'named by both').toEqual([]);
+        expect(appMcpPlaces({}, [], [{ host: 'theirs.gen', target: '127.0.0.1:7300' }], [api], [prints]), 'their site is on it').toEqual([]);
     });
 
     it('a port that another workspace has now, by its process or its site, is not offered under a process of this one', () => {
