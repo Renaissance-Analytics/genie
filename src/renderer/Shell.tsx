@@ -271,7 +271,9 @@ export interface ShellProps {
     /** How often the page already shown was asked for again: a link to a file at its line goes there once more (Tynn #1543). */
     pageAsked?: number | undefined;
     /** What became of the message (core/chat-send.ts): the chat's composer keeps a failed one (react-fancy 5.70). */
-    onSend: (agentId: string, text: string, attachments?: readonly Attachment[]) => void | Promise<ChatSendOutcome>;
+    onSend: (agentId: string, text: string, attachments?: readonly Attachment[], sendId?: string, machine?: string) => void | Promise<ChatSendOutcome>;
+    /** What this window sent and the host's rows do not have yet (Tynn #1718). */
+    chatSends?: import('../core/send-grace.js').SendGrace | undefined;
     /**
      * The answer in flight — which agent's, for which approval (core/approval-answering.ts). Each card derives its OWN
      * `answering` from this, so only the approval being answered refuses a second press; a window-wide string disabled
@@ -669,6 +671,7 @@ function ShellBody({
     onOpenPalette,
     onSelectRow,
     onSend,
+    chatSends,
     onRestartAndSend,
     onDiscardDraft,
     onResolveQueued,
@@ -1740,7 +1743,8 @@ function ShellBody({
                         onTrustWorkspace={scoped || readOnly ? undefined : trustFromCard(chatWorkspaceId)}
                         scope={scope}
                         // The chat the message was TYPED in (genie#1261): each chat keeps its own composer.
-                        onSend={(text, attachments, agentId) => (scope.kind !== 'blocked' ? onSend(agentId || chatThread?.agentId || '', text, attachments) : Promise.resolve<ChatSendOutcome>({ kind: 'failed', reason: scope.reason }))}
+                        sends={chatSends}
+                        onSend={(text, attachments, agentId, sendId, machine) => (scope.kind !== 'blocked' ? onSend(agentId || chatThread?.agentId || '', text, attachments, sendId, machine) : Promise.resolve<ChatSendOutcome>({ kind: 'failed', reason: scope.reason }))}
                         // A file the chat names opens in ITS agent's workspace, the tree revealed (core/chat-file-links.ts).
                         {...(chatWorkspaceId ? { onOpenFile: (path: string, line: number | null) => onNavigate(openFileRoute(chatWorkspaceId, path, line)) } : {})}
                         // An agent or workspace pill opens it — on the person's click only (genie#1263, genie#1265).
