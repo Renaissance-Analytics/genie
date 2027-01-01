@@ -369,11 +369,11 @@ const STDERR_KEPT = 50;
 const FAILED_RUN_STDERR = 12;
 const FAILED_RUN_MAX = 3000;
 
-/** The one ledger line a failed run leaves: what failed, how the process ended, and the provider's last words. */
-export function failedRunText(failure: string, code: number | null, signal: string | null, stderr: readonly string[], checkSilent = false): string {
-    const exit = signal ? `ended by ${signal}` : code === null ? 'exit unknown' : `exit code ${code}`;
+/** The one ledger line a failed run leaves: what failed, how the process ended (`null`: none was ever started), and the provider's last words. */
+export function failedRunText(failure: string, end: { readonly code: number | null; readonly signal: string | null } | null, stderr: readonly string[], checkSilent = false): string {
+    const exit = end === null ? (/[.!?]$/.test(failure) ? '' : '.') : ` (${end.signal ? `ended by ${end.signal}` : end.code === null ? 'exit unknown' : `exit code ${end.code}`}).`;
     const tail = stderr.slice(-FAILED_RUN_STDERR).join('\n');
-    const text = `The run failed: ${failure} (${exit}).${checkSilent ? ' Genie checked whether its program runs at all, and that check gave no answer in time.' : ''}${tail ? `\nLast lines the provider wrote:\n${tail}` : ''}`;
+    const text = `The run failed: ${failure}${exit}${checkSilent ? ' Genie checked whether its program runs at all, and that check gave no answer in time.' : ''}${tail ? `\nLast lines the provider wrote:\n${tail}` : ''}`;
     return text.length > FAILED_RUN_MAX ? `${text.slice(0, FAILED_RUN_MAX - 1)}…` : text;
 }
 
@@ -776,7 +776,9 @@ export class AgentSession {
     #startReasonCancel: (() => void) | null = null;
     /** The stream's line of a failed run whose reason may still come: written with it, so that the stream and the card say the same (Tynn #1530). */
     #failureLine: ((checkSilent: boolean) => void) | null = null;
-    /** How the provider process ended, as node reported it. `null` until it exits. */
+    /** The driver said that its program was never started: what ends then is the driver's own helper, not the provider (Tynn #1530). */
+    #neverStarted = false;
+    /** How the provider process ended, as node reported it. `null` until it exits; neither a code nor a signal where it was never started. */
     #exit: { code: number | null; signal: NodeJS.Signals | null } | null = null;
     /** When the parked approval was parked, by Genie's clock — the pill's `waiting on you 0:42`. `null` when nothing is parked. */
     #parkedAt: number | null = null;
@@ -1417,7 +1419,7 @@ export class AgentSession {
         this.#startReasonCancel = null;
     }
 
-    /** The exit code or signal node reported when the provider process ended; `null` while it has not. */
+    /** The exit code or signal node reported when the provider process ended; `null` while it has not. Neither where it was never started. */
     get exit(): { code: number | null; signal: NodeJS.Signals | null } | null {
         return this.#exit;
     }
@@ -1968,6 +1970,7 @@ export class AgentSession {
                 onProtocolError: (problem, detail) => {
                     // A stopped run's transport closing is the stop, not a fault of the agent.
                     if (this.#ended) return;
+                    if (detail?.startFailure?.code === 'spawn_failed') this.#neverStarted = true;
                     const refused = refusedStart(detail?.startFailure, problem);
                     const report: GuardReport | null = refused !== null ? { kind: 'ended', words: refused.words } : guardReportOf(detail?.pluginGuard, detail?.recoverable === true);
                     const guard = report === null ? null : report.kind === 'ended' ? report.words : this.#options.onGuardMissing?.(report.unprotected) ?? null;
@@ -2090,7 +2093,8 @@ export class AgentSession {
                     this.#queued = [];
                     this.#stopAskedBy = null;
                     // Kept as node reported it — the one fact about the END of the process Genie actually has.
-                    this.#exit = { code, signal };
+                    // Of a program that was never started there is none: the code or signal here is the helper's, and either can come first.
+                    this.#exit = this.#neverStarted ? { code: null, signal: null } : { code, signal };
                     this.#stopStartReasonWait();
                     // CLAUDE CODE QUIT AS IT STARTED (Tynn #1218): only now is all it wrote here, and how it ended known.
                     this.#startFailure ??= claudeStartFailure(this.#failure, code, signal, this.#stderr);
@@ -2141,7 +2145,7 @@ export class AgentSession {
                      * provider explains itself), capped so a chatty one cannot flood the thread. A clean exit writes
                      * nothing (test/session.test.ts holds both).
                      */
-                    if (this.#failure) this.#failureLine = (checkSilent) => { if (this.#failure) void this.#emitRow({ kind: 'notice', level: 'error', message: failedRunText(this.#failure, code, signal, this.#stderr, checkSilent) }); };
+                    if (this.#failure) this.#failureLine = (checkSilent) => { if (this.#failure) void this.#emitRow({ kind: 'notice', level: 'error', message: failedRunText(this.#failure, this.#neverStarted ? null : { code, signal }, this.#stderr, checkSilent) }); };
                     if (!this.startReasonComing) this.writeFailure();
                     const waiters = this.#exitWaiters;
                     this.#exitWaiters = [];
