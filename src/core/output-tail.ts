@@ -44,6 +44,8 @@ export class OutputTail {
     #partial = '';
     #chars = 0;
     #dropped = 0;
+    /** Where the last run begins in `#lines`. */
+    #run = 0;
 
     constructor(maxLines: number = LOG_MAX_LINES, maxChars: number = LOG_MAX_CHARS) {
         this.#maxLines = Math.max(1, maxLines);
@@ -73,7 +75,19 @@ export class OutputTail {
         if (cut > 0) {
             this.#lines = this.#lines.slice(cut);
             this.#dropped += cut;
+            this.#run = Math.max(0, this.#run - cut);
         }
+    }
+
+    /** What comes from here on is another run's. */
+    beginRun(): void {
+        if (this.#partial !== '') this.append('\n');
+        this.#run = this.#lines.length;
+    }
+
+    /** What the last run said, as far as it is kept. */
+    readRun(): string {
+        return [...this.#lines.slice(this.#run), ...(this.#partial === '' ? [] : [this.#partial])].map(readable).join('\n');
     }
 
     /** A line of Genie's own (`[genie] …`), always on a line of its own — never glued to a half-written one. */
