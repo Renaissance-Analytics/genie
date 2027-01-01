@@ -152,7 +152,8 @@ describe('the chat composer (ChatFlyout)', () => {
         expect(onSend).not.toHaveBeenCalled();
         await vi.advanceTimersByTimeAsync(1);
         expect(onSend).toHaveBeenCalledTimes(1);
-        expect(onSend.mock.calls[0]).toEqual(['fix the header', [], 'a_lark', expect.any(String)]);
+        // The last one: its machine, where the window names one (Tynn #1718).
+        expect(onSend.mock.calls[0]).toEqual(['fix the header', [], 'a_lark', expect.any(String), undefined]);
     });
 
     it('to a busy agent WITH a file: held as well (Tynn #1029), sent once the window ends', async () => {

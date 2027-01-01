@@ -80,7 +80,9 @@ export class UnsentStore {
 
     async readFile(name: unknown): Promise<Uint8Array | null> {
         if (typeof name !== 'string' || !NAME.test(name)) return null;
-        try { return new Uint8Array(await readFile(join(this.#dir, name))); } catch { return null; }
+        try { return new Uint8Array(await readFile(join(this.#dir, name))); }
+        // There, and not readable: the window says so in its log (core/unsent.ts), and the message keeps the file's name.
+        catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null; throw error; }
     }
 
     /** What could not be written before is tried once more (Genie goes). */

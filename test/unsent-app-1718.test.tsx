@@ -60,7 +60,9 @@ const load = async () => {
 const lose = async () => { page.remove(); const was = root!; root = null; lost.push(was); };
 const lost: Root[] = [];
 const mine = () => [...page.querySelectorAll<HTMLElement>('[data-who="you"]')].filter((el) => el.querySelector('[data-chat-user-text]')?.textContent === TEXT);
-const press = async () => { await act(async () => { void box.submit!(TEXT, []); await new Promise((r) => setTimeout(r, 5)); }); };
+const EMPTY = { v: 1, text: '', pills: [], attachments: [] };
+/** As the real box does it: the words stand in it as it sends, and then it is empty. */
+const press = async () => { await act(async () => { box.draft = { ...EMPTY, text: TEXT }; void box.submit!(TEXT, []); box.draft = EMPTY; await new Promise((r) => setTimeout(r, 5)); }); };
 const click = async (of: ParentNode, action: string) => { await act(async () => { of.querySelector<HTMLElement>(`[data-action="${action}"]`)!.click(); await new Promise((r) => setTimeout(r, 5)); }); };
 
 beforeEach(() => {
@@ -91,7 +93,7 @@ describe('the page is loaded again in the middle', () => {
     it('and the host had it: its row is the one', async () => {
         await load();
         await press();
-        rows = [{ seq: 1, at: 1_000, event: { kind: 'message', speaker: 'you', peerName: null, text: TEXT, sendId: prompts[0]!.id } }];
+        rows = [{ id: 'r1', at: 1_000, event: { kind: 'message', speaker: 'you', peerName: null, text: TEXT, sendId: prompts[0]!.id } }];
         await lose();
         await load();
         await wait();

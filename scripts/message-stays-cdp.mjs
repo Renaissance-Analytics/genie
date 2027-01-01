@@ -125,12 +125,17 @@ const standing = (page, mark, at) => page.evaluate((words, where) => {
     const box = document.querySelector(where.field), its = [...document.querySelectorAll(`${where.chat} [data-chat-message][data-who="you"]`)].filter((m) => m.querySelector('[data-chat-user-text]')?.textContent.includes(words));
     return box === null ? null : { rows: its.length, state: its[0]?.querySelector('[data-chat-send-state]')?.dataset.chatSendState ?? (its[0]?.hasAttribute('data-chat-held') ? 'copy' : its.length > 0 ? 'row' : 'none'), says: its[0]?.querySelector('[data-chat-send-error]')?.textContent ?? null, box: (box.value ?? box.textContent ?? '').includes(words) };
 }, mark, at).catch(() => null);
-/** The page is loaded again, with nothing said to it first, and its chat is there. */
+/** The page is loaded again, with nothing said to it first, and its chat is there. `at.route`: where its page opens anew on another one (another computer's window). */
 async function reload(page, at, meanwhile = () => {}) {
     await page.evaluate(() => { window.__before = true; setTimeout(() => window.location.reload(), 0); return true; });
     await sleep(500);
     meanwhile();
-    return Boolean(await until(() => page.evaluate((a) => window.__before !== true && document.querySelector(a.field) !== null && document.querySelectorAll(`${a.chat} [data-chat-message]`).length > 2, at).catch(() => false), 120_000, 500));
+    return Boolean(await until(() => page.evaluate((a) => {
+        if (window.__before === true) return false;
+        // As a person goes back to it, once a chat is there to go from.
+        if (a.route && document.querySelector(a.field) === null && document.querySelector('[data-chat]') !== null) window.location.hash = a.route;
+        return document.querySelector(a.field) !== null && document.querySelectorAll(`${a.chat} [data-chat-message]`).length > 2;
+    }, at).catch(() => false), 120_000, 500));
 }
 /** A refused one is taken back into the box, and the page is loaded again before it is sent: it stands in the chat again, as it was. */
 async function editAndReload(page, name, mark, at, meanwhile) {
@@ -419,7 +424,7 @@ try {
     await send(remote, mid, bolt);
     check(Boolean(await until(() => reached(mid) === 1, 20_000, 200)), '5-CONTROL-the-host-had-it-and-its-answer-did-not-come', await last(remote));
     // Its link went with the page: what waited for it goes nowhere, and the new page's is carried.
-    const again5 = await reload(remote, bolt, () => { g.relay.release(); void g.allow().catch(() => false); });
+    const again5 = await reload(remote, { ...bolt, route: `#genie://agent/${BOLT}?tab=stream` }, () => { g.relay.release(); void g.allow().catch(() => false); });
     check(again5, '5-CONTROL-the-page-is-there-again');
     const settled = await until(async () => { const now = await standing(remote, mid, bolt); return now?.rows === 1 && now.state === 'row' ? now : null; }, 60_000, 200);
     check(Boolean(settled) && !settled.box, '5-loaded-again-before-the-answer-the-hosts-row-is-the-one', settled ?? await standing(remote, mid, bolt));
@@ -430,7 +435,7 @@ try {
     await go(remote, `#genie://agent/${ROOK}?tab=stream`); await sleep(1_500);
     await send(remote, edited, rook);
     check(Boolean(await until(async () => (await last(remote)).includes('refused'), 20_000, 200)), '5-CONTROL-refused', await logOf(remote));
-    await editAndReload(remote, '5', edited, rook, () => { void g.allow().catch(() => false); });
+    await editAndReload(remote, '5', edited, { ...rook, route: `#genie://agent/${ROOK}?tab=stream` }, () => { void g.allow().catch(() => false); });
     await picture('5-loaded-again-while-edited', remote);
 
     // 6. A PHONE.

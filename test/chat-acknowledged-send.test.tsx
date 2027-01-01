@@ -206,8 +206,8 @@ describe('wiring', () => {
     it('the window’s composer send goes through deliverChat and RETURNS its outcome', () => {
         const app = strip('../src/renderer/App.tsx');
         expect(app).toMatch(/deliverChat\(/);
-        expect(app).toMatch(/onSend=\{\(id, text, attachments, sendId\) => \(id \? send\(id, text, attachments \?\? \[\], sendId\)/);
+        expect(app).toMatch(/onSend=\{\(id, text, attachments, sendId, machine\) => \(id \? send\(id, text, attachments \?\? \[\], sendId, machine\)/);
         const shell = strip('../src/renderer/Shell.tsx');
-        expect(shell).toMatch(/onSend=\{\(text, attachments, agentId, sendId\) => \(scope\.kind !== 'blocked' \? onSend\(/);
+        expect(shell).toMatch(/onSend=\{\(text, attachments, agentId, sendId, machine\) => \(scope\.kind !== 'blocked' \? onSend\(agentId \|\| chatThread\?\.agentId \|\| '', text, attachments, sendId, machine\)/);
     });
 });
