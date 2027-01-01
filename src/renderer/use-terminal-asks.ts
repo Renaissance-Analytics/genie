@@ -38,7 +38,7 @@ export function useTerminalAsks(bridge: GenieBridge | undefined, quiet: boolean,
     }), [bridge]);
     useEffect(() => {
         if (quiet) return;
-        for (const ask of [...held.current.values()].filter((a) => a.on === bridge)) {
+        for (const ask of [...held.current.values()]) {
             held.current.delete(ask.terminalId);
             void stillAsks(ask).then((asking) => {
                 if (asking === null) held.current.set(ask.terminalId, ask);

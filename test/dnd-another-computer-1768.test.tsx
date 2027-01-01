@@ -38,6 +38,8 @@ interface Frame { readonly kind: string; readonly id: number; readonly method: s
 /** What a computer answers; what it does not have yet, it answers when it is given. */
 interface Computer { settings?: FeatureData; estate?: GenieSnapshot; asked: { method: string; answer: (value: unknown) => void }[] }
 let computers: Record<string, Computer>;
+/** The computer the window is on. */
+let own: { settings: FeatureData; estate: GenieSnapshot };
 let messages: Set<(link: string, text: string) => void>, closes: Set<(link: string, reason: string | null) => void>;
 let links: string[];
 const emit = (link: string, frame: unknown): void => { for (const l of [...messages]) l(link, JSON.stringify(frame)); };
@@ -54,8 +56,8 @@ const hear = (link: string, text: string): void => {
 const given = (url: string, method: string, value: unknown) => act(async () => { for (const a of computers[url]!.asked.filter((x) => x.method === method)) a.answer(value); });
 const listen = <L,>(set: Set<L>) => (l: L) => { set.add(l); return () => { set.delete(l); }; };
 const desktop = (): GenieBridge => ({
-    snapshot: async () => estate(), subscribe: () => () => {}, agentDetail: () => new Promise(() => {}), subscribeAgent: () => () => {}, workspaces: { listRepos: async () => ({ ok: true, repos: [] }) }, agents: {}, files: NO_FILES, terminals: NO_TERMINALS, updates: NO_UPDATES,
-    takeOver: () => new Promise(() => {}), features: { ...NO_FEATURES, snapshot: async () => dnd(false) },
+    snapshot: async () => own.estate, subscribe: () => () => {}, agentDetail: () => new Promise(() => {}), subscribeAgent: () => () => {}, workspaces: { listRepos: async () => ({ ok: true, repos: [] }) }, agents: {}, files: NO_FILES, terminals: NO_TERMINALS, updates: NO_UPDATES,
+    takeOver: () => new Promise(() => {}), features: { ...NO_FEATURES, snapshot: async () => own.settings },
     deviceLink: { hosts: async () => [FIRST, SECOND], open: async (url: string) => { const channel = `${url}#${links.length}`; links.push(channel); return { ok: true, channel }; }, adopt: async () => true, forget: async () => {} },
     tynnNetwork: { onMessage: listen(messages), onClosed: listen(closes), send: hear, close: () => {}, workstations: () => new Promise(() => {}) },
 }) as unknown as GenieBridge;
@@ -67,7 +69,7 @@ let root: Root, box: HTMLElement, watch: MutationObserver;
 let ever: Set<string>;
 const now = (): string[] => [...box.querySelectorAll('[data-approval-toast], [data-notice-toast]')].map((e) => e.getAttribute('data-approval-toast') ?? e.getAttribute('data-notice-toast') ?? '');
 beforeEach(() => {
-    g.IS_REACT_ACT_ENVIRONMENT = true; page.props = null; computers = { [FIRST]: { asked: [] }, [SECOND]: { asked: [] } }; messages = new Set(); closes = new Set(); links = []; ever = new Set();
+    g.IS_REACT_ACT_ENVIRONMENT = true; page.props = null; own = { settings: dnd(false), estate: estate() }; computers = { [FIRST]: { asked: [] }, [SECOND]: { asked: [] } }; messages = new Set(); closes = new Set(); links = []; ever = new Set();
     box = document.createElement('div'); document.body.append(box); root = createRoot(box);
     watch = new MutationObserver(() => { for (const id of now()) ever.add(id); }); watch.observe(box, { childList: true, subtree: true });
     (window as { genie?: unknown }).genie = desktop();
@@ -124,14 +126,27 @@ it('from a computer with Do Not Disturb to one without: what waits on the first 
     expect([...ever]).toEqual(['appr_second']);
 });
 
+it('from this computer with Do Not Disturb to one without: what waits here is not in that one’s window, not for a moment', async () => {
+    own = { settings: dnd(true), estate: estate(asks('appr_own'), HOSTS) };
+    computers[SECOND] = { settings: dnd(false), asked: [] };
+    at('http://desk.example/#genie://dashboard');
+    await act(async () => { root.render(<App />); });
+    await until(() => shown().dnd === true && badge() !== null, 'the window never showed its own computer');
+    await connect(SECOND);
+    await until(() => shown().dnd === false && computers[SECOND]!.asked.some((a) => a.method === 'snapshot'), 'the second was not asked');
+    await some();
+    expect([...ever]).toEqual([]);
+    await given(SECOND, 'snapshot', estate(asks('appr_second')));
+    await until(() => now().length > 0, 'what waits on the second never came');
+    expect([...ever]).toEqual(['appr_second']);
+});
+
 it('a computer whose list is the same as the first one’s: what waits there is in its window', async () => {
-    computers[FIRST] = { settings: dnd(true), estate: estate(asks('appr_1')), asked: [] };
+    own = { settings: dnd(true), estate: estate(asks('appr_1')) };
     computers[SECOND] = { settings: dnd(false), estate: estate(asks('appr_1')), asked: [] };
     at('http://desk.example/#genie://dashboard');
     await act(async () => { root.render(<App />); });
-    await until(() => shown().dnd === false, 'the window never showed its own computer');
-    await connect(FIRST);
-    await until(() => shown().dnd === true && badge() !== null, 'the window never showed the first');
+    await until(() => shown().dnd === true && badge() !== null, 'the window never showed its own computer');
     expect([...ever]).toEqual([]);
     await connect(SECOND);
     await until(() => shown().dnd === false, 'the window never showed the second');
