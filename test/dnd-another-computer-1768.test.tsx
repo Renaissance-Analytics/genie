@@ -123,3 +123,18 @@ it('from a computer with Do Not Disturb to one without: what waits on the first 
     await until(() => now().length > 0, 'what waits on the second never came');
     expect([...ever]).toEqual(['appr_second']);
 });
+
+it('a computer whose list is the same as the first one’s: what waits there is in its window', async () => {
+    computers[FIRST] = { settings: dnd(true), estate: estate(asks('appr_1')), asked: [] };
+    computers[SECOND] = { settings: dnd(false), estate: estate(asks('appr_1')), asked: [] };
+    at('http://desk.example/#genie://dashboard');
+    await act(async () => { root.render(<App />); });
+    await until(() => shown().dnd === false, 'the window never showed its own computer');
+    await connect(FIRST);
+    await until(() => shown().dnd === true && badge() !== null, 'the window never showed the first');
+    expect([...ever]).toEqual([]);
+    await connect(SECOND);
+    await until(() => shown().dnd === false, 'the window never showed the second');
+    await until(() => now().length > 0, 'what waits on the second never came');
+    expect(now()).toEqual(['appr_1']);
+});

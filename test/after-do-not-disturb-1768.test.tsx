@@ -208,7 +208,7 @@ describe('a small notice pops up no more than a card does', () => {
 });
 
 describe('a request that ran out of time waits for nothing', () => {
-    const over: DeckItem = { ...asks(1), id: 'apprx_1', title: 'npm run step-1: expired, no answer in 30 min', blocking: false, answer: { kind: 'inline', options: [{ id: 'dismiss', label: 'Dismiss' }] } };
+    const over: DeckItem = { ...asks(1), id: 'apprx_1', title: 'npm run step-1: expired, no answer in 30 min', blocking: false, answer: { kind: 'inline', options: [{ id: 'dismiss', label: 'Dismiss', tone: 'ok' }] } };
 
     it('it ran out during Do Not Disturb: it is no card when that goes off, and counts for none; it is on the agent’s row', async () => {
         const host = hostWith([]);
