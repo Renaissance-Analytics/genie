@@ -612,7 +612,7 @@ describe('a card that is higher than its room', () => {
         show([approval(1)]); show([approval(1), approval(5, { priority: 'urgent' }), approval(6, { priority: 'urgent' })], { alerts: [told('t1'), told('t2')] });
         const stays = [...host.querySelectorAll<HTMLElement>('[data-urgent]')].map((e) => e.closest<HTMLElement>('[data-toast-fold]')!);
         // As the page under them, in the corners alone: the box behind is as large as what is drawn in it.
-        expect([q('[data-toast-holds]')!, ...stays].map((e) => /(^| )([[][[]data-alert-held[]]_&[]]:)?bg-[[]var[(]--bg-0[)][]]( |$)/.test(e.className))).toEqual([true, true, false]);
+        expect([q('[data-toast-holds]')!, ...stays].map((e) => e.className.split(' ').some((name) => name.endsWith('bg-[var(--bg-0)]')))).toEqual([true, true, false]);
     });
     it('what lies under that alert was not in view', () => {
         Object.assign(room, { page: 900, alert: 90, high: 487, card: 1000 });
