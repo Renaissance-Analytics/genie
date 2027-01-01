@@ -33,7 +33,7 @@ import { protocolContractDeps } from './support/protocol-contract-deps.js';
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0)) await cleanup(); });
 
-const OWNER: PreAuth = { kind: 'relay', label: 'other desk', isOwner: true, workspaceId: null, readonly: false };
+const OWNER: PreAuth = { kind: 'relay', label: 'other desk', isOwner: true, station: 'ws_laptop', workspaceId: null, readonly: false };
 type Visual = { file: string; bytes: Buffer | string; title: string };
 /** An image's bytes that base64 to `chars` characters (a screenshot's worth at 600 000). */
 const png = (chars: number) => Buffer.alloc(Math.floor((chars * 3) / 4), 0x41);

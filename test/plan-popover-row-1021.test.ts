@@ -39,6 +39,8 @@ const windowsCeiling = (row: string): number | null => {
 const PREP: Readonly<Record<string, { linux: string; windows: string }>> = {
     'dashboard-notices': { linux: 'npx tsx scripts/fetch-caddy.ts && ', windows: "Run 'fetch-caddy' { npx tsx scripts/fetch-caddy.ts }; " },
 };
+/** What a row runs a second time, with its own way. */
+const AGAIN: Readonly<Record<string, string>> = { 'toolchain-offers': '--still' };
 const reaped = (): string[] => (/case " ([a-z0-9 -]+) " in\n\s*\*" \$name "\*\) reap_leftovers/.exec(linux)?.[1] ?? '').split(' ');
 
 describe.each([
@@ -59,11 +61,12 @@ describe.each([
 ])('%s is a row of both CI scripts', (_title, row) => {
     it('Linux: in ROWS, with a row function that builds, needs the display, and runs its script under a timeout', () => {
         expect(linuxRows()).toContain(row);
-        expect(linux).toMatch(new RegExp(`^row_${esc(row)}\\(\\) \\{ need_build && need_display && ${esc(PREP[row]?.linux ?? '')}on_display timeout \\d+ node scripts/${esc(row)}-cdp\\.mjs; \\}$`, 'm'));
+        expect(linux).toMatch(new RegExp(`^row_${esc(row)}\\(\\) \\{ need_build && need_display && ${esc(PREP[row]?.linux ?? '')}on_display timeout \\d+ node scripts/${esc(row)}-cdp\\.mjs${AGAIN[row] ? ` && on_display timeout \\d+ node scripts/${esc(row)}-cdp\\.mjs ${AGAIN[row]}` : ''}; \\}$`, 'm'));
     });
 
     it('Linux: it has a ceiling above its own timeout, and its leftovers are reaped before it starts', () => {
-        const own = Number(new RegExp(`^row_${esc(row)}\\(\\) .* timeout (\\d+) node`, 'm').exec(linux)?.[1] ?? NaN);
+        const line = new RegExp(`^row_${esc(row)}\\(\\) .*$`, 'm').exec(linux)?.[0] ?? '', own = [...line.matchAll(/ timeout (\d+) node/g)].reduce((sum, m) => sum + Number(m[1]), 0);
+        expect(own).toBeGreaterThan(0);
         expect(linuxCeiling(row)).not.toBeNull();
         expect(linuxCeiling(row)!).toBeGreaterThan(own);
         expect(reaped()).toContain(row);
@@ -71,7 +74,7 @@ describe.each([
 
     it('Windows: in $Rows, with a Row function that builds, needs a test machine, and runs its script', () => {
         expect(windowsRows()).toContain(row);
-        expect(windows).toMatch(new RegExp(`^function Row-${esc(row)} \\{ Need-Build; Need-TestMachine; ${esc(PREP[row]?.windows ?? '')}Run '${esc(row)}-cdp' \\{ node scripts/${esc(row)}-cdp\\.mjs \\} \\}$`, 'm'));
+        expect(windows).toMatch(new RegExp(`^function Row-${esc(row)} \\{ Need-Build; Need-TestMachine; ${esc(PREP[row]?.windows ?? '')}Run '${esc(row)}-cdp' \\{ node scripts/${esc(row)}-cdp\\.mjs \\}${AGAIN[row] ? `; Run '${esc(row)}-cdp ${AGAIN[row]}' \\{ node scripts/${esc(row)}-cdp\\.mjs ${AGAIN[row]} \\}` : ''} \\}$`, 'm'));
     });
 
     it('Windows: it has a ceiling', () => {

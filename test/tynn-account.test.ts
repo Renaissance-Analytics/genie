@@ -259,9 +259,9 @@ describe('TynnAccount.request — every call uses the scoped bearer', () => {
         await account.signIn(CODE);
         const res = await account.request('/api/v1/user/issue-watch/refresh', { method: 'POST', body: { project_id: 'p1' } });
         expect(res.status).toBe(200);
-        expect(t.calls.at(-1)).toEqual({ method: 'POST', path: '/api/v1/user/issue-watch/refresh', headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'Tynn-Version': '2026-12-01', 'Content-Type': 'application/json', Authorization: `Bearer ${PAIRING_TOKEN}` }, body: { project_id: 'p1' } });
+        expect(t.calls.at(-1)).toEqual({ method: 'POST', path: '/api/v1/user/issue-watch/refresh', headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'Tynn-Version': '2026-12-31', 'Content-Type': 'application/json', Authorization: `Bearer ${PAIRING_TOKEN}` }, body: { project_id: 'p1' } });
         await account.request('/api/v1/projects', { method: 'GET' });
-        expect(t.calls.at(-1)!.headers).toEqual({ Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'Tynn-Version': '2026-12-01', Authorization: `Bearer ${PAIRING_TOKEN}` });
+        expect(t.calls.at(-1)!.headers).toEqual({ Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'Tynn-Version': '2026-12-31', Authorization: `Bearer ${PAIRING_TOKEN}` });
     });
 
     // Tynn #839: revoking a share link is a DELETE (Genie 1's revokeWorkspaceShareLink) — a write, so it carries the token.

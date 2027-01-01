@@ -274,9 +274,9 @@ const NO_APP_KEYS: LocalOwnerDeps['appInbox'] = {
     scriptKeys: cannot('manage app keys'), revokeKey: cannot('manage app keys'), rotate: cannot('manage app keys'),
     revokeSource: cannot('manage app keys'), allowSource: cannot('manage app keys'), restartSource: cannot('manage app keys'),
 };
-/** No owner port: its Tynn account and relay role are refused in words; the share links are what is given. */
+/** No owner port: its Tynn account is refused in words; the share links are what is given. */
 const NO_TYNN_NETWORK: Omit<LocalOwnerDeps['tynnNetwork'], 'shares'> = {
-    hasAccount: cannot('reach its Tynn network'), signedIn: cannot('reach its Tynn network'), role: cannot('reach its Tynn network'),
+    hasAccount: cannot('reach its Tynn network'), signedIn: cannot('reach its Tynn network'),
     workstations: cannot('reach its Tynn network'),
 };
 

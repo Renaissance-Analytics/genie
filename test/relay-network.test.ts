@@ -44,8 +44,7 @@ const thumbprint = (jwk: { crv: string; kty: string; x: string }) =>
 function mintGrant(claims: Record<string, unknown>, key: KeyObject = tynnKey.privateKey, kid = 'tynn-1'): string {
     const b64 = (v: unknown) => Buffer.from(JSON.stringify(v)).toString('base64url');
     const head = b64({ alg: 'EdDSA', typ: 'wsgrant+jwt', kid });
-    // The host under test is a PILOT, as Tynn signs into every grant (aud_role, genie#1278); drone hosts are tested below.
-    const body = b64({ aud: WS_ID, exp: Math.floor(Date.now() / 1000) + 300, jti: 'g1', sub: 'user_1', name: 'Pat', aud_role: 'pilot', ...claims });
+    const body = b64({ aud: WS_ID, exp: Math.floor(Date.now() / 1000) + 300, jti: 'g1', sub: 'user_1', name: 'Pat', ...claims });
     return `${head}.${body}.${sign(null, Buffer.from(`${head}.${body}`), key).toString('base64url')}`;
 }
 
@@ -149,7 +148,7 @@ describe('the host link', () => {
 
 describe('a member over the relay', () => {
     it('the OWNER’s grant, key proved: Genie’s own hello over the relay is welcomed as the owner, and calls work', async () => {
-        const opened = await member({ src: 'owner', cap: 'control', scope: ['host:all'] });
+        const opened = await member({ src: 'owner', src_ws: 'ws_laptop', cap: 'control', scope: ['host:all'] });
         expect(opened.ok).toBe(true);
         const c = wireClient((opened as { transport: ClientTransport }).transport);
         expect(await c.hello({ kind: 'relay' })).toMatchObject({ kind: 'welcome', host: 'alphar', isOwner: true, workspaceId: null });
@@ -170,19 +169,8 @@ describe('a member over the relay', () => {
         expect(await c.call('openAgent', 'agent_b')).toMatchObject({ ok: false, reason: 'agent_b is not in the workspace this link shares' });
     });
 
-    // The same write by a CONTROL grant to the same workspace goes through (the test above) — so this refusal is read-only's.
-    it('a DRONE host (Tynn says so in the grant): an invite is refused over the relay, the owner from a paired machine is not', async () => {
-        // Refused before the connection opens (P9.2: nobody is admitted, and nothing of Genie's own is exchanged, before the grant seats).
-        const guest = await member({ src: 'invite', cap: 'control', scope: ['workspace:tynn'], aud_role: 'drone' });
-        expect(guest).toEqual({ ok: false, reason: expect.stringMatching(/accepts only its owner|share link/) });
-        const owner = await member({ src: 'owner', src_ws: 'ws_pilot', cap: 'control', scope: ['host:all'], aud_role: 'drone' });
-        expect(owner.ok).toBe(true);
-        const c = wireClient((owner as { transport: ClientTransport }).transport);
-        expect(await c.hello({ kind: 'relay' })).toMatchObject({ kind: 'welcome', isOwner: true });
-    });
-
-    it('a DRONE host admits a SHARE LINK guest to the one shared workspace, and nothing else (owner 2026-10-28)', async () => {
-        const opened = await member({ src: 'share', share_origin: 'link', cap: 'control', scope: ['workspace:tynn'], aud_role: 'drone' });
+    it('a SHARE LINK guest reaches the one shared workspace, and nothing else (owner 2026-10-28)', async () => {
+        const opened = await member({ src: 'share', share_origin: 'link', cap: 'control', scope: ['workspace:tynn'] });
         expect(opened.ok).toBe(true);
         const guest = wireClient((opened as { transport: ClientTransport }).transport);
         expect(await guest.hello({ kind: 'relay' })).toMatchObject({ kind: 'welcome', isOwner: false, workspaceId: 'tynn' });
@@ -191,17 +179,13 @@ describe('a member over the relay', () => {
         expect(await guest.call('baton.take')).toMatchObject({ ok: true });
         // CONTROL: a write inside the shared workspace goes through, so the refusals below are the scope's.
         expect(await guest.call('openAgent', 'agent_a')).toMatchObject({ ok: true });
-        // The other workspace on the same drone is refused by name, as on a pilot.
+        // The other workspace on the same machine is refused by name.
         expect(await guest.call('openAgent', 'agent_b')).toMatchObject({ ok: false, reason: 'agent_b is not in the workspace this link shares' });
         // And the host itself is not the guest's to change.
         expect(await guest.call('features.act', { kind: 'remote.lock' })).toMatchObject({ ok: false });
     });
 
-    it('a DRONE host refuses a MEMBER share over the relay: links only (owner 2026-10-28)', async () => {
-        const opened = await member({ src: 'share', share_origin: 'member', cap: 'control', scope: ['workspace:tynn'], aud_role: 'drone' });
-        expect(opened).toEqual({ ok: false, reason: expect.stringMatching(/share link/) });
-    });
-
+    // The same write by a CONTROL grant to the same workspace goes through (the tests above), so this refusal is read-only's.
     it('a READ-ONLY grant, key proved: reads work, a write is refused', async () => {
         const opened = await member({ src: 'invite', cap: 'readonly', scope: ['workspace:tynn'] });
         const c = wireClient((opened as { transport: ClientTransport }).transport);
@@ -220,7 +204,7 @@ describe('a member over the relay', () => {
         expect(await guest.call('features.act', { kind: 'settings.set', key: 'theme', value: 'light' })).toMatchObject({ ok: true });
         expect(await guest.call('features.act', { kind: 'remote.lock' })).toMatchObject({ ok: false, reason: 'Only the owner of alphar can do that' });
         expect(await guest.call('baton.release')).toMatchObject({ ok: true });
-        const owner = wireClient(((await member({ src: 'owner', cap: 'control', scope: ['host:all'] })) as { transport: ClientTransport }).transport);
+        const owner = wireClient(((await member({ src: 'owner', src_ws: 'ws_laptop', cap: 'control', scope: ['host:all'] })) as { transport: ClientTransport }).transport);
         await owner.hello({ kind: 'relay' });
         await owner.call('baton.take');
         expect(await owner.call('features.act', { kind: 'remote.lock' })).toMatchObject({ ok: true });
@@ -232,9 +216,9 @@ describe('a member over the relay', () => {
     });
 
     it.each([
-        ['signed by another key', () => mintGrant({ src: 'owner', cap: 'control', scope: ['host:all'] }, generateKeyPairSync('ed25519').privateKey), 'signature verification failed'],
-        ['for another workstation', () => mintGrant({ src: 'owner', cap: 'control', scope: ['host:all'], aud: 'ws_other' }), 'grant audience mismatch'],
-        ['expired', () => mintGrant({ src: 'owner', cap: 'control', scope: ['host:all'], exp: Math.floor(Date.now() / 1000) - 3600 }), 'grant expired'],
+        ['signed by another key', () => mintGrant({ src: 'owner', src_ws: 'ws_laptop', cap: 'control', scope: ['host:all'] }, generateKeyPairSync('ed25519').privateKey), 'signature verification failed'],
+        ['for another workstation', () => mintGrant({ src: 'owner', src_ws: 'ws_laptop', cap: 'control', scope: ['host:all'], aud: 'ws_other' }), 'grant audience mismatch'],
+        ['expired', () => mintGrant({ src: 'owner', src_ws: 'ws_laptop', cap: 'control', scope: ['host:all'], exp: Math.floor(Date.now() / 1000) - 3600 }), 'grant expired'],
     ])('a grant %s is refused before Genie’s protocol is reached', async (_name, grant, reason) => {
         const pop = PopKeypair.generate();
         const opened = await openRelayMember({ socket: relay.socket, relayUrl: 'wss://relay.example.com', workstationId: WS_ID, grant: grant(), hostPublicKey: HOST_PUBLIC_KEY, pop });
@@ -242,12 +226,12 @@ describe('a member over the relay', () => {
     });
 
     it('the WRONG key proved: refused (the grant alone is not enough)', async () => {
-        const opened = await member({ src: 'owner', cap: 'control', scope: ['host:all'] }, { prove: PopKeypair.generate() });
+        const opened = await member({ src: 'owner', src_ws: 'ws_laptop', cap: 'control', scope: ['host:all'] }, { prove: PopKeypair.generate() });
         expect(opened).toEqual({ ok: false, reason: 'proof key does not match the grant binding' });
     });
 
     it('a CONTROL grant with no key binding is refused', async () => {
-        const opened = await member({ src: 'owner', cap: 'control', scope: ['host:all'] }, { bind: false });
+        const opened = await member({ src: 'owner', src_ws: 'ws_laptop', cap: 'control', scope: ['host:all'] }, { bind: false });
         expect(opened).toEqual({ ok: false, reason: UNBOUND });
         expect(admitted).toBe(0);
     });
@@ -260,7 +244,7 @@ describe('a member over the relay', () => {
     const READ_ONLY: ReadonlyArray<[string, Record<string, unknown>]> = [
         ['a READ-ONLY grant to one workspace', { src: 'share', share_origin: 'link', cap: 'readonly', scope: ['workspace:tynn'] }],
         ['a READ-ONLY grant to the whole host', { src: 'share', share_origin: 'link', cap: 'readonly', scope: ['host:all'] }],
-        ['the OWNER’s own READ-ONLY grant', { src: 'owner', cap: 'readonly', scope: ['host:all'] }],
+        ['the OWNER’s own READ-ONLY grant', { src: 'owner', src_ws: 'ws_laptop', cap: 'readonly', scope: ['host:all'] }],
     ];
     for (const [what, claims] of READ_ONLY) {
         it(`${what} with no key binding is refused like a control one: nobody is admitted, nothing is answered`, async () => {
@@ -290,7 +274,7 @@ describe('a member over the relay', () => {
     it('the refusal is the same sentence for control and read-only, and the host’s log line holds no part of the grant', async () => {
         const grants: string[] = [];
         for (const cap of ['control', 'readonly']) {
-            const grant = mintGrant({ src: 'owner', cap, scope: ['host:all'] });
+            const grant = mintGrant({ src: 'owner', src_ws: 'ws_laptop', cap, scope: ['host:all'] });
             grants.push(grant);
             const opened = await openRelayMember({ socket: relay.socket, relayUrl: 'wss://relay.example.com', workstationId: WS_ID, grant, hostPublicKey: HOST_PUBLIC_KEY, pop: PopKeypair.generate() });
             await settle();
@@ -303,7 +287,7 @@ describe('a member over the relay', () => {
     });
 
     it('a grant REVOKED in Tynn ends the session at the next revalidation', async () => {
-        const opened = await member({ src: 'owner', cap: 'control', scope: ['host:all'] });
+        const opened = await member({ src: 'owner', src_ws: 'ws_laptop', cap: 'control', scope: ['host:all'] });
         const t = (opened as { transport: ClientTransport & { closedBecause(): string | null } }).transport;
         const c = wireClient(t);
         await c.hello({ kind: 'relay' });
@@ -316,7 +300,7 @@ describe('a member over the relay', () => {
     it('no host on the relay: the member is told so, and that the machine is offline', async () => {
         link.close();
         await settle();
-        expect(await member({ src: 'owner', cap: 'control', scope: ['host:all'] })).toEqual({ ok: false, reason: 'workstation not connected', offline: true });
+        expect(await member({ src: 'owner', src_ws: 'ws_laptop', cap: 'control', scope: ['host:all'] })).toEqual({ ok: false, reason: 'workstation not connected', offline: true });
     });
 });
 

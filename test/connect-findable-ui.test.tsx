@@ -111,9 +111,9 @@ describe('wired: the shell hands the title bar its connect, and the palette offe
     const main = strip(readFileSync(new URL('../src/main/main.ts', import.meta.url), 'utf8'));
     const preload = strip(readFileSync(new URL('../src/main/preload.ts', import.meta.url), 'utf8'));
 
-    it('the Command Window’s actions are the two ways in, for the role Tynn gave this machine', () => {
+    it('the Command Window’s actions are the two ways in', () => {
         const actions = /const paletteActions[^\n]*\[\n([^]*?)\n {4}\];/.exec(app)?.[1] ?? '';
-        expect(actions).toMatch(/\.\.\.connectPaletteActions\(features\.remote\?\.tynnWorkstation\?\.role \?\? null\)/);
+        expect(actions).toMatch(/\.\.\.connectPaletteActions\(\)/);
     });
 
     it('the shell passes connect to the TitleBar on this machine’s own window, whatever its role (Genie 1 hid the Hosts button in a host window; Tynn #423)', () => {

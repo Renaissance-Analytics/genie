@@ -82,7 +82,7 @@ afterEach(async () => {
 
 const GUEST: PreAuth = { label: 'wren', isOwner: false, workspaceId: 'tynn', readonly: false };
 const READONLY_GUEST: PreAuth = { label: 'wren', isOwner: false, workspaceId: 'tynn', readonly: true };
-const OWNER: PreAuth = { label: 'owner-laptop', isOwner: true, workspaceId: null, readonly: false };
+const OWNER: PreAuth = { label: 'owner-laptop', isOwner: true, station: 'ws_laptop', workspaceId: null, readonly: false };
 
 async function admitted(who: PreAuth) {
     const c = connectRelay(who);

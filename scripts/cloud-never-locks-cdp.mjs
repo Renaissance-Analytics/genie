@@ -42,7 +42,7 @@ const answers = async (method, path, _body, side) => {
     if (side !== 'host' || !path.startsWith(OWN)) return null;
     if (!live) return 'drop'; // The row is over and its machines are being ended: what one of them still asks gets no answer.
     const { state } = live;
-    if (method === 'GET' && path === OWN) return [200, { workstation: { id: HOST_WORKSTATION, name: 'Studio PC', is_local: state.local, status: 'active', role: state.local ? 'pilot' : 'drone' }, manage_url: `https://tynn.ai/workstations/${HOST_WORKSTATION}?tab=access`, shares: [], accepted_invites: [],
+    if (method === 'GET' && path === OWN) return [200, { workstation: { id: HOST_WORKSTATION, name: 'Studio PC', is_local: state.local, status: 'active' }, manage_url: `https://tynn.ai/workstations/${HOST_WORKSTATION}?tab=access`, shares: [], accepted_invites: [],
         links: state.active ? [{ id: LINK, email: null, capability: 'control', all_workspaces: false, workspace_ids: [WORKSPACE], expires_at: at(2), created_at: at(-1), claimed: true, state: 'connected', claimed_by: { id: 'user-viewer', name: 'Visiting Person', email: 'visitor@example.invalid' } }] : [] }];
     if (method === 'DELETE' && path === `${OWN}/share-links/${LINK}`) { state.active = false; return [200, { ok: true }]; }
     return null;

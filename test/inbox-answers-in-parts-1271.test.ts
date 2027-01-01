@@ -105,7 +105,7 @@ describe('an older Genie on one side cannot take it in parts: it is told so in w
 describe('who gets it is as it was', () => {
     const PIN = 'invented-pin-4821', DEVICE = 'invented-device', LARGE = 'word '.repeat(200_000);
     const reply = () => ({ inbox: { thread: { key: KEY, messages: [{ text: LARGE }] } }, remote: { enabled: true, pin: PIN, devices: [{ id: DEVICE }], connections: [], pairRequests: [{ id: DEVICE }] } });
-    const guestOfAll = { sub: 'guest_1', aud_role: GUEST_OF_TYNN.aud_role, src: 'share', share_origin: 'link', cap: 'control', scope: ['host:all'] };
+    const guestOfAll = { sub: 'guest_1', src: 'share', share_origin: 'link', cap: 'control', scope: ['host:all'] };
 
     it('a guest of the whole workstation: the thread, without that machine’s PIN and devices', async () => {
         const answer = await ask(THREAD, { grant: guestOfAll, act: reply });
