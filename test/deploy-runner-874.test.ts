@@ -76,7 +76,7 @@ function world(setup: Setup = {}) {
             if (a.status !== 200) return { ok: false, why: 'refused', reason: (JSON.parse(a.text) as { said: string }).said, made: 'nothing' };
             return { ok: true, state: cloud.begun && one.kind === 'deploy' ? 'begun' : 'done', made: one.kind === 'create' ? { id: `new-${one.resource.name}`, kind: one.resource.kind, name: one.resource.name } : null, requestId: 'req-1', ...(one.kind === 'destroy' ? { stays: ['Its backups'] } : {}) };
         },
-        follow: async () => { const state = cloud.follow.shift() ?? 'done'; if (state === 'signed out') return { ok: false, why: 'sign-in-again', reason: 'The key was refused.' }; return { ok: true, followed: state === 'failed' ? { state, reason: 'The build stopped.' } : { state } }; },
+        follow: async () => { const state = cloud.follow.shift() ?? 'done'; if (state === 'signed out') return { ok: false, why: 'sign-in-again', reason: 'The key was refused.' }; return { ok: true, followed: state.startsWith('failed') ? { state: 'failed', reason: state.slice('failed: '.length) || 'The build stopped.' } : { state } }; },
     } as Partial<ProviderAdapter> as ProviderAdapter;
 
     const accounts = cloudAccountBook(join(dir, 'accounts.json'), keychain), targets = targetBook(join(dir, 'targets.json')), auditFile = join(dir, 'audit.jsonl');
@@ -928,6 +928,30 @@ describe('after an end that nobody knows (Tynn #875)', () => {
         expect((await runner.propose(ask(again('c-3')))).kind).toBe('running');
         await runner.quiet('tgt-1');
         expect(w.cloud.sent).toEqual(['/deploy/shop', '/deploy/shop']);
+    });
+    /** Begun and lost from sight; then somebody asks for the next one, and the provider says how the lost one ended. */
+    const seenLater = async (setup: Setup, want: Want, ended: string, type: readonly string[] = []) => {
+        const w = world(setup), { runner, id } = await waiting(w, want);
+        Object.assign(w.cloud, { begun: true, follow: Array.from({ length: 2000 }, () => 'working') });
+        expect(runner.approve(id, person, type).ok).toBe(true); await runner.quiet('tgt-1');
+        expect(runner.items().find((i) => i.id === id)!.state).toBe('unknown');
+        w.cloud.follow = [ended];
+        await runner.propose(ask(again('c-3'))); await runner.quiet('tgt-1');
+        return { w, runner };
+    };
+    it('a deletion that did end: the service is no longer the one of this place, as after any deletion', async () => {
+        const { w } = await seenLater({ steps: (want) => (want.kind === 'destroy' ? [step('destroy', { kind: 'app', name: 'shop', providerId: 'app-1' })] : []) }, { kind: 'destroy', refs: [APP] }, 'done', ['shop']);
+        expect(w.targets.get('tgt-1')).toMatchObject({ service: null, deployedBefore: false });
+    });
+    it('a service that did come up: the place was deployed to', async () => {
+        const { w } = await seenLater({ target: { service: null, deployedBefore: false }, steps: (want) => (want.kind === 'be' ? [make('shop', 'app')] : []) }, spec(), 'done');
+        expect(w.targets.get('tgt-1')).toMatchObject({ service: { id: 'new-shop' }, deployedBefore: true });
+    });
+    it('one that failed: the provider is not repeated, for what was secret in the change is not known any more', async () => {
+        const { w, runner } = await seenLater({ rules: { deeds: { again: 'ask' } } }, again('c-2'), 'failed: PASS is hunter-seven');
+        const all = [JSON.stringify(runner.items()), readFileSync(join(w.dir, 'items.json'), 'utf8'), readFileSync(join(w.dir, 'audit.jsonl'), 'utf8'), ...w.log].join();
+        expect(all).not.toContain('hunter-seven');
+        expect(w.records().map((r) => r.result)).toContain('failed: It failed at the provider.');
     });
     it('CONTROL: after one that is known to have failed the rules hold', async () => {
         const w = world(), runner = await w.start(); w.cloud.answer = () => 422;
