@@ -91,8 +91,10 @@ export function useReadDown(card: RefObject<HTMLElement | null>, up: boolean): C
             setThrough(flows || !now.foot ? shows.from <= seen + 1 : seen >= now.need - 2);
         };
         view.current = () => { const now = read(); return now.footTop - now.edge; };
-        const hand = (event: Event): void => { byHand = true; if (event.type === 'wheel') down = null; else pointed = event.type === 'keydown' ? -Infinity : performance.now(); if (event.type === 'pointerdown' && event.target instanceof Element) down = { el: event.target, top: event.target.getBoundingClientRect().top }; };
-        const letGo = (): void => { down = null; };
+        // A press can end before the next picture is drawn, and only then is a new size told of: while it lasts, each change of the card is looked at at once.
+        const drawn = typeof MutationObserver === 'undefined' ? null : new MutationObserver(look);
+        const letGo = (): void => { down = null; drawn?.disconnect(); };
+        const hand = (event: Event): void => { byHand = true; if (event.type === 'wheel') letGo(); else pointed = event.type === 'keydown' ? -Infinity : performance.now(); if (event.type === 'pointerdown' && event.target instanceof Element) { down = { el: event.target, top: event.target.getBoundingClientRect().top }; drawn?.observe(box, { childList: true, subtree: true, characterData: true }); } };
         const focus = (event: Event): void => {
             const to = event.target;
             // The card itself is given the focus by Genie when its line is pressed; a mouse gives it to what lies under it.
@@ -114,7 +116,7 @@ export function useReadDown(card: RefObject<HTMLElement | null>, up: boolean): C
         column.addEventListener('focusin', focus);
         for (const name of LET_GO) window.addEventListener(name, letGo, true);
         return () => {
-            watch?.disconnect();
+            watch?.disconnect(); drawn?.disconnect();
             column.removeEventListener('scroll', scrolled);
             for (const name of BY_HAND) column.removeEventListener(name, hand);
             column.removeEventListener('focusin', focus);
