@@ -296,7 +296,6 @@ function RowTrayView({ row, root, onNavigate, onTerminal }: { row: AgentRow; roo
     );
 }
 
-/** From the press on, whatever it does meanwhile. */
 /** How long after Start appears a click there still belongs to the Stop that was in its place. */
 const NEW_START_MS = 500;
 /** A small button of the board: its square is filled, so it is no checkbox, and red only under the pointer or the keyboard. */
