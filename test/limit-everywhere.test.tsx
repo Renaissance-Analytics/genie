@@ -13,7 +13,7 @@ import { ChatFlyout, type ChatThread } from '../src/renderer/components/ChatFlyo
  * backoff, or that it needs the person — never a guessed time.
  */
 const NOW = Date.UTC(2026, 9, 17, 3, 0, 0);
-const hhmm = (at: number) => new Date(at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true }).replace(/\u202f/g, '\u00a0');
+const hhmm = (at: number) => new Date(at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true }).replace(/\s/g, '\u00a0');
 const full = (at: number) => new Date(at).toLocaleString('en-US', { dateStyle: 'full', timeStyle: 'short' }).replace(/\u202f/g, ' ');
 const paused = { state: 'paused' as const, window: 'five_hour', resetsAtMs: NOW + 60_000, resumeAtMs: NOW + 180_000, message: null };
 

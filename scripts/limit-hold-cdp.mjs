@@ -303,7 +303,7 @@ try {
     await toEnd();
     await shot('08-send-all-results');
     // They wait for the limit, not for a turn, and the bar says so in the words of the chat's own line (Tynn #1761).
-    const barSays = await text(`${CHAT} [data-send-all-progress]`), lineSays = /rate limit · (?:resumes|next try) .*?(?: [AP]M)/.exec(await text(CHAT) ?? '')?.[0] ?? null;
+    const barSays = await text(`${CHAT} [data-send-all-progress]`), lineSays = /rate limit · (?:resumes|next try) .*?(?:\s[AP]M)/.exec(await text(CHAT) ?? '')?.[0] ?? null;
     check('L4u', lineSays !== null && barSays?.includes(`waiting (${lineSays})`) && barSays.split(`Waiting: ${lineSays}`).length === done.filter(([o]) => o === 'waiting').length + 1 && !/current turn/.test(barSays), 'what waits says that it waits for the limit, and until when, as the chat does', { bar: barSays, line: lineSays });
     // Quick: the results stand for half a minute.
     for (const width of [1440, 480]) {
