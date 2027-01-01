@@ -110,7 +110,7 @@ describe('the station is Tynn’s word, from the signed grant', () => {
     const grant = (claims: Record<string, unknown>) => {
         const b64 = (v: unknown) => Buffer.from(JSON.stringify(v)).toString('base64url');
         const head = b64({ alg: 'EdDSA', typ: 'wsgrant+jwt', kid: 't1' });
-        const body = b64({ aud: 'ws_target', exp: Math.floor(Date.now() / 1000) + 300, jti: 'g', sub: 'u1', cap: 'control', scope: ['host:all'], aud_role: 'pilot', ...claims });
+        const body = b64({ aud: 'ws_target', exp: Math.floor(Date.now() / 1000) + 300, jti: 'g', sub: 'u1', cap: 'control', scope: ['host:all'], ...claims });
         const checked = verifyMemberGrant(`${head}.${body}.${sign(null, Buffer.from(`${head}.${body}`), key.privateKey).toString('base64url')}`, { keys: [jwk], workstationId: 'ws_target' });
         if (!checked.ok) throw new Error(checked.reason);
         return checked.grant;
