@@ -78,6 +78,7 @@ const OPENS_HERE = new Map<string, string>([
     ['components/SingleSiteBar.tsx "Forward"', 'the same'],
     ['components/SingleSiteBar.tsx {`Reload ${p.host}`}', 'the same'],
     ['components/SitePanel.tsx data-site-action', 'Restart: Genie asks first, in a question of its own'],
+    ['components/FeatureSurfaces.tsx "remove-anyway-yes"', 'its question closes, and the version’s own button says "Removing…" until the host has answered'],
     ['components/FilesPanel.tsx data-file-act', 'its dialog opens, or the panel says over the tabs what goes on: the menu closes with the press'],
     ['components/FilesPanel.tsx data-file-row', 'its tab opens, and says that the file is read'],
     ['components/FilesPanel.tsx data-changed-file', 'the same'],
