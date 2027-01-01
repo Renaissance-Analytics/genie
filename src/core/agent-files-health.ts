@@ -8,6 +8,8 @@
  * workspace's Settings. Without it, Genie start's record read as the result of a click (the owner, 2026-10-13: "I chose
  * one workspace but it updated all workspaces").
  */
+import { fileNotWritten, type FileNotWritten } from './file-help.js';
+
 export type SyncSource = 'start' | 'you';
 
 /** The two parts Genie writes into a workspace: its instructions, and its harness configs. */
@@ -17,11 +19,14 @@ export type FilesPart = 'docs' | 'config';
 export type FilesHold = 'missing' | 'untrusted' | 'unread' | 'no-hosting' | 'asleep';
 export const FILES_HOLD_WORDS: Readonly<Record<FilesHold, string>> = {
     missing: 'Genie writes nothing here while this workspace’s folder is not there; it writes these files by itself once the folder is back, or once you show where it is now with Locate folder on the Dashboard.',
-    untrusted: 'Genie writes nothing here because this workspace is not trusted; it writes these files as soon as you trust it, at the top of this page.',
+    untrusted: 'Genie writes nothing here because this workspace is not trusted; it writes these files as soon as you trust it, and the top of this page lists what would run then.',
     unread: 'Genie wrote nothing here because it could not read whether this workspace is trusted; it tries again by itself.',
     'no-hosting': 'Genie wrote nothing here because its hosting did not start, so it cannot tell whether this workspace is trusted; it tries again by itself.',
     asleep: 'Genie writes nothing here while it is hibernated.',
 };
+
+/** One that was not written: why, and since #1779 where and what to do. */
+export interface FailedStep extends FileNotWritten { readonly step: string }
 
 export interface AgentFilesReport {
     readonly workspacePath: string;
@@ -31,7 +36,7 @@ export interface AgentFilesReport {
     readonly source: SyncSource;
     /** Workspace-relative paths the last run wrote or removed. */
     readonly changed: readonly string[];
-    readonly failed: ReadonlyArray<{ step: string; error: string }>;
+    readonly failed: ReadonlyArray<FailedStep>;
     /** Files the last config sync wrote and could not make the person's only: no failure, agents have their tools. Absent = none. */
     readonly notPrivate?: readonly string[];
     /** Genie writes nothing here now, and why; the time and the source are those of the last try. Absent = it may write. */
@@ -44,8 +49,8 @@ export interface AgentFilesStep {
 }
 
 export class AgentFilesHealth {
-    readonly #runs = new Map<string, { at: number; source: SyncSource; changed: string[]; failed: Array<{ step: string; error: string }> }>();
-    readonly #config = new Map<string, { at: number; source: SyncSource; failed: Array<{ step: string; error: string }>; notPrivate: readonly string[] }>();
+    readonly #runs = new Map<string, { at: number; source: SyncSource; changed: string[]; failed: FailedStep[] }>();
+    readonly #config = new Map<string, { at: number; source: SyncSource; failed: FailedStep[]; notPrivate: readonly string[] }>();
 
     /** Per workspace, per part of the sync (its instructions, its harness configs): why it was not written. */
     readonly #holds = new Map<string, Map<FilesPart, { why: FilesHold; at: number; source: SyncSource }>>();
@@ -55,7 +60,7 @@ export class AgentFilesHealth {
 
     async run(workspacePath: string, steps: readonly AgentFilesStep[], now = Date.now(), source: SyncSource = 'start'): Promise<AgentFilesReport> {
         const changed: string[] = [];
-        const failed: Array<{ step: string; error: string }> = [];
+        const failed: FailedStep[] = [];
         const prefix = `${workspacePath.replace(/[\\/]+$/, '')}/`;
         const touched = (path: string) => {
             const p = path.replace(/\\/g, '/');
@@ -63,15 +68,15 @@ export class AgentFilesHealth {
             if (!changed.includes(rel)) changed.push(rel);
         };
         for (const s of steps) {
-            try { await s.run(touched); } catch (error) { failed.push({ step: s.step, error: (error as Error).message }); }
+            try { await s.run(touched); } catch (error) { failed.push({ step: s.step, ...fileNotWritten(`${workspacePath} ${s.step}`, error) }); }
         }
         this.#runs.set(workspacePath, { at: now, source, changed, failed });
         this.onChange();
         return this.#report(workspacePath)!;
     }
 
-    config(workspacePath: string, results: ReadonlyArray<{ label: string; ok: boolean; error?: string; notPrivate?: string }>, now = Date.now(), source: SyncSource = 'start'): void {
-        this.#config.set(workspacePath, { at: now, source, failed: results.filter((r) => !r.ok).map((r) => ({ step: r.label, error: r.error ?? 'failed' })), notPrivate: results.flatMap((r) => r.notPrivate ?? []) });
+    config(workspacePath: string, results: ReadonlyArray<{ label: string; ok: boolean; error?: string; path?: string; todo?: string; notPrivate?: string }>, now = Date.now(), source: SyncSource = 'start'): void {
+        this.#config.set(workspacePath, { at: now, source, failed: results.filter((r) => !r.ok).map((r) => ({ step: r.label, error: r.error ?? 'failed', ...(r.path === undefined ? {} : { path: r.path }), ...(r.todo === undefined ? {} : { todo: r.todo }) })), notPrivate: results.flatMap((r) => r.notPrivate ?? []) });
         this.onChange();
     }
 

@@ -18,7 +18,7 @@ import { decodeFrame, decodeMemberControl, encodeFrame, encodeMemberHello, OPEN,
  * A refusal anywhere (the relay's, the host's) closes the transport with its reason, kept for whoever shows it.
  */
 
-/** One connection's throwaway Ed25519 key: its public half binds the grant (`pop_jwk`), the private half proves it. */
+/** A throwaway Ed25519 key for one connection, and for its coming back after a short loss (`again`), in memory only: its public half binds the grant (`pop_jwk`), the private half proves it. */
 export class PopKeypair {
     #privateKey: KeyObject | null;
     readonly publicJwk: PopJwk;
@@ -48,6 +48,12 @@ export class PopKeypair {
         if (!this.#privateKey) throw new Error('the proof key was discarded');
         if (!data.subarray(0, HANDSHAKE_LABEL.length).equals(HANDSHAKE_LABEL)) throw new Error('not the end-to-end handshake');
         return sign(null, data, this.#privateKey);
+    }
+
+    /** The same key for the same connection when it comes back (Tynn #1117); each connection discards its own. */
+    again(): PopKeypair {
+        if (!this.#privateKey) throw new Error('the proof key was discarded');
+        return new PopKeypair(this.#privateKey, this.publicJwk);
     }
 
     discard(): void {

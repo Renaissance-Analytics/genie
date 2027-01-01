@@ -434,8 +434,8 @@ describe('it can be reached whether or not it is signed in', () => {
         const ports: RelayHostServicePorts = {
             account: () => ({ host: () => TYNN, status: () => ({ signedIn: false }), request: async () => { throw new Error('signed out'); } }) as never,
             workstation: { identity: async () => ({ workstationId: ID, fingerprint: 'fp' }), ensure: async () => ({ ok: true, status: 'exists', workstationId: ID }), legacyDone: async () => null },
-            enabled: () => true, readRole: async () => null,
-            start: (i) => { starts.push(i.workstationId); return { status: () => ({ state: 'connecting' }), stop: () => { starts.push('stop'); }, revalidate: async () => {} }; },
+            enabled: () => true, readOwn: async () => ({ answered: false, words: 'no answer (HTTP 503)' }),
+            start: (i) => { starts.push(i.workstationId); return { status: () => ({ state: 'connecting' }), stop: () => { starts.push('stop'); }, revalidate: async () => {}, judge: () => {} }; },
             onChange: () => {}, ...(managed ? { managed: true } : {}),
         };
         return { starts, service: new RelayHostService(ports) };

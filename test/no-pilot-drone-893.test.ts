@@ -13,9 +13,7 @@ import { describe, expect, it } from 'vitest';
  * scanned is the file's SYNTAX TREE (vite's parseAst, oxc), and a comment is not in it. (esbuild, which the PM cutover
  * guard uses, erases types, and a `'pilot' | 'host'` union or a `DroneSkew` interface passed it: the red run showed it.)
  *
- * THE ONE EXCEPTION (coordinator ruling 2026-12-16): Tynn's API still says a workstation's role with these two words, and
- * who a host admits still branches on it, unchanged. The two values are data constants in ONE file, each a whole string
- * literal; the allowlist names that file and those exact literals, and fails if they stop occurring there.
+ * Nothing is excepted: the value of Tynn's that one file kept is read no more (Tynn #1117).
  */
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const WORDS = ['pilot', 'pilots', 'drone', 'drones'];
@@ -57,24 +55,14 @@ function hitsIn(file: string, code: string): string[] {
     }
     return out;
 }
-interface Allow { readonly file: string; readonly literals: readonly string[]; readonly reason: string }
-export const ALLOW: readonly Allow[] = [
-    { file: 'src/core/tynn-role.ts', literals: ['pilot', 'drone'], reason: 'Tynn API value until the Tynn role is removed' },
-];
-/** The hits in `code` that are not an allowed whole string literal of this file. */
-function hitsAllowing(file: string, code: string, allow: readonly Allow[]): string[] {
-    const literals = allow.filter((a) => a.file === file).flatMap((a) => a.literals);
-    const stripped = literals.reduce((c, w) => c.replace(new RegExp(`(["'\`])${w}\\1`, 'g'), '$1$1'), code);
-    return hitsIn(file, stripped);
-}
-const parsedHits = (file: string, text: string, allow: readonly Allow[] = []) => hitsAllowing(file, codeOf(file, text), allow);
+const parsedHits = (file: string, text: string) => hitsIn(file, codeOf(file, text));
 /**
  * COULD `text` HOLD A HIT? Parsing all of src/ took this test to its time limit (4.5 to 5.3 s of 5), and a hit's letters are
  * in the file as they are, or spelt with an escape (`\u0070`, `\u{70}`, `\x70`) or a JSX entity (`&#112;`). Any file with one of
  * those is parsed; no other can hold a hit.
  */
 const mayHit = (text: string) => /pilot|drone|\\[ux]|&#?[a-z0-9]+;/i.test(text);
-const hits = (file: string, text: string, allow: readonly Allow[] = []) => (mayHit(text) ? parsedHits(file, text, allow) : []);
+const hits = (file: string, text: string) => (mayHit(text) ? parsedHits(file, text) : []);
 
 describe('the guard catches the old roles wherever they are planted', () => {
     const PLANTED: ReadonlyArray<[string, string]> = [
@@ -112,20 +100,8 @@ describe('src/ says only host, client and launcher', () => {
     it('has no Pilot or Drone in any code or string', () => {
         const files = sourceFiles(join(ROOT, 'src'));
         expect(files.length).toBeGreaterThan(100);
-        const found = files.flatMap((f) => hits(f, readFileSync(join(ROOT, f), 'utf8'), ALLOW));
+        const found = files.flatMap((f) => hits(f, readFileSync(join(ROOT, f), 'utf8')));
         expect(found).toEqual([]);
-    });
-
-    it('allows the Tynn values only as whole string literals of their one file, and never goes stale', () => {
-        for (const a of ALLOW) {
-            const code = codeOf(a.file, readFileSync(join(ROOT, a.file), 'utf8'));
-            expect(hitsIn(a.file, code).length, `${a.file} still holds the Tynn values`).toBeGreaterThan(0);
-            for (const w of a.literals) expect(code, `${a.file} says '${w}' as a literal`).toMatch(new RegExp(`["'\`]${w}["'\`]`));
-        }
-        // The same literal anywhere else, or the word inside a longer string there, is still caught.
-        expect(hits('src/core/other.ts', "export const r = 'pilot';", ALLOW).length).toBe(1);
-        expect(hits('src/core/tynn-role.ts', "export const t = 'is a drone';", ALLOW).length).toBe(1);
-        expect(hits('src/core/tynn-role.ts', "export const PRIMARY = 'pilot'; export const RESTRICTED = \"drone\";", ALLOW)).toEqual([]);
     });
 
     it('names no file after the old roles', () => {

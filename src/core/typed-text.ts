@@ -25,6 +25,8 @@ export const TYPED_TEXT: Readonly<Record<string, Readonly<Record<string, TypedTe
     'components/AgentSkills.tsx': { 'Search skills and commands': 'search' },
     'components/AgiRemoteChoice.tsx': { 'Remote URL': 'open' },
     'components/AppInboxCard.tsx': { 'New script key name': 'open' },
+    // Not kept further: an address pasted here can have a key in it, and is refused for it.
+    'components/AppMcpServers.tsx': { 'W.urlLabel': 'open' },
     'components/AppWakeCapControl.tsx': { '`App mail turns an hour for ${agentName}`': 'open' },
     'components/ApprovalCard.tsx': { 'noteHint ?? \'Note with your answer\'': 'open' },
     'components/ArtBoardPanel.tsx': { '`Comment on ${p.title}`': 'open' },
@@ -35,6 +37,7 @@ export const TYPED_TEXT: Readonly<Record<string, Readonly<Record<string, TypedTe
     'components/CommandWindow.tsx': { 'Search prompts, actions, workspaces, agents…  (p> a> w> @>)': 'search' },
     'components/ComplianceTables.tsx': { '`Who has it in hand: ${title}`': 'kept', 'The customer\'s questions, one on a line': 'kept', '`What you say to question ${i + 1}`': 'kept' },
     'components/ConnectMenu.tsx': { 'Share link': 'secret' },
+    'components/Contacts.tsx': { 'The link you were sent, or only its code': 'secret' },
     'components/ContainerEnvField.tsx': { 'env': 'secret' },
     'components/CouncilMembers.tsx': { '`weight-${c.members.indexOf(m)}`': 'open' },
     'components/CouncilSettings.tsx': { 'council-weight': 'open', '`workflow-${name}`': 'open', 'workflow-kind': 'open' },
@@ -71,6 +74,6 @@ export const TYPED_TEXT: Readonly<Record<string, Readonly<Record<string, TypedTe
     'components/TynnSignInByHand.tsx': { 'code': 'secret' },
     'components/TynnSlicePanel.tsx': { 'Why it is rejected': 'kept', 'Title': 'kept', 'Description': 'kept', 'Acceptance criteria': 'kept', 'Task title': 'kept' },
     'components/TynnSpikesPanel.tsx': { 'data-spike-decision': 'kept', '`Spike #${s.number} metric`': 'kept', '`Spike #${s.number} value`': 'kept', '`Spike #${s.number} conditions`': 'kept', 'data-spike-follow-title': 'kept', 'data-spike-follow-description': 'kept', 'data-spike-no-follow-reason': 'kept' },
-    'components/WhoHasAccess.tsx': { 'Code from your authenticator app': 'secret', '`Type ${name} to remove it`': 'confirm' },
+    'components/WhoHasAccess.tsx': { '`Type ${name} to remove it`': 'confirm' },
     'components/Workspace.tsx': { 'name': 'open', 'path': 'open', 'input': 'open' },
 };

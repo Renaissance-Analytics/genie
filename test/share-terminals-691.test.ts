@@ -46,6 +46,7 @@ describe('what genie-host answers', () => {
         expect(call.match(/^ {8}[^ ]/gm)).toHaveLength(1);
         expect(call).toMatch(/workspaceOfTerminal: terminalWorkspaceOf\(terminalHost\)/);
         expect(call).toMatch(/workspacePaths: workspaceFolders\(/);
+        expect(call).toContain('workspaceName: workspaceNamed,');
     });
 });
 
@@ -98,7 +99,7 @@ afterEach(async () => {
 
 const GUEST: PreAuth = { label: 'wren', isOwner: false, workspaceId: 'tynn', readonly: false };
 const READONLY: PreAuth = { label: 'wren', isOwner: false, workspaceId: 'tynn', readonly: true };
-const OWNER: PreAuth = { label: 'glenn', isOwner: true, workspaceId: null, readonly: false };
+const OWNER: PreAuth = { label: 'glenn', isOwner: true, station: 'ws_laptop', workspaceId: null, readonly: false };
 
 async function admitted(who: PreAuth, drive: boolean) {
     const c = connectRelay(who);

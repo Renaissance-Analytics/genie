@@ -109,7 +109,7 @@ wait_for 'setup: choose' 60 || { cat "$SETUP_LOG"; fail 'the setup window did no
 sleep 3
 stands_clear
 grim "$OUT/launcher-setup-choose-linux.png" && echo "SCREENSHOT $OUT/launcher-setup-choose-linux.png"
-# Install (the button the page focuses), with the default: Genie + this computer as a host.
+# Install (the button the page focuses): a fresh computer gets the client, the browser and the host.
 press_return
 wait_for 'setup: installing' 20 || { cat "$SETUP_LOG" "$OUT/keys.log"; hyprctl clients >"$OUT/clients.txt" 2>&1; grim "$OUT/launcher-setup-no-install-linux.png"; fail 'Install was not pressed (Return to the setup window)'; }
 sleep 1.5
@@ -226,6 +226,29 @@ as_person "$C" "$C/.local/bin/genie" status --json | tee "$OUT/status-client.jso
 node -e 'const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));process.exit(s.tracks.host?1:0)' "$OUT/status-client.json" || fail 'the client-only state points at a host'
 echo
 
+# --- 3b. the setup window on a computer that has no host: it says so, installs, and brings none (Tynn #1801) ------------
+K="$(fresh_home kept)"
+echo "--- 3b. the setup window where this computer was installed without a host ($K)"
+mkdir -p "$K/.local/share/genie"; chmod 700 "$K/.local/share/genie"
+node -e 'const fs=require("fs");const s=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));s.tracks={};fs.writeFileSync(process.argv[2],JSON.stringify(s))' "$C/.local/share/genie/state.json" "$K/.local/share/genie/state.json"
+SETUP_LOG="$OUT/setup-kept.log"
+as_person "$K" setsid "$K/Downloads/genie" setup --from "$PKG" >"$SETUP_LOG" 2>&1 </dev/null &
+KEPT_PID=$!
+pids_started+=("$KEPT_PID")
+wait_for 'setup: choose' 60 || { cat "$SETUP_LOG"; fail 'the setup window did not open where there is no host'; }
+sleep 3
+grim "$OUT/launcher-setup-no-host-linux.png" && echo "SCREENSHOT $OUT/launcher-setup-no-host-linux.png"
+press_return
+wait_for 'setup: \(ready\|failed\)' 300 || { cat "$SETUP_LOG"; fail 'the install without a host did not finish within 5 minutes'; }
+sleep 2.5
+grim "$OUT/launcher-setup-no-host-ready-linux.png" && echo "SCREENSHOT $OUT/launcher-setup-no-host-ready-linux.png"
+cat "$SETUP_LOG"
+kill "$KEPT_PID" 2>/dev/null || true
+[ -f "$K/.local/share/genie/client/$BUILD/.complete" ] || fail 'the setup window installed no client'
+[ ! -e "$K/.local/share/genie/host" ] || fail 'the setup window brought a host to a computer that has none'
+grep -q '"profile": *"client"' "$K/.local/share/genie/state.json" || fail 'what this computer was installed as did not stay'
+echo "  PASS the setup window keeps a computer without a host as it is"
+
 # --- 4. a tampered package: the setup window says so in words, with a way forward, and installs nothing ----------------
 T="$(fresh_home tampered)"
 echo "--- 4. one changed byte in the browser's package, through the setup window"
@@ -241,6 +264,15 @@ wait_for 'setup: failed' 120 || { cat "$SETUP_LOG"; fail 'the tampered package d
 sleep 2.5
 stands_clear
 grim "$OUT/launcher-setup-failed-linux.png" && echo "SCREENSHOT $OUT/launcher-setup-failed-linux.png"
+# By keyboard alone (Tynn #1777): Tab to Show details, the page saying where the focus is, and Return opens them.
+for _ in 1 2 3 4 5 6; do
+    wtype -k Tab >>"$OUT/keys.log" 2>&1; sleep 0.5
+    [ "$(grep 'setup: the focus is on' "$SETUP_LOG" | tail -1)" = 'setup: the focus is on show-details' ] && break
+done
+[ "$(grep 'setup: the focus is on' "$SETUP_LOG" | tail -1)" = 'setup: the focus is on show-details' ] || { cat "$SETUP_LOG"; fail 'Tab does not reach Show details'; }
+grim "$OUT/launcher-setup-keys-linux.png" && echo "SCREENSHOT $OUT/launcher-setup-keys-linux.png"
+press_return; sleep 1
+grim "$OUT/launcher-setup-keys-details-linux.png" && echo "SCREENSHOT $OUT/launcher-setup-keys-details-linux.png"
 cat "$SETUP_LOG"
 grep -q 'do not match its signed manifest' "$SETUP_LOG" || fail 'the refusal does not say why in the launcher'"'"'s words'
 kill "$TAMPER_PID" 2>/dev/null || true

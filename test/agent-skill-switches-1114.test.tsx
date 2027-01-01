@@ -175,7 +175,7 @@ describe('the page', () => {
 
     it('says when a change applies', () => {
         expect(draw()).toContain(SKILL_WORDS.note('atlas'));
-        expect(SKILL_WORDS.saved('atlas')).toBe('Saved. It applies the next time atlas starts a session.');
+        expect(SKILL_WORDS.saved('atlas')).toBe('Saved. It applies the next time atlas starts a session or is taken over.');
     });
 
     it('a skill switched off that the CLI no longer reports is still listed, off', () => {

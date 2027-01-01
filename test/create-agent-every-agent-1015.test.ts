@@ -84,7 +84,7 @@ async function host(workspaces: WorkspaceRecord[], agents: AgentRecord[], opts: 
         osaDir: join(dir, 'osa'),
         log: () => {},
         // genie-host's own Add agent (`addAgent`, the UI's): project.json + AGENT.md, then the host's registry registers it.
-        createAgent: createThroughAddAgent((method, args) => api.invoke(method, args), (id) => phone.find(id as AgentId)),
+        createAgent: createThroughAddAgent((method, args) => api.invoke(method, args), (id) => phone.find(id as AgentId), (id, by) => phone.setCreatedBy(id as AgentId, by)),
         ...(opts.approvedInTynn ? { approvedInTynn: opts.approvedInTynn } : {}),
     };
     mcp = startHostMcp(ports);
@@ -131,7 +131,9 @@ describe('a createAgent call from a genie-host session runs in the host, with no
         // Real on disk: the persona file and the workspace's config, with its instructions as the purpose.
         expect(readFileSync(join(ws, '.agents', 'xader', 'AGENT.md'), 'utf8')).toContain('Reviews the beachhead’s pull requests.');
         expect(JSON.parse(readFileSync(join(ws, 'project.json'), 'utf8')).agents.xader).toMatchObject({ purpose: 'Reviews the beachhead’s pull requests.', provider: 'codex' });
-        expect(h.registry.listAgents().find((a) => a.name === 'xader')?.instructions).toBe('.agents/xader/AGENT.md');
+        await h.registry.refresh();
+        // Whose agent it is stays on its record (Tynn #1033): what the default agent may do to it depends on it.
+        expect(h.registry.listAgents().find((a) => a.name === 'xader')).toMatchObject({ instructions: '.agents/xader/AGENT.md', createdBy: wren.id });
     });
 
     it('an agent the person approved in Tynn (#1180) is made with Tynn’s purpose, and they are not asked again; any other name still asks', async () => {

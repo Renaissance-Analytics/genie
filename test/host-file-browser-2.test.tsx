@@ -31,7 +31,7 @@ function wire(t: ClientTransport) {
     };
 }
 const as = async (who: PreAuth) => { const pair = inMemoryPair(); accept({ ...pair.server, preAuth: who }); const c = wire(pair.client); await c.hello(); return c; };
-const OWNER: PreAuth = { label: 'me', isOwner: true, workspaceId: null, readonly: false };
+const OWNER: PreAuth = { label: 'me', isOwner: true, station: 'ws_laptop', workspaceId: null, readonly: false };
 
 beforeEach(async () => {
     dir = await mkdtemp(join(tmpdir(), 'genie2-hfb2-'));

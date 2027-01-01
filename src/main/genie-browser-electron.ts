@@ -3,6 +3,7 @@ import { siteRefusalWords } from '../core/shared-sites.js';
 import { THIS_COMPUTER, type BrowserMachine } from '../core/browser-machines.js';
 import { besideWindows, browserWindowBounds, browserWindowMove, type Rect } from '../core/browser-placement.js';
 import { menuAnchor, sitesMenuItems } from '../core/browser-sites.js';
+import { pageOnSite } from '../core/site-reach.js';
 import { loadWindowPage } from './window-pages.js';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -241,18 +242,24 @@ export function genieBrowserWindows(options: GenieBrowserWindowOptions): GenieBr
     ipcMain.handle('browser-window:answer', (event, id: unknown, close: unknown) => brain(event)?.answer(Number(id), close === true));
     ipcMain.handle('browser-window:preset', (event, id: unknown) => brain(event)?.setPreset(String(id)));
     // Tynn #1103: genie-host's setup first (a declined prompt answers its reason and opens nothing), then the system browser.
-    const openInYourBrowser = async (host: string): Promise<BrowserAnswer> => {
+    const openInYourBrowser = async (host: string, page: string | undefined): Promise<BrowserAnswer> => {
         if (!options.openInYourBrowser) return { ok: false, error: 'this Genie browser is not linked to Genie' };
         try {
             const url = await set.openYours(host, () => options.openInYourBrowser!(host));
             if (!/^https:\/\/[a-z0-9.-]+\.gen$/i.test(url)) return { ok: false, error: `Genie answered ${url}, not a Genie site` };
-            await shell.openExternal(url);
+            await shell.openExternal(pageOnSite(url, page));
             return { ok: true };
         } catch (error) {
             return { ok: false, error: error instanceof Error ? error.message : String(error) };
         }
     };
-    ipcMain.handle('browser-window:open-in-your-browser', (event, host: unknown) => brain(event) ? openInYourBrowser(String(host ?? '')) : NOT_OURS);
+    ipcMain.handle('browser-window:open-in-your-browser', (event, host: unknown) => {
+        const b = brain(event);
+        if (!b) return NOT_OURS;
+        // The page in front, as this process knows it, from before the setup asks anything (Tynn #1763).
+        const { tabs, active } = b.snapshot();
+        return openInYourBrowser(String(host ?? ''), tabs.find((t) => t.id === active)?.url);
+    });
     // The sites row's "»" (Tynn #900): a NATIVE menu, because the page is a native view over the box below the row and a
     // menu in the chrome's DOM is drawn under it. Built from this window's own list (the chrome only says which are
     // hidden), over this window at the »; the OS gives it arrow keys, Enter and Esc. Answers the host picked, or null

@@ -70,7 +70,7 @@ function serve(deps: HostApiDeps) {
         const pair = inMemoryPair();
         let frames = 0;
         pair.client.onMessage(() => { frames += 1; });
-        accept({ ...pair.server, ...(local ? { preAuth: { kind: 'local', label: 'window', isOwner: true, workspaceId: null, readonly: false } } : { remoteAddress: 'relay:x', preAuth: { label: 'pat', isOwner: true, workspaceId: null, readonly: false } }) });
+        accept({ ...pair.server, ...(local ? { preAuth: { kind: 'local', label: 'window', isOwner: true, workspaceId: null, readonly: false } } : { remoteAddress: 'relay:x', preAuth: { label: 'pat', isOwner: true, station: 'ws_laptop', workspaceId: null, readonly: false } }) });
         const client = connectRemote(pair.client, local ? { kind: 'local' } : { kind: 'relay' }, 'window');
         clients.push(client);
         expect(await client.ready).toEqual({ ok: true });

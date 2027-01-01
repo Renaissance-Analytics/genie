@@ -86,7 +86,7 @@ function tynnAnswers(req, res) {
         let body = null;
         try { body = sent ? JSON.parse(sent) : null; } catch { body = null; }
         const reply = (status, answer) => { tynn.log.push(`${req.method} ${path}${url.search} ${status}`); res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(answer)); };
-        if (path === '/api/meta') return reply(200, { current: '2026-12-01', versions: [{ date: '2026-12-01', sunset: null }], min_genie: '2.0.0-beta.66' });
+        if (path === '/api/meta') return reply(200, { current: '2026-12-31', versions: [{ date: '2026-12-31', sunset: null }], min_genie: '2.0.0-beta.66' });
         if (path === '/mcp/tynn') {
             tynn.asked.push({ at: Date.now(), full: tynn.full, mine: req.headers.authorization === `Bearer ${KEY(1)}`, method: body?.method });
             if (tynn.full) res.setHeader('Retry-After', String(RETRY_S));

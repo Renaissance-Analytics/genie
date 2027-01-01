@@ -144,7 +144,7 @@ describe('the host says so', () => {
             return null;
         };
         const dial = async () => {
-            const pair = inMemoryPair(); accept({ ...pair.server, preAuth: { kind: 'relay', label: 'Laptop', isOwner: true, workspaceId: null, readonly: false } });
+            const pair = inMemoryPair(); accept({ ...pair.server, preAuth: { kind: 'relay', label: 'Laptop', isOwner: true, station: 'ws_laptop', workspaceId: null, readonly: false } });
             const c = connectRemote(pair.client, { kind: 'relay' }, 'Laptop'); closes.push(() => c.close());
             await act(async () => { root.render(<Window client={c} />); await c.ready; await settle(); });
             return pair;

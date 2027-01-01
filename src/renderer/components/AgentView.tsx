@@ -22,6 +22,7 @@ import { readIndexCollapsed, turnNumbers, writeIndexCollapsed } from '../../core
 import type { McpRow } from '../../core/agent-mcp.js';
 import type { CodexNotUsed, CodexPutBack } from '../../core/codex-not-used.js';
 import { McpServerSwitches, SkillsAndCommands } from './AgentSkills.js';
+import { AppMcpServers, type AppMcpProps } from './AppMcpServers.js';
 import { AppWakeCapControl } from './AppWakeCapControl.js';
 import { FidelityDot } from './Dashboard.js';
 import { Flash } from './Flash.js';
@@ -57,6 +58,7 @@ import { approvalPlacement, approvalPolicySentence, budgetFor, parkedDivider, pl
 import { ApprovalCard, ApprovalMarker } from './ApprovalCard.js';
 import { LookOff, OnlyLookLine, useOnlyLook } from '../only-look.js';
 import { comingStatus, type Fidelity } from '../../core/dashboard-view.js';
+import { stopAndSee } from '../stop-agent.js';
 import type { ComingAgent } from '../../core/restore-states.js';
 import { inspectorFor } from '../../core/inspector.js';
 import type { LiveSession } from '../../core/roster.js';
@@ -233,6 +235,8 @@ export interface AgentOpsProps {
     readonly onSetMcpServer?: (name: string, on: boolean) => Promise<{ ok: true } | { ok: false; reason: string }>;
     /** What it does not use of Codex's own files, and Put it back (Tynn #1246); absent = this window may not. */
     readonly codexNotUsed?: readonly CodexNotUsed[];
+    /** The MCP servers of its workspace's apps (Tynn #1033). Absent = the host cannot give it any. */
+    readonly appMcp?: Omit<AppMcpProps, 'agentId' | 'agentName'>;
     readonly onPutBackEntry?: ((id: string) => Promise<CodexPutBack>) | undefined;
     /** Its skills switched off (Tynn #1114), and the switch; absent = the list alone. */
     readonly skillsOff?: readonly string[];
@@ -559,7 +563,7 @@ function AgentViewBody({
     }, [files, workspace, agent.name]);
     // The row can lag the session: an agent that runs is not about to start.
     const coming = session?.running === true ? null : comingSaid;
-    const heldWords = startHeld && startRefusal ? startRefusal : coming?.phase === 'starting' && !startRefusal ? coming.words : null;
+    const heldWords = startHeld && startRefusal ? startRefusal : coming && coming.phase !== 'not-started' && !startRefusal ? coming.words : null;
     const pill = statePill(session, now ?? (() => Date.now()), { turns, coming, takeOver: agent.fidelity === 'observed' ? takeOver : null });
     const actions = headerActions(session, agent.fidelity, providerSignedOut === true);
     // A CALL THAT HAS GONE SILENT (Tynn #950): in the stream, at the call's own entry — never in the bar, which carries the
@@ -573,7 +577,7 @@ function AgentViewBody({
     /** Its answer goes back to what was pressed, which shows it. */
     const act = (id: string): unknown => {
         if (!ops) return undefined;
-        if (id === 'stop-agent') return onStop?.(agent.id);
+        if (id === 'stop-agent') return onStop ? stopAndSee(() => onStop(agent.id)) : undefined;
         if (id === 'restart-fresh') return ops.onRestart('fresh');
         if (id.startsWith('switch:')) return ops.onSwitchDriver(id.slice('switch:'.length));
         if (id === 'diagnose') return ops.onDiagnose();
@@ -834,7 +838,7 @@ function AgentViewBody({
                 const barEnd = (
                     <>
                         <span data-bar-status="" className="flex min-w-0 shrink items-center gap-2 overflow-hidden">
-                    <FidelityDot fidelity={agent.fidelity} state={coming ? comingStatus(coming).state : pill.tone === 'ok' ? 'working' : pill.tone === 'cool' ? 'cooling' : pill.tone === 'warn' ? 'waiting' : pill.tone === 'bad' ? 'broken' : 'idle'} />
+                    <FidelityDot fidelity={agent.fidelity} state={coming ? (coming.phase === 'stopped-by-you' || coming.phase === 'ending' ? 'sleeping' : comingStatus(coming).state) : pill.tone === 'ok' ? 'working' : pill.tone === 'cool' ? 'cooling' : pill.tone === 'warn' ? 'waiting' : pill.tone === 'bad' ? 'broken' : 'idle'} />
                     <span data-provider-chip={agent.provider} title={`${providerName(agent.provider)} · ${agent.fidelity === 'observed' ? 'pty' : 'ACP'}`} className="flex shrink-0 items-center text-[var(--fg-3)]"><ProviderLogo provider={agent.provider} size="xs" className="text-[var(--fg-2)]" /></span>
                     <span data-pill={pill.word} title={pill.title ?? pill.word} className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap text-xs ${PILL_TONE[pill.tone]}`}>
                         <span className="size-1.5 rounded-full bg-current" />
@@ -1071,7 +1075,7 @@ function AgentViewBody({
                 plan, one had 66 px at a 1280 px window with the chat open: a letter to a line. A tall one scrolls here. */}
             {active === 'stream' ? (
                 <div data-view-notices="" className="max-h-[60%] shrink-0 overflow-y-auto border-b border-[var(--border-1)] empty:hidden">
-                    {heldWords ? <StartHeld words={heldWords} retry={heldRetry} className="mx-3 my-2 shrink-0 rounded-[10px] border border-[var(--border-1)] bg-[var(--bg-1)] px-3 py-2" />
+                    {heldWords ? <StartHeld words={heldWords} spin={startHeld || coming?.phase === 'starting' || coming?.phase === 'ending'} retry={heldRetry} className="mx-3 my-2 shrink-0 rounded-[10px] border border-[var(--border-1)] bg-[var(--bg-1)] px-3 py-2" />
                         : <ProviderStartRefusal reason={startRefusal} {...(ops?.onChooseProviderProgram && !looking ? { onChoose: (provider: string) => ops.onChooseProviderProgram!(provider).then((r) => { if (r.ok) onStart?.(agent.id); return r; }) } : {})} />}
                     {/* THE ERROR CARD (the board): the turn did not finish, and nothing after the break was received. */}
                     {session?.failure?.start ? (
@@ -1604,6 +1608,7 @@ function AgentViewBody({
                                             {ops?.mcp && has.has('mcp') ? (
                                                 <McpServerSwitches rows={ops.mcp} notUsed={ops.codexNotUsed} onPutBack={ops.onPutBackEntry} agentName={agent.name} onSet={ops.onSetMcpServer} />
                                             ) : null}
+                                            {ops?.appMcp && has.has('mcp') ? <AppMcpServers key={agent.id} {...ops.appMcp} agentId={agent.id} agentName={agent.name} /> : null}
                                             {/* A skill switched off stays listed while no session has reported the list, so it can be switched back on (Tynn #1114). */}
                                             {(session?.extensions || (ops?.skillsOff?.length ?? 0) > 0) && has.has('skills') ? (
                                                 <SkillsAndCommands extensions={session?.extensions ?? { commands: [], plugins: null, subagents: null }} provider={agent.provider} agentName={agent.name} skillsOff={ops?.skillsOff} onSetSkill={ops?.onSetSkill} />

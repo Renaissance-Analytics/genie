@@ -204,6 +204,55 @@ fn the_client_profile_installs_the_client_and_the_browser_and_no_host() {
     assert_eq!(s.track("browser").unwrap().current.as_deref(), Some("2026.11.25-1"));
 }
 
+/// A computer without a host keeps that through an install that names no profile: it gets no host it did not ask for (Tynn #1801).
+#[test]
+fn an_install_that_names_no_profile_keeps_the_one_this_computer_has() {
+    let base = temp_dir("profile-kept");
+    let r = roots(&base);
+    let key = throwaway_key();
+    let install = |build: &str, more: &[&str]| {
+        let from = base.join(format!("from-{build}"));
+        both(&from, &key, build);
+        let out = run(genie_in(&r, &key).args(["install", "--yes"]).args(more).arg("--from").arg(&from));
+        assert!(out.status.success(), "{}", text(&out));
+        state::read(&r.state_file()).unwrap()
+    };
+    install("2026.11.25-1", &["--profile", "client"]);
+    let s = install("2026.11.26-1", &[]);
+    assert_eq!(s.track("client").unwrap().current.as_deref(), Some("2026.11.26-1"), "the client is the new one");
+    assert_eq!(s.profile.as_deref(), Some("client"), "what was chosen stays as it was");
+    assert!(s.track("host").is_none() && !r.track_dir(Track::Host).exists(), "and no host came with it");
+    // Asked for by name, the host comes; and from then on it stays.
+    assert!(install("2026.11.27-1", &["--profile", "both"]).track("host").is_some());
+    let s = install("2026.11.28-1", &[]);
+    assert_eq!((s.profile.as_deref(), s.track("host").unwrap().current.as_deref()), (Some("both"), Some("2026.11.28-1")));
+}
+
+#[test]
+fn an_install_that_names_no_profile_on_a_fresh_computer_brings_the_host() {
+    let base = temp_dir("profile-fresh");
+    let r = roots(&base);
+    let key = throwaway_key();
+    let from = base.join("from");
+    both(&from, &key, "2026.11.25-1");
+    let out = run(genie_in(&r, &key).args(["install", "--yes", "--from"]).arg(&from));
+    assert!(out.status.success(), "{}", text(&out));
+    let s = state::read(&r.state_file()).unwrap();
+    assert_eq!((s.profile.as_deref(), s.track("host").is_some()), (Some("both"), true));
+}
+
+/// The profile is for Genie's own tests: what is said of a wrong one names no choice (Tynn #1801).
+#[test]
+fn a_profile_that_is_not_one_is_refused_without_naming_a_choice() {
+    let base = temp_dir("profile-wrong");
+    let r = roots(&base);
+    let out = run(genie_in(&r, &throwaway_key()).args(["install", "--profile", "window", "--from"]).arg(&base));
+    let said = text(&out);
+    assert_eq!(out.status.code(), Some(125), "{said}");
+    assert!(said.contains("window") && !said.contains("client") && !said.contains("both"), "{said}");
+    assert!(!r.state_file().exists(), "nothing was installed");
+}
+
 #[test]
 fn a_host_installs_only_with_the_client_it_ships_with() {
     // A host update always comes with its client (the owner, 2026-11-26): a host whose withClient is not the client being

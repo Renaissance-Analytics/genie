@@ -94,7 +94,10 @@ describe('the phone’s chat of a busy agent', () => {
         log.state.hold = false;
         log.letGo();
         await flush();
-        expect(shown()).toEqual([...span(920, 1000).map((r) => r.id), 'mail1100']);
+        // The mail is in the line that stands under the last thing said (Tynn #1772): one line, and it is the entry in it.
+        expect(shown()).toEqual([...span(920, 1000).map((r) => r.id), `mail after ${A}:h999`]);
+        act(() => { box.querySelector<HTMLElement>('[data-action="mail-line"]')!.click(); });
+        expect([...box.querySelectorAll<HTMLElement>('[data-mail-entry]')].map((e) => e.dataset['mailEntry'])).toEqual(['mail1100']);
         expect(log.asks).toEqual([{ before: 1000, ...PHONE_PAGE }, { before: 960, ...PHONE_PAGE }]);
         expect(top()!.dataset['chatEarlier']).toBe('more');
     });
