@@ -1,0 +1,120 @@
+// @vitest-environment happy-dom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { VisitMail } from '../src/core/guest-mail.js';
+import { connectEnded, overForGood, relayConnectView, YOU_LEFT } from '../src/core/relay-connect.js';
+import type { AskAgentMail } from '../src/renderer/components/AgentMailButton.js';
+import { RelayConnecting } from '../src/renderer/components/RelayConnecting.js';
+import { TitleBar, type TitleBarProps } from '../src/renderer/components/TitleBar.js';
+
+/**
+ * THE BUTTONS OF A WINDOW ON ANOTHER MACHINE STAND STILL (Tynn #1737): a press on "Agents" fell beside it, or on Disconnect, when
+ * control arrived in that moment. Here: what stands where, in which order, and what has one width. That nothing moves in a real
+ * window, and that one press is enough, is scripts/remote-buttons-still-cdp.mjs.
+ */
+type Remote = NonNullable<TitleBarProps['remote']>;
+const mail: VisitMail = { host: 'studio', refusal: null, mine: [{ id: 'a1', name: 'scout', workspace: 'lab', on: true, closed: null }], theirs: [{ name: 'atlas', workspace: 'garden', closed: null }] };
+const update = { behind: false, hostBuild: '2.0.0', step: null, onUpdate: () => {} } as unknown as Remote['update'];
+let el: HTMLDivElement; let root: Root;
+beforeEach(() => { (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true; el = document.body.appendChild(document.createElement('div')); root = createRoot(el); });
+afterEach(() => { act(() => root.unmount()); el.remove(); document.body.innerHTML = ''; });
+const flush = () => act(async () => { for (let i = 0; i < 5; i += 1) await Promise.resolve(); });
+const q = (s: string) => document.querySelector<HTMLElement>(s);
+const ask: AskAgentMail = async () => mail;
+const draw = async (remote: Partial<Remote> = {}, more: Partial<TitleBarProps> = {}) => {
+    act(() => root.render(<TitleBar route="genie://dashboard" workstation={{ name: 'station', healthy: true }} onNavigate={() => {}} onOpenPalette={() => {}}
+        remote={{ host: 'studio', driver: null, driving: false, locked: false, update, agentMail: ask, onTakeControl: () => {}, onDisconnect: () => {}, ...remote }} {...more} />));
+    await flush();
+};
+const NOBODY: Partial<Remote> = {};
+const STATES: Array<[string, Partial<Remote>, string]> = [
+    ['nobody drives', NOBODY, 'nobody is driving'], ['this window drives', { driving: true, driver: 'laptop' }, 'you are driving'],
+    ['somebody with a long name drives', { driver: 'the workstation in the back office' }, 'the workstation in the back office is driving'],
+    ['somebody took it', { driver: 'desk', lostTo: 'desk' }, 'desk took control'],
+    ['looking only', { viewOnly: true }, 'view only'], ['a link that only reads', { readonly: true }, 'read only'], ['blocked there', { locked: true }, 'changes blocked'],
+];
+const buttons = () => [...document.querySelectorAll('[data-remote-badge] button')].map((b) => b.getAttribute('data-action')).filter((a) => a !== 'take-control');
+
+describe('the badge of the other machine', () => {
+    it('stands at the end of the bar, whatever else is there, and Disconnect is the last of it', async () => {
+        for (const more of [{}, { outside: { exchanges: [{ id: 'e1', from: 'a', to: 'b', at: 1 }], onOpen: () => {} } as never }, { update: { phase: 'ready', label: 'Update', action: 'update-install' } as never }, { workstation: null as never }] as Array<Partial<TitleBarProps>>) {
+            await draw({}, more);
+            const end = q('[data-title-end]')!;
+            expect(end.lastElementChild).toBe(q('[data-remote-badge]'));
+            expect([...end.querySelectorAll('button')].at(-1)).toBe(q('[data-action="disconnect-host"]'));
+        }
+    });
+    it.each(STATES)('%s: the same buttons in the same order, and only the place for control differs', async (_what, remote, words) => {
+        await draw();
+        const before = ['[data-action="host-menu"]', '[data-action="agent-mail"]', '[data-remote-control]', '[data-action="disconnect-host"]'].map(q);
+        expect(before).not.toContain(null);
+        await draw(remote);
+        expect(['[data-action="host-menu"]', '[data-action="agent-mail"]', '[data-remote-control]', '[data-action="disconnect-host"]'].map(q)).toEqual(before);
+        expect(buttons()).toEqual(['host-menu', 'agent-mail', 'disconnect-host']);
+        expect(document.querySelectorAll('[data-remote-says]')).toHaveLength(1);
+        expect(q('[data-remote-says]')!.textContent).toBe(words);
+        // One width, whatever stands in it, and it never gives way.
+        expect(q('[data-remote-control]')!.className.split(' ')).toEqual(expect.arrayContaining(['w-[88px]', 'shrink-0']));
+        // Disconnect has fewer words by the window's width alone; Agents has room for its count from the start.
+        expect(q('[data-action="disconnect-host"] span[class="max-sm:hidden"]')!.textContent).toBe('Disconnect');
+        expect(q('[data-action="agent-mail"]')!.className.split(' ')).toEqual(expect.arrayContaining(['min-w-[68px]', 'max-sm:min-w-[60px]']));
+        // What may be long stands left of every button, and is cut.
+        const says = q('[data-remote-says]')!;
+        if (!q('[data-remote-control]')!.contains(says)) {
+            expect(says.compareDocumentPosition(q('[data-action="host-menu"]')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+            expect(says.className.split(' ')).toContain('truncate');
+        }
+        // The words of the narrow bar leave nothing beside another button that could change its width.
+        for (const at of ['[data-action="agent-mail"]', '[data-remote-control]', '[data-action="disconnect-host"]']) expect(q(at)!.outerHTML).not.toContain('data-tight');
+    });
+    it('control is offered where there is some to take, and nowhere else', async () => {
+        for (const [what, remote] of STATES) {
+            await draw(remote);
+            expect(q('[data-action="take-control"]') !== null, what).toBe(['nobody drives', 'somebody with a long name drives', 'somebody took it'].includes(what));
+        }
+    });
+});
+
+describe('Agents, before its first answer', () => {
+    it('stands there before it can be asked, opens at once, and stays open when the answer comes', async () => {
+        await draw({ agentMail: null });
+        const button = q('[data-action="agent-mail"]')!;
+        act(() => button.click());
+        expect(q('[data-agent-mail]')!.textContent).toContain('Reading');
+        let answer!: (m: VisitMail) => void;
+        const slow: AskAgentMail = () => new Promise((r) => { answer = r; });
+        await draw({ agentMail: slow, driving: true });
+        expect(q('[data-action="agent-mail"]')).toBe(button);
+        expect(q('[data-agent-mail]')!.textContent).toContain('Reading');
+        await act(async () => { answer(mail); });
+        await flush();
+        expect(q('[data-agent-mail-theirs="atlas@garden"]')).not.toBeNull();
+        expect(button.textContent).toBe('Agents 1');
+    });
+    it('the first answer does not come: the panel says why', async () => {
+        await draw({ agentMail: async () => { throw new Error('studio did not answer'); } });
+        act(() => q('[data-action="agent-mail"]')!.click());
+        await flush();
+        expect(q('[data-agent-mail] [role="alert"]')!.textContent).toBe('studio did not answer');
+    });
+});
+
+describe('after a pressed Disconnect', () => {
+    const show = (state: Parameters<typeof RelayConnecting>[0]['state'], onRetry = () => {}) => act(() => root.render(<RelayConnecting name="studio" state={state} onRetry={onRetry} />));
+    it('the window says that the person did it, and connects again when asked to', () => {
+        let asked = 0;
+        show(YOU_LEFT, () => { asked += 1; });
+        expect(el.textContent).toBe('You disconnected from studioConnect again');
+        expect(el.querySelector('[data-status="failed"]')).toBeNull();
+        act(() => el.querySelector<HTMLElement>('[data-action="retry-connect"]')!.click());
+        expect(asked).toBe(1);
+        expect(YOU_LEFT.kind === 'failed' && overForGood(YOU_LEFT.reason)).toBe(false);
+    });
+    it('CONTROL: a connection that dropped is said as before', () => {
+        show(connectEnded('The connection dropped.'));
+        expect(el.textContent).toContain('The connection dropped.');
+        expect(el.textContent).toContain('Retry');
+        expect(relayConnectView('studio', connectEnded('The connection dropped.')).steps).toHaveLength(3);
+    });
+});

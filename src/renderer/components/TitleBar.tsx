@@ -169,7 +169,8 @@ export interface RemoteBadge {
     readonly readonly?: boolean | undefined;
     readonly onTakeControl?: (() => void) | undefined;
     /** Which of this computer's agents may message the visited machine (Tynn #1268). Absent = no button. */
-    readonly agentMail?: AskAgentMail | undefined;
+    /** `null`: it has one, and cannot be asked yet; the button stands from the first moment. */
+    readonly agentMail?: AskAgentMail | null | undefined;
     /** End this window's link to the host (Tynn #640: it used to be on Settings → Remote access). Absent = no button. */
     readonly onDisconnect?: (() => void) | undefined;
     /** The host's menu (Tynn #1108): its version and Update host at any time. Given to the host's OWNER only; absent = no menu. */
@@ -288,6 +289,9 @@ export function TitleBar(props: TitleBarProps) {
     }, [platform]);
 
     const [bar, fit] = useTitleFit(controlsInset);
+    /** What this window may do there where there is no control to take (`null`: there is), and who has it. */
+    const fixed = !remote ? null : remote.readonly ? 'read only' : remote.viewOnly ? 'view only' : remote.locked ? 'changes blocked' : remote.driving ? 'you are driving' : null;
+    const says = !remote ? '' : remote.lostTo && remote.lostTo === remote.driver ? `${remote.lostTo} took control` : remote.driver ? `${remote.driver} is driving` : 'nobody is driving';
     const modifier = modifierKeyLabel(platform ?? resolved);
     // The key that ACTUALLY opens it (Tynn #759): Genie's default reads as before; a remapped one by its own name.
     const hint = paletteKey === undefined || paletteKey === DEFAULT_HOTKEYS.commandWindow
@@ -518,52 +522,6 @@ export function TitleBar(props: TitleBarProps) {
             <div data-title-end="" className={`ml-auto flex min-w-0 items-center gap-x-3 ${fit.second ? 'min-h-[30px]' : ''}`} style={{ maxWidth: fit.second === 'place' ? `calc(100% - ${fit.place + TITLE_GAP + 1}px)` : '100%' }}>
 
             {/*
-             * The workstation chip. Health is a DOT, not a word — the word would be read as a
-             * status message and this is a persistent reading. A remote workstation shows its
-             * own chip here, which is how "am I driving another machine" stays answerable.
-             */}
-            {remote ? (
-                <div
-                    data-remote-badge
-                    data-title-fits=""
-                    className="flex min-w-0 items-center gap-x-2 rounded-md bg-[var(--warning)]/15 px-2 py-0.5 font-mono text-[11px] text-[var(--warning)]"
-                >
-                    <span title={remoteBadge(remote.host)} className="min-w-12 truncate font-semibold">{remoteBadge(remote.host)}</span>
-                    {remote.update ? (
-                        <Popover placement="bottom-end" open={hostMenuOpen} onOpenChange={setHostMenuOpen}>
-                            <Popover.Trigger>
-                                <Button variant="ghost" size="xs" labelClassName="contents" type="button" data-action="host-menu" data-host-behind={remote.update.behind ? 'true' : 'false'}
-                                    aria-label={`${remote.host}: version and update`}
-                                    // no-drag on the button itself (Tynn #686): in the bar's drag region a click is the OS's.
-                                    title={remote.update.behind ? `${remote.host}: an update is available` : `${remote.host}: version and update`}
-                                    className="[-webkit-app-region:no-drag] flex shrink-0 items-center gap-1 whitespace-nowrap rounded border border-[var(--warning)]/40 px-1.5 py-0 font-sans text-[11px] font-medium text-[var(--warning)] hover:bg-[var(--warning)]/20">
-                                    {remote.update.behind ? <><Icon name="download" size="xs" /><span className={LESS.names}>Update available</span></> : <Icon name="chevron-down" size="xs" />}
-                                </Button>
-                            </Popover.Trigger>
-                            <Popover.Content className="[-webkit-app-region:no-drag]">
-                                <HostUpdateMenu host={remote.host} update={remote.update} />
-                            </Popover.Content>
-                        </Popover>
-                    ) : null}
-                    <span data-remote-says="" className={`shrink-0 whitespace-nowrap text-[var(--fg-3)] ${LESS.words}`}>{remote.readonly ? 'read only' : remote.viewOnly ? 'view only' : remote.locked ? 'changes blocked' : remote.driving ? 'you are driving' : remote.lostTo && remote.lostTo === remote.driver ? `${remote.lostTo} took control` : remote.driver ? `${remote.driver} is driving` : 'nobody is driving'}</span>
-                    {remote.onTakeControl && !remote.driving && !remote.locked && !remote.viewOnly ? (
-                        <Button size="xs" type="button" data-action="take-control" title={remote.driver ? `Take control from ${remote.driver}` : 'Take control'} labelClassName="whitespace-pre" onClick={remote.onTakeControl}
-                            // no-drag: in the bar's drag region a click is the OS's.
-                            className="[-webkit-app-region:no-drag] shrink-0 whitespace-nowrap rounded border border-[var(--warning)]/40 px-1.5 py-0 font-sans text-[11px] font-medium text-[var(--warning)] hover:bg-[var(--warning)]/20">
-                            Take control{remote.driver ? <span className={LESS.names}>{` from ${remote.driver}`}</span> : null}
-                        </Button>
-                    ) : null}
-                    {remote.agentMail ? <AgentMailButton host={remote.host} ask={remote.agentMail}
-                        className="[-webkit-app-region:no-drag] shrink-0 whitespace-nowrap rounded border border-[var(--warning)]/40 px-1.5 py-0 font-sans text-[11px] font-medium text-[var(--warning)] hover:bg-[var(--warning)]/20" /> : null}
-                    {remote.onDisconnect ? (
-                        <Button size="xs" type="button" data-action="disconnect-host" aria-label={`Disconnect from ${remote.host}`} title={`Disconnect from ${remote.host}`} onClick={remote.onDisconnect}
-                            className="[-webkit-app-region:no-drag] shrink-0 whitespace-nowrap rounded border border-[var(--warning)]/40 px-1.5 py-0 font-sans text-[11px] font-medium text-[var(--warning)] hover:bg-[var(--warning)]/20">
-                            <span className={LESS.small}>Disconnect</span><Icon name="log-out" size="xs" className="hidden [[data-tight~=small]_&]:block" />
-                        </Button>
-                    ) : null}
-                </div>
-            ) : null}
-            {/*
               * THE UPDATE (the owner: "in the header, not buried in the deck page"). The button opens the update window — what is
               * in the update, every version since yours, and the step that takes it (Genie 1's header control; the owner,
               * 2026-10-19). It replaced a hover popover that never showed notes for a real update.
@@ -634,6 +592,64 @@ export function TitleBar(props: TitleBarProps) {
                         className={`size-1.5 shrink-0 rounded-full ${workstation.healthy ? 'bg-[var(--success)]' : 'bg-[var(--danger)]'}`}
                     />
                     <span className={`min-w-8 truncate ${LESS.small}`}>{workstation.name}</span>
+                </div>
+            ) : null}
+            {/*
+             * The workstation chip. Health is a DOT, not a word — the word would be read as a
+             * status message and this is a persistent reading. A remote workstation shows its
+             * own chip here, which is how "am I driving another machine" stays answerable.
+             */}
+            {/*
+             * THE REMOTE BADGE STANDS LAST (Tynn #1737): its buttons are counted from the bar's end, which does not move, and Disconnect is the
+             * outermost. So no name, count, notice or change of control puts one button where another stood, least of all Disconnect.
+             */}
+            {remote ? (
+                <div
+                    data-remote-badge
+                    data-title-fits=""
+                    className="flex min-w-0 items-center gap-x-2 max-sm:gap-x-1.5 rounded-md bg-[var(--warning)]/15 px-2 py-0.5 font-mono text-[11px] text-[var(--warning)]"
+                >
+                    <span title={remoteBadge(remote.host)} className="min-w-12 truncate font-semibold">{remoteBadge(remote.host)}</span>
+                    {/* Left of the buttons: it may be longer or go, and only the name beside it notices. */}
+                    {fixed === null ? <span data-remote-says="" title={says} className={`max-w-48 shrink-0 truncate text-[var(--fg-3)] ${LESS.words}`}>{says}</span> : null}
+                    {remote.update ? (
+                        <Popover placement="bottom-end" open={hostMenuOpen} onOpenChange={setHostMenuOpen}>
+                            <Popover.Trigger>
+                                <Button variant="ghost" size="xs" labelClassName="contents" type="button" data-action="host-menu" data-host-behind={remote.update.behind ? 'true' : 'false'}
+                                    aria-label={`${remote.host}: version and update`}
+                                    // no-drag on the button itself (Tynn #686): in the bar's drag region a click is the OS's.
+                                    title={remote.update.behind ? `${remote.host}: an update is available` : `${remote.host}: version and update`}
+                                    className="[-webkit-app-region:no-drag] flex shrink-0 items-center gap-1 whitespace-nowrap rounded border border-[var(--warning)]/40 px-1.5 py-0 font-sans text-[11px] font-medium text-[var(--warning)] hover:bg-[var(--warning)]/20">
+                                    {remote.update.behind ? <><Icon name="download" size="xs" /><span className={LESS.names}>Update available</span></> : <Icon name="chevron-down" size="xs" />}
+                                </Button>
+                            </Popover.Trigger>
+                            <Popover.Content className="[-webkit-app-region:no-drag]">
+                                <HostUpdateMenu host={remote.host} update={remote.update} />
+                            </Popover.Content>
+                        </Popover>
+                    ) : null}
+                    {remote.agentMail !== undefined ? <AgentMailButton host={remote.host} ask={remote.agentMail}
+                        // Room for its count from the start, so that the count pushes nothing aside.
+                        className="[-webkit-app-region:no-drag] min-w-[68px] max-sm:min-w-[60px] justify-center shrink-0 whitespace-nowrap rounded border border-[var(--warning)]/40 px-1.5 py-0 font-sans text-[11px] font-medium text-[var(--warning)] hover:bg-[var(--warning)]/20" /> : null}
+                    {/* ONE PLACE OF ONE WIDTH, in px (a letter's width changes when its font arrives), for the button and for what stands there without it: control comes and goes, and nothing beside it moves. */}
+                    {fixed !== null || remote.onTakeControl ? (
+                        <span data-remote-control="" className="flex w-[88px] shrink-0 items-center justify-center whitespace-nowrap font-sans">
+                            {fixed !== null ? <span data-remote-says="" className="text-[var(--fg-3)]">{fixed}</span> : (
+                                <Button size="xs" type="button" data-action="take-control" title={remote.driver ? `Take control from ${remote.driver}` : 'Take control'} onClick={remote.onTakeControl}
+                                    // no-drag: in the bar's drag region a click is the OS's.
+                                    className="[-webkit-app-region:no-drag] w-full shrink-0 justify-center whitespace-nowrap rounded border border-[var(--warning)]/40 px-1.5 py-0 font-sans text-[11px] font-medium text-[var(--warning)] hover:bg-[var(--warning)]/20">
+                                    Take control
+                                </Button>
+                            )}
+                        </span>
+                    ) : null}
+                    {remote.onDisconnect ? (
+                        <Button size="xs" type="button" data-action="disconnect-host" aria-label={`Disconnect from ${remote.host}`} title={`Disconnect from ${remote.host}`} onClick={remote.onDisconnect}
+                            className="[-webkit-app-region:no-drag] shrink-0 whitespace-nowrap rounded border border-[var(--warning)]/40 px-1.5 py-0 font-sans text-[11px] font-medium text-[var(--warning)] hover:bg-[var(--warning)]/20">
+                            {/* By the window's width alone, never by what else the bar holds: then it would change its place with that. */}
+                            <span className="max-sm:hidden">Disconnect</span><Icon name="log-out" size="xs" className="sm:hidden" />
+                        </Button>
+                    ) : null}
                 </div>
             ) : null}
             </div>

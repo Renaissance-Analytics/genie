@@ -122,7 +122,7 @@ describe('a connection that ended because the device was removed (Tynn #1587)', 
         // Heard before the client hears the close, so the drop is judged with it.
         const dial = app.slice(app.indexOf('const transport = channelTransport(net, opened.channel);'));
         expect(dial).toMatch(/^[^\n]*\n\s*transport\.onClose\(\(\) => \{ endedBecause\.current = transport\.closedBecause\(\); \}\);\s*const next = connectRemote\(/);
-        expect(app).toMatch(/const why = endedBecause\.current \?\? state\?\.lastRefusal \?\? 'The connection dropped\.';\s*setRelayConnect\(connectEnded\(why\)\);\s*if \(leaving\.current \|\| companionTicket\.current !== null\) return;\s*if \(why === NOT_ALLOWED\) \{ hostRedial\.accessChanged\(\); return; \}\s*if \(overForGood\(why\)\) return;\s*if \(saysRestart\(why\)\) \{ hostRedial\.dropped\(\); return; \}/);
+        expect(app).toMatch(/const why = endedBecause\.current \?\? state\?\.lastRefusal \?\? 'The connection dropped\.';\s*setRelayConnect\(connectEnded\(why\)\);\s*if \(companionTicket\.current !== null\) return;\s*if \(why === NOT_ALLOWED\) \{ hostRedial\.accessChanged\(\); return; \}\s*if \(overForGood\(why\)\) return;\s*if \(saysRestart\(why\)\) \{ hostRedial\.dropped\(\); return; \}/);
     });
 });
 

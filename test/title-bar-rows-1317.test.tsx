@@ -107,6 +107,9 @@ describe('one row or two', () => {
         draw(); expect(tight()).toBe('');
         ends = (t) => (t.includes('words') ? 180 : 400); draw({ route: 'genie://settings/2' });
         expect(tight()).toBe('names words');
+        // Who drives there goes; what this window may do stays, in its own place (Tynn #1737).
+        expect(q('[data-remote-says]').className).not.toContain(':hidden');
+        draw({ route: 'genie://settings/2', remote: { host: 'studio', driver: 'desk', driving: false, locked: false, onDisconnect: () => {} } });
         expect(q('[data-remote-says]').className).toContain('[[data-tight~=words]_&]:hidden');
         ends = () => 400; draw({ route: 'genie://settings/3' });
         expect(tight()).toBe('names words small');

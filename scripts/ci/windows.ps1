@@ -67,7 +67,7 @@ $Rows = @(
     'installer-over-faults',
     'logon',
     'launcher-unit',
-    'full-control', 'shared-listed', 'link-end-date', 'who-has-access', 'who-gets-in', 'contacts', 'only-look', 'title-bar-menus', 'guest-sites', 'guest-mail', 'browser-workstation', 'browser-windows', 'remote-long-chat', 'inbox-answers', 'account-key',
+    'full-control', 'shared-listed', 'link-end-date', 'who-has-access', 'who-gets-in', 'contacts', 'only-look', 'title-bar-menus', 'remote-buttons-still', 'guest-sites', 'guest-mail', 'browser-workstation', 'browser-windows', 'remote-long-chat', 'inbox-answers', 'account-key',
     'actions-show', 'actions-everywhere', 'feature-actions', 'long-install', 'machine-pages', 'dashboard-buttons', 'workspace-buttons', 'add-workspace', 'inbox-buttons', 'git-address', 'inbox-narrow', 'browser-buttons', 'site-inside', 'files-buttons', 'agent-key-renew-guest', 'agent-keys-again', 'alerts-awake', 'mail-closed', 'machine-lock', 'lock-this-machine', 'cloud-never-locks',
     'client-only-update',
     'host-update',
@@ -597,6 +597,7 @@ function Row-who-gets-in { Two-Genies 'who-gets-in' 'scripts/who-gets-in-cdp.mjs
 function Row-contacts { Two-Genies 'contacts' 'scripts/contacts-cdp.mjs' }
 function Row-only-look { Two-Genies 'only-look' 'scripts/only-look-cdp.mjs' }
 function Row-title-bar-menus { Two-Genies 'title-bar-menus' 'scripts/title-bar-menus-cdp.mjs' }
+function Row-remote-buttons-still { Two-Genies 'remote-buttons-still' 'scripts/remote-buttons-still-cdp.mjs' }
 function Row-guest-sites { Two-Genies 'guest-sites' 'scripts/guest-sites-cdp.mjs' }
 function Row-guest-mail { Two-Genies 'guest-mail' 'scripts/guest-mail-cdp.mjs' }
 function Row-browser-workstation { Two-Genies 'browser-workstation' 'scripts/browser-workstation-cdp.mjs' }
@@ -983,7 +984,7 @@ function Ceiling([string]$name) {
         { $_ -in 'remote-long-chat', 'inbox-answers', 'actions-everywhere', 'inbox-buttons', 'git-address', 'inbox-narrow', 'files-buttons' } { return 1020 }
         { $_ -in 'guest-sites', 'guest-mail', 'lock-this-machine', 'cloud-never-locks', 'account-key', 'workspace-buttons' } { return 1080 }
         { $_ -in 'full-control', 'only-look', 'long-install', 'add-workspace', 'browser-buttons', 'site-inside' } { return 1200 }
-        { $_ -in 'machine-lock', 'who-gets-in' } { return 1320 }
+        { $_ -in 'machine-lock', 'who-gets-in', 'remote-buttons-still' } { return 1320 }
         'links' { return 1800 }
         'installer-over' { return 3300 }
         'installer-over-faults' { return 3300 }
