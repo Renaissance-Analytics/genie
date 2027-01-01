@@ -625,6 +625,14 @@ describe('a card that is higher than its room', () => {
         show([approval(1)]); drawnAgain();
         expect([held(), column().scrollTop, foot(), allow()]).toEqual([[false, ''], ...was]);
     });
+    it('the same where the person scrolled up to the lines over the card', () => {
+        Object.assign(room, { page: 900, card: 1000 });
+        show([approval(1)]); later(); byPerson(-700);
+        const was = [column().scrollTop, top()];
+        Object.assign(room, { alert: 90, at: -98, high: 487 });
+        show([approval(1)], { alerts: [told('t1')] }); drawnAgain();
+        expect([held()[0], column().scrollTop, top() - 98]).toEqual([true, ...was]);
+    });
     it('in a window that has no room to be higher it scrolls with the rest and covers nothing', () => {
         Object.assign(room, { page: 540, alert: 90 });
         show([approval(1)], { alerts: [told('t1')] }); drawnAgain();
