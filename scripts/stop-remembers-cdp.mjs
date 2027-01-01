@@ -89,10 +89,30 @@ async function otherProgram() {
     return child;
 }
 
+/**
+ * WINDOWS: A QUICK CLICK REACHES THE ENTRY (Tynn #1758). The tip of the icon is drawn over the panel's last entries, and took the clicks
+ * there. The pointer rests on the icon as long as Windows takes to show the tip, then clicks the entry at once; the question is answered
+ * with Escape. Three times: the first time a launcher's icon is rested on, Windows may show no tip.
+ */
+async function quickClicks() {
+    for (const n of [1, 2, 3]) {
+        const from = readOr(LAUNCHER_LOG).length, said = () => readOr(LAUNCHER_LOG).slice(from), pid = launcherPid();
+        const panel = trayHand('panel'); await sleep(2_000);
+        const entry = trayHand('entry', { Name: 'Shut down everything', Quick: true });
+        const asked = await until(() => /asking: Shut down everything[?]/.test(said()), 6_000) === true;
+        if (!check(panel.ok && asked, `tray: quick click ${n} on "Shut down everything" was taken`, `${panel.said}; ${entry.said}`)) throw new Error('a quick click in the tray panel was lost');
+        await until(() => questionInFront(windowInFront(), pid), 10_000);
+        pressInQuestion('{ESC}', pid);
+        if (await until(() => /cancelled/.test(said()), 10_000) !== true) throw new Error('the question was not cancelled by Escape');
+        await sleep(500);
+    }
+}
+
 const STOP = {
     quit: async () => { await cleanQuit(session.inspector); await session.cdp.closed(); },
     tray: async () => {
         await closeWindows();
+        if (WIN) await quickClicks();
         const from = readOr(LAUNCHER_LOG).length, said = () => readOr(LAUNCHER_LOG).slice(from);
         const pid = launcherPid(), other = WIN ? await otherProgram() : null;
         const clicked = WIN ? [trayHand('panel'), trayHand('entry', { Name: 'Shut down everything' })] : [];

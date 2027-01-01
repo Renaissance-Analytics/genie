@@ -931,6 +931,9 @@ mod tests {
     fn no_tip_while_the_panel_is_open_and_its_current_words_after() {
         assert_eq!(tip_now("Genie · Needs you: 2", true), "");
         assert_eq!(tip_now("Genie · Needs you: 2", false), "Genie · Needs you: 2");
+        // Before the launcher's first look there are no words yet: the icon is called Genie, and the panel goes before that too.
+        assert_eq!(tip_now("", false), "Genie");
+        assert_eq!(tip_now("", true), "");
     }
 
     #[test]

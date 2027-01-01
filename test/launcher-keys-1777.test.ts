@@ -120,6 +120,17 @@ describe('the Updates window says what a host update does to the agents, the sam
     });
 });
 
+describe('a computer without a host is told what it can do, and nothing that is not there yet (#1801)', () => {
+    it('before the install and after it', () => {
+        const { document, own } = load('setup');
+        const page = own.genieSetup as Record<string, (r: unknown) => void>;
+        page.opens!({ profile: 'client' });
+        expect(document.getElementById('first-sub')!.textContent).toBe('This computer has no host. Genie here works with your hosts on other computers.');
+        page.ready!({ profile: 'client' });
+        expect(document.getElementById('ready-sub')!.textContent).toBe('When Genie opens, pick one of your hosts on other computers.');
+    });
+});
+
 describe('the installer names a kind of install only when it was given one (#1777, #1801)', () => {
     it('nothing given: no --profile, so the launcher keeps what this computer has', () => {
         const nsh = readFileSync('build/launcher-installer.nsh', 'utf8').replace(/\r\n/g, '\n');
