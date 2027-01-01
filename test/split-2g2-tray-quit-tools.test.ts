@@ -146,7 +146,7 @@ describe('genie-host computes it and ends its own terminals at shutdown', () => 
         const shutdown = /async function shutdown\(why: string\)[\s\S]*?process\.exit\(0\);/.exec(host)?.[0] ?? '';
         const stopped = shutdown.indexOf('host.stopAll()');
         const closed = shutdown.indexOf('terminalHost.closeAll()');
-        const hosted = shutdown.indexOf('await stopHostedOnce()');
+        const hosted = shutdown.indexOf('await stopHostedSaid()');
         expect(stopped).toBeGreaterThan(-1);
         expect(closed).toBeGreaterThan(stopped);
         expect(hosted).toBeGreaterThan(closed);

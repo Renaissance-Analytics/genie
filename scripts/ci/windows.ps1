@@ -75,6 +75,7 @@ $Rows = @(
     'host-update-slow-tools',
     'host-update-rollback-hung',
     'host-update-launcher-ends',
+    'host-update-fails',
     'launcher-self-update',
     'migrate-single-install',
     'version-skew'
@@ -733,6 +734,11 @@ function Row-host-update-launcher-ends {
     Need-Build; Need-Tracks; Need-TestMachine
     Invoke-LauncherUpdatesRow 'host-update-launcher-ends' @{ LAUNCHER_ROW_OUT = (Join-Path $Out 'host-update-launcher-ends'); LAUNCHER_ROW_KEY_DIR = $Setup; CDP_PORT = '9443'; LAUNCHER_ROW_DEADLINE_MS = '1620000' }
 }
+# A launcher that refuses, then an update that fails with the launcher started again in between (Tynn #1146).
+function Row-host-update-fails {
+    Need-Build; Need-Tracks; Need-TestMachine
+    Invoke-LauncherUpdatesRow 'host-update-fails' @{ LAUNCHER_ROW_OUT = (Join-Path $Out 'host-update-fails'); LAUNCHER_ROW_KEY_DIR = $Setup; CDP_PORT = '9444'; LAUNCHER_ROW_DEADLINE_MS = '1620000' }
+}
 # VERSION SKEW (Tynn #1058 L8): the INSTALLED client NEW against the host OLD, then the client OLD against the host NEW,
 # each a real program from its own build folder, a turn streamed both ways in each (scripts/launcher-updates-row.mjs).
 # THE MIGRATION FROM THE SINGLE APP (Tynn #1058 L9, the bridge): v2.0.0-beta.66.1 as GitHub serves it, installed into
@@ -986,7 +992,7 @@ function Ceiling([string]$name) {
         'launcher-install' { return 900 }
         'client-no-host' { return 900 }
         'logon' { return 900 }
-        { $_ -in 'client-only-update', 'host-update', 'host-update-rollback', 'host-update-slow-tools', 'host-update-rollback-hung', 'host-update-launcher-ends' } { return 1800 }
+        { $_ -in 'client-only-update', 'host-update', 'host-update-rollback', 'host-update-slow-tools', 'host-update-rollback-hung', 'host-update-launcher-ends', 'host-update-fails' } { return 1800 }
         'launcher-self-update' { return 2400 }
         'migrate-single-install' { return 3300 }
         'version-skew' { return 2100 }

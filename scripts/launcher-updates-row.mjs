@@ -121,6 +121,7 @@ import {
 } from './launcher-row-lib.mjs';
 import { callFunction } from './cdp-call.mjs';
 import { closeWhatsNew } from './cdp-whats-new.mjs';
+import { hold } from './hold-still.mjs';
 import { newHostSince, newRunSince } from './host-record.mjs';
 import { endIn } from './launcher-log.mjs';
 import { ARCH, PLATFORM, startFeed } from './ci/local-track-feed.mjs';
@@ -146,10 +147,15 @@ import { dirname, join, resolve } from 'node:path';
  *   host-update-launcher-ends  the launcher is ended as the host stops its agents for the update. Before, all of it stayed stopped:
  *                              the host lived on and could start none of it. One host must run in the end, with the three
  *                              agents, a kept process and a site, each once, and Genie open again.
+ *   host-update-fails          first the launcher refuses (it cannot write down that it updates): nothing stops, and no list of who
+ *                              comes back is left. Then an update that fails in the worst order: the host stands still as it stops its
+ *                              agents, the launcher is ended, Genie is started again, and the new host cannot start. The launcher of
+ *                              that start ends the host that stands still and goes back: no safe mode, what ran is back once, the agent
+ *                              the person had stopped is not, and Genie's notice says what came back.
  */
-const ROWS = ['client-only-update', 'host-update', 'host-update-rollback', 'host-update-slow-tools', 'host-update-rollback-hung', 'host-update-launcher-ends', 'launcher-self-update', 'launcher-first', 'version-skew', 'links'];
+const ROWS = ['client-only-update', 'host-update', 'host-update-rollback', 'host-update-slow-tools', 'host-update-rollback-hung', 'host-update-launcher-ends', 'host-update-fails', 'launcher-self-update', 'launcher-first', 'version-skew', 'links'];
 /** How the NEW host fails: it exits at once, or it never serves. */
-const HOST_BREAKS = { 'host-update-rollback': 'exit', 'host-update-rollback-hung': 'hang' };
+const HOST_BREAKS = { 'host-update-rollback': 'exit', 'host-update-rollback-hung': 'hang', 'host-update-fails': 'exit' };
 const ROW = (() => { const i = process.argv.indexOf('--row'); return i > 0 ? process.argv[i + 1] : null; })();
 run.name = `launcher-updates ${ROW ?? '(no row)'}`;
 step('0.1', `reading the settings (row ${ROW})`);
@@ -424,6 +430,7 @@ function finish() {
         'host-update-slow-tools': `a launcher that waits a minute in all took the host ${OLD} -> ${NEW} with a 90 s tool update due; the agents started once it had ended, each once`,
         'host-update-rollback-hung': `a host ${NEW} that never served was ended and Genie went back to ${OLD}, not in safe mode; the agents, the kept process and the site all run again`,
         'host-update-launcher-ends': `the launcher was ended as the host ${OLD} stopped its agents for ${NEW}; one host ${NEW} runs, and the agents, the kept process and the site are back, each once, with Genie open`,
+        'host-update-fails': `a launcher that refused left everything running; then a host that stood still was ended by a launcher started in between, the host ${NEW} could not start, and Genie went back to ${OLD}: no safe mode, what ran is back once, and the agent the person stopped is not`,
         'launcher-self-update': `the launcher ${OLD} handed its endpoint to ${NEW}; the host and every provider kept their pids`,
         'launcher-first': `one click on Update all took the launcher ${OLD} -> ${NEW} first, and the new one took the client, the browser and the host there; ${AGENTS} agents came back once`,
         'version-skew': `the installed client ${NEW} ran against the installed host ${OLD}, and the client ${OLD} against the host ${NEW}, a turn streamed both ways in each`,
@@ -513,6 +520,8 @@ step('0.10', 'the launcher started (serve; its feed, no timer, its tray probe) (
 function startLauncher() {
     const log = openSync(LAUNCHER_LOG, 'a');
     const env = { ...process.env, GENIE_LAUNCHER_FEED: feed.url, GENIE_LAUNCHER_AUTO_CHECK: '0', GENIE_LAUNCHER_TRAY_PROBE: '1', ...(HOST_BREAKS[ROW] ? { GENIE_LAUNCHER_HOST_READY_MS: '20000' } : {}),
+        // The host that stands still is ended after 15 s here, not three minutes.
+        ...(ROW === 'host-update-fails' ? { GENIE_LAUNCHER_HOST_GONE_MS: '15000' } : {}),
         // Both bounds 60 s: the flat minute of a launcher from before Tynn #1153. The host it starts inherits the slow update.
         ...(ROW === 'host-update-slow-tools' ? { GENIE_LAUNCHER_HOST_READY_MS: '60000', GENIE_LAUNCHER_HOST_START_MAX_MS: '60000', GENIE_TEST_STARTUP_UPDATE_MS: '90000' } : {}) };
     const child = spawn(LAUNCHER, ['serve'], { detached: !WIN, stdio: ['ignore', log, log], windowsHide: false, env });
@@ -1450,6 +1459,93 @@ async function hostUpdateLauncherEnds() {
     await pageShot(b, `${ROW}-after-${OS}.png`);
 }
 
+/** An update that is refused, then one that fails with the launcher started again in between (Tynn #1146). */
+async function hostUpdateFails() {
+    const extras = await addProcessAndSite(a);
+    step('10', 'the person stops one of the agents (≤ 30 s)');
+    const stopped = agents.pop();
+    await askPage(a, (id) => { (window.genieTest ?? window.genie).stopAgent(id); return true; }, stopped.id);
+    check(await until(() => (!alive(stopped.pid) ? true : null), 30_000) === true, `10a. ${stopped.name} does not run`);
+    const ready = async (id) => {
+        const checked = await wireCall(RUNTIME, 'launcher.check', [{ tools: false }], 600_000);
+        check(checked.ok && trackRow(checked.value, 'host')?.state === 'ready' && trackRow(checked.value, 'host')?.offer?.build === NEW, `${id}. the host ${NEW} is READY`, checked.reason ?? JSON.stringify(checked.value?.tracks));
+    };
+    await ready('10b');
+    const record = join(RUNTIME, 'host-update.json');
+
+    step('11', 'the launcher cannot write that it updates Genie, and refuses (≤ 240 s: the drain waits 120 s)');
+    // A folder where its file belongs: no file can be put there, as on a full disk.
+    rmSync(record, { force: true });
+    mkdirSync(record);
+    for (const ag of agents) ag.before = await ticksOf(a.cdp, ag.id);
+    const refusedAt = readOr(LIFECYCLE_LOG).length;
+    const first = await wireCall(RUNTIME, 'launcher.trayAct', [{ action: 'installHostUpdate' }], 15_000);
+    check(first.ok, '11a. the update was asked for', first.reason ?? '');
+    const refused = await until(async () => { const h = (await updatesNow())?.hostUpdate; return ['failed', 'done', 'rolled-back'].includes(h?.phase) ? h : null; }, 240_000, 1_000);
+    check(refused?.phase === 'failed' && String(refused.said).includes('could not write down that it updates Genie') && String(refused.said).includes(`Genie still runs on ${OLD}`), '11b. the launcher says why, and that Genie still runs', JSON.stringify(refused));
+    sameHostAndProviders('11c', 'after the refusal');
+    await ledgersStreamedThrough(a, '11d', 'through the refusal');
+    check(!/agents stop why=upgrade/.test(readOr(LIFECYCLE_LOG).slice(refusedAt)), '11e. no agent was stopped for it');
+    check(idsIn(RUNNING_AT_QUIT).length === 0, '11f. no list of who comes back is left: the next start brings back nobody from it', JSON.stringify(idsIn(RUNNING_AT_QUIT)));
+    const still = await runtimeNow(a);
+    check(keptIn(still)?.pid === extras.kept?.pid && siteIn(still)?.state === 'running', '11g. the kept process is the same one, and the site runs', JSON.stringify(still));
+    await until(async () => (await askPage(a, () => { const el = document.querySelector('[data-update-chip="error"]'); if (!el) return null; el.click(); return true; })), 30_000);
+    const why = await until(() => askPage(a, () => document.querySelector('[data-update-error]')?.textContent ?? null), 15_000);
+    check(String(why).includes('could not write down') && String(why).includes('Nothing was installed. Your sites still run'), "11h. Genie's own window says it", String(why));
+    await pageShot(a, `${ROW}-refused-${OS}.png`);
+    await endClient(a);
+    rmSync(record, { recursive: true, force: true });
+
+    await ready('12');
+    const everyBefore = (await processesNamed('stub-codex')) ?? [];
+    const beforeKeys = new Set(everyBefore.map((p) => p.key));
+    const lifecycleAt = readOr(LIFECYCLE_LOG).length;
+    const hostLogAt = readOr(HOST_LOG).length;
+    const said = () => readOr(LIFECYCLE_LOG).slice(lifecycleAt).split(/\r?\n/);
+    step('13', 'the update again: the host stands still as it stops its agents, and the launcher is ended (≤ 180 s)');
+    const oldLauncher = launcherPid();
+    const act = await wireCall(RUNTIME, 'launcher.trayAct', [{ action: 'installHostUpdate' }], 15_000);
+    check(act.ok, '13a. the update was asked for', act.reason ?? '');
+    const stops = await until(() => (said().some((l) => /agents stop why=upgrade/.test(l)) ? true : null), 180_000, 30);
+    hold(hostPid, true);
+    endPid(oldLauncher);
+    check(stops === true && alive(hostPid), '13b. CONTROL: the host was stopping its agents, and is still there', said().slice(-4).join(' | '));
+    check(await until(() => (!alive(oldLauncher) ? true : null), 10_000, 50) === true, `13c. CONTROL: the launcher ${oldLauncher} is gone`);
+    const written = readOr(record);
+    check(written.includes('"stopping"') && written.includes(String(hostPid)), '13d. CONTROL: what it was doing is written down, with the host it waits for', written.slice(0, 400));
+
+    step('14', `Genie is started again: it ends the host that stands still, and goes back from ${NEW} to ${OLD} (≤ 240 s)`);
+    startLauncher();
+    const over = await until(async () => { const h = (await updatesNow())?.hostUpdate; return ['failed', 'done', 'rolled-back'].includes(h?.phase) ? h : null; }, 240_000, 1_000);
+    const next = launcherPid();
+    if (next) launcherPids.add(next);
+    const rec = hostRecord();
+    keepHost(rec);
+    check(over?.phase === 'rolled-back' && String(over.said).includes(`so Genie went back to ${OLD}`), '14a. it went back, and says so', JSON.stringify(over));
+    check(hostGone(), `14b. the host that stood still, pid ${hostPid}, is gone`);
+    check(newHostSince(hostRun, rec, alive) !== null && rec?.build === OLD, `14c. one host runs, ${OLD}`, JSON.stringify(rec));
+    if (newHostSince(hostRun, rec, alive) === null) return;
+
+    step('15', 'what ran is back ONCE (≤ 120 s, then 10 s for a second start to show)');
+    const underNow = async () => { const m = parents(); return providerStarts(((await processesNamed('stub-codex')) ?? []).filter((p) => !beforeKeys.has(p.key) && descends(p.pid, rec.pid, m)), hostsSince(rec.pid, readOr(HOST_LOG), hostLogAt)).providers; };
+    await until(async () => ((await underNow()).length >= agents.length ? true : null), 120_000, 2_000);
+    await sleep(10_000);
+    const now = await underNow();
+    for (const p of now) restoredPids.add(p.pid);
+    check(now.length === agents.length, `15a. exactly ${agents.length} providers run: one for each agent that ran, none for the one the person had stopped`, JSON.stringify(now));
+    check(!said().some((l) => /safe mode: the last run did not end cleanly/.test(l)), '15b. not in safe mode', said().filter((l) => /safe mode/.test(l)).join(' | '));
+    check(await until(() => (idsIn(RUNNING_AT_QUIT).length === 0 ? true : null), 60_000) === true, '15c. the record is spent', JSON.stringify(idsIn(RUNNING_AT_QUIT)));
+
+    step('16', 'the same, read in a client of this row');
+    const b = keep(await openClient({ label: 'after', id: 16, port: PORT, launcherExe: LAUNCHER, hostBuild: rec.build }));
+    const runs = (id) => askPage(b, (it) => window.genieTest.agentDetail(it).then((d) => d?.session?.running === true), id);
+    for (const ag of agents) check(await until(async () => ((await runs(ag.id)) === true ? true : null), 60_000) === true, `16a. ${ag.name} runs`);
+    check((await runs(stopped.id)) === false, `16b. ${stopped.name}, which the person had stopped, does not`);
+    const again = await until(async () => { const r = await runtimeNow(b); return keptIn(r)?.state === 'running' && siteIn(r)?.state === 'running' ? r : null; }, 60_000) ?? await runtimeNow(b);
+    check(newRunSince(extras.kept, keptIn(again)) !== null && alive(keptIn(again).pid) && siteIn(again)?.state === 'running', '16c. the kept process and the site run again', JSON.stringify(again));
+    await saidByGenie(b, rec.build, { agents: agents.length, things: 'Your site and your process run again.' });
+}
+
 /** The notice of the update that failed, on a page of Genie's own window, or `null`; never the launcher's window. */
 async function failedNotice(session) {
     const frame = await callFunction((method, params) => session.cdp.send(method, params, 15_000), () => {
@@ -1478,7 +1574,7 @@ async function pressIn(session, selector) {
  * reason; still there in the next window; Updates opens the launcher's; Dismiss puts it away for good, and the launcher's
  * record stays as it was.
  */
-async function saidByGenie(session, hostBuild) {
+async function saidByGenie(session, hostBuild, back = { agents: AGENTS + (ROW === 'host-update-rollback' ? 1 : 0), things: '' }) {
     const plain = () => closeWhatsNew((expression) => session.cdp.evaluate(expression, 15_000));
     const next = async (label, id) => { await endClient(session); session = keep(await openClient({ label, id, port: PORT, launcherExe: LAUNCHER, hostBuild })); await plain(); };
     const kept = () => readOr(join(RUNTIME, 'host-update.json'));
@@ -1493,7 +1589,7 @@ async function saidByGenie(session, hostBuild) {
     const inIt = (option) => `[data-notice-toast="${said?.id}"] ${option}`;
     await pressIn(session, inIt('[data-action="deck-expand"]'));
     await sleep(600);
-    const all = `All ${AGENTS + (ROW === 'host-update-rollback' ? 1 : 0)} agents run again.`;
+    const all = [`All ${back.agents} agents came back.`, back.things].filter(Boolean).join(' ');
     check(await until(async () => ((await failedNotice(session))?.text.includes(all) ? true : null), 30_000) === true, `18b2. opened, it says what came back (Tynn #1146): "${all}"`, (await failedNotice(session))?.text);
     const whole = await failedNotice(session);
     check(reason !== '' && whole?.text.includes(reason) === true && whole.text.includes(`Genie still runs ${OLD}`), "18c. opened, it says the version that runs and the launcher's own reason", `${reason} :: ${whole?.text}`);
@@ -1932,6 +2028,7 @@ try {
     else if (ROW === 'host-update' || ROW === 'host-update-slow-tools') await hostUpdate(null);
     else if (HOST_BREAKS[ROW]) await hostUpdate(HOST_BREAKS[ROW]);
     else if (ROW === 'host-update-launcher-ends') await hostUpdateLauncherEnds();
+    else if (ROW === 'host-update-fails') await hostUpdateFails();
     else if (ROW === 'version-skew') await versionSkew();
     else if (ROW === 'launcher-first') await launcherFirst();
     else if (ROW === 'links') await links();
