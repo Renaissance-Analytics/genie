@@ -121,6 +121,7 @@ describe('the relay host, in genie-host, with no window', () => {
         const host = readFileSync('src/main/genie-host.ts', 'utf8');
         const at = (text: string) => { const i = host.indexOf(text); expect(i, text).toBeGreaterThan(0); return i; };
         const stands = at('letsPeopleIn();');
+        expect(host, 'and the link waits for it').toMatch(/new RelayHostService\(\{\s*ready: new Promise<void>\(\(resolve\) => \{ letsPeopleIn = resolve; \}\),/);
         for (const before of ['const remoteAccessHost = await RemoteAccessHost.open(', 'remoteAccessHost.remote.setLockAsk(', 'remoteAccessHost.remote.setMachineLock(', 'remoteAccessHost.remote.setSharedSites(']) expect(at(before), before).toBeLessThan(stands);
     });
 
