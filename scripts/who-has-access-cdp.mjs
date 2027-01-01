@@ -14,7 +14,7 @@
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { click, gone, has, text, uncover } from './cdp-hands.mjs';
+import { click, drawn, gone, has, text, uncover } from './cdp-hands.mjs';
 import { closeWhatsNew } from './cdp-whats-new.mjs';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
 import { askReal, REAL } from './real-tynn.mjs';
@@ -276,7 +276,7 @@ try {
         await click(mine, '[data-action="access-confirm"]');
         check(await has(mine, '[data-who-has-access="offline"]', 45_000) && /Tynn could not be reached.*This is what it said at/.test(await text(mine, PAGE) ?? ''), '10-it-says-so-and-when-the-list-is-from', await text(mine, '[data-access-notice]'));
         check(await has(mine, mara) && await off(mine, 'take-away') && await off(mine, 'end-link') && await off(mine, 'new-share-link'), '10b-the-list-stays-and-nothing-on-it-can-be-pressed');
-        check(await has(mine, '[data-action-refused="access.take-away"]', 15_000) && /Tynn could not be reached/.test(await text(mine, '[data-action-refused="access.take-away"]') ?? ''), '10c-the-press-says-it-was-not-done', await text(mine, '[data-action-refused]'));
+        check(await drawn(mine, '[data-action-refused="access.take-away"]', 15_000) && /Tynn could not be reached/.test(await text(mine, '[data-action-refused="access.take-away"]') ?? ''), '10c-the-press-says-it-was-not-done', await text(mine, '[data-action-refused]'));
         await shot(mine, '13-tynn-not-reached');
         tynn.mode = 'own';
         await click(mine, '[data-action="access-try-again"]');

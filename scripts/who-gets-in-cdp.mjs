@@ -14,7 +14,7 @@ import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { click, gone, has, text, uncover } from './cdp-hands.mjs';
 import { closeWhatsNew } from './cdp-whats-new.mjs';
-import { SHOP, seedLivedIn } from './lived-in/world.mjs';
+import { NOTES, SHOP, seedLivedIn } from './lived-in/world.mjs';
 import { HOST_WORKSTATION, MANAGED_WORKSTATION, twoGenies, until } from './two-genies-relay.mjs';
 
 const OUT = resolve(process.argv[2] ?? 'ci-out/who-gets-in');
@@ -115,12 +115,12 @@ async function ownComputer() {
     check(await click(mine, ALLOW) && await until(() => isIn(there), 30_000), '2d-after-Allow-it-is-in');
     check(await there.evaluate(() => window.genieTestRemote?.state()?.isOwner ?? null) !== false, '2e-with-its-owners-rights');
     // Its network is gone for a moment: it comes back by itself, and nobody is asked.
-    const joined = g.relay.asked.length;
     g.relay.drop();
     check(await until(async () => !(await isIn(there)), 20_000, 50), '2f-CONTROL-its-connection-was-lost');
     asked = false;
-    check(await until(async () => { asked ||= await mine.evaluate((s) => document.querySelector(s) !== null, CARD); return isIn(there); }, 60_000), '2g-it-is-back-by-itself', `${g.relay.asked.length - joined} | ${await text(there, 'body')}`);
+    check(await until(async () => { asked ||= await mine.evaluate((s) => document.querySelector(s) !== null, CARD); return isIn(there); }, 60_000), '2g-it-is-back-by-itself', await text(there, 'body'));
     check(!asked && !(await mine.evaluate((s) => document.querySelector(s) !== null, CARD)), '2h-and-nobody-was-asked-again');
+    check(await until(() => there.evaluate(() => window.genieTestRemote?.state()?.driving === true), 20_000), '2h-and-it-drives-again', await text(there, '[data-remote-says]'));
     await leave(there);
     // Closed by its person, it is another visit.
     await uncover(g.viewer);
@@ -212,7 +212,7 @@ async function ownComputer() {
 
     // ── SOMEBODY WITH SEVERAL WORKSPACES ── cannot come in yet, let in or not: said as tynn.ai says it.
     const SEVERAL = 'Access to several workspaces does not work yet, so this person cannot connect. Take it away, and give them one workspace on tynn.ai instead.';
-    const noor = { ...share('sh_noor', 'Noor Haddad', 'noor@example.com', 'control', [SHOP, 'sample'], 40, true), several_workspaces: true };
+    const noor = { ...share('sh_noor', 'Noor Haddad', 'noor@example.com', 'control', [SHOP, NOTES], 40, true), several_workspaces: true };
     const list = async (shares) => { tynn.shares = shares; await go(mine, 'genie://dashboard'); await go(mine, 'genie://settings/access'); return has(mine, '[data-access-several]', 20_000); };
     const allIn = tynn.shares;
     check(await list([...allIn, noor]) && await text(mine, '[data-access-several]') === SEVERAL, '6b-several-workspaces-say-that-they-do-not-work-yet', await text(mine, '[data-access-several]'));

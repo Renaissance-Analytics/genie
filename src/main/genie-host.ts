@@ -2071,7 +2071,8 @@ async function main(): Promise<void> {
     machineLock.onChange((lock) => remoteAccessHost.remote.setMachineLock(lock));
     machineLock.start();
     void tynnOpening.then((account) => {
-        account.onChange(() => { void relayHostService.register().then(() => machineLock.start(), () => machineLock.start()); machineLock.look(); if (!account.status().signedIn) remoteAccessHost.remote.forgetLetIn(); });
+        account.onChange(() => { void relayHostService.register().then(() => machineLock.start(), () => machineLock.start()); machineLock.look(); });
+        account.onChange(() => { if (!account.status().signedIn) remoteAccessHost.remote.forgetLetIn(); });
         machineLock.start();
     }, () => {});
     // What a share link's guest may open, and is shown (Tynn #1261): this host's own registry and front door, nothing else.
