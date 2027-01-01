@@ -182,7 +182,7 @@ import { shareLinksOver } from './tynn-share-links.js';
 import { AgentShutdownDrain } from '../core/agent-shutdown-drain.js';
 import { drainedCliUpdate, resumeAfterCliUpdate } from '../core/cli-update-drain.js';
 import { MovesOver } from '../core/moves-over.js';
-import { cutMoveItem, resumeAfterMove, resumeAfterMoveRolledBack } from '../core/workspace-move.js';
+import { cutMoveItem, moveToldItem, resumeAfterMove, resumeAfterMoveRolledBack } from '../core/workspace-move.js';
 import { WorkspaceMoves, nodeMoveDisk } from './workspace-move-host.js';
 import { MoveRecords } from './workspace-move-records.js';
 import { claudeConfigPlace, repairClaudeConfig } from './claude-config-repair.js';
@@ -1465,7 +1465,7 @@ async function main(): Promise<void> {
     /** The workspaces on their way to another folder (Tynn #1778), once there is something that moves them; an update waits for these. */
     let movesNow: WorkspaceMoves | null = null;
     const movingNames = (): string[] => (movesNow?.running() ?? []).map((id) => workspaceNamed(id) ?? 'a workspace');
-    const movesOver = new MovesOver(movingNames);
+    const movesOver = new MovesOver(movingNames, { possible: () => movesNow?.cancellable() === true, now: () => { for (const id of movesNow?.running() ?? []) void movesNow?.cancel(id); } });
     const updateHold = new UpdateHold({ file: join(runtime, 'update-hold.json'), log: (line) => { say(line); lifecycleLog(line); } });
     /** Nor does mail start a stopped agent. */
     const heldWakes = new HeldWakes();
@@ -1522,7 +1522,7 @@ async function main(): Promise<void> {
                 agents: () => hostRegistry.listAgents(),
                 probe: probeAtStop,
                 // A workspace on its way to another folder first (Tynn #1778): it can be cancelled in its dialog, and "proceed now" cuts it off.
-                waitForSafe: (reason, progress) => movesOver.wait(() => { progress({ waiting: [], moving: movingNames(), deadline: 0 }); }).then((goesOn) => { if (!goesOn) return { interrupted: [], forced: false, timedOut: false }; updateHold.begin(reason); holdWaiting(); return agentShutdown.begin(reason, progress); }).then(async (outcome) => {
+                waitForSafe: (reason, progress) => movesOver.wait(() => { progress({ waiting: [], moving: movingNames(), movesCancel: movesOver.canCancel(), deadline: 0 }); }).then((goesOn) => { if (!goesOn) return { interrupted: [], forced: false, timedOut: false }; updateHold.begin(reason); holdWaiting(); return agentShutdown.begin(reason, progress); }).then(async (outcome) => {
                     await comesBack.written();
                     if (outcome.interrupted.length) {
                         const line = `${reason}: stopping mid-turn: ${outcome.interrupted.map((a) => a.name).join(', ')}${outcome.timedOut ? ' (120-second wait expired)' : outcome.forced ? ' (proceed now chosen)' : ' (early acknowledgement)'}`;
@@ -1530,7 +1530,7 @@ async function main(): Promise<void> {
                     }
                     return outcome;
                 }),
-                force: () => { movesOver.force(); return agentShutdown.force(); },
+                force: (how) => { if (how === 'cancel-moves') return movesOver.cancel(); movesOver.force(); return agentShutdown.force(); },
                 release: () => { movesOver.release(); agentShutdown.release(); },
                 record: () => recordAtStop(),
                 // The upgrade stops every agent (Tynn #1085): said once, so the exits that follow are not read as restarts.
@@ -2661,7 +2661,7 @@ async function main(): Promise<void> {
             // Where each agent the last host stopped is now (Tynn #1153): the launcher's rollback screen says this, not a guess.
             restored: restoreStates.now(),
             // Whom an update waits for now (Tynn #1535): the launcher's window names those only.
-            waitingFor: ((now) => now && { ...now, moving: movesOver.now(), stopped: agentShutdown.ended().flatMap((a) => hostRegistry.find(a.id)?.name ?? []) })(agentShutdown.now() ?? (movesOver.now().length > 0 ? { waiting: [], ready: 0 } : null)),
+            waitingFor: ((now) => now && { ...now, moving: movesOver.now(), movesCancel: movesOver.canCancel(), stopped: agentShutdown.ended().flatMap((a) => hostRegistry.find(a.id)?.name ?? []) })(agentShutdown.now() ?? (movesOver.now().length > 0 ? { waiting: [], ready: 0 } : null)),
         }),
         heartbeat: hangWatchdog,
         crash: crashState,
@@ -3394,8 +3394,9 @@ async function main(): Promise<void> {
         const agent = hostRegistry.find(agentId);
         return agent ? [notSavedDeckItem({ agentId, agentName: agent.name, workspaceId: agent.workspaceId, state })] : [];
     });
-    // A move that was cut off and left an unfinished copy (Tynn #1778).
+    // A move that was cut off and waits, and how one ended, until it is read (Tynn #1778).
     const cutMoves = () => (movesNow?.cut() ?? []).map((cut) => cutMoveItem(cut, workspaceNamed(cut.workspaceId) ?? 'the workspace'));
+    const movesTold = () => (movesNow?.told() ?? []).map((told) => moveToldItem(told, workspaceNamed(told.workspaceId) ?? 'the workspace'));
     // The agents' mail, while it cannot be opened (Tynn #1257).
     const mailClosed = () => { const closed = own.inbox.closed(); return closed ? [mailClosedDeckItem(closed)] : []; };
     // That it was damaged, until the person closes it (Tynn #1684).
@@ -3410,7 +3411,7 @@ async function main(): Promise<void> {
         // What its hosting asks, and what waits for a window to ask it in (WindowElevation): before the split a window read the
         // latter from the hosting replica's dump; genie-host's own Deck says it now, to deck.watch and every client (2g-4d E2b).
         trust: [...(hostingStack?.trustDeckItems() ?? []), ...hostingElevation.deckItems()],
-        notices: [...attachHost.items(), ...limitNotices.items(Date.now()), ...playwrightInstaller.items(), ...phpPatchNotices.items(), ...notStarted.items(), ...cutMoves(), ...stalledTurns.items(), ...chatsNotSaved(), ...mailClosed(), ...mailLost(), ...accountStays.items(), ...agentsWider(), ...diskNotices(), ...securityNotices.items(), ...complianceHeld.items(), ...councilNotices.notices()],
+        notices: [...attachHost.items(), ...limitNotices.items(Date.now()), ...playwrightInstaller.items(), ...phpPatchNotices.items(), ...notStarted.items(), ...cutMoves(), ...movesTold(), ...stalledTurns.items(), ...chatsNotSaved(), ...mailClosed(), ...mailLost(), ...accountStays.items(), ...agentsWider(), ...diskNotices(), ...securityNotices.items(), ...complianceHeld.items(), ...councilNotices.notices()],
         attention: own.attention,
         inbox: own.inbox,
         agents: phoneAgents(), workspaceColor: path => workspaceColors.colorOf(path),
@@ -3762,7 +3763,7 @@ async function main(): Promise<void> {
             attach: attachHost,
             playwrightNotices: { retry: (id) => playwrightInstaller.retry(id), dismiss: (id) => playwrightInstaller.dismiss(id) },
             notStarted,
-            cutMoves: { answerCut: (id, answer) => workspaceMoves.answerCut(id, answer) },
+            cutMoves: { answerCut: (id, answer) => workspaceMoves.answerCut(id, answer), dismissTold: (id) => workspaceMoves.dismissTold(id) },
             phpPatchNotices: { dismiss: (id) => phpPatchNotices.dismiss(id), installRuntime: (id) => phpPatchNotices.installRuntime(id, { runtime: (version) => featureNative.php!.installVcRuntime!(version), pass: phpPatchPass }) },
             securityNotices: { dismiss: (id) => securityNotices.dismiss(id) },
             hostErrors,
@@ -3839,6 +3840,7 @@ async function main(): Promise<void> {
     const moveFileDelay = Math.min(5_000, Math.max(0, Number(process.env.GENIE_MOVE_FILE_DELAY_MS) || 0));
     const workspaceMoves: WorkspaceMoves = new WorkspaceMoves({
         refusal: () => movesOver.refusal(),
+        safeMode: safeNow,
         records: new MoveRecords(join(runtime, 'workspace-moves.json'), (line) => { say(line); lifecycleLog(line); }),
         registry: {
             workspace: (id) => { const w = hostRegistry.workspaceStates().find((x) => x.id === id); return w ? { id: w.id, path: w.path, asleep: w.asleep === true } : null; },
@@ -3945,7 +3947,9 @@ async function main(): Promise<void> {
         caseInsensitive: process.platform === 'win32',
         log: (line) => { say(line); lifecycleLog(line); },
     });
-    workspaceMoves.onChange(() => phoneTouch());
+    workspaceMoves.onChange(() => { phoneTouch(); movesOver.changed(); });
+    // One that waits for a disk goes on when that is there again.
+    setInterval(() => { void workspaceMoves.lookAgain(); }, 30_000).unref();
     // Its notice (Tynn #1778): the same way a phone and a window hear of any other.
     workspaceMoves.onCut(() => { phoneTouch(); pokeSummary(); });
     workspaceMoves.onRunning(() => { movesOver.changed(); pokeSummary(); });

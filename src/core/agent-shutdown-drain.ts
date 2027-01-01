@@ -19,7 +19,9 @@ export interface AgentDrainProgress { readonly waiting: readonly { id: string; n
     /** How many are ready: idle, or stopped already. Only where agents are ended when they are ready. */
     readonly ready?: number;
     /** The workspaces on their way to another folder, which are waited for before the agents, without a limit (Tynn #1778). */
-    readonly moving?: readonly string[]; }
+    readonly moving?: readonly string[];
+    /** Whether those moves can be cancelled from here; `asked`: they were. Absent from an older host, which would take a cancel for "go on now". */
+    readonly movesCancel?: boolean | 'asked'; }
 /** An agent whose session was ended before the common stop; `interrupted`: in the middle of a turn. */
 export interface EndedAgent { readonly id: string; readonly interrupted: boolean }
 export interface AgentDrainOutcome { readonly interrupted: readonly { id: string; name: string }[]; readonly forced: boolean; readonly timedOut: boolean; }

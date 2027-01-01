@@ -297,7 +297,7 @@ export class UpdatesService {
                 return true;
             case 'forceDrain':
                 if (!this.#mayInstall(caller)) throw new Error(NO_WINDOW_INSTALL);
-                return this.#host.forceDrain();
+                return this.#host.forceDrain(args[0] === 'cancel-moves' ? 'cancel-moves' : undefined);
             case 'state':
                 return this.#host.state();
             case 'check':
@@ -537,7 +537,7 @@ export function hostDrainAgents(input: {
     stopAll: (onLeft?: (left: number) => void) => Promise<void>;
     onRecordError?: (error: unknown) => void;
     waitForSafe?: DrainAgentsPort['waitForSafe'];
-    force?: () => boolean;
+    force?: DrainAgentsPort['force'];
     release?: () => void;
 }): DrainAgentsPort {
     return {
@@ -567,7 +567,7 @@ export function remoteUpdatesPort(service: UpdatesService): NonNullable<HostApiD
         check: () => service.call('check', [], caller) as Promise<UpdateState>,
         download: async () => (await service.call('download', [], caller)) === true,
         install: () => service.call('install', [], caller) as Promise<{ report: string }>,
-        forceDrain: async () => (await service.call('forceDrain', [], caller)) === true,
+        forceDrain: async (how) => (await service.call('forceDrain', how === undefined ? [] : [how], caller)) === true,
         notes: () => service.call('notes', [], caller) as Promise<UpdateState | null>,
         openLauncher: () => service.openLauncher(),
     };

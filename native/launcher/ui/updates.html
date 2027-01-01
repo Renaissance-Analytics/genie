@@ -88,6 +88,7 @@ html,body{height:100%;overflow:hidden;user-select:none}
       <h1 class="center">Updating the host</h1>
       <p class="muted center" id="host-lead"></p>
       <ul class="agents" id="host-agents"></ul>
+      <div class="foot" id="host-moves" hidden><div class="pair"><button class="btn" id="host-cancel-move">Cancel the move</button><button class="btn" id="host-go-on">Go on now</button></div></div>
       <p class="muted center" id="host-ready" hidden></p>
       <p class="muted center" id="host-said" style="line-height:20px;min-height:40px"></p>
       <div class="phases" id="phases"><span class="ph">1 · Pausing agents</span><span class="ph">2 · Swapping the host</span><span class="ph">3 · Bringing them back</span></div>
@@ -133,6 +134,9 @@ html,body{height:100%;overflow:hidden;user-select:none}
   var NAMES = { host: 'Host', client: 'Genie client', browser: 'Genie Browser', launcher: 'Launcher' };
   var ICONS = { host: 'i-host', client: 'i-window', browser: 'i-globe', launcher: 'i-rocket' };
   var dismissed = { error: null, back: null };
+  // When the wait for a move was answered here (Tynn #1778): the button says so until the host does, for ten seconds at most.
+  var answered = { cancel: 0, now: 0 };
+  function pressedNow(which) { return Date.now() - answered[which] < 10000; }
   var data = null;
 
   // Deterministic stardust (the mockup's): the same sparkle layout on every load, so screenshots are stable.
@@ -403,7 +407,18 @@ html,body{height:100%;overflow:hidden;user-select:none}
       : back;
     // A workspace on its way to another folder is waited for first (Tynn #1778); how long that takes is its size.
     var moving = phase === 'draining' && h.agents && Array.isArray(h.agents.moving) ? h.agents.moving : [];
-    if (moving.length > 0) $('host-lead').textContent = 'Genie waits until ' + moving.join(', ') + (moving.length === 1 ? ' is in its new folder' : ' are in their new folders') + '. A big workspace can take a while. You can cancel the move in Genie, in the workspace’s settings.';
+    var can = h.agents && h.agents.movesCancel, one = moving.length === 1;
+    if (moving.length > 0) $('host-lead').textContent = 'Genie waits until ' + moving.join(', ') + (moving.length === 1 ? ' is in its new folder' : ' are in their new folders') + '. This has no time limit: a big workspace can take a while.'
+      + (can === true && !pressedNow('cancel') ? ' “Cancel the move” leaves ' + (one ? 'it where it was.' : 'them where they were.') : can === 'asked' || pressedNow('cancel') ? ' The move is being cancelled: ' + (one ? 'it goes back to where it was.' : 'they go back to where they were.') : can === false ? ' The move can no longer be cancelled.' : '')
+      + ' “Go on now” cuts the move off and stops your agents without waiting for a safe point. Genie takes the move up again when it starts.';
+    if (moving.length === 0) answered = { cancel: 0, now: 0 };
+    $('host-moves').hidden = moving.length === 0;
+    var cancelling = can === 'asked' || pressedNow('cancel');
+    $('host-cancel-move').hidden = can !== true && !cancelling;
+    $('host-cancel-move').disabled = cancelling;
+    setText($('host-cancel-move'), cancelling ? 'Cancelling…' : 'Cancel the move');
+    $('host-go-on').disabled = pressedNow('now');
+    setText($('host-go-on'), pressedNow('now') ? 'Going on…' : 'Go on now');
     $('host-ready').hidden = !(ready > 0);
     if (ready > 0) $('host-ready').textContent = phase === 'draining'
       ? ready + (waiting.length > 0 ? ' other' : '') + (ready === 1 ? ' agent is' : ' agents are') + ' ready.'
@@ -475,6 +490,9 @@ html,body{height:100%;overflow:hidden;user-select:none}
   $('all').onclick = function () { $('all').disabled = true; say('applyAll'); };
   // Here at once; the launcher keeps it for the next window and the next launcher.
   function leaveBack(kind) { dismissed.back = data && data.hostUpdate && data.hostUpdate.at; say(kind); window.render(data); }
+  function answerMove(which, kind) { answered[which] = Date.now(); say(kind); window.render(data); }
+  $('host-cancel-move').onclick = function () { answerMove('cancel', 'cancelMoves'); };
+  $('host-go-on').onclick = function () { answerMove('now', 'hostNow'); };
   $('back-open').onclick = function () { leaveBack('openGenie'); };
   $('back-list').onclick = function () { leaveBack('seeUpdates'); };
   $('back-log').onclick = function () { say('hostLog'); };

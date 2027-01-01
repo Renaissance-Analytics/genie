@@ -64,7 +64,7 @@ export interface DeckAnswerPorts {
     readonly phpPatchNotices?: { dismiss(id: string): boolean; installRuntime?(id: string): Promise<boolean> };
     /** What was not started because Genie stopped (Tynn #1535). */
     readonly notStarted?: { dismiss(id: string): boolean };
-    readonly cutMoves?: Pick<import('./workspace-move-host.js').WorkspaceMoves, 'answerCut'>;
+    readonly cutMoves?: Pick<import('./workspace-move-host.js').WorkspaceMoves, 'answerCut' | 'dismissTold'>;
     /** A security alert Genie raised (Tynn #1118): Dismiss puts it away. Its Open uses `openExternal`. */
     readonly securityNotices?: { dismiss(id: string): boolean };
     /** What this host could not restore (Tynn #419; attach-host.ts): the item's action or Dismiss; a refusal is thrown in words. */
@@ -282,6 +282,9 @@ export async function answerDeck(action: DeckAnswerAction, ports: DeckAnswerPort
             if (!said.ok) throw new Error(said.reason);
             break;
         }
+        case 'dismiss-move-told':
+            if (!ports.cutMoves?.dismissTold(command.workspaceId)) throw new Error('That notice is gone already.');
+            break;
         case 'dismiss-not-started':
             if (!ports.notStarted?.dismiss(command.id)) throw new Error(`no such item ${command.id}`);
             break;

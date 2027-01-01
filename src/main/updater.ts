@@ -76,6 +76,7 @@ export interface InstallProgress {
     reason?: ShutdownReason;
     waiting?: AgentDrainProgress['waiting'];
     moving?: AgentDrainProgress['moving'];
+    movesCancel?: AgentDrainProgress['movesCancel'];
     deadline?: number;
     interrupted?: AgentDrainOutcome['interrupted'];
 }
@@ -125,7 +126,8 @@ export interface DrainAgentsPort {
     /** End every session; resolves once each stop has ended, reporting how many are still stopping as they do. */
     stopAll(onLeft?: (left: number) => void): Promise<void> | void;
     waitForSafe?(reason: ShutdownReason, progress: (state: AgentDrainProgress) => void): Promise<AgentDrainOutcome>;
-    force?(): boolean;
+    /** The person will not wait; `cancel-moves`: only the moves that are waited for are ended, and the wait goes on. */
+    force?(how?: 'cancel-moves'): boolean;
     release?(): void;
 }
 
@@ -235,7 +237,7 @@ export class UpdateHost {
     prepareQuit(): Promise<AgentDrainOutcome> {
         return this.waitForAgents('quit').catch((error: unknown) => { this.cancelDrain(); throw error; });
     }
-    forceDrain(): boolean { return this.drainReturnState !== null && (this.options.agents?.force?.() ?? false); }
+    forceDrain(how?: 'cancel-moves'): boolean { return this.drainReturnState !== null && (this.options.agents?.force?.(how) ?? false); }
     /** Shutdown failed/was abandoned, or its exit hook returned because this host survived. */
     cancelDrain(): void {
         const previous = this.drainReturnState;

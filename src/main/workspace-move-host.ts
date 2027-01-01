@@ -1,12 +1,12 @@
 import { randomBytes } from 'node:crypto';
 import { lstat, mkdir, readdir, realpath, rename, rmdir, stat, statfs, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { bytesWords, CANCELLABLE_PHASES, cancelledWords, cutOffLostWords, cutOffWords, isSameOrInside, moveNeedBytes, moveTarget, planMove, TAKEN_UP_NOTE, type CutMove, type CutMoveAnswer, type MoveMethod, type MovePreview, type MoveRecord, type MoveRecordStep, type MoveStatus, type RuntimeHeld } from '../core/workspace-move.js';
+import { bytesWords, CANCELLABLE_PHASES, cancelledWords, cutOffWords, isSameOrInside, moveNeedBytes, moveTarget, planMove, TAKEN_UP_NOTE, type CutMove, type CutMoveAnswer, type MoveMethod, type MovePreview, type MoveRecord, type MoveRecordStep, type MoveSize, type MoveStatus, type MoveTold, type RuntimeHeld } from '../core/workspace-move.js';
 import { sizeOf } from './dir-size.js';
 import { TRASH_PAYLOAD, TRASH_RECORD, trashFolder } from './trash-entry.js';
 import { copyTree, removeTreeNoFollow, scanTree, verifyTree, type CopyTreeOptions, type TreeManifest } from './workspace-move-copy.js';
 import { undoAll, type Undo } from './workspace-move-fixups.js';
-import { originalHolds } from './workspace-move-original.js';
+import { sameTree, type Same } from './workspace-move-same.js';
 
 /**
  * MOVE WORKSPACE, ON THE HOST (Tynn #1133; the owner, 2026-12-18: "a "Move Workspace" option in the workspace settings for
@@ -29,7 +29,7 @@ import { originalHolds } from './workspace-move-original.js';
  *  5. Only now is the ORIGINAL moved to a trash entry beside it (the shared .trash format, trash-entry.ts): a rename on its
  *     own disk, so nothing is deleted and nothing is copied twice. A trash that fails is said; the move still stands.
  *
- * THE WAY BACK. Any failure before the switch has taken hold rolls back: the fixes are undone, the partial copy is removed
+ * THE WAY BACK. Any failure before the switch rolls back: the fixes are undone, the partial copy is removed
  * WITHOUT following a link (removeTreeNoFollow), the registry keeps the old folder, the workspace wakes, and its agents
  * start again where they were. The original is never written to: the copy reads it, and only the trash touches it, last.
  *
@@ -55,9 +55,18 @@ import { originalHolds } from './workspace-move-original.js';
  *  - CANCEL DURING THE DRAIN ends the wait for safe points at once (its AbortSignal), not after the drain's 120 s bound.
  *
  * CUT OFF (Tynn #1778). Each step is written down before it is taken (core MoveRecord, `records`), and dropped when the move
- * ends. A host that finds one at its start (`takeUp`) looks where the files are. All of them in the new folder: the move goes
- * on from there (every fix can be made twice). Not all: the workspace wakes where it was, and an unfinished copy is told, with
- * its size, and never removed without the person's word (`cut`, `answerCut`).
+ * ends. A host that finds one at its start (`takeUp`) looks where the files are:
+ *  - Genie names the new folder already: the move only goes forward from there (`#forward`, every fix can be made twice);
+ *  - every file is in the new folder: a copy is compared with the original again, every byte, and only then switched to;
+ *  - otherwise the workspace wakes where it was, and a copy that is left is told, with its size, and goes to the trash only on
+ *    the person's word (`cut`, `answerCut`);
+ *  - a folder it needs cannot be seen (its disk is not connected), or Genie is in safe mode: nothing is done and nothing is
+ *    forgotten, and the notice says so.
+ * How it ended is told until it is read (`told`), and so is what did not start again after any move.
+ *
+ * NO WAY BACK AFTER THE SWITCH. Once Genie names the new folder, agents may have worked there, so nothing removes it or renames
+ * it back: what fails from then on is said and left standing. The steps after the switch are one function, `#forward`, which
+ * has no way back to take.
  */
 
 export interface MoveAgent { readonly id: string; readonly name: string; readonly running: boolean; readonly inTurn: boolean }
@@ -80,11 +89,17 @@ export interface WorkspaceMoveDisk {
     copy(source: string, target: string, progress: (p: { files: number; bytes: number }) => void, signal?: AbortSignal): Promise<TreeManifest>;
     verify(manifest: TreeManifest, target: string): Promise<{ ok: true } | { ok: false; reason: string }>;
     remove(path: string): Promise<void>;
-    /** Whether the original has everything that is in an unfinished copy of it (workspace-move-original.ts). Absent: not known, so nothing is removed. */
-    holds?(original: string, copy: string, since: number): Promise<{ ok: true } | { ok: false; reason: string }>;
+    /** Whether the original and its copy are the same (workspace-move-same.ts). Absent: not known, so a move that was cut off is not finished. */
+    same?(original: string, copy: string, options: { readonly since: number | null; readonly signal?: AbortSignal; readonly onProgress?: (done: { readonly files: number; readonly bytes: number }) => void }): Promise<Same>;
+    /** What stands at a path. `gone`: the folder it was in is there, and it is not. `unseen`: nobody can tell. */
+    see?(path: string): Promise<Seen>;
+    /** What tells the disk a folder is on from another one; `null` = the folder is not there. */
+    mark?(folder: string): Promise<string | null>;
     /** Move the original into a trash entry beside it; resolves to where it is now. */
     trash(original: string, record: { workspaceId: string; to: string }): Promise<string>;
 }
+
+export type Seen = 'files' | 'empty' | 'gone' | 'unseen';
 
 export interface WorkspaceMovePorts {
     readonly registry: {
@@ -119,7 +134,13 @@ export interface WorkspaceMovePorts {
     readonly disk: WorkspaceMoveDisk;
     readonly fixups: { apply(input: { workspaceId: string; source: string; target: string; manifest: TreeManifest; method: MoveMethod }): Promise<{ notes: readonly string[]; undo: readonly Undo[] }> };
     /** The moves that have not ended, kept on disk; written before this returns. Absent: a move cut off is not known afterwards. */
-    readonly records?: { list(): readonly MoveRecord[]; put(record: MoveRecord): void; drop(workspaceId: string): void };
+    readonly records?: {
+        list(): readonly MoveRecord[]; put(record: MoveRecord): void; drop(workspaceId: string): void;
+        /** How a move ended, until the person has read it. */
+        told?(): readonly MoveTold[]; tell?(told: MoveTold): void; read?(workspaceId: string): void;
+    };
+    /** Genie is in safe mode: nothing goes on by itself. */
+    readonly safeMode?: () => boolean;
     /** Why no move may begin now (an update is about to stop this host), or `null`. */
     readonly refusal?: () => string | null;
     readonly caseInsensitive?: boolean;
@@ -138,6 +159,48 @@ const codeOf = (error: unknown): string => (error as NodeJS.ErrnoException | nul
 /** `asked`: the agents it wanted to stop. */
 interface MoveControl { readonly asked: string[]; readonly abort: AbortController; cancellable: boolean; cancelled: boolean; refresh: () => void }
 
+/** A running move: its words, its record and what it stopped. */
+class Run {
+    status: MoveStatus;
+    method: MoveMethod;
+    held: RuntimeHeld;
+    /** The agents it stopped. */
+    agents: MoveRecord['agents'];
+    quietAt: number | undefined;
+    marks: MoveRecord['marks'];
+    readonly source: string;
+    readonly target: string;
+    /** What the person is told beside the end of it: something did not start again, or is left to do. */
+    readonly troubles: string[] = [];
+    readonly #notes: string[] = [];
+
+    constructor(private readonly p: WorkspaceMovePorts, readonly workspaceId: string, readonly of: Pick<MoveRecord, 'source' | 'target' | 'destination' | 'method' | 'total'>, readonly control: MoveControl, readonly cutOff: MoveRecord | null, private readonly emit: (status: MoveStatus) => void) {
+        this.source = of.source; this.target = of.target; this.method = of.method;
+        this.held = cutOff?.held ?? { processes: [] }; this.agents = cutOff?.agents ?? []; this.quietAt = cutOff?.quietAt; this.marks = cutOff?.marks;
+        this.status = { workspaceId, phase: 'draining', source: of.source, target: of.target, total: of.total, copied: { files: 0, bytes: 0 }, error: null, trashedTo: null, notes: [], startedAt: this.now(), endedAt: null, method: of.method, cancellable: true };
+        control.refresh = () => this.set({});
+    }
+    now(): number { return (this.p.now ?? Date.now)(); }
+    log(line: string): void { try { this.p.log?.(`workspace move ${this.workspaceId}: ${line}`); } catch { /* a log never stops a move */ } }
+    note(...words: readonly string[]): void { this.#notes.push(...words); }
+    trouble(words: string): void { this.#notes.push(words); this.troubles.push(words); }
+    get notes(): readonly string[] { return this.#notes; }
+    set(patch: Partial<MoveStatus>): void {
+        const status = { ...this.status, ...patch, notes: [...this.#notes] };
+        this.status = { ...status, cancellable: this.control.cancellable && !this.control.cancelled && CANCELLABLE_PHASES.includes(status.phase) };
+        this.emit(this.status);
+    }
+    /** The step about to be taken, on disk before it is. One that cannot be written stops the move, never its way back. */
+    next(step: MoveRecordStep, more: Partial<MoveRecord> = {}): void {
+        this.p.records?.put({
+            workspaceId: this.workspaceId, source: this.source, target: this.target, destination: this.of.destination, method: this.method, step, held: this.held, startedAt: this.cutOff?.startedAt ?? this.status.startedAt, total: this.status.total,
+            agents: this.agents, ...(this.quietAt === undefined ? {} : { quietAt: this.quietAt }), ...(this.marks ? { marks: this.marks } : {}), ...more,
+        });
+    }
+    /** Its `next`, where a refusal puts back what there is. */
+    wrote(step: MoveRecordStep): string | null { try { this.next(step); return null; } catch (error) { return `Genie could not write down its next step (${reasonOf(error)})`; } }
+}
+
 export class WorkspaceMoves {
     readonly #ports: WorkspaceMovePorts;
     readonly #status = new Map<string, MoveStatus>();
@@ -146,8 +209,10 @@ export class WorkspaceMoves {
     readonly #control = new Map<string, MoveControl>();
     readonly #listeners = new Set<(status: MoveStatus) => void>();
     readonly #cut = new Map<string, CutMove>();
+    readonly #told = new Map<string, MoveTold>();
     readonly #cutListeners = new Set<() => void>();
     readonly #runningListeners = new Set<() => void>();
+    #looking = false;
     /** An unfinished copy being removed: nothing else may begin there, but it is no move. */
     readonly #removing = new Set<string>();
 
@@ -160,120 +225,252 @@ export class WorkspaceMoves {
 
     /** Whether a move runs now, and of which workspaces: what a Quit or an update says and waits for. */
     running(): readonly string[] { return [...this.#busy].filter((id) => !this.#removing.has(id)); }
+    /** Whether one of them can still be cancelled. */
+    cancellable(): boolean { return this.running().some((id) => { const c = this.#control.get(id); return c?.cancellable === true && !c.cancelled && CANCELLABLE_PHASES.includes(this.#status.get(id)?.phase ?? 'draining'); }); }
     onRunning(listener: () => void): () => void { this.#runningListeners.add(listener); return () => { this.#runningListeners.delete(listener); }; }
     #take(workspaceId: string): void { this.#busy.add(workspaceId); this.#runningChanged(); }
     #free(workspaceId: string): void { this.#busy.delete(workspaceId); this.#runningChanged(); }
     #runningChanged(): void { for (const l of this.#runningListeners) { try { l(); } catch { /* an observer never owns the move */ } } }
 
-    /** The moves that were cut off and left an unfinished copy, which wait for the person's word. */
+    /** The moves that were cut off and wait for the person, or for a disk. */
     cut(): readonly CutMove[] { return [...this.#cut.values()]; }
+    /** How moves ended, until the person has read it. */
+    told(): readonly MoveTold[] { return [...this.#told.values()]; }
+    /** Either of them changed. */
     onCut(listener: () => void): () => void { this.#cutListeners.add(listener); return () => { this.#cutListeners.delete(listener); }; }
     #cutIs(workspaceId: string, cut: CutMove | null): void {
         if (cut) this.#cut.set(workspaceId, cut); else if (!this.#cut.delete(workspaceId)) return;
-        for (const l of this.#cutListeners) { try { l(); } catch { /* an observer never owns the move */ } }
+        this.#noticesChanged();
     }
+    #noticesChanged(): void { for (const l of this.#cutListeners) { try { l(); } catch { /* an observer never owns the move */ } } }
+    /** On disk, so that it is there after another start too; where that fails it is told all the same. */
+    #tell(told: MoveTold): void {
+        this.#told.set(told.workspaceId, told);
+        try { this.#ports.records?.tell?.(told); } catch (error) { this.#ports.log?.(`workspace move ${told.workspaceId}: how it ended could not be kept: ${reasonOf(error)}`); }
+        this.#noticesChanged();
+    }
+    dismissTold(workspaceId: string): boolean {
+        if (!this.#told.delete(workspaceId)) return false;
+        try { this.#ports.records?.read?.(workspaceId); } catch (error) { this.#ports.log?.(`workspace move ${workspaceId}: that it was read could not be kept: ${reasonOf(error)}`); }
+        this.#noticesChanged();
+        return true;
+    }
+    /** What cannot be taken away now is looked at again by the next host, which finds nothing to do. */
+    #drop(workspaceId: string): void { try { this.#ports.records?.drop(workspaceId); } catch (error) { this.#ports.log?.(`workspace move ${workspaceId}: its record could not be taken away: ${reasonOf(error)}`); } }
 
     /**
      * WHAT A HOST BEFORE THIS ONE WAS MOVING WHEN IT ENDED (Tynn #1778), once, when this host has started: each is taken up
-     * where it stood, or told. Resolves when all of them have ended.
+     * where it stood, or told. In safe mode nothing goes on by itself, so each is offered. Resolves when all of them have ended.
      */
     async takeUp(): Promise<void> {
-        await Promise.all((this.#ports.records?.list() ?? []).map(async (record) => {
-            const { workspaceId } = record;
-            if (this.#busy.has(workspaceId)) return;
-            // Taken out of Genie, or pointed at some other folder by hand since: that is the person's word on it.
-            const ws = this.#ports.registry.workspace(workspaceId);
-            if (!ws || (ws.path !== record.source && ws.path !== record.target)) { this.#ports.records?.drop(workspaceId); return; }
-            this.#take(workspaceId);
-            const control: MoveControl = { asked: [], abort: new AbortController(), cancellable: false, cancelled: false, refresh: () => {} };
-            const run = this.#takeUpOne(record, control).finally(() => { this.#free(workspaceId); this.#running.delete(workspaceId); });
-            this.#running.set(workspaceId, run.then(() => this.#status.get(workspaceId)!));
-            await run.catch((error: unknown) => { this.#ports.log?.(`workspace move ${workspaceId}: could not be taken up: ${reasonOf(error)}`); });
-        }));
+        for (const told of this.#ports.records?.told?.() ?? []) this.#told.set(told.workspaceId, told);
+        if (this.#told.size > 0) this.#noticesChanged();
+        await Promise.all((this.#ports.records?.list() ?? []).map((record) => this.#look(record, this.#ports.safeMode?.() === true)));
+    }
+
+    /** Those that wait for a disk, asked from time to time: one that is there again goes on. */
+    async lookAgain(): Promise<void> {
+        if (this.#looking || this.#ports.safeMode?.() === true || (this.#ports.refusal?.() ?? null) !== null) return;
+        this.#looking = true;
+        try {
+            await Promise.all((this.#ports.records?.list() ?? []).map(async (record) => {
+                const cut = this.#cut.get(record.workspaceId);
+                if (cut?.what !== 'missing' || cut.pressed !== undefined) return;
+                const seen = await Promise.all((cut.missing ?? []).map((path) => this.#see(record, path)));
+                if (seen.some((s) => s === 'files') && this.#cut.get(record.workspaceId) === cut) await this.#look(record, false);
+            }));
+        } finally { this.#looking = false; }
+    }
+
+    /** One record: nobody's any more, asked about already, offered (`hold`), or taken up. Never throws. */
+    async #look(record: MoveRecord, hold: boolean): Promise<void> {
+        const { workspaceId } = record;
+        if (this.#busy.has(workspaceId)) return;
+        // Taken out of Genie, or pointed at some other folder by hand since: that is the person's word on it.
+        const ws = this.#ports.registry.workspace(workspaceId);
+        if (!ws || (ws.path !== record.source && ws.path !== record.target)) { this.#drop(workspaceId); this.#cutIs(workspaceId, null); return; }
+        if (record.step === 'cut') { await this.#ask(record); return; }
+        if (hold) { this.#cutIs(workspaceId, { ...this.#cutOf(record), what: 'waits' }); return; }
+        const control: MoveControl = { asked: [], abort: new AbortController(), cancellable: false, cancelled: false, refresh: () => {} };
+        this.#take(workspaceId);
+        this.#control.set(workspaceId, control);
+        const run = this.#takeUpOne(record, control).then(() => { if (this.#cut.get(workspaceId)?.pressed !== undefined) this.#cutIs(workspaceId, null); }, (error: unknown) => {
+            // Its record is there still: it can be asked for again, now or at the next start.
+            this.#ports.log?.(`workspace move ${workspaceId}: could not be taken up: ${reasonOf(error)}`);
+            this.#cutIs(workspaceId, { ...this.#cutOf(record), what: 'waits', refused: `Genie could not go on with this move: ${reasonOf(error)}.` });
+        }).finally(() => { this.#free(workspaceId); this.#running.delete(workspaceId); this.#control.delete(workspaceId); });
+        this.#running.set(workspaceId, run.then(() => this.#status.get(workspaceId)!));
+        await run;
+    }
+
+    #cutOf({ workspaceId, source, target, startedAt, why, notes }: MoveRecord): Omit<CutMove, 'what'> { return { workspaceId, source, target, at: startedAt, left: null, why, notes }; }
+
+    /** What stands at one of its two folders. A disk that is not there is not the same as a folder that is gone. */
+    async #see(record: MoveRecord, path: string): Promise<Seen> {
+        const { disk } = this.#ports;
+        if (!disk.see) return !(await disk.exists(path).catch(() => false)) ? 'gone' : await disk.isEmptyDir(path).catch(() => false) ? 'empty' : 'files';
+        const seen = await disk.see(path).catch(() => 'unseen' as const);
+        if (seen === 'files' || seen === 'unseen') return seen;
+        // On Linux the folder a disk is mounted on stays when the disk is gone: then another disk answers there.
+        const was = path === record.source ? record.marks?.source : record.marks?.destination;
+        const now = was ? await disk.mark?.(path === record.source ? splitLast(path).parent : record.destination).catch(() => null) : null;
+        return was && !sameDisk(was, now ?? null) ? 'unseen' : seen;
+    }
+
+    /** The notice of a copy that is left: there at once, with its size when it is counted. That is no move, and nobody waits for it. */
+    async #ask(record: MoveRecord): Promise<void> {
+        const { workspaceId, target } = record, seen = await this.#see(record, target);
+        if (seen === 'unseen') { this.#cutIs(workspaceId, { ...this.#cutOf(record), what: 'missing', missing: [target], runs: true }); return; }
+        if (seen !== 'files') { this.#drop(workspaceId); this.#cutIs(workspaceId, null); return; }
+        const cut: CutMove = { ...this.#cutOf(record), what: 'copy-left' };
+        this.#cutIs(workspaceId, cut);
+        const size = await this.#ports.disk.size(target).catch(() => null), now = this.#cut.get(workspaceId);
+        // Pressed meanwhile, or answered: what stands there then is left as it is.
+        if (size && now === cut) this.#cutIs(workspaceId, { ...cut, left: { files: size.files, bytes: size.bytes, ...(size.truncated ? { atLeast: true as const } : {}) } });
     }
 
     async #takeUpOne(record: MoveRecord, control: MoveControl): Promise<void> {
-        const p = this.#ports;
-        const { workspaceId, source, target, method, step } = record;
-        const there = (path: string) => p.disk.exists(path).catch(() => false);
-        const [old, fresh] = [await there(source), (await there(target)) && !(await p.disk.isEmptyDir(target).catch(() => false))];
-        const left = async (): Promise<CutMove> => {
-            const size = await p.disk.size(target).catch(() => null);
-            return { workspaceId, source, target, left: size && { files: size.files, bytes: size.bytes, ...(size.truncated ? { atLeast: true as const } : {}) }, at: record.startedAt };
-        };
-        if (step === 'cut') {
-            if (fresh && old) this.#cutIs(workspaceId, await left()); else p.records?.drop(workspaceId);
+        const p = this.#ports, { workspaceId, source, target, method, step } = record;
+        const ws = p.registry.workspace(workspaceId)!;
+        const [old, fresh] = await Promise.all([this.#see(record, source), this.#see(record, target)]);
+        const run = this.#newRun(workspaceId, record, control, record);
+        run.log(`cut off at "${step}", taken up again: from ${source} (${old}) to ${target} (${fresh})`);
+        const missing = (...paths: readonly string[]): void => { run.log(`waits: ${paths.join(' and ')} cannot be seen`); this.#cutIs(workspaceId, { ...this.#cutOf(record), what: 'missing', missing: paths }); };
+        // Genie names the new folder: forward from there, whatever the record says.
+        if (ws.path === target) {
+            if (fresh !== 'files') { missing(target); return; }
+            await this.#forward(run, { old, again: true });
             return;
         }
-        const whole = step === 'fixing' || step === 'switched' || (method === 'rename' && !old);
-        if (fresh && whole) { await this.#move(workspaceId, source, target, null, null, false, record.destination, control, record); return; }
-        const now = p.now ?? Date.now;
-        const ended = (error: string, notes: readonly string[] = []): void => {
-            p.log?.(`workspace move ${workspaceId}: ${error}`);
-            const status: MoveStatus = { workspaceId, phase: 'failed', source, target, total: record.total, copied: { files: 0, bytes: 0 }, error, trashedTo: null, notes, startedAt: record.startedAt, endedAt: now(), method, cancellable: false };
-            this.#status.set(workspaceId, status);
-            for (const l of this.#listeners) { try { l(status); } catch { /* an observer never owns the move */ } }
-        };
-        if (!old) { ended(cutOffLostWords(source, target)); return; }
-        // It runs where it was. What was already made to name the new folder names the old one again.
-        const notes: string[] = [];
-        if (step === 'back' && p.disk.scan) {
-            try { notes.push(...(await p.fixups.apply({ workspaceId, source: target, target: source, manifest: await p.disk.scan(source), method })).notes); } catch (error) { notes.push(`Some paths may still name ${target}: ${reasonOf(error)}.`); }
+        // A rename moves all files at once: where they are not in the old folder, they are in the new one.
+        if (method === 'rename' && old !== 'files') {
+            if (fresh !== 'files') { missing(source, target); return; }
+            await this.#finish(run, old);
+            return;
         }
-        const cut = method === 'copy' && fresh ? await left() : null;
-        if (cut) p.records?.put({ ...record, step: 'cut' });
-        // Cut before the hibernation: it is awake, and this host has started what is in it.
-        if (p.registry.workspace(workspaceId)?.asleep) try { notes.push(...(await p.runtime.resume(workspaceId, record.held, { from: source, to: source }))); } catch (error) { notes.push(`The workspace could not be woken: ${reasonOf(error)}. Wake it from its Settings.`); }
-        await this.#startAgain(workspaceId, record.agents, notes, true);
-        if (!cut) p.records?.drop(workspaceId);
-        ended(cutOffWords(source), notes);
-        if (cut) this.#cutIs(workspaceId, cut);
+        if (method === 'copy' && (step === 'fixing' || step === 'switched') && fresh === 'files') {
+            if (old === 'unseen' || old === 'empty') { missing(source); return; }
+            // Every file had been copied and checked. The original is gone by the person's own hand: then this is all there is.
+            if (old === 'files') {
+                if (!ws.asleep) { await this.#settle(run, fresh, 'It was woken in its old folder before the move was finished.'); return; }
+                control.cancellable = true;
+                run.set({ phase: 'verifying' });
+                const same: Same = await p.disk.same?.(source, target, { since: null, signal: control.abort.signal, onProgress: (copied) => { run.set({ copied }); } }) ?? { ok: false, reason: 'Genie could not compare the two folders.' };
+                control.cancellable = false;
+                if (!same.ok) { await this.#settle(run, fresh, control.cancelled ? 'You cancelled this move.' : same.reason); return; }
+            }
+            await this.#finish(run, old);
+            return;
+        }
+        if (old !== 'files') { missing(source); return; }
+        await this.#settle(run, fresh);
     }
 
-    /** The agents a move stopped, started again; what did not start, in words. `cutOff`: one that runs already was brought back by this host. */
-    async #startAgain(workspaceId: string, agents: MoveRecord['agents'], notes: string[], cutOff: boolean): Promise<void> {
-        for (const agent of agents) {
-            if (cutOff && this.#ports.agents.list(workspaceId).some((a) => a.id === agent.id && a.running)) continue;
+    /** Every file is in the new folder, and Genie still names the old one. */
+    async #finish(run: Run, old: Seen): Promise<void> {
+        const rename = run.method === 'rename';
+        let manifest: TreeManifest;
+        try { manifest = await this.#ports.disk.scan!(run.target); } catch (error) {
+            const why = `The new folder could not be read (${reasonOf(error)})`;
+            if (rename) await this.#rollback(run, null, why, [], 'rename-back'); else await this.#settle(run, 'files', `${why}.`);
+            return;
+        }
+        run.set({ total: { files: manifest.files, bytes: manifest.bytes }, copied: { files: manifest.files, bytes: manifest.bytes } });
+        await this.#fixAndSwitch(run, manifest, async (why, undo) => {
+            if (rename) return this.#rollback(run, manifest, why, undo, 'rename-back');
+            // The copy is whole: it is not removed, the person is asked.
+            for (const failed of await undoAll(undo)) run.trouble(`Could not undo: ${failed}`);
+            return this.#settle(run, 'files', `${why}.`);
+        }, { old, again: false });
+    }
+
+    /** It runs where it was. `why`: a copy that was whole was not used. */
+    async #settle(run: Run, fresh: Seen, why?: string): Promise<MoveStatus> {
+        const p = this.#ports, { workspaceId, source, target, method } = run;
+        // What was already made to name the new folder names the old one again.
+        if (run.cutOff?.step === 'back' && p.disk.scan) {
+            try { run.note(...(await p.fixups.apply({ workspaceId, source: target, target: source, manifest: await p.disk.scan(source), method })).notes); } catch (error) { run.trouble(`Some paths may still name ${target}: ${reasonOf(error)}.`); }
+        }
+        await this.#resume(run, source);
+        await this.#startAgain(run);
+        // Before the first file was copied, what is in that folder is somebody else's.
+        const left = method === 'copy' && run.cutOff?.step !== 'stopping' && (fresh === 'files' || fresh === 'unseen');
+        if (!left) return this.#end(run, 'failed', cutOffWords(source));
+        // Written only now: cut once more before this, the next host wakes it and starts its agents again.
+        const more = { ...(why === undefined ? {} : { why }), ...(run.troubles.length > 0 ? { notes: [...run.troubles] } : {}) };
+        try { run.next('cut', more); } catch (error) { run.log(`that it was cut off could not be written down: ${reasonOf(error)}`); }
+        run.log(cutOffWords(source));
+        run.set({ phase: 'failed', error: why === undefined ? cutOffWords(source) : `${why} The workspace stays at ${source}.`, endedAt: run.now() });
+        void this.#ask({ ...run.cutOff!, step: 'cut', ...more }).catch((error: unknown) => { run.log(`its notice: ${reasonOf(error)}`); });
+        return run.status;
+    }
+
+    /** The end of a move. The person is told when nobody followed it, or something is left to do. */
+    #end(run: Run, phase: 'done' | 'failed' | 'cancelled', error: string | null, trashedTo: string | null = null): MoveStatus {
+        const { workspaceId } = run, cutOff = run.cutOff !== null, path = this.#ports.registry.workspace(workspaceId)?.path ?? run.source;
+        if (error !== null) run.log(phase === 'cancelled' ? 'cancelled' : `failed: ${error}`);
+        if (cutOff || run.troubles.length > 0) this.#tell({ workspaceId, at: run.now(), what: path === run.target ? 'moved' : 'stayed', path, cutOff, trashedTo, notes: [...(!cutOff && error !== null && phase === 'failed' ? [error] : []), ...run.troubles] });
+        this.#drop(workspaceId);
+        run.set({ phase, error, trashedTo, endedAt: run.now() });
+        return run.status;
+    }
+
+    /** The agents a move stopped, started again; what did not start, in words. After a cut, one that runs already was brought back by this host. */
+    async #startAgain(run: Run): Promise<void> {
+        for (const agent of run.agents) {
+            if (run.cutOff && this.#ports.agents.list(run.workspaceId).some((a) => a.id === agent.id && a.running)) continue;
             let step: Step;
             try { step = await this.#ports.agents.start(agent.id, agent.resume); } catch (error) { step = { ok: false, reason: reasonOf(error) }; }
-            if (!step.ok) notes.push(`${agent.name} did not start again: ${step.reason}. Start it from its lane.`);
+            if (!step.ok) run.trouble(`${agent.name} did not start again: ${step.reason}. Start it from its lane.`);
         }
     }
 
-    /** The person's word about an unfinished copy. It is removed only when the original has everything that is in it. */
+    /** Woken in `at`, with what the hibernation stopped. */
+    async #resume(run: Run, at: string): Promise<void> {
+        const p = this.#ports, { workspaceId } = run;
+        // Cut after it was woken: this host has started what is in it.
+        if (run.cutOff && p.registry.workspace(workspaceId)?.asleep !== true) return;
+        try { run.note(...(await p.runtime.resume(workspaceId, run.held, { from: run.source, to: at }))); } catch (error) { run.trouble(`The workspace could not be woken: ${reasonOf(error)}. Wake it from its Settings.`); }
+    }
+
+    /** The person's word about a move that was cut off. */
     async answerCut(workspaceId: string, answer: CutMoveAnswer): Promise<{ ok: true } | { ok: false; reason: string }> {
-        const p = this.#ports;
-        const cut = this.#cut.get(workspaceId);
-        if (!cut) return { ok: false, reason: 'There is no unfinished copy of this workspace any more.' };
+        const p = this.#ports, cut = this.#cut.get(workspaceId);
+        if (!cut) return { ok: false, reason: 'This move no longer waits for an answer.' };
         if (this.#busy.has(workspaceId)) return { ok: false, reason: this.#removing.has(workspaceId) ? 'Genie is already at work on this copy.' : ALREADY };
-        const destination = p.records?.list().find((r) => r.workspaceId === workspaceId)?.destination;
-        if (answer !== 'leave') {
-            // Never a folder a workspace runs from, in it or around it.
-            const ci = p.caseInsensitive === true;
-            const inUse = (): string | null => {
-                const user = p.registry.list().find((w) => isSameOrInside(w.path, cut.target, ci) || isSameOrInside(cut.target, w.path, ci));
-                return user ? `A workspace runs from ${user.path} now, so it was not removed.` : null;
-            };
-            const used = inUse();
-            if (used !== null) return { ok: false, reason: used };
-            const { refused: _before, ...rest } = cut;
-            // The notice says what is being done, and afterwards why it was not: both can take minutes for a large copy.
-            const not = (reason: string): { ok: false; reason: string } => { this.#cutIs(workspaceId, { ...rest, refused: reason }); return { ok: false, reason }; };
-            this.#removing.add(workspaceId);
-            this.#take(workspaceId);
-            try {
-                this.#cutIs(workspaceId, { ...rest, doing: 'comparing', pressed: answer });
-                const whole = await p.disk.holds?.(cut.source, cut.target, cut.at) ?? { ok: false as const, reason: 'Nothing was removed: Genie could not compare it with the original.' };
-                if (!whole.ok) return not(whole.reason);
-                const since = inUse();
-                if (since !== null) return not(since);
-                this.#cutIs(workspaceId, { ...rest, doing: 'removing', pressed: answer });
-                await p.disk.remove(cut.target);
-            } catch (error) { return not(`The unfinished copy at ${cut.target} could not be removed: ${reasonOf(error)}`); } finally { this.#free(workspaceId); this.#removing.delete(workspaceId); }
+        const record = p.records?.list().find((r) => r.workspaceId === workspaceId);
+        const { refused: _before, ...rest } = cut;
+        if (answer === 'leave' || record === undefined) { this.#drop(workspaceId); this.#cutIs(workspaceId, null); return { ok: true }; }
+        if (answer === 'go' || answer === 'look') {
+            const waits = p.refusal?.() ?? null;
+            if (waits !== null) return { ok: false, reason: waits };
+            this.#cutIs(workspaceId, { ...rest, pressed: answer });
+            // Comparing a large copy takes minutes: the notice says that Genie is at it.
+            void this.#look(record, false);
+            return { ok: true };
         }
-        p.records?.drop(workspaceId);
+        if (cut.what !== 'copy-left') return { ok: false, reason: 'There is no unfinished copy to put away.' };
+        const not = (reason: string): { ok: false; reason: string } => { this.#cutIs(workspaceId, { ...rest, refused: reason }); return { ok: false, reason }; };
+        // Never a folder a workspace runs from, in it or around it.
+        const ci = p.caseInsensitive === true, user = p.registry.list().find((w) => isSameOrInside(w.path, cut.target, ci) || isSameOrInside(cut.target, w.path, ci));
+        if (user) return not(`A workspace runs from ${user.path} now, so it was not removed.`);
+        this.#removing.add(workspaceId);
+        this.#take(workspaceId);
+        let size: MoveSize | null = cut.left, at: string;
+        try {
+            if (answer === 'again') {
+                // May a move begin at all? Asked before the copy is touched, which is out of the way by then.
+                const plan = await this.#plan(workspaceId, record.destination, true), waits = p.refusal?.() ?? (plan.ok ? plan.problem : plan.reason);
+                if (waits !== null) return not(`${waits}${size ? ` The unfinished copy takes ${bytesWords(size.bytes)} of that disk, also in the trash.` : ''}`);
+            }
+            this.#cutIs(workspaceId, { ...rest, pressed: answer });
+            at = await p.disk.trash(cut.target, { workspaceId, to: cut.source });
+            size = this.#cut.get(workspaceId)?.left ?? size;
+        } catch (error) { return not(`The unfinished copy at ${cut.target} could not be put in the trash: ${reasonOf(error)}.`); } finally { this.#free(workspaceId); this.#removing.delete(workspaceId); }
+        this.#tell({ workspaceId, at: (p.now ?? Date.now)(), what: 'removed', path: at, cutOff: false, size, notes: [] });
+        this.#drop(workspaceId);
         this.#cutIs(workspaceId, null);
-        return answer === 'again' && destination !== undefined ? this.start(workspaceId, destination) : { ok: true };
+        return answer === 'again' ? this.start(workspaceId, record.destination) : { ok: true };
     }
 
     /** The last move's status for this workspace (running, done or failed); `null` when none since the host started. */
@@ -291,11 +488,12 @@ export class WorkspaceMoves {
     /** One record per workspace: a copy an earlier move left is decided on before the next move begins. */
     #cutFirst(workspaceId: string): string | null {
         const cut = this.#cut.get(workspaceId);
-        return cut ? `An earlier move of this workspace was cut off and left an unfinished copy at ${cut.target}. Its notice asks what to do with it; answer that first.` : null;
+        if (!cut) return null;
+        return cut.what === 'copy-left' ? `An earlier move of this workspace was cut off and left an unfinished copy at ${cut.target}. Its notice asks what to do with it; answer that first.` : 'An earlier move of this workspace is not finished. Its notice says what it waits for; answer that first.';
     }
 
-    /** The preview without the one-move-at-a-time check: `start` holds that itself, before it plans. */
-    async #plan(workspaceId: string, destination: string): Promise<MovePreview> {
+    /** The preview without the one-move-at-a-time check: `start` holds that itself, before it plans. `cleared`: what stands where it lands is put away first. */
+    async #plan(workspaceId: string, destination: string, cleared = false): Promise<MovePreview> {
         const p = this.#ports;
         const ws = p.registry.workspace(workspaceId);
         if (!ws) return { ok: false, reason: `no workspace "${workspaceId}"` };
@@ -308,7 +506,7 @@ export class WorkspaceMoves {
             absolute ? p.disk.exists(dest).catch(() => false) : Promise.resolve(false),
             absolute ? p.disk.exists(target).catch(() => false) : Promise.resolve(false),
         ]);
-        const targetEmpty = targetExists ? await p.disk.isEmptyDir(target).catch(() => false) : true;
+        const targetEmpty = targetExists && !cleared ? await p.disk.isEmptyDir(target).catch(() => false) : true;
         const sameDisk = absolute && destinationExists && p.disk.sameVolume ? await p.disk.sameVolume(ws.path, dest).catch(() => false) : null;
         const real = p.disk.real;
         const [realSource, realDestination] = absolute && real
@@ -377,114 +575,59 @@ export class WorkspaceMoves {
         return (await this.settled(workspaceId))!;
     }
 
-    async #move(workspaceId: string, source: string, target: string, sizeBytes: number | null, files: number | null, sameDisk: boolean, destination: string, control: MoveControl, cutOff: MoveRecord | null = null): Promise<MoveStatus> {
-        const p = this.#ports;
-        const now = p.now ?? Date.now;
-        const log = (line: string) => { try { p.log?.(`workspace move ${workspaceId}: ${line}`); } catch { /* a log never stops a move */ } };
-        const notes: string[] = cutOff ? [TAKEN_UP_NOTE] : [];
-        let method: MoveMethod = cutOff?.method ?? (sameDisk && p.disk.rename && p.disk.scan ? 'rename' : 'copy');
-        let status: MoveStatus = { workspaceId, phase: 'draining', source, target, total: sizeBytes !== null && files !== null ? { files, bytes: sizeBytes } : null, copied: { files: 0, bytes: 0 }, error: null, trashedTo: null, notes, startedAt: now(), endedAt: null, method, cancellable: true };
-        const set = (patch: Partial<MoveStatus>) => {
-            status = { ...status, ...patch, notes: [...notes] };
-            status = { ...status, cancellable: control.cancellable && !control.cancelled && CANCELLABLE_PHASES.includes(status.phase) };
+    #newRun(workspaceId: string, of: Pick<MoveRecord, 'source' | 'target' | 'destination' | 'method' | 'total'>, control: MoveControl, cutOff: MoveRecord | null): Run {
+        return new Run(this.#ports, workspaceId, of, control, cutOff, (status) => {
             this.#status.set(workspaceId, status);
             for (const l of this.#listeners) { try { l(status); } catch { /* an observer never owns the move */ } }
-        };
-        control.refresh = () => set({});
-        const over = (): void => { try { p.records?.drop(workspaceId); } catch (error) { log(`its record could not be taken away: ${reasonOf(error)}`); } };
-        const fail = (error: string): MoveStatus => { log(`failed: ${error}`); over(); set({ phase: 'failed', error, endedAt: now() }); return status; };
-        const cancelled = (): MoveStatus => { log('cancelled'); over(); set({ phase: 'cancelled', error: cancelledWords(source), endedAt: now() }); return status; };
-        if (!cutOff) set({ phase: 'draining' });
-        log(`${cutOff ? `cut off at "${cutOff.step}", taken up again: ` : ''}from ${source} to ${target}${method === 'rename' ? ' (the same disk: a rename)' : ''}`);
+        });
+    }
+
+    async #move(workspaceId: string, source: string, target: string, sizeBytes: number | null, files: number | null, sameDisk: boolean, destination: string, control: MoveControl): Promise<MoveStatus> {
+        const p = this.#ports;
+        const run = this.#newRun(workspaceId, { source, target, destination, method: sameDisk && p.disk.rename && p.disk.scan ? 'rename' : 'copy', total: sizeBytes !== null && files !== null ? { files, bytes: sizeBytes } : null }, control, null);
+        run.set({ phase: 'draining' });
+        run.log(`from ${source} to ${target}${run.method === 'rename' ? ' (the same disk: a rename)' : ''}`);
 
         // 1. Drain: a safe point, then stop; an agent that will not stop refuses the move here.
-        const running = cutOff ? [] : p.agents.list(workspaceId).filter((a) => a.running);
+        const running = p.agents.list(workspaceId).filter((a) => a.running);
+        run.agents = running.map((a) => ({ id: a.id, name: a.name, resume: a.inTurn }));
+        if (p.records && p.disk.mark) {
+            const mark = (folder: string): Promise<string | null> => p.disk.mark!(folder).catch(() => null);
+            const [from, into] = await Promise.all([mark(splitLast(source).parent), mark(destination)]);
+            run.marks = { source: from, destination: into };
+        }
+        try { run.next('stopping'); } catch (error) { return this.#end(run, 'failed', `Genie could not write down that it moves this workspace (${reasonOf(error)}), so it was not moved. It stays at ${source}.`); }
         let interrupted: ReadonlySet<string> = new Set();
-        const stopped: { readonly id: string; readonly name: string }[] = cutOff ? [...cutOff.agents] : [];
-        let drained = cutOff !== null;
-        if (cutOff) interrupted = new Set(cutOff.agents.filter((a) => a.resume).map((a) => a.id));
-        let held: RuntimeHeld = cutOff?.held ?? { processes: [] };
-        /** The step about to be taken, on disk before it is. One that cannot be written stops the move, never its way back. */
-        const next = (step: MoveRecordStep): void => p.records?.put({
-            workspaceId, source, target, destination, method, step, held, startedAt: status.startedAt, total: status.total,
-            agents: (stopped.length > 0 ? stopped : running).map((a) => ({ id: a.id, name: a.name, resume: drained ? interrupted.has(a.id) : running.find((r) => r.id === a.id)?.inTurn === true })),
-        });
-        if (!cutOff) try { next('stopping'); } catch (error) { return fail(`Genie could not write down that it moves this workspace (${reasonOf(error)}), so it was not moved. It stays at ${source}.`); }
         if (running.length > 0) {
             try { interrupted = new Set((await p.agents.waitForSafe(running.map((a) => a.id), control.abort.signal)).interrupted); } catch { /* the stop still comes */ }
         }
-        drained = true;
+        run.agents = running.map((a) => ({ id: a.id, name: a.name, resume: interrupted.has(a.id) }));
         let refusal: string | null = null;
-        for (const agent of running) {
+        for (const [i, agent] of running.entries()) {
             let step: Step;
             control.asked.push(agent.id);
             try { step = await p.agents.stop(agent.id); } catch (error) { step = { ok: false, reason: reasonOf(error) }; }
-            if (!step.ok) { refusal = `${agent.name} did not stop (${step.reason})`; break; }
-            stopped.push(agent);
+            if (!step.ok) { refusal = `${agent.name} did not stop (${step.reason})`; run.agents = run.agents.slice(0, i); break; }
         }
-        const startAgents = async (): Promise<void> => {
-            await this.#startAgain(workspaceId, stopped.map((a) => ({ id: a.id, name: a.name, resume: interrupted.has(a.id) })), notes, cutOff !== null);
-        };
         if (refusal !== null) {
-            await startAgents();
-            return fail(`${refusal}, so the workspace was not moved. It stays at ${source}.`);
+            await this.#startAgain(run);
+            return this.#end(run, 'failed', `${refusal}, so the workspace was not moved. It stays at ${source}.`);
         }
         if (control.cancelled) {
-            await startAgents();
-            return cancelled();
+            await this.#startAgain(run);
+            return this.#end(run, 'cancelled', cancelledWords(source));
         }
-        const resume = async (at: string): Promise<void> => {
-            // Cut after it was woken: this host has started what is in it.
-            if (cutOff && p.registry.workspace(workspaceId)?.asleep !== true) return;
-            try { notes.push(...(await p.runtime.resume(workspaceId, held, { from: source, to: at }))); } catch (error) { notes.push(`The workspace could not be woken: ${reasonOf(error)}. Wake it from its Settings.`); }
-        };
-        if (!cutOff) try {
-            held = await p.runtime.stop(workspaceId);
+        try {
+            run.held = await p.runtime.stop(workspaceId);
         } catch (error) {
-            await resume(source);
-            await startAgents();
-            return fail(`Its terminals, processes, sites and services could not all be stopped (${reasonOf(error)}), so the workspace was not moved. It stays at ${source}.`);
+            await this.#resume(run, source);
+            await this.#startAgain(run);
+            return this.#end(run, 'failed', `Its terminals, processes, sites and services could not all be stopped (${reasonOf(error)}), so the workspace was not moved. It stays at ${source}.`);
         }
+        run.quietAt = run.now();
 
         let manifest: TreeManifest | null = null;
-        /**
-         * The way back. `remove`: the partial copy goes (never following a link). `rename-back`: the moved folder is the only
-         * copy, so it is renamed back after the fixes are undone, never removed; if that fails, the workspace stays where its
-         * files are and Genie runs it from there. `none`: nothing of the move is on disk.
-         */
-        const rollback = async (why: string, undo: readonly Undo[], cleanup: 'remove' | 'rename-back' | 'none', asCancel = false): Promise<MoveStatus> => {
-            set({ phase: 'rolling-back' });
-            // Before the first file, nothing of the move is there to put back.
-            if (cleanup !== 'none') try { next('back'); } catch (error) { log(`its way back could not be written down: ${reasonOf(error)}`); }
-            for (const failed of await undoAll(undo)) notes.push(`Could not undo: ${failed}`);
-            let at = source;
-            let backFailed: string | null = null;
-            if (cleanup === 'remove') {
-                try { await p.disk.remove(target); } catch (error) { notes.push(`The partial copy at ${target} could not be removed (${reasonOf(error)}); delete it yourself.`); }
-            } else if (cleanup === 'rename-back') {
-                try {
-                    await p.disk.rename!(target, source);
-                    log(`renamed back to ${source}`);
-                } catch (error) {
-                    backFailed = reasonOf(error);
-                    at = target;
-                    // Its files are at the target: point what names the old folder at the new one again, and run it from there.
-                    if (manifest) {
-                        try { notes.push(...(await p.fixups.apply({ workspaceId, source, target, manifest, method })).notes); } catch (again) { notes.push(`Some paths still name ${source}: ${reasonOf(again)}.`); }
-                    }
-                    try {
-                        if (!(await p.registry.setWorkspacePath(workspaceId, target))) throw new Error('the registry refused');
-                        await p.runtime.rebase(workspaceId, source, target);
-                    } catch (again) {
-                        notes.push(`Genie could not point the workspace at ${target} (${reasonOf(again)}); use Locate folder in its Settings.`);
-                    }
-                }
-            }
-            await resume(at);
-            await startAgents();
-            if (backFailed !== null) return fail(`${why}. The folder could not be renamed back (${backFailed}), so the workspace is at ${target} now, and Genie runs it from there.`);
-            return asCancel ? cancelled() : fail(`${why}. The workspace stays at ${source}.`);
-        };
+        const rollback = (why: string, undo: readonly Undo[], cleanup: 'remove' | 'rename-back' | 'none', asCancel = false): Promise<MoveStatus> => this.#rollback(run, manifest, why, undo, cleanup, asCancel);
 
         // 2. The files: a rename on the same disk, else a copy and its verify. A target that filled since the preview is never written into, nor removed.
         const targetHasFiles = async () => (await p.disk.exists(target).catch(() => false)) && !(await p.disk.isEmptyDir(target).catch(() => false));
@@ -499,116 +642,163 @@ export class WorkspaceMoves {
             if (sizeBytes === null || free === null || free >= need) return null;
             return `${why}, and a copy needs ${bytesWords(need)} where ${destination} has ${bytesWords(free)} free, so nothing was copied`;
         };
-        /** Its `next`, where a refusal puts back what there is. */
-        const wrote = (step: MoveRecordStep): string | null => { try { next(step); return null; } catch (error) { return `Genie could not write down its next step (${reasonOf(error)})`; } };
         let unwritten: string | null = null;
-        if (!cutOff && await targetHasFiles()) return rollback(`${target} has files in it now`, [], 'none');
+        if (await targetHasFiles()) return rollback(`${target} has files in it now`, [], 'none');
         if (control.cancelled) return rollback('Cancelled', [], 'none', true);
-        if (!cutOff && (unwritten = wrote(method === 'rename' ? 'renaming' : 'copying')) !== null) return rollback(unwritten, [], 'none');
+        if ((unwritten = run.wrote(run.method === 'rename' ? 'renaming' : 'copying')) !== null) return rollback(unwritten, [], 'none');
         let spaceChecked = false;
-        if (!cutOff) set({ phase: 'copying' });
-        if (!cutOff && method === 'rename') {
+        run.set({ phase: 'copying' });
+        if (run.method === 'rename') {
             // Atomic: once it begins there is nothing to cancel.
             control.cancellable = false;
-            set({});
+            run.set({});
             try {
                 await p.disk.rename!(source, target);
-                log(`renamed ${source} to ${target}`);
+                run.log(`renamed ${source} to ${target}`);
             } catch (error) {
-                log(`the rename was refused (${codeOf(error) || reasonOf(error)}); copying instead`);
+                run.log(`the rename was refused (${codeOf(error) || reasonOf(error)}); copying instead`);
                 const noRoom = await noRoomForCopy(`The same-disk rename was refused (${reasonOf(error)})`);
                 if (noRoom !== null) return rollback(noRoom, [], 'none');
                 spaceChecked = true;
-                notes.push(`The same-disk rename was refused (${reasonOf(error)}), so the workspace was copied instead.`);
-                method = 'copy';
+                run.note(`The same-disk rename was refused (${reasonOf(error)}), so the workspace was copied instead.`);
+                run.method = 'copy';
                 control.cancellable = true;
-                set({ method });
+                run.set({ method: 'copy' });
                 if (await targetHasFiles()) return rollback(`${target} has files in it now`, [], 'none');
-                if ((unwritten = wrote('copying')) !== null) return rollback(unwritten, [], 'none');
+                if ((unwritten = run.wrote('copying')) !== null) return rollback(unwritten, [], 'none');
             }
         }
-        if (cutOff) {
-            try {
-                manifest = await p.disk.scan!(target);
-            } catch (error) {
-                return rollback(`The new folder could not be read (${reasonOf(error)})`, [], method === 'rename' ? 'rename-back' : 'none');
-            }
-            set({ total: { files: manifest.files, bytes: manifest.bytes }, copied: { files: manifest.files, bytes: manifest.bytes } });
-        } else if (method === 'rename') {
-            if ((unwritten = wrote('fixing')) !== null) return rollback(unwritten, [], 'rename-back');
+        const counted = ({ files: n, bytes }: TreeManifest) => ({ total: { files: n, bytes }, copied: { files: n, bytes } });
+        if (run.method === 'rename') {
+            if ((unwritten = run.wrote('fixing')) !== null) return rollback(unwritten, [], 'rename-back');
             try {
                 manifest = await p.disk.scan!(target);
             } catch (error) {
                 return rollback(`The moved folder could not be read (${reasonOf(error)})`, [], 'rename-back');
             }
-            set({ total: { files: manifest.files, bytes: manifest.bytes }, copied: { files: manifest.files, bytes: manifest.bytes } });
+            run.set(counted(manifest));
         } else {
             if (!spaceChecked) {
                 const noRoom = await noRoomForCopy('This disk cannot rename the folder');
                 if (noRoom !== null) return rollback(noRoom, [], 'none');
             }
             try {
-                manifest = await p.disk.copy(source, target, (progress) => { set({ copied: { files: progress.files, bytes: progress.bytes } }); }, control.abort.signal);
+                manifest = await p.disk.copy(source, target, (progress) => { run.set({ copied: { files: progress.files, bytes: progress.bytes } }); }, control.abort.signal);
             } catch (error) {
                 if (control.cancelled) return rollback('Cancelled', [], 'remove', true);
                 return rollback(`The copy failed: ${reasonOf(error)}`, [], 'remove');
             }
             if (control.cancelled) return rollback('Cancelled', [], 'remove', true);
-            log(`copied files=${manifest.files} bytes=${manifest.bytes} links=${manifest.links}`);
-            set({ phase: 'verifying', total: { files: manifest.files, bytes: manifest.bytes }, copied: { files: manifest.files, bytes: manifest.bytes } });
-            if (manifest.skipped.length > 0) notes.push(`Not copied (not a file, folder or link): ${manifest.skipped.slice(0, 5).join(', ')}${manifest.skipped.length > 5 ? ` and ${manifest.skipped.length - 5} more` : ''}.`);
+            run.log(`copied files=${manifest.files} bytes=${manifest.bytes} links=${manifest.links}`);
+            run.set({ phase: 'verifying', ...counted(manifest) });
+            if (manifest.skipped.length > 0) run.note(`Not copied (not a file, folder or link): ${manifest.skipped.slice(0, 5).join(', ')}${manifest.skipped.length > 5 ? ` and ${manifest.skipped.length - 5} more` : ''}.`);
             const verified = await p.disk.verify(manifest, target).catch((error: unknown) => ({ ok: false as const, reason: reasonOf(error) }));
             if (control.cancelled) return rollback('Cancelled', [], 'remove', true);
             if (!verified.ok) return rollback(`The copy did not match the original: ${verified.reason}`, [], 'remove');
-            if ((unwritten = wrote('fixing')) !== null) return rollback(unwritten, [], 'remove');
+            if ((unwritten = run.wrote('fixing')) !== null) return rollback(unwritten, [], 'remove');
+            run.log('checked');
         }
-        const cleanup = method === 'rename' ? 'rename-back' as const : 'remove' as const;
+        const cleanup = run.method === 'rename' ? 'rename-back' as const : 'remove' as const;
+        return this.#fixAndSwitch(run, manifest, (why, undo) => rollback(why, undo, cleanup), { old: run.method === 'rename' ? 'gone' : 'files', again: false });
+    }
 
-        // 3. Fix what names the old folder. From here on the move is not cancelled.
-        control.cancellable = false;
-        set({ phase: 'fixing' });
-        let undo: readonly Undo[] = [];
+    /**
+     * The way back, until Genie names the new folder. `remove`: the partial copy goes (never following a link). `rename-back`: the
+     * moved folder is the only copy, so it is renamed back after the fixes are undone, never removed; if that fails, the workspace
+     * stays where its files are and Genie runs it from there. `none`: nothing of the move is on disk.
+     */
+    async #rollback(run: Run, manifest: TreeManifest | null, why: string, undo: readonly Undo[], cleanup: 'remove' | 'rename-back' | 'none', asCancel = false): Promise<MoveStatus> {
+        const p = this.#ports, { workspaceId, source, target } = run;
+        run.set({ phase: 'rolling-back' });
+        // Before the first file, nothing of the move is there to put back.
+        if (cleanup !== 'none') try { run.next('back'); } catch (error) { run.log(`its way back could not be written down: ${reasonOf(error)}`); }
+        for (const failed of await undoAll(undo)) run.trouble(`Could not undo: ${failed}`);
+        let at = source;
+        let backFailed: string | null = null;
+        if (cleanup === 'remove') {
+            try { await p.disk.remove(target); } catch (error) { run.trouble(`The partial copy at ${target} could not be removed (${reasonOf(error)}); delete it yourself.`); }
+        } else if (cleanup === 'rename-back') {
+            try {
+                await p.disk.rename!(target, source);
+                run.log(`renamed back to ${source}`);
+            } catch (error) {
+                backFailed = reasonOf(error);
+                at = target;
+                // Its files are at the target: point what names the old folder at the new one again, and run it from there.
+                if (manifest) {
+                    try { run.note(...(await p.fixups.apply({ workspaceId, source, target, manifest, method: run.method })).notes); } catch (again) { run.trouble(`Some paths still name ${source}: ${reasonOf(again)}.`); }
+                }
+                try {
+                    if (!(await p.registry.setWorkspacePath(workspaceId, target))) throw new Error('the registry refused');
+                    await p.runtime.rebase(workspaceId, source, target);
+                } catch (again) {
+                    run.trouble(`Genie could not point the workspace at ${target} (${reasonOf(again)}); use Locate folder in its Settings.`);
+                }
+            }
+        }
+        await this.#resume(run, at);
+        await this.#startAgain(run);
+        if (backFailed !== null) return this.#end(run, 'failed', `${why}. The folder could not be renamed back (${backFailed}), so the workspace is at ${target} now, and Genie runs it from there.`);
+        return asCancel ? this.#end(run, 'cancelled', cancelledWords(source)) : this.#end(run, 'failed', `${why}. The workspace stays at ${source}.`);
+    }
+
+    /** 3. Fix what names the old folder, and 4. switch. `back`: what a failure does; there is none once Genie names the new folder. */
+    async #fixAndSwitch(run: Run, manifest: TreeManifest, back: (why: string, undo: readonly Undo[]) => Promise<MoveStatus>, on: { readonly old: Seen; readonly again: boolean }): Promise<MoveStatus> {
+        const p = this.#ports, { workspaceId, source, target } = run;
+        // From here on the move is not cancelled.
+        run.control.cancellable = false;
+        run.set({ phase: 'fixing' });
+        let undo: readonly Undo[];
         try {
-            const fixed = await p.fixups.apply({ workspaceId, source, target, manifest, method });
+            const fixed = await p.fixups.apply({ workspaceId, source, target, manifest, method: run.method });
             undo = fixed.undo;
-            notes.push(...fixed.notes);
+            run.note(...fixed.notes);
         } catch (error) {
-            const partial = (error as { undo?: readonly Undo[] } | null)?.undo ?? [];
-            return rollback(`Fixing paths failed: ${reasonOf(error)}`, partial, cleanup);
+            return back(`Fixing paths failed: ${reasonOf(error)}`, (error as { undo?: readonly Undo[] } | null)?.undo ?? []);
         }
+        run.set({ phase: 'switching' });
+        let switched = false, said = '';
+        try { switched = await p.registry.setWorkspacePath(workspaceId, target); } catch (error) { said = ` (${reasonOf(error)})`; }
+        // What the registry says now counts, not what the call said.
+        if (!switched && p.registry.workspace(workspaceId)?.path !== target) return back(`Genie could not switch to the new folder${said}`, undo);
+        return this.#forward(run, on);
+    }
 
-        // 4. Switch.
-        set({ phase: 'switching' });
-        let switched = false;
-        try { switched = await p.registry.setWorkspacePath(workspaceId, target); } catch (error) { notes.push(reasonOf(error)); }
-        if (!switched) return rollback('Genie could not switch to the new folder', undo, cleanup);
-        try {
-            await p.runtime.rebase(workspaceId, source, target);
-        } catch (error) {
-            try { await p.registry.setWorkspacePath(workspaceId, source); } catch { /* said below */ }
-            return rollback(`Genie could not carry its own records to the new folder (${reasonOf(error)})`, undo, cleanup);
+    /**
+     * GENIE NAMES THE NEW FOLDER: from here there is only forward. What fails is said and left standing. `again`: a host before this one
+     * had switched already, so its fixes are made once more, and the workspace may have gone on in the new folder since.
+     */
+    async #forward(run: Run, { old, again }: { readonly old: Seen; readonly again: boolean }): Promise<MoveStatus> {
+        const p = this.#ports, { workspaceId, source, target, method } = run;
+        run.log('switched');
+        // Not written: the next host sees in the registry that Genie names the new folder.
+        try { run.next('switched'); } catch (error) { run.log(`the switch could not be written down: ${reasonOf(error)}`); }
+        if (again) {
+            run.set({ phase: 'fixing' });
+            try { run.note(...(await p.fixups.apply({ workspaceId, source, target, manifest: await p.disk.scan!(target), method })).notes); } catch (error) { run.trouble(`Some paths may still name ${source}: ${reasonOf(error)}.`); }
         }
-        log('switched');
-        // Not written: the next host makes the same fixes and the same switch again, which changes nothing.
-        try { next('switched'); } catch (error) { log(`the switch could not be written down: ${reasonOf(error)}`); }
-        set({ phase: 'restarting' });
-        await resume(target);
-        await startAgents();
+        try { await p.runtime.rebase(workspaceId, source, target); } catch (error) { run.trouble(`Genie's own records of its processes may still name ${source}: ${reasonOf(error)}.`); }
+        run.set({ phase: 'restarting' });
+        await this.#resume(run, target);
+        await this.#startAgain(run);
 
         // 5. Only now, the original to the trash (a rename left nothing behind).
         let trashedTo: string | null = null;
-        if (method === 'copy' && (!cutOff || await p.disk.exists(source).catch(() => false))) {
-            set({ phase: 'trashing' });
-            try {
+        if (method === 'copy' && (old === 'files' || old === 'unseen')) {
+            run.set({ phase: 'trashing' });
+            const same: Same = old === 'unseen' ? { ok: false, reason: 'Genie cannot see it now.' }
+                : !again ? { ok: true }
+                    : await p.disk.same?.(source, target, { since: run.quietAt ?? run.cutOff!.startedAt }) ?? { ok: false, reason: 'Genie could not compare it with the new one.' };
+            if (!same.ok) run.trouble(`The old folder is still at ${source}: ${same.reason} Look at it, and delete it yourself when you no longer need it.`);
+            else try {
                 trashedTo = await p.disk.trash(source, { workspaceId, to: target });
             } catch (error) {
-                notes.push(`The old folder is still at ${source}: moving it to the trash failed (${reasonOf(error)}). Delete it yourself once you are happy with the move.`);
+                run.trouble(`The old folder is still at ${source}: moving it to the trash failed (${reasonOf(error)}). Delete it yourself once you are happy with the move.`);
             }
         }
-        log(`done${method === 'rename' ? ' (renamed)' : ''}${trashedTo ? `; the original is in ${trashedTo}` : ''}`);
-        over();
-        set({ phase: 'done', trashedTo, endedAt: now() });
-        return status;
+        if (run.cutOff) run.note(TAKEN_UP_NOTE);
+        run.log(`done${method === 'rename' ? ' (renamed)' : ''}${trashedTo ? `; the original is in ${trashedTo}` : ''}`);
+        return this.#end(run, 'done', null, trashedTo);
     }
 }
 
@@ -640,6 +830,25 @@ export async function trashOriginal(original: string, record: { workspaceId: str
         throw error;
     }
     return payload;
+}
+
+/** What stands at a path (WorkspaceMoveDisk.see). */
+async function seePath(path: string): Promise<Seen> {
+    try {
+        const s = await lstat(path);
+        return s.isDirectory() && !s.isSymbolicLink() && (await readdir(path)).length === 0 ? 'empty' : 'files';
+    } catch (error) { if (code(error) !== 'ENOENT') return 'unseen'; }
+    try { await readdir(splitLast(path).parent); return 'gone'; } catch { return 'unseen'; }
+}
+
+/** The number of the folder on its disk, and the disk's kind and size. A disk without lasting numbers keeps its size, one whose size changes keeps its numbers. */
+async function markOf(folder: string): Promise<string | null> {
+    try { const [s, fs] = await Promise.all([stat(folder, { bigint: true }), statfs(folder, { bigint: true })]); return `${s.ino}:${fs.type}:${fs.blocks * fs.bsize}`; } catch { return null; }
+}
+export function sameDisk(was: string, now: string | null): boolean {
+    if (now === null) return false;
+    const [a, b] = [was.split(':'), now.split(':')];
+    return a[0] === b[0] || (a[1] === b[1] && a[2] === b[2]);
 }
 
 const withoutPrefix = (p: string): string => p.replace(/^\\\\\?\\/, '').replace(/[\\/]+$/, '');
@@ -743,7 +952,9 @@ export function nodeMoveDisk(options: Pick<CopyTreeOptions, 'beforeFile' | 'case
         copy: (source, target, progress, signal) => copyTree(source, target, { caseInsensitive: ci, onProgress: progress, ...(options.beforeFile ? { beforeFile: options.beforeFile } : {}), ...(signal ? { signal } : {}) }),
         verify: (manifest, target) => verifyTree(manifest, target, { caseInsensitive: ci }),
         remove: (path) => removeTreeNoFollow(path),
-        holds: originalHolds,
+        same: (original, copy, how) => sameTree(original, copy, { ...how, caseInsensitive: ci }),
+        see: seePath,
+        mark: markOf,
         trash: (original, record) => trashOriginal(original, record),
     };
 }

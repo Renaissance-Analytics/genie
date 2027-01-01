@@ -26,7 +26,7 @@ export interface HostActivityCount {
      * An update waits for these agents, and this many are ready for it (Tynn #1535); `null` = none waits; absent = an older host.
      * `stopped`: those of the ready ones that were stopped already, so they are not among `agentNames`; they come back too.
      */
-    readonly waitingFor?: { readonly names: readonly string[]; readonly ready: number; readonly stopped?: readonly string[]; /** Workspaces being moved, waited for before the agents (Tynn #1778). */ readonly moving?: readonly string[] } | null;
+    readonly waitingFor?: { readonly names: readonly string[]; readonly ready: number; readonly stopped?: readonly string[]; /** Workspaces being moved, waited for before the agents (Tynn #1778). */ readonly moving?: readonly string[]; /** They can be cancelled there; `asked`: they were. */ readonly movesCancel?: boolean | 'asked' } | null;
     /** Where each agent the last host stopped is now (Tynn #1153); absent from an older host. */
     readonly restored?: readonly RestoredAgent[];
 }
@@ -39,7 +39,7 @@ export function hostActivityOf(input: {
     readonly browserUp: boolean;
     readonly needsYou: number;
     readonly restored?: readonly RestoredAgent[];
-    readonly waitingFor?: { readonly waiting: ReadonlyArray<{ readonly name: string }>; readonly ready: number; readonly stopped?: readonly string[]; readonly moving?: readonly string[] } | null;
+    readonly waitingFor?: { readonly waiting: ReadonlyArray<{ readonly name: string }>; readonly ready: number; readonly stopped?: readonly string[]; readonly moving?: readonly string[]; readonly movesCancel?: boolean | 'asked' } | null;
 }): HostActivityCount {
     return {
         agents: input.running.length,
@@ -50,7 +50,7 @@ export function hostActivityOf(input: {
         ...onTheClock(input.flows, input.kept),
         browser: input.browserUp,
         needsYou: input.needsYou,
-        ...(input.waitingFor === undefined ? {} : { waitingFor: input.waitingFor && { names: input.waitingFor.waiting.map((a) => a.name), ready: input.waitingFor.ready, ...(input.waitingFor.stopped?.length ? { stopped: input.waitingFor.stopped } : {}), ...(input.waitingFor.moving?.length ? { moving: input.waitingFor.moving } : {}) } }),
+        ...(input.waitingFor === undefined ? {} : { waitingFor: input.waitingFor && { names: input.waitingFor.waiting.map((a) => a.name), ready: input.waitingFor.ready, ...(input.waitingFor.stopped?.length ? { stopped: input.waitingFor.stopped } : {}), ...(input.waitingFor.moving?.length ? { moving: input.waitingFor.moving, ...(input.waitingFor.movesCancel === undefined ? {} : { movesCancel: input.waitingFor.movesCancel }) } : {}) } }),
         ...(input.restored ? { restored: input.restored } : {}),
     };
 }

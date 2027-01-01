@@ -809,6 +809,12 @@ fn updates_act(ctx: std::sync::Arc<crate::control::Context>, msg: Value, proxy: 
             }
             // "See updates" on "Back on the version that worked" (Tynn #1232): the list, now and at every opening after.
             "seeUpdates" => ctx.updates.dismiss_back(),
+            // The wait for a workspace on its way to another folder (Tynn #1778).
+            "cancelMoves" | "hostNow" => {
+                if let Err(why) = crate::updates::end_wait(&ctx.roots, kind) {
+                    ui_say!("genie: updates window: {kind}: {why}");
+                }
+            }
             "openGenie" => {
                 ctx.updates.dismiss_back();
                 if let Err(why) = crate::control::open_window(&ctx) {

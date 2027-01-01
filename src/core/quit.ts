@@ -75,10 +75,11 @@ function hostPlan(runningAgents: readonly string[], terminals: number, processes
     }
     if (moves.length > 0) {
         parts.push(`${listed(moves)} ${plural(moves.length, 'is', 'are')} being moved to another folder`);
-        ends.push(`cuts the ${plural(moves.length, 'move', 'moves')} off, and Genie takes ${plural(moves.length, 'it', 'them')} up again when it starts`);
     }
+    // A shutdown waits for a move first (Tynn #1778), on the screen that offers both ways out (core/install-screen.ts).
+    const waits = moves.length === 0 ? '' : `waits until ${listed(moves)} ${plural(moves.length, 'is in its new folder', 'are in their new folders')}, without a time limit; the next screen lets you cancel the ${plural(moves.length, 'move', 'moves')} or quit now.`;
     const one = total === 1;
-    const message = `${listed(parts)}. Just close the UI and ${one ? 'it keeps' : 'they keep'} running, and Genie stays in the tray. Shut down everything ${listed(ends)}.`;
+    const message = `${listed(parts)}. Just close the UI and ${one ? 'it keeps' : 'they keep'} running, and Genie stays in the tray. Shut down everything ${ends.length === 0 ? waits : `${listed(ends)}.${waits === '' ? '' : ` It first ${waits}`}`}`;
     return { confirm: true, defaultChoice: 'cancel', title: 'Quit Genie?', message, buttons: ['Cancel', 'Just close the UI', 'Shut down everything'] };
 }
 
