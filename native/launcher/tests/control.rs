@@ -254,11 +254,10 @@ fn a_host_that_finds_no_room_on_its_disk_is_said_with_the_disk_and_what_helps() 
     let (base, r, key) = setup("host-no-room");
     install_fakes(&r, &key, &base);
     let disk = genie_launcher::host::disk_of(&r.data);
-    for (mode, says) in [("no-room-28", format!("The disk {disk} is full, so Genie could not start.")), ("no-room-30", format!("The disk {disk} cannot be written, so Genie could not start."))] {
+    for (mode, says) in [("no-room-28", format!("The disk {disk} is full, so Genie could not start. Make some room on it, then start Genie again.")), ("no-room-30", format!("The disk {disk} cannot be written, so Genie could not start. Once it can be, start Genie again."))] {
         let out = run(genie_in(&r, &key).arg("ensure-host").env("FAKE_HOST_MODE", mode));
         assert_eq!(out.status.code(), Some(125), "{}", text(&out));
         assert!(text(&out).contains(&says), "{}", text(&out));
-        assert!(text(&out).contains("it comes up as usual, with the agents that ran"), "{}", text(&out));
         assert!(!text(&out).contains("exited before"), "{}", text(&out));
     }
     // Once there is room, the next start is one like any other.

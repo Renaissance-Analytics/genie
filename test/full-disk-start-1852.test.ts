@@ -165,7 +165,7 @@ describe('genie-host', () => {
 
 describe('the hosts window', () => {
     const row = (reason: string, launcher = true) => hostDirectory({ profile: 'both', local: { kind: 'failed', reason }, paired: [], launcher }).hosts[0]!;
-    const FULL = 'The disk D: is full, so Genie could not start. Make some room on it, then start Genie again: it comes up as usual, with the agents that ran.';
+    const FULL = 'The disk D: is full, so Genie could not start. Make some room on it, then start Genie again.';
     it('says in the row which disk is full, and offers Start again, as that is what helps', () => {
         expect(row(FULL)).toMatchObject({ state: 'failed', dot: 'red', detail: 'The disk D: is full.', action: { kind: 'start', label: 'Start' } });
         expect(row(FULL.replace('is full', 'cannot be written')).detail).toBe('The disk D: cannot be written.');

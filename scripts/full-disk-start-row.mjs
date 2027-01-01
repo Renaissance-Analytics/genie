@@ -123,7 +123,7 @@ async function refusedStart(id, cdp, name) {
     await sleep(500);
     const said = await until(async () => { const r = await row(cdp); return r?.kind === 'failed' && !r.text.includes('Starting') ? r : null; }, 120_000) ?? await row(cdp);
     if (!check(said?.text.includes(`The disk ${NAMED} is full.`) === true, `${id}b. its row says which disk is full`, JSON.stringify(said))) saidByHand();
-    check(said?.notice?.includes(`The disk ${NAMED} is full, so Genie could not start.`) === true && said.notice.includes('it comes up as usual, with the agents that ran') && !/E[A-Z]{4,}|exit|log/.test(said.notice), `${id}c. in full: the disk, what helps, and that Genie then comes up as usual; no code`, said?.notice ?? 'nothing');
+    check(said?.notice?.includes(`The disk ${NAMED} is full, so Genie could not start.`) === true && said.notice.endsWith('Make some room on it, then start Genie again.') && !/E[A-Z]{4,}|exit|log/.test(said.notice), `${id}c. in full: the disk and what helps, and no more: after a crash Genie comes up in safe mode; no code`, said?.notice ?? 'nothing');
     check(said?.action === 'start' && said.wide <= 0, `${id}d. Start is still there, and nothing runs out of the window`, JSON.stringify(said));
     check(hostPid() === null, `${id}e. no host runs`);
     await picture(cdp, name);

@@ -295,13 +295,13 @@ fn no_room(code: i32) -> Option<bool> {
     }
 }
 
-/// For the person: which disk, and that Genie comes up as usual after it (the hosts window knows these words: src/core/host-directory.ts).
+/// For the person: which disk, and what to do. Not how Genie then comes up: after a crash that is safe mode (the hosts window knows these words: src/core/host-directory.ts).
 pub fn no_room_words(data: &std::path::Path, full: bool) -> String {
     let disk = disk_of(data);
     if full {
-        format!("The disk {disk} is full, so Genie could not start. Make some room on it, then start Genie again: it comes up as usual, with the agents that ran.")
+        format!("The disk {disk} is full, so Genie could not start. Make some room on it, then start Genie again.")
     } else {
-        format!("The disk {disk} cannot be written, so Genie could not start. Once it can be, start Genie again: it comes up as usual, with the agents that ran.")
+        format!("The disk {disk} cannot be written, so Genie could not start. Once it can be, start Genie again.")
     }
 }
 
