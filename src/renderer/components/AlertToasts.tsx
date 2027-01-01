@@ -11,7 +11,8 @@ import { ToastFold } from '../toast-fold.js';
  * OS notification is only for when Genie is behind another app (App.tsx, core/alerts.ts alertDelivery).
  *
  * Since Tynn #730 it is drawn in the SAME column as the approval toasts (ToastColumn), above them, so the two never overlap,
- * with the same rule: three drawn, the rest "+N more", which expands. Newest nearest the corner.
+ * with the same rule: three drawn, the rest "+N more", which expands. Newest nearest the corner. While a list of cards is opened under
+ * them they stay at the top of what is seen of it, with the room of a card left under them (Tynn #1768).
  */
 export interface AlertToast {
     readonly id: string;
@@ -25,8 +26,8 @@ export interface AlertToast {
     readonly about?: string | undefined;
     /** The Deck item it is about: it goes when that no longer waits (use-alerts.ts). */
     readonly deckId?: string | undefined;
-    /** The agent it calls broken: it goes when that agent no longer is (use-alerts.ts). */
-    readonly brokenAgent?: string | undefined;
+    /** The agents it calls broken: it goes when none of them is any more (use-alerts.ts). */
+    readonly brokenAgents?: readonly string[] | undefined;
     /** It says what a person has to act on, and nothing else keeps it: it goes with its own close button alone. */
     readonly stays?: true | undefined;
 }
@@ -36,7 +37,7 @@ export function AlertToasts({ toasts, onDismiss }: { toasts: readonly AlertToast
     if (toasts.length === 0) return null;
     const { shown, more, expanded: open } = limitStack([...toasts].reverse(), expanded);
     return (
-        <div data-alert-toasts="" role="status" aria-live="polite" className="pointer-events-none flex shrink-0 flex-col-reverse gap-2 has-[[data-toast-fold=card]]:-order-1">
+        <div data-alert-toasts="" role="status" aria-live="polite" className="pointer-events-none sticky top-0 z-10 flex max-h-[max(calc(var(--toast-room,100vh)-12rem),6rem)] shrink-0 flex-col-reverse gap-2 overflow-y-auto has-[[data-toast-fold=card]]:-order-1">
             {shown.map((t) => (
                 <ToastFold key={t.id} id={t.id} needs={false} title={personLine(t.title)}>
                 <div data-alert-toast={t.id} className="flex items-start gap-2 rounded-lg border border-[var(--border-1)] bg-[var(--bg-1)] px-3 py-2 text-[13px] shadow-lg">

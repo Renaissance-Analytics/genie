@@ -97,15 +97,28 @@ describe('persistent: it leaves only when the request does', () => {
 });
 
 describe('Do Not Disturb', () => {
-    it('DND on: nothing pops (the request waits on its agent’s row); turning it off does not throw the backlog; a later request pops', () => {
-        const a = items(2);
-        let state = run([{ kind: 'items', items: a, dnd: true }]);
-        expect(toastView(state, a).total).toBe(0);
-        state = toastReducer(state, { kind: 'items', items: a, dnd: false });
-        expect(toastView(state, a).total).toBe(0);
-        const more = [...a, approval(3)];
-        state = toastReducer(state, { kind: 'items', items: more, dnd: false });
-        expect(toastView(state, more).shown.map((i) => i.id)).toEqual(['appr_3']);
+    const off = (state: ToastState, list: DeckItem[]) => toastReducer(state, { kind: 'items', items: list, dnd: false });
+    it('on: nothing pops, the request waits on its agent’s row; off: what came meanwhile is there, the longest waiting first, the rest behind "+N more" (Tynn #1768)', () => {
+        const a = items(2), all = items(3);
+        const state = run([{ kind: 'items', items: a, dnd: true }, { kind: 'items', items: all, dnd: true }]);
+        expect(toastView(state, all).total).toBe(0);
+        const view = toastView(off(state, all), all);
+        expect(view).toMatchObject({ total: 3, more: 2, expanded: false });
+        const open = toastView(toastReducer(off(state, all), { kind: 'expand', on: true }), all).shown;
+        expect(view.shown).toEqual([open[0]]);
+        expect(open.map((i) => i.at)).toEqual(open.map((i) => i.at).sort((x, y) => x - y));
+    });
+    it('one that was answered elsewhere or taken back meanwhile does not appear', () => {
+        const left = items(2).slice(1);
+        const state = run([{ kind: 'items', items: items(2), dnd: true }, { kind: 'items', items: left, dnd: true }]);
+        expect(toastView(off(state, left), left).ids).toEqual(left.map((i) => i.id));
+        expect(toastView(off(run([{ kind: 'items', items: items(2), dnd: true }]), []), []).total).toBe(0);
+    });
+    it('turned on again, what stands stays and only what comes then waits', () => {
+        const a = items(1), all = items(2);
+        const state = toastReducer(off(run([{ kind: 'items', items: a, dnd: true }]), a), { kind: 'items', items: all, dnd: true });
+        expect(toastView(state, all).ids).toEqual(a.map((i) => i.id));
+        expect(toastView(off(state, all), all).total).toBe(2);
     });
 });
 

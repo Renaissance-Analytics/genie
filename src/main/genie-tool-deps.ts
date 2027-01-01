@@ -160,6 +160,7 @@ export function genieToolDeps(p: GenieToolParts): AllToolsDeps {
             resolveCaller: p.resolveCaller,
             ...(p.terminalEnv ? { envFor: p.terminalEnv } : {}),
             ...(p.surfaceTerminal ? { surface: p.surfaceTerminal } : {}),
+            quiet: () => values().do_not_disturb === true,
         },
         hosting: {
             resolveCaller: p.resolveCaller,

@@ -1,14 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { addressed, slugsFor } from '../core/address.js';
 import { alertAgents, alertsBetween, finishAlerts, type Alert, type AlertSnapshot } from '../core/alert-diff.js';
-import { alertDelivery, alertSound, toastFor } from '../core/alerts.js';
+import { alertDelivery, toastFor } from '../core/alerts.js';
 import { COUNCIL_DECK_PREFIX } from '../core/council-deck.js';
-import { alertVolume } from '../core/sound-volume.js';
 import { withAlert } from './alert-list.js';
-import { playAlertSound } from './alert-sound.js';
 import type { GenieBridge, GenieSnapshot } from './bridge.js';
-import { clientSoundValues } from './client-sound-settings.js';
 import type { AlertToast } from './components/AlertToasts.js';
+import type { Raise } from './small-notices.js';
 
 /** How long Genie's own alert toast stays (genie#1211). */
 const ALERT_TOAST_MS = 8_000;
@@ -23,33 +21,39 @@ type ActivityProbe = Pick<NonNullable<GenieBridge['activityLog']>, 'probe'> | un
  * finish or mail item, or an agent that turned broken, plays its registered sound (if that row and
  * the master switch are on) and raises a toast naming the WORKSPACE and the AGENT. The first
  * snapshot after boot alerts nobody.
+ *
+ * Whether it is said and heard now, later or not at all is small-notices.ts's. An agent that broke still needs the person when Do
+ * Not Disturb ends; what asks has its card or its window then, and a finish or mail is in Activity (Tynn #1768).
+ *
+ * `snapshot`: null while the window has no list of the computer it shows, `at`. What is new is told by that computer's last one.
  */
-export function useAlerts(snapshot: GenieSnapshot, settings: Readonly<Record<string, boolean | string>> | null, show: (toast: AlertShown) => void, activityLog: ActivityProbe): void {
-    const prev = useRef<AlertSnapshot | null>(null);
+export function useAlerts(snapshot: GenieSnapshot | null, raised: Raise, activityLog: ActivityProbe, at = ''): void {
+    const last = useRef(new Map<string, AlertSnapshot>());
     // The last handoff time seen per agent (Tynn #658): a finish alerts once, however its row comes and goes.
     const handoffsSeen = useRef<ReadonlyMap<string, number | null>>(new Map());
     // ONE ALERT RAISED: its sound and its toast. Its Activity row is genie-host's (Tynn #1139): the host sees the same
     // snapshots and keeps the row, with its context, the moment it happens, for every window alike.
     const raise = useRef((_alert: Alert): void => {});
     raise.current = (alert: Alert): void => {
-        // The chosen sound — a wav or the Default chime — through the one player Preview uses too.
-        playAlertSound(alertSound(alert.kind, settings ?? {}), alertVolume(alert.kind, clientSoundValues()));
         // The agent's workspace colour beside its address (genie#1300).
-        const color = snapshot.workspaces?.find((w) => w.id === alert.workspace)?.color;
+        const color = snapshot?.workspaces?.find((w) => w.id === alert.workspace)?.color;
         // What needs the person has a toast here that stays, so in front there is only its sound: a notice of Genie's own (Tynn
-        // #1068), and what a council asks (Tynn #1199), whose card is not drawn under Do Not Disturb.
-        const hasCard = alert.kind === 'genieneeds' || (alert.deckId?.startsWith(COUNCIL_DECK_PREFIX) === true && settings?.do_not_disturb !== true);
-        show({ ...toastFor(alert, slugsFor(addressed({ workspaces: snapshot.workspaces ?? [], hibernatedWorkspaces: snapshot.hibernatedWorkspaces }))), ...(color ? { color } : {}), ...(hasCard ? { osOnly: true } : {}), ...(alert.deckId ? { deckId: alert.deckId } : {}), ...(alert.kind === 'broken' && alert.agentId ? { brokenAgent: alert.agentId } : {}) });
+        // #1068), and what a council asks (Tynn #1199).
+        const hasCard = alert.kind === 'genieneeds' || alert.deckId?.startsWith(COUNCIL_DECK_PREFIX) === true;
+        const broken = alert.kind === 'broken' && alert.agentId ? alert.agentId : null;
+        const toast = { ...toastFor(alert, slugsFor(addressed({ workspaces: snapshot?.workspaces ?? [], hibernatedWorkspaces: snapshot?.hibernatedWorkspaces }))), ...(color ? { color } : {}), ...(hasCard ? { osOnly: true } : {}), ...(alert.deckId ? { deckId: alert.deckId } : {}), ...(broken ? { brokenAgents: [broken] } : {}) };
+        raised({ toast, sound: alert.kind, ...(broken ? { key: `broken:${broken}`, needs: true } : {}) });
     };
     useEffect(() => {
+        if (snapshot === null) return;
         const next: AlertSnapshot = { deckItems: snapshot.deckItems, agents: alertAgents(snapshot.agents) };
         // A finish is read from the rows against the ref, so it does not wait on the Deck having been read.
         const finishes = finishAlerts(handoffsSeen.current, next.agents);
         handoffsSeen.current = finishes.seen;
-        const deck = snapshot.deckItems !== null ? alertsBetween(prev.current, next) : [];
+        const deck = snapshot.deckItems !== null ? alertsBetween(last.current.get(at) ?? null, next) : [];
         for (const alert of [...deck, ...finishes.alerts]) raise.current(alert);
-        if (snapshot.deckItems !== null) prev.current = next;
-    }, [snapshot, settings]);
+        if (snapshot.deckItems !== null) last.current.set(at, next);
+    }, [snapshot, at]);
     // A PROBE'S WAY IN (GENIE_PAGE_PROBE only, as the actions' below): an alert raised by this same path, for the rows that
     // photograph what one leaves (scripts/sound-cues-cdp.mjs), and handed to the host, which keeps its row. A normal window
     // has no such door.
@@ -63,8 +67,11 @@ export function useAlerts(snapshot: GenieSnapshot, settings: Readonly<Record<str
     }, []);
 }
 
-/** What an alert says, and how. `deckId`: the waiting item it is about, by its id. `stays`: it goes with its close button alone. */
-export interface AlertShown { title: string; body: string; color?: string; action?: AlertToast['action']; about?: string; osOnly?: boolean; deckId?: string; brokenAgent?: string; stays?: true }
+/**
+ * What an alert says, and how. `deckId`: the waiting item it is about, by its id. `stays`: it goes with its close button alone.
+ * `osOnly`: the window has it some other way. `windowOnly`: the system has said it some other way.
+ */
+export interface AlertShown { title: string; body: string; color?: string; action?: AlertToast['action']; about?: string; osOnly?: boolean; windowOnly?: true; deckId?: string; brokenAgents?: readonly string[]; stays?: true }
 
 /**
  * AN ALERT'S TOAST (genie#1211): Genie in front → its own, bottom-left, clear of the chat; behind → the OS notification.
@@ -76,9 +83,9 @@ export interface AlertShown { title: string; body: string; color?: string; actio
 export function useAlertToasts(deckItems: GenieSnapshot['deckItems'], agents: GenieSnapshot['agents']) {
     const [alertToasts, setAlertToasts] = useState<readonly AlertToast[]>([]);
     /** The system's notifications of what waits, or of an agent that is broken. */
-    const outside = useRef(new Map<Notification, Pick<AlertShown, 'deckId' | 'brokenAgent'>>());
+    const outside = useRef(new Map<Notification, Pick<AlertShown, 'deckId' | 'brokenAgents'>>());
     /** The toasts and notifications this says are over go. */
-    const keep = useCallback((still: (about: Pick<AlertToast, 'deckId' | 'brokenAgent'>) => boolean) => {
+    const keep = useCallback((still: (about: Pick<AlertToast, 'deckId' | 'brokenAgents'>) => boolean) => {
         setAlertToasts((prev) => (prev.every(still) ? prev : prev.filter(still)));
         for (const [n, about] of outside.current) {
             if (still(about)) continue;
@@ -92,12 +99,12 @@ export function useAlertToasts(deckItems: GenieSnapshot['deckItems'], agents: Ge
     }, [deckItems, keep]);
     useEffect(() => {
         const mended = new Set(agents.filter((a) => a.state !== 'broken').map((a) => a.id));
-        keep((about) => about.brokenAgent === undefined || !mended.has(about.brokenAgent));
+        keep((about) => about.brokenAgents === undefined || about.brokenAgents.some((id) => !mended.has(id)));
     }, [agents, keep]);
     const dismissAlert = useCallback((id: string) => setAlertToasts((prev) => prev.filter((t) => t.id !== id)), []);
     const showAlert = useCallback((toast: AlertShown) => {
         // `osOnly` (Tynn #1068): what the alert is about already has its own toast here (a notice), so only the OS notification.
-        const { osOnly, ...shown } = toast;
+        const { osOnly, windowOnly, ...shown } = toast;
         const delivery = alertDelivery(typeof document !== 'undefined' && document.hasFocus(), { osOnly: osOnly === true });
         if (delivery === 'none') return;
         // One that stays is in the window too when the system says it: what the system says goes by itself.
@@ -106,10 +113,10 @@ export function useAlertToasts(deckItems: GenieSnapshot['deckItems'], agents: Ge
             setAlertToasts((prev) => withAlert(prev, { id, ...shown }));
             if (!shown.stays) setTimeout(() => dismissAlert(id), shown.action ? ALERT_ACTION_TOAST_MS : ALERT_TOAST_MS);
         }
-        if (delivery === 'os' && typeof Notification !== 'undefined' && Notification.permission !== 'denied') {
+        if (delivery === 'os' && windowOnly !== true && typeof Notification !== 'undefined' && Notification.permission !== 'denied') {
             try {
                 const n = new Notification(toast.title, { body: toast.body });
-                if (toast.deckId !== undefined || toast.brokenAgent !== undefined) outside.current.set(n, toast);
+                if (toast.deckId !== undefined || toast.brokenAgents !== undefined) outside.current.set(n, toast);
             } catch { /* no notification surface here */ }
         }
     }, [dismissAlert]);

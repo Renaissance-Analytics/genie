@@ -109,6 +109,7 @@ import { readV1Catalog } from './v1-import.js';
 import { planV1Import, v1DefaultAgents } from '../core/v1-import.js';
 import { v1Leftovers } from '../core/v1-reap.js';
 import { windowNumber } from './window-number.js';
+import { OneNotice } from './one-notice.js';
 import { TITLE_BAR_HEIGHT, hostDirectoryWindowOptions, mainWindowOptions, overlayColorsOk } from '../core/window.js';
 import { loginName } from './tray.js';
 import { needsYouCount, type DeckItem } from '../core/deck.js';
@@ -1250,7 +1251,7 @@ async function boot(): Promise<void> {
             // focused one, else the main window — and never a navigation (core/view-requests.ts).
             if (signal.kind === 'terminal-needs-you' && typeof signal.workspaceId === 'string' && typeof signal.terminalId === 'string') {
                 const target = BrowserWindow.getFocusedWindow() ?? window;
-                if (target && !target.isDestroyed()) target.webContents.send('genie:action', { agentId: null, kind: TERMINAL_NEEDS_YOU, workspaceId: signal.workspaceId, terminalId: signal.terminalId, agentName: signal.agentName ?? 'An agent' });
+                if (target && !target.isDestroyed()) target.webContents.send('genie:action', { agentId: null, kind: TERMINAL_NEEDS_YOU, workspaceId: signal.workspaceId, terminalId: signal.terminalId, agentName: signal.agentName ?? 'An agent', forPerson: (raw as { forPerson?: unknown }).forPerson === true });
             } else if (signal.kind === 'limit-alert' && typeof signal.title === 'string' && typeof signal.body === 'string') broadcast('genie:action', { agentId: null, kind: 'limit-alert', sound: typeof signal.sound === 'string' ? signal.sound : 'synth', title: signal.title, body: signal.body, times: (raw as { bodyTimes?: unknown }).bodyTimes });
             // How an account switch came out (Tynn #482): every window shows it, with Retry when nothing changed.
             else if (signal.kind === 'account-switch') broadcast('genie:action', { agentId: null, kind: 'account-switch', outcome: (raw as { outcome?: unknown }).outcome });
@@ -1548,6 +1549,9 @@ async function boot(): Promise<void> {
         const win = process.platform === 'win32' ? BrowserWindow.fromWebContents(event.sender) : null;
         return win && !win.isDestroyed() ? windowNumber(win.getNativeWindowHandle()) : null;
     });
+    // Do Not Disturb ended: of all the windows that show that computer, one has the system say it (Tynn #1768).
+    const oneNotice = new OneNotice({ now: () => Date.now(), after: (ms, run) => { setTimeout(run, ms); } });
+    ipcMain.handle('genie:one-notice', (_event, at: unknown, inFront: unknown, since: unknown) => (typeof at === 'string' ? oneNotice.asks(at, inFront === true, typeof since === 'number' ? since : Date.now()) : false));
 
 
     /*
