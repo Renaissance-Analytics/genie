@@ -48,7 +48,7 @@ async function doesNotStart(g, w) {
         const now = await failureOf(g, w.id);
         if (now.start === null || !same(now, was)) { was = now; since = Date.now(); return null; }
         return Date.now() - since > 3_000 ? now : null;
-    }).then(async (got) => { console.log(`  ${w.is}: the start answered ${JSON.stringify(await g.evaluate('window.answered'))?.slice(0, 400)}`); return got ?? failureOf(g, w.id); });
+    }).then(async (got) => { const answered = await g.evaluate('window.answered'); console.log(`  ${w.is}: the start answered ${JSON.stringify(answered)?.slice(0, 400)}`); return got ?? failureOf(g, w.id); });
 }
 
 /** What the phone shows of it. */
