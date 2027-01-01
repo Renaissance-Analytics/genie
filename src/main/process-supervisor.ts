@@ -404,6 +404,11 @@ export class ProcessSupervisor {
         return entry ? entry.log.read(lines) : null;
     }
 
+    /** What its last run printed, without the runs before it (Tynn #1033): an address an earlier one named may be another's now. */
+    saidThisRun(id: string): string | undefined {
+        return this.#entries.get(id)?.log.readRun();
+    }
+
     /**
      * ASK whether every `running` process is really there (P2). A process gone without an exit event is
      * suspect first; still gone `LOST_GRACE_MS` later, it is a crash with exit code -1, through the one
@@ -501,6 +506,7 @@ export class ProcessSupervisor {
         entry.suspectAt = null;
         this.#byPty.set(opened.id, entry.spec.id);
         entry.log.note(entry.pid !== null ? `started (pid ${entry.pid}): ${entry.spec.command}` : `started: ${entry.spec.command}`);
+        entry.log.beginRun();
         this.#transition(entry, 'running');
     }
 
