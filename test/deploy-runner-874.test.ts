@@ -720,7 +720,7 @@ describe('what was asked for is on the plan, in the host\'s own words (Tynn #875
         const key = ['dop', '_v1_', 'a1B2c3D4e5F6g7H8i9J0'].join(''), w = world({ steps: () => [step('update', service, { gives: [{ of: 'start' }] })] });
         const { shows, runner } = await shown(w, be({ start: `node x --token ${key}`, env: [{ name: 'SITE', mark: '', secret: false }, { name: 'MINE', mark: '', secret: true }] }), { SITE: key, MINE: SECRET }, person);
         expect(shows).toEqual([[{ what: 'start', value: null, hidden: 'looks', from: null }, { what: 'variable', name: 'SITE', value: null, hidden: 'looks', from: null }, { what: 'variable', name: 'MINE', value: null, hidden: 'secret', from: null }]]);
-        expect(JSON.stringify(runner.items().map((i) => i.plan))).not.toMatch(/dop_v1|hunter-two/);
+        for (const kept of [JSON.stringify(runner.items()), readFileSync(join(w.dir, 'items.json'), 'utf8')]) expect(kept).not.toMatch(/dop_v1|hunter-two/);
         const theirs = await shown(world({ steps: () => [step('update', service)] }), be({ env: [{ name: 'MINE', mark: '', secret: true }] }), { MINE: SECRET });
         expect(theirs.shows).toEqual([[{ what: 'variable', name: 'MINE', value: null, hidden: 'secret', from: 'atlas' }]]);
     });
@@ -831,6 +831,17 @@ describe('after an end that nobody knows (Tynn #875)', () => {
         runner.approve(one.itemId, person); runner.approve(two.itemId, person); await runner.quiet('tgt-1');
         expect(w.cloud.sent).toEqual(['/create/orders']);
         expect(runner.items().find((i) => i.state === 'waiting')?.said).toContain(DOUBT);
+    });
+    it('another one that ends with nothing to do leaves it as it is: nobody has looked', async () => {
+        let there = false;
+        const w = world({ steps: (want) => (want.kind !== 'be' ? [step('deploy', { kind: 'app', name: 'shop', providerId: 'app-1' })] : there ? [] : [make('orders')]) }), runner = await w.start();
+        const one = await runner.propose(ask(spec())), two = await runner.propose(ask(spec(), person));
+        if (one.kind !== 'waiting' || two.kind !== 'waiting') throw new Error('not waiting');
+        w.cloud.answer = () => { there = true; return 0; };
+        runner.approve(one.itemId, person); runner.approve(two.itemId, person); await runner.quiet('tgt-1');
+        expect(runner.items().map((i) => i.state)).toEqual(['unknown', 'done']);
+        await runner.propose(ask(again('c-3')));
+        expect(runner.items().at(-1)).toMatchObject({ state: 'waiting', said: DOUBT });
     });
     it('a rejected one leaves it as it is', async () => {
         const { runner } = await lost(), done = await runner.propose(ask(again('c-3')));

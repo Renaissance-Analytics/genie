@@ -27,22 +27,22 @@ const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); });
 type Answer = Record<string, any>;
 
-function world(setup: { rules?: OwnRules; target?: Partial<KeptTarget>; steps?: (want: Want) => ProviderStep[]; log?: string | string[]; onLogs?: (is: { locked: boolean }) => void; shared?: boolean; repos?: ReposRead; onBranch?: 'branch' | 'not' | 'unknown' } = {}) {
+function world(setup: { rules?: OwnRules; target?: Partial<KeptTarget>; steps?: (want: Want) => ProviderStep[]; log?: string | string[]; onLogs?: (is: { locked: boolean }) => void; shared?: boolean; repos?: ReposRead; shopRepo?: string; onBranch?: 'branch' | 'not' | 'unknown' } = {}) {
     const dir = mkdtempSync(join(tmpdir(), 'deploy-tool-')); dirs.push(dir);
-    const clock = { now: NOW }, is = { signedOut: false, locked: false, gone: false }, held = new Map<string, string>(), did = { applied: [] as string[], read: [] as string[], wants: [] as Want[] }, ended: [string, DeployItem][] = [];
+    const clock = { now: NOW }, is = { signedOut: false, locked: false, gone: false, moved: false }, held = new Map<string, string>(), did = { applied: [] as string[], read: [] as string[], wants: [] as Want[] }, ended: [string, DeployItem][] = [];
     const accounts = cloudAccountBook(join(dir, 'accounts.json'), {
         get: async (n: SecretName) => (is.locked ? { kind: 'unavailable', reason: 'It is locked.' } as const : is.gone ? { kind: 'missing' } as const : held.has(n) ? { kind: 'value', value: held.get(n)! } as const : { kind: 'missing' } as const), set: async (n: SecretName, v: string) => { held.set(n, v); return { ok: true } as const; }, delete: async (n: SecretName) => { held.delete(n); return { ok: true } as const; },
     });
     const free = { known: true, monthly: { amount: '0', currency: 'USD' }, once: null, usage: false, how: 'exact', pricesUrl: 'https://cloud.example/prices', source: 'its price list', asOf: '2026-12-30' } as const;
     const step = (kind: ProviderStep['kind'], resource: ProviderStep['resource'], over: Partial<ProviderStep> = {}): ProviderStep => ({ kind, resource, with: {}, gives: [], price: free, ...over });
-    const shop: ServiceReading = { ref: { id: 'app-1', kind: 'app', name: 'shop' }, environment: 'Production', production: true, repo: null, url: null, pageUrl: null, region: null, resources: [{ id: 'db-1', kind: 'database', name: 'orders' }], lastDeploy: null };
+    const shop: ServiceReading = { ref: { id: 'app-1', kind: 'app', name: 'shop' }, environment: 'Production', production: true, repo: setup.shopRepo === undefined ? null : { url: setup.shopRepo, branch: 'main', folder: null }, url: null, pageUrl: null, region: null, resources: [{ id: 'db-1', kind: 'database', name: 'orders' }], lastDeploy: null };
     const other: ServiceReading = { ...shop, ref: { id: 'app-9', kind: 'app', name: 'billing' }, repo: { url: `https://x:${CANARY}@git.example/team/billing.git`, branch: 'main', folder: null }, resources: [{ id: 'db-9', kind: 'database', name: 'invoices' }] };
     const payroll: ServiceReading = { ...shop, ref: { id: 'app-7', kind: 'app', name: 'payroll' }, repo: { url: 'https://git.example/else/payroll.git', branch: 'main', folder: null }, resources: [] }, nameless: ServiceReading = { ...shop, ref: { id: 'app-8', kind: 'app', name: 'by-hand' }, resources: [] };
     const read = <T,>(what: string, answer: T) => async (): Promise<{ ok: true } & T> => { did.read.push(what); return { ok: true, ...answer }; };
     const adapter = {
         provider: 'laravel-cloud', hosts: [], reads: [], ways: [{ how: 'key', allows: 'x', pageUrl: 'x', scopes: [], open: async (kept: string | null) => ({ ok: true, kept, until: null, sign: async () => ({}) }) }],
         can: { goBack: 'own', costs: true, trialRun: false, buildLogs: true, runLogs: true }, costsEvery: { ms: 3_600_000, price: null },
-        services: read('services', { services: [shop, other, payroll, nameless] }), live: async () => ({ ok: true, live: { service: null, state: clock.now === NOW ? 'a' : 'b' } }),
+        services: async () => { did.read.push('services'); return { ok: true, services: [shop, is.moved ? { ...other, repo: payroll.repo } : other, payroll, nameless] }; }, live: async () => ({ ok: true, live: { service: null, state: clock.now === NOW ? 'a' : 'b' } }),
         deploys: read('deploys', { deploys: ['d-1', 'd-0'].map((id) => ({ id, commit: COMMIT, branch: 'main', state: 'live' as const, startedAt: NOW, endedAt: NOW, why: null, goBack: { can: true as const } })) }), health: read('health', { health: { state: 'green', why: 'It answers.', at: NOW } }),
         logs: async (_s, _ref, of) => { did.read.push(`logs ${JSON.stringify(of)}`); setup.onLogs?.(is); return { ok: true, page: { lines: [setup.log ?? 'up'].flat().map((text) => ({ at: NOW, text })), next: null } }; },
         costs: async () => (is.signedOut ? { ok: false, why: 'sign-in-again', reason: 'The key was refused.' } : read('costs', { costs: { from: '2026-12-01', to: '2026-12-30', lines: [{ ref: shop.ref, day: null, cost: { amount: '1.50', currency: 'USD' } }, { ref: other.ref, day: null, cost: { amount: '2.25', currency: 'USD' } }], asOf: null, kind: 'billed' } } as const)()),
@@ -225,7 +225,8 @@ describe('whose it is', () => {
 
 describe('an account that two workspaces have', () => {
     it('what is a place of the one is not offered to an agent of the other, and not taken in', async () => {
-        const w = world({ shared: true }); await w.start();
+        // Its repository is one that both have, so only whose place it is can keep it back.
+        const w = world({ shared: true, shopRepo: 'https://git.example/team/billing.git' }); await w.start();
         expect((await w.ask({ action: 'found', account: 'acc-1' }, 'birch')).answer.services.map((s: Answer) => s.service)).toEqual(['app-9']);
         expect((await w.ask({ action: 'adopt', account: 'acc-1', service: 'app-1' }, 'birch')).isError).toBe(true);
         expect(w.targets.forWorkspace('ws-2')).toEqual([]);
@@ -353,6 +354,13 @@ describe('a place of the workspace', () => {
         expect((await w.ask({ action: 'targets' })).answer.targets.find((t: Answer) => t.id === target.id)).toMatchObject({ managed: false, agents_may: { alone: [], ask: expect.arrayContaining(['again', 'back']) as string[] } });
         expect((await w.ask({ action: 'deploy', target: target.id })).answer.state).toBe('pending');
         expect(w.did.applied).toEqual([]);
+    });
+
+    it('it is built from another repository by the time the person says yes: it is not taken over, and waits', async () => {
+        const w = world(); await w.start(); const { approval } = (await w.ask({ action: 'adopt', account: 'acc-1', service: 'app-9' })).answer;
+        w.is.moved = true; w.clock.now += 3_600_000;
+        expect(await w.takes.answer(approval, true)).toMatchObject({ ok: false, reason: expect.stringContaining('another repository now') as string });
+        expect([w.targets.forWorkspace('ws-1').length, w.takes.items().map((t) => t.id), w.told]).toEqual([1, [approval], []]);
     });
 
     it('the person says no: it is nobody\'s place, and the agent hears it', async () => {
