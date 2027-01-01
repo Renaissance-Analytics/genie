@@ -194,7 +194,7 @@ async function startRelay() {
             }
             const s = sid === null ? undefined : sessions.get(sid);
             if (s?.member === socket) {
-                over(sid, 'the window\'s side: it closed its connection');
+                over(sid, s.cut ? 'this row itself: it cut the line' : 'the window\'s side: it closed its connection');
                 sessions.delete(sid);
                 hosts.get(s.workstationId)?.send(JSON.stringify({ kind: 'close', channel: 'control', sid, reason: 'member left' }));
             }
@@ -206,8 +206,8 @@ async function startRelay() {
     return { url: `ws://127.0.0.1:${server.address().port}`, hosts, sessions, largest, asked, ended,
         hold: (way) => { held.way = way; },
         release: () => { held.way = null; for (const send of held.frames.splice(0)) send(); },
-        drop: () => { held.way = null; held.frames.length = 0; for (const s of [...sessions.values()]) s.member.terminate(); },
-        away: () => { held.away = true; held.way = null; held.frames.length = 0; for (const s of [...sessions.values()]) s.member.terminate(); },
+        drop: () => { held.way = null; held.frames.length = 0; for (const s of [...sessions.values()]) { s.cut = true; s.member.terminate(); } },
+        away: () => { held.away = true; held.way = null; held.frames.length = 0; for (const s of [...sessions.values()]) { s.cut = true; s.member.terminate(); } },
         back: () => { held.away = false; },
         close: () => { clearInterval(beat); for (const c of server.clients) c.terminate(); server.close(); } };
 }

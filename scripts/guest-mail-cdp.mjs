@@ -88,7 +88,9 @@ async function click(p, selector, ms = 20_000) {
     for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await p.send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: type === 'mouseMoved' ? 0 : 1 });
     const hit = await p.evaluate('window.rowHit').catch(() => null);
     pressed.push(hit?.what ?? '?');
-    if (hit && !hit.right) check(false, 'a-press-hit-another-control', `${selector}: ${hit.what}`);
+    // A press whose hit cannot be read is no proof that it hit the right one.
+    if (!hit) check(false, 'what-a-press-hit-can-be-read', selector);
+    else if (!hit.right) check(false, 'a-press-hit-another-control', `${selector}: ${hit.what}`);
     return true;
 }
 const TICK = (agent) => `[data-agent-mail-mine="${agent}"] [role="checkbox"], [data-agent-mail-mine="${agent}"] input[type="checkbox"], [data-agent-mail-mine="${agent}"] label`;
@@ -104,9 +106,9 @@ const PANEL = () => {
     };
 };
 const panel = (p, ready = () => true, ms = 20_000) => until(async () => { const s = await p.evaluate(PANEL); return s && !s.busy && ready(s) ? s : null; }, ms);
-/** Pressed until it is open: a press on an open one closes it. */
+/** Pressed unless it is there: a press on an open one closes it, and one that is still invisible is open all the same. */
 async function openPanel(p, ready) {
-    if (!(await p.evaluate(PANEL))) await click(p, '[data-action="agent-mail"]');
+    if (!(await p.evaluate(() => document.querySelector('[data-agent-mail]') !== null))) await click(p, '[data-action="agent-mail"]');
     return panel(p, ready);
 }
 const closePanel = async (p) => { if (await p.evaluate(PANEL)) await click(p, '[data-action="agent-mail"]'); await sleep(400); };
