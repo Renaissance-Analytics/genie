@@ -858,6 +858,16 @@ export class Registry {
         return this.#update(agentId, (a) => ({ ...a, mcpOff: [...mcpOff], mcpOn: [...mcpOn] }), ['mcpOff', 'mcpOn']);
     }
 
+    /** Its app MCP servers (Tynn #1033), and what is kept beside their names; read when its next session starts. `change` is given the record as it is now. */
+    async setAppMcp(agentId: AgentId, change: (now: AgentRecord) => AgentRecord): Promise<AgentRecord | null> {
+        return this.#update(agentId, change, ['appMcp', 'mcpOff', 'mcpOn']);
+    }
+
+    /** Which agent asked for this one (Tynn #1033). */
+    async setCreatedBy(agentId: AgentId, createdBy: string): Promise<AgentRecord | null> {
+        return this.#update(agentId, (a) => ({ ...a, createdBy }), ['createdBy']);
+    }
+
     /** The skills switched off for this agent (Tynn #1114); read when its next session starts. */
     async setSkillsOff(agentId: AgentId, skillsOff: readonly string[]): Promise<AgentRecord | null> {
         return this.#update(agentId, (a) => ({ ...a, skillsOff: [...skillsOff] }), ['skillsOff']);

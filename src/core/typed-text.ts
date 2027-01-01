@@ -26,6 +26,8 @@ export const TYPED_TEXT: Readonly<Record<string, Readonly<Record<string, TypedTe
     'components/AgentSkills.tsx': { 'Search skills and commands': 'search' },
     'components/AgiRemoteChoice.tsx': { 'Remote URL': 'open' },
     'components/AppInboxCard.tsx': { 'New script key name': 'open' },
+    // Not kept further: an address pasted here can have a key in it, and is refused for it.
+    'components/AppMcpServers.tsx': { 'W.urlLabel': 'open' },
     'components/AppWakeCapControl.tsx': { '`App mail turns an hour for ${agentName}`': 'open' },
     'components/ApprovalCard.tsx': { 'noteHint ?? \'Note with your answer\'': 'open' },
     'components/ArtBoardPanel.tsx': { '`Comment on ${p.title}`': 'open' },
