@@ -83,6 +83,7 @@ export function laneToolchain(tc: Toolchain, lanes: WorkLanes, platform: Platfor
             replace: (lang, installed, replaces) => change(langLane(lang), `the older ${LANG_LABEL[lang]} being replaced`, () => tc.older!.replace(lang, installed, replaces)),
             chose: (lang, version) => change(langLane(lang), `the change of ${LANG_LABEL[lang]}’s default`, () => tc.older!.chose(lang, version)),
             left: (lang, version) => change(langLane(lang), `the ${LANG_LABEL[lang]} update`, () => tc.older!.left(lang, version)),
+            ...(tc.older.removeOlder ? { removeOlder: (lang: DefaultLang, versions: readonly string[]) => change(langLane(lang), `the older ${LANG_LABEL[lang]} being removed`, () => tc.older!.removeOlder!(lang, versions)) } : {}),
         } } : {}),
         ...(tc.machinePath ? { machinePath: {
             ...tc.machinePath,

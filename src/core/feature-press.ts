@@ -161,6 +161,7 @@ export const FEATURE_PRESSES = {
     'toolchain.installPhp': { ...installs, lanes: TOOLS },
     'toolchain.installVcRuntime': { ...installs, lanes: TOOLS },
     'toolchain.removePhp': { ...removes, lanes: TOOLS },
+    'toolchain.removeOlder': { ...once, ids: (a) => [a.lang, ...a.versions], lanes: TOOLS },
     'toolchain.installNode': { ...installs, lanes: TOOLS },
     'toolchain.removeNode': { ...removes, lanes: TOOLS },
     'toolchain.installGo': { ...installs, lanes: TOOLS },

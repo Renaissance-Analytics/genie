@@ -26,10 +26,14 @@ export function listProcesses(): readonly RunningProcess[] {
     }
 }
 
-/** `listProcesses` without holding the event loop (genie#1201: restart-to-install ran it on main, synchronously). */
-export async function listProcessesAsync(): Promise<readonly RunningProcess[]> {
+/**
+ * `byCommand`: on Linux also those of other users, whose program only root may see, by the path their command line begins with (Tynn #1780).
+ *
+ * `listProcesses` without holding the event loop (genie#1201: restart-to-install ran it on main, synchronously).
+ */
+export async function listProcessesAsync(options: { readonly byCommand?: boolean } = {}): Promise<readonly RunningProcess[]> {
     try {
-        if (process.platform !== 'win32') return posix();
+        if (process.platform !== 'win32') return processesIn('/proc', options.byCommand);
         const { stdout } = await promisify(execFile)(resolveProgram('powershell'), ['-NoProfile', '-Command', WIN32_LISTING], { encoding: 'utf8', timeout: 30_000, maxBuffer: 64 * 1024 * 1024, windowsHide: true });
         return parseWin32Listing(stdout);
     } catch {
@@ -107,20 +111,21 @@ function parseWin32Listing(out: string): RunningProcess[] {
     });
 }
 
-/** /proc/<pid>/cmdline, its NUL-separated arguments joined by spaces; `null` when it cannot be read. */
-function commandLineOf(entry: string): string | null {
+/** /proc/<pid>/cmdline as it is, its arguments ended by NUL each; empty when it cannot be read. */
+function commandOf(proc: string, entry: string): string {
     try {
-        const raw = readFileSync(`/proc/${entry}/cmdline`, 'utf8');
-        return raw === '' ? null : raw.split('\0').filter((a) => a !== '').join(' ');
+        return readFileSync(`${proc}/${entry}/cmdline`, 'utf8');
     } catch {
-        return null;
+        return '';
     }
 }
+/** The same with its arguments joined by spaces. */
+const commandLineOf = (proc: string, entry: string): string | null => commandOf(proc, entry).split('\0').filter((a) => a !== '').join(' ') || null;
 
 /** The 4th field of /proc/<pid>/stat, after the parenthesised comm (which may itself contain spaces). */
-function parentOf(entry: string): number | null {
+function parentOf(proc: string, entry: string): number | null {
     try {
-        const stat = readFileSync(`/proc/${entry}/stat`, 'utf8');
+        const stat = readFileSync(`${proc}/${entry}/stat`, 'utf8');
         const after = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
         const ppid = Number.parseInt(after[1] ?? '', 10);
         return Number.isFinite(ppid) ? ppid : null;
@@ -129,18 +134,18 @@ function parentOf(entry: string): number | null {
     }
 }
 
-function posix(): RunningProcess[] {
+const posix = (): RunningProcess[] => processesIn('/proc');
+
+/** What the folder `proc` lists. */
+export function processesIn(proc: string, byCommand = false): RunningProcess[] {
     const found: RunningProcess[] = [];
-    for (const entry of readdirSync('/proc')) {
+    for (const entry of readdirSync(proc)) {
         const pid = Number.parseInt(entry, 10);
         if (!Number.isFinite(pid)) continue;
-        try {
-            // A process that exited between readdir and readlink, or one we may not inspect,
-            // is simply not listed — it cannot hold our files open in either case.
-            found.push({ pid, executable: readlinkSync(`/proc/${entry}/exe`), parentPid: parentOf(entry), commandLine: commandLineOf(entry) });
-        } catch {
-            // skip
-        }
+        let executable: string | null = null;
+        // A process that exited between readdir and readlink, or one we may not inspect.
+        try { executable = readlinkSync(`${proc}/${entry}/exe`); } catch { if (byCommand) executable = /^[/][^\0]*/.exec(commandOf(proc, entry))?.[0] ?? null; }
+        if (executable !== null) found.push({ pid, executable, parentPid: parentOf(proc, entry), commandLine: commandLineOf(proc, entry) });
     }
     return found;
 }

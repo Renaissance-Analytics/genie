@@ -36,7 +36,7 @@ import type { MachinePathOutcome } from './machine-path.js';
 import type { AliasOutcome, ComposerPass } from './composer-tool.js';
 import type { ComposerView } from '../core/php-composer.js';
 import type { DefaultLang } from '../core/toolchain-defaults.js';
-import type { KeptPatch, PatchOutcome } from '../core/patch-line.js';
+import type { KeptPatch, OlderRemoval, PatchesView, PatchOutcome } from '../core/patch-line.js';
 import type { NodeInstallOutcome, NodeRemoveOutcome, NodeVersionsView } from './node-versions.js';
 import type { PhpInstallOutcome, PhpRemoveOutcome, PhpVersionsView, SitePin } from './php-versions.js';
 import type { WindowServices as ComposedServices } from './host-services.js';
@@ -267,6 +267,9 @@ export interface FeaturePorts {
             runs(lang: DefaultLang): string | null;
             tidy(): Promise<PatchOutcome[]>;
             kept(): Readonly<Record<string, KeptPatch>>;
+            /** Tynn #1780: the older patches with what uses each, and the new ones that did not serve; and the person's removal of those nothing uses. */
+            look?(lang: DefaultLang): Promise<PatchesView>;
+            removeOlder?(lang: DefaultLang, versions: readonly string[]): Promise<OlderRemoval>;
         };
         /** Genie's own Composer (main/composer-tool.ts, Tynn #1396): what is here, and an old alias's line taken out of a startup file. */
         composer?: {
@@ -326,6 +329,8 @@ export interface FeatureState {
     toolchainRefusals?: readonly ToolchainRefusal[] | null;
     /** Why each older patch is still installed, by `<lang>:<version>` (Tynn #1237). */
     toolchainKept?: Readonly<Record<string, KeptPatch>> | null;
+    /** What each language's page says of its older patches (Tynn #1780). */
+    toolchainPatches?: Readonly<Partial<Record<DefaultLang, PatchesView>>> | null;
     toolchainPhp?: PhpVersionsView | null;
     toolchainNode?: NodeVersionsView | null;
     toolchainGo?: GoVersionsView | null;

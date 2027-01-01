@@ -81,6 +81,7 @@ import { engineChoiceActions, engineName, processActions, scheduledActions, send
 import { LostEdits } from './LostEdits.js';
 import { unsavedIn } from '../kept-files.js';
 import { workspaceLabel } from '../../core/workspace-label.js';
+import { failedWords, olderWords, type OlderVersion, type PatchesView } from '../../core/patch-line.js';
 import { flowReach } from '../../core/flow-reach.js';
 import { flowSummary } from '../../core/flow-canvas.js';
 import { pausedWords } from '../../core/flow-pills.js';
@@ -2036,7 +2037,7 @@ function ToolPanel({ card, tc, busy, atWork, check, working, onAction, onClose }
                 </div>
             </div>
             {card.lang && view ? (
-                <LanguagePanel lang={card.lang} view={view} kept={tc.kept ?? {}} current={current} busy={busy} check={check} working={working} onAction={onAction} refusals={(tc.refusals ?? []).filter((r) => r.tool === card.lang && r.version !== undefined && !liesOverPage(r, tc))} />
+                <LanguagePanel lang={card.lang} view={view} kept={tc.kept ?? {}} patches={tc.patches?.[card.lang]} current={current} busy={busy} check={check} working={working} onAction={onAction} refusals={(tc.refusals ?? []).filter((r) => r.tool === card.lang && r.version !== undefined && !liesOverPage(r, tc))} />
             ) : card.key === 'playwright' && tc.playwright ? (
                 <PlaywrightBrowsers playwright={tc.playwright} busy={busy} onAction={onAction} refusals={(tc.refusals ?? []).filter((r) => r.tool === 'playwright')} />
             ) : card.key === 'composer' && tc.composer ? (
@@ -2061,7 +2062,7 @@ function ToolPanel({ card, tc, busy, atWork, check, working, onAction, onClose }
  * its patch (which takes its place, Tynn #1237); and Install another version — or, where Genie installs none
  * here, why. Every handle is the one its section had before #962 (`data-<lang>-version`, `-install`, `-refusal`…).
  */
-function LanguagePanel({ lang, view, kept, current, busy, check, working, onAction, refusals }: { lang: LangKey; view: NonNullable<ReturnType<typeof langView>>; kept: NonNullable<ToolchainData['kept']>; current: string | null; busy: boolean; check: ToolCheckState | undefined; working: Working; onAction: SurfaceProps['onAction']; refusals: readonly ToolchainRefusal[] }) {
+function LanguagePanel({ lang, view, kept, patches, current, busy, check, working, onAction, refusals }: { lang: LangKey; view: NonNullable<ReturnType<typeof langView>>; kept: NonNullable<ToolchainData['kept']>; patches: PatchesView | undefined; current: string | null; busy: boolean; check: ToolCheckState | undefined; working: Working; onAction: SurfaceProps['onAction']; refusals: readonly ToolchainRefusal[] }) {
     const copy = LANG_COPY[lang];
     const systemRow = Boolean(view.system) || lang !== 'php';
     // Genie's own copy for whoever wants it, and never one below the version in use (Tynn #1239).
@@ -2084,7 +2085,8 @@ function LanguagePanel({ lang, view, kept, current, busy, check, working, onActi
                     const patch = patchFor(lang, m.version, view);
                     const isDefault = m.version === current;
                     const pinned = usedBy !== undefined && usedBy.length > 0;
-                    const held = kept[`${lang}:${m.version}`];
+                    const held = kept[`${lang}:${m.version}`], older = patches?.older.find((o) => o.version === m.version);
+                    const stillHere = older?.uses ?? older?.note ?? held?.why;
                     return (
                         <li key={m.version} {...attr('version', m.version)} {...(usedBy !== undefined ? attr('used', usedBy.length) : {})} data-default={isDefault ? 'true' : 'false'} className="@container relative flex flex-wrap items-center gap-2 rounded-lg border border-[var(--border-1)] bg-[var(--bg-2)] px-2.5 py-2 text-sm">
                             <DefaultMark lang={lang} version={m.version} current={current} busy={busy} onAction={onAction} />
@@ -2104,7 +2106,7 @@ function LanguagePanel({ lang, view, kept, current, busy, check, working, onActi
                                 busy={busy} onRemove={() => onAction({ kind: REMOVE_KIND[lang], version: m.version } as FeatureAction)} />
                             </RowEnd>
                             {advisory ? <span {...attr('advisory', m.version)} className="basis-full text-xs text-[var(--danger)]">{advisory}</span> : null}
-                            {held !== undefined ? <span data-patch-kept={`${lang}:${m.version}`} className="basis-full text-xs text-[var(--fg-3)]">{`Still here: ${held.why}.`}</span> : null}
+                            {stillHere !== undefined ? <span data-patch-kept={`${lang}:${m.version}`} className="basis-full text-xs text-[var(--fg-3)] [overflow-wrap:anywhere]">{`Still here: ${stillHere}.`}</span> : null}
                             {held?.use !== undefined && isDefault ? <ActButton size="xs" type="button" data-patch-use={`${lang}:${held.use}`} disabled={busy} title={`Make ${copy.name} ${held.use} the default; ${m.version} stays`} ask={{ kind: 'toolchain.setDefault', lang, version: held.use! }} onAction={onAction}>{`Use ${held.use}`}</ActButton> : null}
                         </li>
                     );
@@ -2125,6 +2127,8 @@ function LanguagePanel({ lang, view, kept, current, busy, check, working, onActi
                 </li>
                 ) : null}
             </ul>
+            {(patches?.failed ?? []).map((f) => <p key={f.version} data-patch-failed={`${lang}:${f.version}`} className="text-xs text-[var(--warning)] [overflow-wrap:anywhere]">{failedWords(copy.name, f)}</p>)}
+            <OlderVersions key={lang} lang={lang} offered={(patches?.older ?? []).filter((o) => o.uses === null && view.managed.some((m) => m.version === o.version))} busy={busy} onAction={onAction} />
             {lang === 'php' ? (
                 <p {...attr('system', '')} className="text-xs text-[var(--fg-3)]">
                     {unpinnedSitesLine(current, view.system?.version ?? null, view.managed.length > 0)}
@@ -2223,6 +2227,38 @@ function RemoveVersion({ name, version, what, working, held, busy, onRemove }: {
                 {on ? <><Icon name="loader-circle" size="xs" className="shrink-0 animate-spin" />Removing…</> : <><Icon name="trash-2" size="xs" />Remove</>}
             </Button>
         </>
+    );
+}
+
+/**
+ * THE OLDER PATCHES NOTHING USES, REMOVED TOGETHER (Tynn #1780): one button, one question that names each with its folder and size, and one
+ * yes. One that something uses is not among them: its row says what does. What was asked for and could not go is said at the foot of the page.
+ */
+function OlderVersions({ lang, offered, busy, onAction }: { lang: LangKey; offered: readonly OlderVersion[]; busy: boolean; onAction: SurfaceProps['onAction'] }) {
+    const [asking, setAsking] = useState(false);
+    const none = offered.length === 0;
+    // All went: the next ones there are ask anew.
+    useEffect(() => { if (none) setAsking(false); }, [none]);
+    if (none) return null;
+    const { name } = LANG_COPY[lang], counted = offered.every((o) => o.bytes !== null), bytes = offered.reduce((n, o) => n + (o.bytes ?? 0), 0);
+    if (!asking) return <div><Button size="sm" type="button" variant="ghost" icon="trash-2" data-remove-older={offered.length} disabled={busy} onClick={() => { setAsking(true); }}>{`Remove ${olderWords(offered.length)}`}</Button></div>;
+    return (
+        <div data-remove-older-question={lang} role="alertdialog" aria-label={`Remove ${olderWords(offered.length)} of ${name}`} className="flex flex-col gap-2 rounded-lg border border-[var(--border-1)] bg-[var(--bg-2)] p-3 text-sm">
+            <p className="font-medium">{`Remove ${olderWords(offered.length)} of ${name}?${counted ? ` This frees ${formatBytes(bytes)}.` : ''}`}</p>
+            <ul className="flex flex-col gap-1.5">
+                {offered.map((o) => (
+                    <li key={o.version} data-older-version={o.version} className="text-xs">
+                        <span className="flex flex-wrap justify-between gap-x-3"><b className="font-semibold">{`${name} ${o.version}`}</b><span className="text-[var(--fg-2)]">{o.bytes === null ? 'size not known' : formatBytes(o.bytes)}</span></span>
+                        <span className="block font-mono text-[11px] text-[var(--fg-2)] [overflow-wrap:anywhere]">{o.dir}</span>
+                    </li>
+                ))}
+            </ul>
+            {lang === 'python' ? <p className="text-xs text-[var(--fg-2)]">Genie found no environment made from {offered.length === 1 ? 'it' : 'them'} in your workspaces. It looks five folders deep and follows no links: one that lies deeper, behind a link or somewhere else would stop working.</p> : null}
+            <div className="flex flex-wrap gap-2">
+                <ActButton size="sm" type="button" color="red" data-action="remove-older-confirm" disabled={busy} ask={{ kind: 'toolchain.removeOlder', lang, versions: offered.map((o) => o.version) }} onAction={onAction}>{offered.length === 1 ? 'Remove it' : `Remove all ${offered.length}`}</ActButton>
+                <Button size="sm" type="button" variant="ghost" data-action="remove-older-cancel" onClick={() => { setAsking(false); }}>Cancel</Button>
+            </div>
+        </div>
     );
 }
 

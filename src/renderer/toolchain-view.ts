@@ -413,6 +413,7 @@ export function cardOfAction(action: FeatureAction): string | null {
         case 'toolchain.startDocker':
             return 'docker';
         case 'toolchain.setDefault':
+        case 'toolchain.removeOlder':
             return action.lang;
         default: {
             const m = /^toolchain\.(install|remove)(Php|Node|Python|Go|Rust|Ruby|Java|Dotnet)$/.exec(action.kind);

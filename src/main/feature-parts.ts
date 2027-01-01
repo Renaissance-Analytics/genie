@@ -33,6 +33,7 @@ export const FEATURE_PARTS: { readonly [K in keyof Required<FeatureState>]: Part
     whatsNewShown: later,
     toolchainRefusals: list((row: { tool: string; version?: string }) => `${row.tool} ${row.version ?? ''}`),
     toolchainKept: { ...record, again: (rows) => ({ langs: langsIn(rows.map((row) => row.split(':')[0]!)) }) },
+    toolchainPatches: { ...record, again: (rows) => ({ langs: langsIn(rows) }) },
     toolchainPhp: ofLang('php'), toolchainNode: ofLang('node'), toolchainGo: ofLang('go'), toolchainPython: ofLang('python'),
     toolchainDotnet: ofLang('dotnet'), toolchainRust: ofLang('rust'), toolchainRuby: ofLang('ruby'), toolchainJava: ofLang('java'),
     toolchainPlaywright: whole, toolchainComposer: { again: () => ({ tools: ['composer'] }) },

@@ -1,8 +1,10 @@
 import { mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
-import { crowdedLines, type KeptPatch, type PatchGroup, type PatchOutcome } from '../core/patch-line.js';
+import { crowdedLines, newestFirst, patchLine, REMOVED_TOGETHER, type FailedPatch, type KeptPatch, type OlderRemoval, type OlderVersion, type PatchesView, type PatchGroup, type PatchOutcome } from '../core/patch-line.js';
 import { exactPin, isExactPin, pickPinned } from '../core/php-versions.js';
 import type { DefaultLang } from '../core/toolchain-defaults.js';
+import type { Environments } from './python-environments.js';
+import type { SetToUse } from './set-to-use.js';
 import type { RunningProcess } from './upgrade.js';
 
 /**
@@ -16,7 +18,8 @@ import type { RunningProcess } from './upgrade.js';
  * the older one, its folder goes. If the new patch does not answer, the sites are put back on the older one and the NEW one goes:
  * the next start of a site would choose it. Which one failed is remembered, so no background pass installs it again.
  *
- * An older patch stays, and its row says why, while: a site is held to exactly it (`=8.4.28`), something still runs from it, or
+ * An older patch stays, and its row says why, while: a site of any workspace is held to exactly it (`=8.4.28`), a process, a flow or an
+ * agent's server is set to start from it (main/set-to-use.ts), Genie could not read all of those, something still runs from it, or
  * the person installed packages into it that the new one does not have (pip, gem, npm -g, a .NET workload).
  */
 export interface PatchSite {
@@ -55,6 +58,16 @@ export interface PatchReplacePorts {
     readonly failures: { read(): Record<string, string>; write(all: Record<string, string>): void };
     /** Whose each version is, kept on disk. */
     readonly marks: { read(): PatchMarks; write(all: PatchMarks): void };
+    /** Whether the folder is Genie's own: one that leads somewhere else is the person's, and stays. Absent = not looked at. */
+    ours?(dir: string): boolean;
+    /** The version `<lang>` runs now without being the default (Windows' Node, found by PATH). */
+    runs?(lang: DefaultLang): string | null;
+    /** What is set to use a version, whether it runs now or not, in every workspace. The sites of `sites` are those in hand: these are all. */
+    set?(): Promise<SetToUse>;
+    /** The Python environments in the workspaces made from that folder. */
+    environments?(dir: string): Promise<Environments>;
+    /** How big a folder is; `null` = not counted. */
+    size?(dir: string): Promise<number | null>;
     log?(line: string): void;
     /** Between looks at a program that is ending. */
     pause?(ms: number): Promise<void>;
@@ -65,7 +78,12 @@ const LOOKS = 20;
 const LOOK_MS = 500;
 const names = (all: readonly string[]): string => (all.length < 2 ? all.join('') : `${all.slice(0, -1).join(', ')} and ${all.at(-1)!}`);
 /** A venv's `pyvenv.cfg` and its programs name the folder of the Python it was made from, and it breaks without it. */
-const PYTHON_STAYS = 'projects may have their own environment made from it, so Genie leaves it to you';
+const PYTHON_STAYS = 'projects may have their own environment made from it, so Genie removes it only when you ask';
+const NOT_SEEN = 'Genie could not see whether something still runs from it';
+const upToThree = (all: readonly string[]): string => (all.length > 3 ? `${all.slice(0, 3).join(', ')} and ${all.length - 3} more` : names(all));
+const runFrom = (users: readonly string[]): string => `${upToThree(users)} still ${users.length === 1 ? 'runs' : 'run'} from it`;
+const exactly = (hosts: readonly string[]): string => `${names(hosts)} ${hosts.length === 1 ? 'is' : 'are'} set to exactly this version`;
+const installedIn = (added: readonly string[], newest: string): string => `${upToThree(added)} ${added.length === 1 ? 'is' : 'are'} installed in it, and not in ${newest} beside it`;
 const words = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 /** An update from `replaces` to `installed`, just installed. */
@@ -108,6 +126,93 @@ export class PatchReplacer {
     /** An update went past this version and left it in use ("Update only"): a later check takes it away. */
     left(lang: DefaultLang, version: string): Promise<void> { return this.#then(lang, () => { this.#mark(lang, version, 'replaced'); }); }
 
+    /** What the language's page says of its older patches (Tynn #1780): each with what uses it, and the new ones that did not serve. */
+    async look(lang: DefaultLang): Promise<PatchesView> {
+        const have = this.#ports.managed(lang).map((m) => m.version), marks = this.#ports.marks.read();
+        const older = await Promise.all((REMOVED_TOGETHER.has(lang) ? this.#olderOf(lang) : []).map(async ({ version, dir, newest }): Promise<OlderVersion> => {
+            const [uses, bytes] = await Promise.all([this.#usesOf(lang, version, dir, newest).catch(words), this.#ports.size?.(dir).catch(() => null) ?? null]);
+            return { version, dir, bytes, uses, ...(uses !== null ? {} : { note: marks.replaced.includes(`${lang}:${version}`) ? 'an update left it, and Genie takes it away at a later check' : this.#theirs(lang, version).why }) };
+        }));
+        const failed = Object.entries(this.#ports.failures.read()).flatMap(([key, reason]): FailedPatch[] => {
+            if (!key.startsWith(`${lang}:`)) return [];
+            const version = key.slice(lang.length + 1);
+            const stays = have.filter((v) => patchLine(lang, v) === patchLine(lang, version)).sort(newestFirst)[0];
+            // One that is here again serves, and one a newer has gone past is no news.
+            return stays === undefined || newestFirst(version, stays) >= 0 ? [] : [{ version, reason, stays }];
+        });
+        return { older, failed };
+    }
+
+    /**
+     * The person's "Remove 2 older versions": those they were shown, and no other. Each is looked at again right before it goes, because
+     * something may have begun to use it since. One they installed themselves goes too: they asked for it.
+     */
+    removeOlder(lang: DefaultLang, versions: readonly string[]): Promise<OlderRemoval> {
+        const run = this.#tail.then(async (): Promise<OlderRemoval> => {
+            const removed: string[] = [], kept: Array<OlderRemoval['kept'][number]> = [];
+            for (const version of new Set(versions)) {
+                const why = await this.#removeOne(lang, version).catch(words);
+                if (why === null) removed.push(version); else kept.push({ version, why });
+            }
+            return { removed, kept };
+        });
+        this.#tail = run.catch(() => undefined);
+        return run;
+    }
+
+    async #removeOne(lang: DefaultLang, version: string): Promise<string | null> {
+        if (!REMOVED_TOGETHER.has(lang)) return 'Genie removes older versions together only for PHP, Node and Python';
+        const one = this.#olderOf(lang).find((o) => o.version === version);
+        if (one === undefined) return 'it is not an older version of its line any more';
+        const uses = await this.#usesOf(lang, version, one.dir, one.newest);
+        if (uses !== null) return uses;
+        const gone = await this.#ports.remove(lang, version);
+        if (gone.kind === 'refused') return gone.reason;
+        this.#mark(lang, version, null);
+        this.#kept.delete(`${lang}:${version}`);
+        return null;
+    }
+
+    #olderOf(lang: DefaultLang): Array<{ readonly version: string; readonly dir: string; readonly newest: string }> {
+        const all = this.#ports.managed(lang);
+        return crowdedLines(lang, all.map((m) => m.version)).flatMap((g) => g.older.map((version) => ({ version, dir: all.find((m) => m.version === version)!.dir, newest: g.newest })));
+    }
+
+    /** Everything that uses it, in words; also when Genie could not look. `null`: nothing does. */
+    async #usesOf(lang: DefaultLang, version: string, dir: string, newest: string): Promise<string | null> {
+        const p = this.#ports, found: string[] = [];
+        if (p.ours?.(dir) === false) return 'it leads to a folder that is not Genie’s, so Genie leaves it to you';
+        const sites = lang === 'php' ? p.sites() : [];
+        if (sites === null) found.push('Genie does not know yet which sites use it');
+        found.push(...(await this.#setOn(lang, sites))(version, dir));
+        if (p.defaultVersion(lang) === version) found.push('it is the default');
+        else if (p.runs?.(lang) === version) found.push('it is the one in use now');
+        const added = p.added(lang, version, newest);
+        if (added.length > 0) found.push(installedIn(added, newest));
+        if (lang === 'python' && p.environments) {
+            const { made, unread } = await p.environments(dir);
+            if (made.length > 0) found.push(`${names(made)} ${made.length === 1 ? 'is an environment' : 'are environments'} made from it`);
+            if (unread.length > 0) found.push(`Genie could not look through ${upToThree(unread)} for environments made from it`);
+        }
+        const users = await p.inUse(dir);
+        if (users === null) found.push(NOT_SEEN); else if (users.length > 0) found.push(runFrom(users));
+        return found.length > 0 ? found.join('; ') : null;
+    }
+
+    /** What is set to use one of them, in words, whether it runs or not; also that Genie could not read all of it. Read once for all of them. */
+    async #setOn(lang: DefaultLang, sites: readonly PatchSite[] | null): Promise<(version: string, dir: string) => string[]> {
+        let set: SetToUse = { sites: [], commands: [], unread: [] };
+        try { set = await this.#ports.set?.() ?? set; } catch (error) { const why = words(error); return () => [why]; }
+        return (version, dir) => {
+            const exact = lang === 'php' ? [...new Set([...(sites ?? []), ...set.sites].filter((s) => s.pin === exactPin(version)).map((s) => s.host))] : [], named = namedUnder(dir, set.commands);
+            return [
+                ...(exact.length > 0 ? [exactly(exact)] : []),
+                ...(named.length > 0 ? [`${names(named)} ${named.length === 1 ? 'is' : 'are'} set to use it`] : []),
+                ...(set.unread.length > 0 ? [`Genie could not read ${upToThree(set.unread)}, so it does not know what is set to use it`] : []),
+            ];
+        };
+    }
+
     #then(lang: DefaultLang, what: () => void): Promise<void> {
         const run = this.#tail.then(what).catch((error: unknown) => { this.#ports.log?.(`older patches of ${lang}: ${words(error)}`); });
         this.#tail = run;
@@ -144,12 +249,11 @@ export class PatchReplacer {
         const nothing = { lang, line, version: newest, removed: [], moved: [] };
         // Not known who runs on it yet: a check waits for the next one.
         if (sites === null && !fresh) return { ...nothing, kept: [] };
-        const held = new Map<string, KeptPatch>();
+        const held = new Map<string, KeptPatch>(), setOn = await this.#setOn(lang, sites);
         for (const version of older) {
-            const added = p.added(lang, version, newest);
-            const exact = (sites ?? []).filter((s) => s.pin === exactPin(version)).map((s) => s.host);
-            if (exact.length > 0) held.set(version, { why: `${names(exact)} ${exact.length === 1 ? 'is' : 'are'} set to exactly this version` });
-            else if (added.length > 0) held.set(version, { why: `${added.length > 3 ? `${added.slice(0, 3).join(', ')} and ${added.length - 3} more` : names(added)} ${added.length === 1 ? 'is' : 'are'} installed in it, and not in ${newest} beside it`, use: newest });
+            const added = p.added(lang, version, newest), set = setOn(version, dirOf(version)!);
+            if (set.length > 0) held.set(version, { why: set.join('; ') });
+            else if (added.length > 0) held.set(version, { why: installedIn(added, newest), use: newest });
         }
         const notTouched = older.filter((v) => !targets.includes(v)).map((version) => ({ version, ...(held.get(version) ?? this.#theirs(lang, version)), quiet: true as const }));
         if (targets.length === 0) return { ...nothing, kept: notTouched };
@@ -205,7 +309,7 @@ export class PatchReplacer {
     /** Why a version no update replaced is left alone. */
     #theirs(lang: DefaultLang, version: string): KeptPatch {
         if (lang === 'python') return { why: PYTHON_STAYS };
-        return { why: this.#ports.marks.read().own.includes(`${lang}:${version}`) ? 'you installed it yourself, so Genie leaves it to you' : 'Genie cannot tell whether you installed it yourself, so it leaves it to you' };
+        return { why: this.#ports.marks.read().own.includes(`${lang}:${version}`) ? 'you installed it yourself, so Genie removes it only when you ask' : 'Genie cannot tell whether you installed it yourself, so it removes it only when you ask' };
     }
 
     /** The new patch does not serve: the sites moved so far go back, the default too, and it is taken away. */
@@ -232,9 +336,9 @@ export class PatchReplacer {
         if (dir === null) return null;
         for (let look = 1; ; look += 1) {
             const users = await this.#ports.inUse(dir);
-            if (users === null) return { why: 'Genie could not see whether something still runs from it' };
+            if (users === null) return { why: NOT_SEEN };
             if (users.length === 0) return null;
-            if (!ending || look >= LOOKS) return { why: `${names(users)} still ${users.length === 1 ? 'runs' : 'run'} from it` };
+            if (!ending || look >= LOOKS) return { why: runFrom(users) };
             await (this.#ports.pause ?? ((ms: number) => new Promise<void>((r) => { setTimeout(r, ms); })))(LOOK_MS);
         }
     }
@@ -308,18 +412,47 @@ export function programsUnder(dir: string, processes: readonly RunningProcess[],
 
 /** Which of the processes Genie keeps (`pid` of each) runs a program from one of `dirs`, itself or below it. */
 export function keptProcessesUnder(dirs: readonly string[], processes: readonly RunningProcess[], kept: ReadonlyArray<{ readonly id: string; readonly pid: number | null }>, platform: NodeJS.Platform = process.platform): string[] {
-    const parents = new Map(processes.map((p) => [p.pid, p.parentPid]));
-    const owners = new Map(kept.flatMap((k) => (k.pid === null ? [] : [[k.pid, k.id] as const])));
-    const found = new Set<string>();
-    for (const p of processes.filter((one) => dirs.some((dir) => (programsUnder(dir, [one], platform) ?? []).length > 0))) {
+    const keeper = keeperOf(processes, kept);
+    return [...new Set(processes.filter((one) => dirs.some((dir) => (programsUnder(dir, [one], platform) ?? []).length > 0)).flatMap((p) => keeper(p.pid)?.id ?? []))];
+}
+
+/** Which of the processes Genie keeps one runs in, itself or below it. */
+function keeperOf<K extends { readonly pid: number | null }>(processes: readonly RunningProcess[], kept: readonly K[]): (pid: number) => K | undefined {
+    const parents = new Map(processes.map((p) => [p.pid, p.parentPid])), owners = new Map(kept.map((k) => [k.pid, k]));
+    return (of) => {
         const seen = new Set<number>();
-        for (let pid: number | null | undefined = p.pid; pid !== null && pid !== undefined && !seen.has(pid); pid = parents.get(pid)) {
+        for (let pid: number | null | undefined = of; pid !== null && pid !== undefined && !seen.has(pid); pid = parents.get(pid)) {
             seen.add(pid);
-            const id = owners.get(pid);
-            if (id !== undefined) { found.add(id); break; }
+            const owner = owners.get(pid);
+            if (owner !== undefined) return owner;
         }
-    }
-    return [...found];
+        return undefined;
+    };
+}
+
+/** The programs that run from `dir`, each with the process of Genie's it belongs to, or its number: that is what a person can end. */
+export function usersUnder(dir: string, processes: readonly RunningProcess[], kept: ReadonlyArray<{ readonly name: string; readonly pid: number | null }>, platform: NodeJS.Platform = process.platform): string[] | null {
+    if (processes.length === 0) return null;
+    const keeper = keeperOf(processes, kept);
+    return [...new Set(processes.flatMap((p) => {
+        const [program] = programsUnder(dir, [p], platform) ?? [];
+        if (program === undefined) return [];
+        const owner = keeper(p.pid);
+        return [owner ? `${program} of ${owner.name}` : `${program} (process ${p.pid})`];
+    }))];
+}
+
+/** What is set to start a program of `dir`, by name: its command says the folder. */
+export function namedUnder(dir: string, commands: ReadonlyArray<{ readonly name: string; readonly command: string }>, platform: NodeJS.Platform = process.platform): string[] {
+    const norm = (text: string) => { const t = text.replace(/[\\/]+/g, '/'); return platform === 'win32' ? t.toLowerCase() : t; };
+    const roots = [...new Set([norm(dir), norm(real(dir))])].map((r) => `${r.replace(/[/]$/, '')}/`);
+    return [...new Set(commands.filter((c) => roots.some((r) => norm(c.command).includes(r))).map((c) => c.name))];
+}
+
+/** Whether `dir`, wherever it leads, is inside `root`. */
+export function isInside(root: string, dir: string, platform: NodeJS.Platform = process.platform): boolean {
+    const norm = (path: string) => { const p = real(path).replace(/[\\/]+/g, '/').replace(/[/]$/, ''); return platform === 'win32' ? p.toLowerCase() : p; };
+    return norm(dir).startsWith(`${norm(root)}/`);
 }
 
 const entries = (dir: string): string[] => { try { return readdirSync(dir); } catch { return []; } };
