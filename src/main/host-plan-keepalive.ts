@@ -1,4 +1,5 @@
 import { restsUntilWork } from '../core/app-inbox.js';
+import { restsUntilWork } from '../core/app-inbox.js';
 import type { AgentId, AgentRecord } from '../core/identity.js';
 import { AgentWaits, UNREAD_MS, mailPairs, planKey, waitsOf, type HelperAt, type MailPairs, type Reading, type Wait } from '../core/agent-waits.js';
 import { isPeer } from '../core/cross-station.js';

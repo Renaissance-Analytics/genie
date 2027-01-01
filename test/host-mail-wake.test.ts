@@ -95,6 +95,18 @@ describe('mail wakes an agent in genie-host', () => {
             expect(said(r)[0]).not.toContain('Sent by genie:councils@ws');
         });
 
+        it('WHAT WAS DECIDED on something the agent asked for starts it, and brings the council’s other mail', async () => {
+            const r = await rig();
+            await council(r, 'round_opened');
+            await quiet();
+            expect(r.host.runOf(r.atlas.id)).toBeNull();
+            await r.inbox.send({ from: 'app:genie:council-decisions' as AgentId, to: r.atlas.id, text: '{"event":"council_made"}', app: app('genie', 'council-decisions') });
+            await vi.waitFor(() => { expect(said(r).join('\n')).toContain('council_made'); }, { timeout: 5_000 });
+            expect(said(r)).toHaveLength(1);
+            expect(said(r)[0]).toContain('round_opened');
+            expect(said(r)[0]).not.toContain('Sent by genie:');
+        });
+
         it('AN IDLE AGENT gets no turn, neither when it starts nor after a turn of its own; its next turn brings all of it, once', async () => {
             const r = await rig();
             await council(r, 'before_it_ran');
