@@ -20,6 +20,8 @@ export interface PluginTab {
     readonly dirty: boolean;
     /** Bumped to remount the editor so it re-reads the file (the disk changed under a clean tab). */
     readonly rev: number;
+    /** What was edited in it before and not saved, which its editor opens with instead of the file (Tynn #1360). */
+    readonly kept?: UnsavedFile | undefined;
 }
 
 export interface Saving { readonly id: number; readonly text: string }
@@ -57,10 +59,11 @@ export type WorkbenchAction =
     | { kind: 'close'; path: string }
     | { kind: 'plugin-dirty'; path: string; dirty: boolean }
     | { kind: 'disk-changed'; paths: readonly string[] }
-    | { kind: 'renamed'; from: string; to: string }
+    /** `documents`: the unsaved ones, by the names they had. Their editors open again under the new name. */
+    | { kind: 'renamed'; from: string; to: string; documents?: readonly UnsavedFile[] | undefined }
     | { kind: 'deleted'; path: string }
     /** What was typed in the panel this workspace had before, brought along (Tynn #1312). */
-    | { kind: 'brought'; files: readonly UnsavedFile[] }
+    | { kind: 'brought'; files: readonly UnsavedFile[]; editors?: readonly ClaimingEditor[] | undefined }
     /** The person gave these edits up. */
     | { kind: 'discarded'; paths: readonly string[] }
     /** The enabled plugins' editors became known: a CLEAN text tab one of them claims moves to it, in place. */
@@ -151,7 +154,7 @@ export function workbench(w: Workbench, action: WorkbenchAction): Workbench {
         case 'plugin-dirty': {
             const p = w.plugins[action.path];
             if (!p || p.dirty === action.dirty) return w;
-            return { ...w, plugins: { ...w.plugins, [action.path]: { ...p, dirty: action.dirty } } };
+            return { ...w, plugins: { ...w.plugins, [action.path]: { editor: p.editor, rev: p.rev, dirty: action.dirty, ...(action.dirty && p.kept ? { kept: p.kept } : {}) } } };
         }
         case 'disk-changed': {
             const changed = new Set(action.paths);
@@ -162,26 +165,30 @@ export function workbench(w: Workbench, action: WorkbenchAction): Workbench {
         case 'renamed': {
             const map = (k: string) => tabsAfterRename([k], action.from, action.to)[0]!;
             const texts = Object.fromEntries(Object.entries(w.texts).map(([k, v]) => [map(k), { ...v, path: map(k) }]));
-            return { tabs: tabsAfterRename(w.tabs, action.from, action.to), active: w.active === null ? null : map(w.active), texts, buffers: moved(w.buffers, map), saves: moved(w.saves, map), plugins: moved(w.plugins, map), reread: w.reread.map(map), changes: w.changes };
+            const plugins = { ...w.plugins };
+            for (const kept of action.documents ?? []) { const p = plugins[kept.path]; if (p?.dirty && map(kept.path) !== kept.path) plugins[kept.path] = { ...p, kept: { ...kept, path: map(kept.path) } }; }
+            return { tabs: tabsAfterRename(w.tabs, action.from, action.to), active: w.active === null ? null : map(w.active), texts, buffers: moved(w.buffers, map), saves: moved(w.saves, map), plugins: moved(plugins, map), reread: w.reread.map(map), changes: w.changes };
         }
         case 'brought': {
             // What is typed here already is the newer.
-            const files = action.files.filter((f) => w.buffers[f.path] === undefined && !w.plugins[f.path]?.dirty);
-            if (files.length === 0) return w;
-            const paths = files.map((f) => f.path);
+            const news = action.files.filter((f) => w.buffers[f.path] === undefined && !w.plugins[f.path]?.dirty);
+            const documents = news.flatMap((f) => { const editor = f.editor === undefined ? null : editorFor(action.editors ?? [], f.path); return editor ? [{ kept: f, editor }] : []; });
+            const files = news.filter((f) => f.editor === undefined);
+            if (files.length + documents.length === 0) return w;
+            const paths = [...files, ...documents.map((d) => d.kept)].map((f) => f.path);
             return {
                 ...w,
                 tabs: [...w.tabs, ...paths.filter((p) => !w.tabs.includes(p))],
                 active: w.active ?? paths[paths.length - 1]!,
-                texts: { ...w.texts, ...Object.fromEntries(files.map((f) => [f.path, { ok: true as const, path: f.path, ...f.read }])) },
+                texts: { ...without(w.texts, (k) => !paths.includes(k)), ...Object.fromEntries(files.map((f) => [f.path, { ok: true as const, path: f.path, ...f.read }])) },
                 buffers: { ...w.buffers, ...Object.fromEntries(files.map((f) => [f.path, f.text])) },
-                plugins: without(w.plugins, (k) => !paths.includes(k)),
+                plugins: { ...without(w.plugins, (k) => !paths.includes(k)), ...Object.fromEntries(documents.map(({ kept, editor }) => [kept.path, { editor, dirty: true, rev: (w.plugins[kept.path]?.rev ?? 0) + 1, kept }])) },
                 reread: w.reread.filter((p) => !paths.includes(p)),
             };
         }
         case 'discarded': {
             const gone = new Set(action.paths);
-            const plugins = Object.fromEntries(Object.entries(w.plugins).map(([k, p]) => [k, gone.has(k) && p.dirty ? { ...p, dirty: false, rev: p.rev + 1 } : p]));
+            const plugins = Object.fromEntries(Object.entries(w.plugins).map(([k, p]) => [k, gone.has(k) && p.dirty ? { editor: p.editor, dirty: false, rev: p.rev + 1 } : p]));
             return { ...w, plugins, buffers: without(w.buffers, (k) => !gone.has(k)) };
         }
         case 'claim': {

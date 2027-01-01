@@ -3,6 +3,8 @@ import { UPDATED_ON_TYNN } from '../../core/protocol-version.js';
 import { updateGenieButton, type TynnUpdateControls, type TynnUpdateSignal } from '../../core/tynn-update-notice.js';
 import type { GenieBridge } from '../bridge.js';
 import { HostButton } from './HostButton.js';
+import { unsavedOf, type InstallAsk } from '../../core/update-unsaved.js';
+import { UnsavedThere } from './UnsavedThere.js';
 import type { TynnTooOldView } from './TynnTooOldNotice.js';
 
 /** Genie's own update in one small button, for a line that says this Genie is too old for Tynn (Tynn #1313). */
@@ -37,6 +39,8 @@ export function UpdateGenieButton({ updates, hostOlder = null, className = '' }:
 /** The same, in a window that has only the bridge's updates to go by. */
 export function UpdateGenieHere({ updates }: { readonly updates: GenieBridge['updates'] }) {
     const [state, setState] = useState<TynnUpdateSignal | null>(null);
+    const [unsaved, setUnsaved] = useState(0);
+    const install = async (ask?: InstallAsk): Promise<unknown> => { setUnsaved(0); const answer = await updates.install(ask); setUnsaved(unsavedOf(answer)); return answer; };
     useEffect(() => {
         let live = true;
         const off = updates.subscribe((s) => { if (live) setState(s); });
@@ -44,5 +48,6 @@ export function UpdateGenieHere({ updates }: { readonly updates: GenieBridge['up
         void updates.state().then((s) => { if (live) setState((now) => now ?? s); }).catch((error: unknown) => console.error('[take over] Genie’s update could not be read.', error));
         return () => { live = false; off(); };
     }, [updates]);
-    return <UpdateGenieButton updates={{ state, check: () => updates.check(), download: () => updates.download(), install: () => updates.install(), openLauncher: () => updates.openLauncher?.(), onTynn: updates.onTynn?.() === true }} />;
+    if (unsaved > 0) return <UnsavedThere files={unsaved} onAnswer={(answer) => (answer === 'anyway' ? install({ anyway: true }) : setUnsaved(0))} />;
+    return <UpdateGenieButton updates={{ state, check: () => updates.check(), download: () => updates.download(), install: () => install(), openLauncher: () => updates.openLauncher?.(), onTynn: updates.onTynn?.() === true }} />;
 }

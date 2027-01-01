@@ -44,6 +44,7 @@ import type { FilesWatchPort } from './local-files-watches.js';
 import { isLocalDraftMethod } from '../core/local-drafts.js';
 import { invokeLocalDrafts, type LocalDraftsStore } from './local-drafts-api.js';
 import { isLocalArtboardMethod } from '../core/local-artboard.js';
+import { readInstallAsk, type InstallAsk, type InstallHeld } from '../core/update-unsaved.js';
 import type { ToolOutputReply } from '../core/tool-row-bound.js';
 import type { AttachmentReply } from '../core/thread-store.js';
 import { olderAsk, type OlderAsk, type OlderReply } from '../core/older-chat.js';
@@ -392,7 +393,8 @@ export interface HostApiDeps {
         state(): UpdateState;
         check(): Promise<UpdateState>;
         download(): Promise<boolean>;
-        install(): Promise<{ report: string }> | null;
+        /** Held back where the windows here have edits only in memory (core/update-unsaved.ts). */
+        install(ask?: InstallAsk): Promise<{ report: string } | InstallHeld> | null;
         forceDrain?(): boolean | Promise<boolean>;
         notes?(): Promise<UpdateState | null>;
         /** Under the launcher (L6): its Updates window opened; `false` = no launcher here, or it did not. */
@@ -1016,7 +1018,7 @@ export function buildHostApi(deps: HostApiDeps): HostApi {
             case 'updates.download':
                 return deps.updates ? deps.updates.download() : false;
             case 'updates.install':
-                return deps.updates?.install() ?? null;
+                return deps.updates?.install(readInstallAsk(args[0])) ?? null;
             case 'updates.forceDrain':
                 return deps.updates?.forceDrain?.() ?? false;
             case 'updates.notes':

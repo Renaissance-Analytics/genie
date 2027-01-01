@@ -1,6 +1,7 @@
 import { hasFullControl } from './full-control.js';
 import { compareVersions, shownBuild } from './host-version.js';
 import { parseTrackBuild, type HostUpdateAnswer, type HostUpdateView } from './protocol-version.js';
+import { unsavedOf, unsavedThereWords } from './update-unsaved.js';
 
 /**
  * A CLIENT OFFERS TO UPDATE AN OUT-OF-DATE HOST (Tynn #1108; the owner, 2026-11-18: "clients detect and trigger updates on
@@ -20,6 +21,8 @@ export type HostUpdateStep =
     | { readonly kind: 'done'; readonly build: string | null }
     /** The host answered, and started nothing (it is up to date, or it cannot update from here). */
     | { readonly kind: 'not-started'; readonly reason: string }
+    /** It started nothing: so many files there have edits that are only in memory (Tynn #1360). */
+    | { readonly kind: 'unsaved'; readonly files: number }
     /** The host refused the call, or it could not be asked. */
     | { readonly kind: 'refused'; readonly reason: string }
     /** It never came back on a new build within the wait. */
@@ -120,7 +123,8 @@ export async function runHostUpdate(ports: HostUpdatePorts, buildBefore: string 
         return say({ kind: 'refused', reason: error instanceof Error ? error.message : String(error) });
     }
     if (!answer.ok) return say({ kind: 'refused', reason: answer.reason });
-    if (!answer.value.started) return say({ kind: 'not-started', reason: answer.value.reason });
+    const files = unsavedOf(answer.value);
+    if (!answer.value.started) return say(files > 0 ? { kind: 'unsaved', files } : { kind: 'not-started', reason: answer.value.reason });
     say({ kind: 'updating', reason: answer.value.reason });
 
     const started = ports.now();
@@ -145,6 +149,7 @@ export function hostUpdateWords(step: HostUpdateStep, host: string): string {
         case 'restarting': return `${host} is restarting on its update. This window reconnects by itself.`;
         case 'done': return step.build ? `${host} is updated: it runs Genie ${shownBuild(step.build)}.` : `${host} is updated.`;
         case 'not-started': return step.reason;
+        case 'unsaved': return unsavedThereWords(step.files);
         case 'refused': return `Not updated: ${step.reason.replace(/[.\s]+$/, '')}.`;
         case 'lost': return `${host} did not come back on a new build. Check that machine.`;
     }

@@ -346,10 +346,12 @@ const NOT_THE_ROOTS: ReadonlyArray<{ readonly why: string; readonly names: reado
  * there in any other way, is a data file like any other.
  */
 const COUNCIL_MODULE = /^\s*import \w+ from '\.\/(?:schemas|presets)\/[\w.-]+\.json' with \{ type: 'json' \};\s*$/;
+/** What a person's own files are called that may hold secrets (Tynn #1360): compared with a name, never a file of Genie's. That module takes in nothing. */
+const SECRET_NAMES = 'src/core/secret-files.ts';
 const isCouncilModule = (file: string, text: string): boolean => /^src\/core\/council\/[\w-]+\.ts$/.test(file) && COUNCIL_MODULE.test(text);
 
 describe('completeness 2: every data file host-side code names is in a list, or is named here as not the root’s', () => {
-    const literals = (): Array<{ file: string; line: number; name: string; literal: string }> => hostSide().flatMap((f) => codeLines(f).filter((l) => !isCouncilModule(rel(f), l.text)).flatMap((l) => [...l.text.matchAll(DATA_NAME)]
+    const literals = (): Array<{ file: string; line: number; name: string; literal: string }> => hostSide().flatMap((f) => codeLines(f).filter((l) => !isCouncilModule(rel(f), l.text) && rel(f) !== SECRET_NAMES).flatMap((l) => [...l.text.matchAll(DATA_NAME)]
         // An absolute path is the OS's or a container's (`/etc/ssl/cert.pem`, `/data/mailpit.db`): never under the root.
         .filter((m) => !m[1]!.startsWith('/'))
         .map((m) => ({ file: rel(f), line: l.line, literal: m[1]!, name: m[1]!.split('/').pop()! }))));
@@ -369,6 +371,11 @@ describe('completeness 2: every data file host-side code names is in a list, or 
         for (const other of ["const file = join(dir, 'votes.json');", "import x from './votes.json' with { type: 'json' };", `${line} join(dir, 'votes.json');`]) {
             expect(isCouncilModule('src/core/council/validate.ts', other), other).toBe(false);
         }
+    });
+
+    it('the names of files that may hold secrets are in a module that can open none', () => {
+        expect(hostSide().map(rel)).toContain(SECRET_NAMES);
+        expect(readFileSync(SECRET_NAMES, 'utf8')).not.toMatch(/\bimport\b|\brequire\b|\bprocess\b/);
     });
 
     it('each name is a listed file’s, or a named exception’s', async () => {

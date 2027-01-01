@@ -244,6 +244,8 @@ export interface HostUpdateAnswer {
     readonly reason: string;
     /** The answer came from the stub: nothing was asked of a launcher. */
     readonly stub?: true;
+    /** Not started: so many files there have edits that are only in memory. Asked again with `anyway`, it starts (Tynn #1360). */
+    readonly unsaved?: number;
 }
 
 /** The capabilities this build speaks on the remote wire, whichever side it is. */

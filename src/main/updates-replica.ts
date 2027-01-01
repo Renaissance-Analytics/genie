@@ -60,6 +60,9 @@ export class UpdatesReplica {
         await this.#call('window', [this.#pid]);
     }
 
+    /** How many files here have edits that are only in memory (unsaved-count.ts). */
+    async unsaved(files: number): Promise<void> { await this.#call('unsaved', [files]); }
+
     state(): UpdateState {
         return this.#state;
     }

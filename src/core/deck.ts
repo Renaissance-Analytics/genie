@@ -113,8 +113,11 @@ export interface DeckItem {
     arrivedAt?: number | undefined;
     /** The rest of what there is to know: drawn once, folded with the rest of the item, never in its title (Tynn #693). */
     detail?: string | undefined;
-    /** The detail is technical output (an error, lines for a file), drawn as it was written; absent = sentences (Tynn #1363). */
-    detailAs?: 'output' | undefined;
+    /**
+     * The detail is technical output (an error, lines for a file), drawn as it was written; or files, a line each, which may be many and
+     * scroll in a box of their own (Tynn #1360); absent = sentences (Tynn #1363).
+     */
+    detailAs?: 'output' | 'files' | undefined;
     /** What an approval says before its answer, a line each (Tynn #1184: what a new agent may and may not do, and why). */
     lines?: readonly DeckLine[] | undefined;
     /** The deployment plan it asks about (Tynn #874), drawn as a plan with each step and its price. `typed`: the names typed in its card, on the way back only. */

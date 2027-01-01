@@ -13,7 +13,7 @@ import type { TynnWatchEvent, TynnWatchKind } from '../core/local-tynn-watch.js'
 import { LOCAL_FRAME_LIMIT_BYTES } from '../core/local-frame.js';
 import type { AgentPushPayload } from '../core/agent-push-wire.js';
 import { ACCOUNTS_EVENT, ACTIVITY_LOG_EVENT, BATON_EVENT, COMPANION_EVENT, COMPLIANCE_EVENT, COUNCILS_EVENT, LOCAL_EVENTS, PINS_EVENT, TYPING_EVENT, parseMessage, type BatonEvent, type ResultCode, type CompanionEvent, type ComplianceEvent, type AuthRequest, type ClientTransport, type ControlMethod, type RemoteMethod, type WireMessage } from '../core/remote-protocol.js';
-import { NO_FILES, type AgentDetail, type CloneOffersReply, type GenieBridge, type GenieSnapshot, type SignInResult, type UpdateState } from './bridge.js';
+import { FILES_ELSEWHERE, NO_FILES, type AgentDetail, type CloneOffersReply, type GenieBridge, type GenieSnapshot, type SignInResult, type UpdateState } from './bridge.js';
 import { EMPTY_FEATURES, type FeatureAction, type FeatureData } from './features.js';
 import { FRAME_TOO_LARGE, isFeaturesRevision } from '../core/remote-frame.js';
 import { joinParts, partsRef } from '../core/answer-parts.js';
@@ -23,6 +23,7 @@ import { deckActionForWire } from '../core/deck-answer-wire.js';
 import { bytesToBase64 } from '../core/mobile.js';
 import { BATON_REFUSAL } from '../core/remote.js';
 import { refusalSkew, shownBuild, welcomeSkew, type HostSkew } from '../core/host-version.js';
+import type { InstallHeld } from '../core/update-unsaved.js';
 import { UPDATED_ON_TYNN, CAP_AGENT_WINDOW, CAP_ANSWER_PARTS, capability, hostUpdate, negotiate, offerOf, remoteOffer, supports, type HostUpdateAnswer, type HostUpdateView, type Negotiated, type ProtocolOffer } from '../core/protocol-version.js';
 import { CAP_HOST_ERRORS } from '../core/host-errors.js';
 import { CAP_ELEVATION_PROMPT, CAP_IDENTITY_PROMPT, ELEVATION_ANSWER_METHOD, ELEVATION_EVENT, elevationPromptEvent } from '../core/elevation.js';
@@ -126,7 +127,7 @@ export interface RemoteClient {
      * Ask the host to update (Tynn #894; the owner, 2026-11-18: the client triggers host updates). Works outside the support
      * window too. Never takes the baton: in conference mode it is any owner device's to ask.
      */
-    requestHostUpdate(): Promise<{ ok: true; value: HostUpdateAnswer } | { ok: false; reason: string }>;
+    requestHostUpdate(anyway?: true): Promise<{ ok: true; value: HostUpdateAnswer } | { ok: false; reason: string }>;
     /** Read the host's version and window again, at any time while linked; `hostUpdate` in the state follows. */
     checkHost(): Promise<HostUpdateView>;
     /** The person has read the last refusal. */
@@ -903,7 +904,7 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
             typing: (agentId, text, source) => (onlyLook(state) === null ? answer('agents.typing', agentId, text, source) : Promise.resolve({ ok: false, reason: 'this window may only look' })),
             onTyping: (listener) => on(local ? LOCAL_EVENTS.typing : TYPING_EVENT, (p) => { const event = readTypingEvent(p); if (event) listener(event); }),
         },
-        // The file panel is host-local today: a remote window gets the honest "no files host" rather than another machine's tree.
+        // The file panel is host-local today: a window that shows another machine says so, and never shows this machine's files for its.
         files: phone ? {
             ...NO_FILES,
             children: (workspaceId, dir) => read('files.children', workspaceId, dir),
@@ -919,7 +920,7 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
                 if (!(r as { ok?: unknown }).ok) unstage([staged.id]);
                 return r;
             }) as never,
-        } : { ...NO_FILES },
+        } : { ...NO_FILES, elsewhere: FILES_ELSEWHERE },
         // A phone's upload (§6.8): the bytes ride the socket; the host copies them into the inbox and drops the temp file.
         uploads: { sendFile: (to, text, name, base64) => answer<{ ok: true; messageId: string }>('inbox.sendFile', to, text, name, base64) },
         terminals: {
@@ -989,7 +990,7 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
             subscribe: (onChange) => on(local ? LOCAL_EVENTS.updates : 'updates', (p) => onChange(p as UpdateState)),
             check: () => read<UpdateState>('updates.check'),
             download: () => read<boolean>('updates.download'),
-            install: () => read<{ report: string } | null>('updates.install'),
+            install: (ask) => read<{ report: string } | InstallHeld | null>('updates.install', { canAsk: true, ...ask }),
             forceDrain: () => read<boolean>('updates.forceDrain'),
             onTynn: () => state.hostUpdate?.onTynn === true,
             ...(local ? { notes: () => read<UpdateState | null>('updates.notes'), openLauncher: () => read<boolean>('updates.openLauncher') } : {}),
@@ -1311,8 +1312,8 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
         onState: (l) => { stateListeners.add(l); return () => { stateListeners.delete(l); }; },
         takeBaton: (opts) => (opts?.force === true ? control('baton.take', { force: true }) : control('baton.take')),
         releaseBaton: async () => { await control('baton.release'); },
-        requestHostUpdate: async () => {
-            const r = await call('host.update');
+        requestHostUpdate: async (anyway) => {
+            const r = await (anyway === true ? call('host.update', { anyway }) : call('host.update'));
             return r.ok ? { ok: true as const, value: r.value as HostUpdateAnswer } : { ok: false as const, reason: r.reason };
         },
         checkHost: async () => {

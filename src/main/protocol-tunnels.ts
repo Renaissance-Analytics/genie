@@ -86,7 +86,7 @@ const errorsOf = (value: unknown): DeckItem[] => {
             id: v.id, source: 'genie', notice: v.notice === 'info' ? 'info' : 'action', agentId: null, agentName: null, workspaceId: null, title: cut(v.title, 2_000), blocking: false, priority: 'high', at: v.at,
             answer: { kind: 'inline', options: options.map((o) => ({ id: cut(o.id, 40), label: cut(o.label, 60), tone: 'neutral' as const })) }, forwardedFrom: null,
             ...(typeof v.detail === 'string' ? { detail: cut(v.detail, 4_000) } : {}),
-            ...(v.detailAs === 'output' ? { detailAs: v.detailAs } : {}),
+            ...(v.detailAs === 'output' || v.detailAs === 'files' ? { detailAs: v.detailAs } : {}),
         }];
     }).slice(0, MAX_MAIN_ERRORS + 1);
 };

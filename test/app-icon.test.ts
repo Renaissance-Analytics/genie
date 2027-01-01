@@ -108,7 +108,7 @@ describe('every Genie window carries the icon, installed and dev alike', () => {
         expect(windowIconPath('win32', res, build, () => false)).toBeNull();
     });
 
-    for (const file of ['src/main/main.ts', 'src/main/doctor.ts', 'src/main/question-window-electron.ts']) {
+    for (const file of ['src/main/main.ts', 'src/main/doctor.ts', 'src/main/question-window-electron.ts', 'src/main/close-question-window.ts']) {
         it(`${file}: every BrowserWindow it creates spreads genieWindowIcon — counted`, () => {
             const src = stripComments(readFileSync(file, 'utf8'));
             const windows = src.match(/new BrowserWindow\(/g)?.length ?? 0;

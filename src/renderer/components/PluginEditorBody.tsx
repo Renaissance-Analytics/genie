@@ -1,12 +1,12 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { Button, Callout } from '@particle-academy/react-fancy';
-import type { Deck } from '@particle-academy/fancy-slides';
-import type { WorkbookData } from '@particle-academy/fancy-sheets';
-import { joinFrontMatter, parseFrontMatter, supportsFrontMatter, type ParsedFrontMatter } from '../../core/front-matter.js';
+import { parseFrontMatter, supportsFrontMatter } from '../../core/front-matter.js';
 import { VETTED_FANCY_EDITORS } from '../../core/plugin-editors.js';
+import type { DocumentContent, UnsavedFile } from '../../core/unsaved-files.js';
 import { READ_AT_ONCE, type WorkbookTurn } from '../../core/workbook-read.js';
 import type { GenieBridge } from '../bridge.js';
-import type { WorkbookSource } from '../plugin-documents.js';
+import { writtenBeside } from '../document-beside.js';
+import { bytesOf, type DocumentModel } from '../document-model.js';
 import { HostButton } from './HostButton.js';
 
 /**
@@ -18,6 +18,9 @@ import { HostButton } from './HostButton.js';
  *
  *        A workbook that Genie could not open again is asked about before it is written, and written if the person wants it.
  *
+ * What is edited and not saved is kept by the panel (Tynn #1360): the bytes Save would write, read out through `registerContent`.
+ * `kept`: this editor opens with those instead of the file, and a file that changed since is a conflict at once.
+ *
  * The parent drives Save (its button, Ctrl/Cmd+S) through `registerSave`, and mirrors the dirty flag via `onDirtyChange`.
  * A markdown file's front matter is split off between the read and the editor and put back on save — byte for byte when
  * nobody touched it (core/front-matter.ts). The editors and the format libraries load only when a plugin tab opens.
@@ -28,7 +31,7 @@ const SheetWorkbookLazy = lazy(() => import('@particle-academy/fancy-sheets').th
 const DeckEditorLazy = lazy(() => import('@particle-academy/fancy-slides').then((m) => ({ default: m.DeckEditor })));
 const SlideViewerLazy = lazy(() => import('@particle-academy/fancy-slides').then((m) => ({ default: m.SlideViewer })));
 const documents = () => import('../plugin-documents.js');
-const beside = () => import('../workbook-beside.js');
+const workbooks = () => import('../workbook-beside.js');
 
 /** `true` once all of it is on disk, or why it was not saved; nothing where that is said here (a conflict, a workbook that would not open again) or more was typed meanwhile: to the button that is no refusal. */
 export type PluginSave = () => Promise<true | undefined | { readonly ok: false; readonly reason: string }>;
@@ -43,19 +46,20 @@ export interface PluginEditorBodyProps {
     readonly onDirtyChange: (dirty: boolean) => void;
     /** Hands the parent this body's save, so its Save button and Ctrl/Cmd+S drive it. */
     readonly registerSave: (save: PluginSave) => void;
+    /** The same for what is in the editor now. */
+    readonly registerContent?: ((content: DocumentContent) => void) | undefined;
+    readonly kept?: UnsavedFile | undefined;
 }
 
-type Model =
-    | { kind: 'doc'; body: string; split: ParsedFrontMatter | null; frontMatter: string | null }
-    | { kind: 'sheet'; workbook: WorkbookData; source: WorkbookSource; readOnly: string | null }
-    | { kind: 'deck'; deck: Deck };
+/** A file from this size on, in base64, is turned into bytes beside the window. */
+const BESIDE = 1_000_000;
 
 const baseName = (p: string) => p.split(/[\\/]/).pop() ?? p;
 const words = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-export function PluginEditorBody({ pluginId, fancyExport, workspaceId, path, files, onDirtyChange, registerSave }: PluginEditorBodyProps) {
+export function PluginEditorBody({ pluginId, fancyExport, workspaceId, path, files, onDirtyChange, registerSave, registerContent, kept }: PluginEditorBodyProps) {
     const vetted = (VETTED_FANCY_EDITORS as readonly string[]).includes(fancyExport);
-    const [model, setModel] = useState<Model | null>(null);
+    const [model, setModel] = useState<DocumentModel | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [conflict, setConflict] = useState<{ sha: string } | null>(null);
     /** Asked before it is written: why the file could not be opened here again, and the sha it would be written against. */
@@ -69,8 +73,15 @@ export function PluginEditorBody({ pluginId, fancyExport, workspaceId, path, fil
     const sha = useRef<string | null>(null);
     // Saves are numbered: one that answers after a later one did has nothing more to say (Tynn #1285).
     const saves = useRef({ last: 0, answered: 0 });
-    const modelRef = useRef<Model | null>(null);
+    const modelRef = useRef<DocumentModel | null>(null);
     modelRef.current = model;
+    /** Loaded with the document, so that it can be read out without waiting. */
+    const library = useRef<Awaited<ReturnType<typeof documents>> | null>(null);
+    /** What was read out last, and of which state: the same one is not turned into bytes twice. */
+    const readOut = useRef<{ readonly of: DocumentModel; readonly base64: string } | null>(null);
+    /** Being turned into bytes beside the window; one that cannot be is read here; and how long the file was last. */
+    const beside = useRef<{ readonly of: DocumentModel; readonly answer: Promise<boolean> } | null>(null);
+    const size = useRef(0);
     const dirtyRef = useRef(onDirtyChange);
     dirtyRef.current = onDirtyChange;
 
@@ -82,29 +93,43 @@ export function PluginEditorBody({ pluginId, fancyExport, workspaceId, path, fil
         setTurn('reading');
         void (async () => {
             if (!files.readBytes) throw new Error('this window cannot open plugin files (no host files)');
-            const read = await files.readBytes(workspaceId, pluginId, path);
+            // Reload from disk is the file, whatever was kept.
+            const mine = rev === 0 ? kept : undefined;
+            const asked = files.readBytes(workspaceId, pluginId, path);
+            // What was kept opens also while its machine is away.
+            const disk = await (mine === undefined ? asked : asked.catch((e: unknown) => ({ ok: false as const, error: words(e) })));
+            const read = mine === undefined ? disk : { ok: true as const, base64: mine.text, sha: mine.read.sha };
             if (!read.ok) throw new Error(read.error);
             const docs = await documents();
+            library.current = docs;
             const bytes = docs.base64ToBytes(read.base64);
+            size.current = read.base64.length;
             const kind = docs.editorKindOf(fancyExport);
-            let next: Model;
+            let next: DocumentModel;
             if (kind === 'doc') {
                 const markdown = docs.markdownFromBytes(path, bytes);
                 const split = supportsFrontMatter(path) ? parseFrontMatter(markdown) : null;
                 next = { kind: 'doc', body: split ? split.body : markdown, split, frontMatter: split ? split.frontMatter : null };
             } else if (kind === 'sheet') {
-                next = { kind: 'sheet', ...await (await beside()).workbookBeside(path, bytes, docs.workbookFromBytes, closed.signal, window.genie?.workbooks, (turn) => { if (alive) setTurn(turn); }) };
+                next = { kind: 'sheet', ...await (await workbooks()).workbookBeside(path, bytes, docs.workbookFromBytes, closed.signal, window.genie?.workbooks, (turn) => { if (alive) setTurn(turn); }) };
             } else {
                 next = { kind: 'deck', deck: docs.deckFromBytes(bytes) };
             }
             if (!alive) return;
             sha.current = read.sha;
+            modelRef.current = next;
             saves.current.answered = saves.current.last;
-            setConflict(null);
             setTooBig(null);
             anyway.current = false;
             setModel(next);
-            dirtyRef.current(false);
+            const same = mine === undefined || (disk.ok && disk.base64 === mine.text);
+            if (same && disk.ok) sha.current = disk.sha;
+            // What was kept is unsaved still, and the file may have changed since. One that cannot be read now says so when it is saved.
+            const changed = !same && disk.ok && disk.sha !== read.sha ? disk.sha : null;
+            setConflict(changed === null ? null : { sha: changed });
+            if (changed !== null) setError(`${baseName(path)} changed on disk since you edited it.`);
+            if (mine !== undefined) readOut.current = { of: next, base64: mine.text };
+            if (same) dirtyRef.current(false);
         })().catch((e: unknown) => { if (alive) setError(words(e)); });
         return () => { alive = false; closed.abort(); };
     }, [vetted, files, workspaceId, pluginId, path, fancyExport, rev]);
@@ -114,18 +139,9 @@ export function PluginEditorBody({ pluginId, fancyExport, workspaceId, path, fil
         if (!m || !files.writeBytes) return { ok: false, reason: 'This window cannot save this file.' };
         const id = (saves.current.last += 1);
         const docs = await documents();
-        let bytes: Uint8Array;
-        let written: string | null = null;
-        if (m.kind === 'doc') {
-            written = m.split ? joinFrontMatter(m.split, m.frontMatter, m.body) : m.body;
-            bytes = docs.bytesFromMarkdown(path, written);
-        } else if (m.kind === 'sheet') {
-            bytes = docs.bytesFromWorkbook(path, m.workbook, m.source);
-            const why = anyway.current ? null : docs.notOpenedAgain(path, bytes, m.workbook);
-            if (why !== null) { saves.current.answered = id; setTooBig({ why, expected }); return undefined; }
-        } else {
-            bytes = docs.bytesFromDeck(m.deck);
-        }
+        const { bytes, written } = bytesOf(docs, path, m);
+        const why = m.kind === 'sheet' && !anyway.current ? docs.notOpenedAgain(path, bytes, m.workbook) : null;
+        if (why !== null) { saves.current.answered = id; setTooBig({ why, expected }); return undefined; }
         setTooBig(null);
         const r = await files.writeBytes(workspaceId, pluginId, path, docs.bytesToBase64(bytes), expected);
         if (id <= saves.current.answered) return undefined;
@@ -143,13 +159,45 @@ export function PluginEditorBody({ pluginId, fancyExport, workspaceId, path, fil
         // so the next untouched save stays byte-exact.
         const typed = modelRef.current !== m;
         if (m.kind === 'doc' && m.split && written !== null) { const split = parseFrontMatter(written); setModel((now) => (now === m ? { ...m, split, frontMatter: split.frontMatter, body: split.body } : now?.kind === 'doc' ? { ...now, split } : now)); }
-        if (!typed) dirtyRef.current(false);
+        dirtyRef.current(typed);
         return typed ? undefined : true;
     }, [files, workspaceId, pluginId, path]);
 
     useEffect(() => { registerSave(() => write(sha.current)); }, [registerSave, write]);
 
-    const change = (next: Model) => { setModel(next); dirtyRef.current(true); };
+    useEffect(() => {
+        const now: DocumentContent['now'] = () => {
+            const m = modelRef.current, docs = library.current;
+            if (m === null || docs === null || sha.current === null) return { ok: false, opening: true };
+            try {
+                const base64 = readOut.current?.of === m ? readOut.current.base64 : docs.bytesToBase64(bytesOf(docs, path, m).bytes);
+                readOut.current = { of: m, base64 };
+                size.current = base64.length;
+                return { ok: true, base64, sha: sha.current };
+            } catch (error) {
+                console.error('[genie] a document could not be read out of its editor:', error);
+                return { ok: false, opening: false };
+            }
+        };
+        const ahead: DocumentContent['ahead'] = () => {
+            const m = modelRef.current;
+            if (m === null || size.current < BESIDE || readOut.current?.of === m) return null;
+            if (beside.current?.of === m) return beside.current.answer;
+            const asked = writtenBeside(path, m);
+            if (asked === null) return null;
+            const answer = asked.then((base64) => {
+                if (modelRef.current !== m) return false;
+                if (base64 !== null) { readOut.current = { of: m, base64 }; size.current = base64.length; }
+                return true;
+            });
+            beside.current = { of: m, answer };
+            return answer;
+        };
+        registerContent?.({ now, ahead });
+    }, [registerContent, path]);
+
+    // The ref moves with the key: what is read out right after it has it.
+    const change = (next: DocumentModel) => { modelRef.current = next; setModel(next); dirtyRef.current(true); };
 
     if (!vetted) {
         return <p data-plugin-refused={path} className="m-4 text-sm text-[var(--fg-3)]">{pluginId} asked for {fancyExport}, which is not a Fancy editor Genie bundles; this file is not opened.</p>;

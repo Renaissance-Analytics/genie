@@ -201,7 +201,7 @@ export interface RemoteAccessHostOptions {
     /** This host's protocol offer, read at each hello (Tynn #894); absent = this build's, with no catalog elements. */
     readonly protocol?: () => ProtocolOffer;
     /** `host.update` from an owner (Tynn #894): the launcher's (L6, launcher-updates.ts); absent = RemoteHost's stub. */
-    readonly requestUpdate?: (who: { label: string; connectionId: string }) => Promise<HostUpdateAnswer>;
+    readonly requestUpdate?: (who: { label: string; connectionId: string; anyway?: boolean }) => Promise<HostUpdateAnswer>;
     /**
      * Where a local connection stages what it uploads (a draft's file, a file to write; Tynn #898 step 2d-3b): one
      * registry per connection, over this host's staging area. Absent = "local staging is not configured on this host".

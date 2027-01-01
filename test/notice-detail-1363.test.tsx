@@ -46,6 +46,15 @@ describe('how a notice’s detail is drawn', () => {
         }
     });
 
+    it('a list of files: a box that scrolls, also with the keyboard, and does not make the notice as long as the list', () => {
+        const item = errors((b) => { b.editsLeftOver(Array.from({ length: 60 }, (_, i) => `f${i}.md`)); });
+        const { tag, classes } = drawn(item);
+        expect(tag).toBe('div');
+        expect(classes).toEqual(expect.arrayContaining(['max-h-48', 'overflow-y-auto', 'whitespace-pre-wrap', '[overflow-wrap:anywhere]']));
+        const html = renderToStaticMarkup(<DeckOnDashboard items={[item]} signals={QUIET} answering={null} onAnswer={() => {}} onOpenItem={() => {}} onNavigate={() => {}} now={NOW} initiallyExpanded={[item.id]} />);
+        expect(/<div[^>]*data-deck-detail="[^"]*"[^>]*>/.exec(html)?.[0]).toMatch(/(?=.*tabindex="0")(?=.*role="region")(?=.*aria-label="The files")/i);
+    });
+
     it('technical output: the fixed-width font, as it was written, and no word cut that fits a line', () => {
         for (const item of [copy(), hosts()]) {
             const { tag, classes } = drawn(item);
@@ -113,6 +122,7 @@ describe('which details are technical', () => {
             return (tunnels.windowSnapshotOf('rc_1') as { deckItems?: DeckItem[] } | null)?.deckItems?.[0];
         };
         expect(taken(copy())).toMatchObject({ detail: copy().detail, detailAs: 'output' });
+        expect(taken({ ...copy(), detailAs: 'files' })).toMatchObject({ detailAs: 'files' });
         expect(taken({ ...copy(), detailAs: 'html' })).not.toHaveProperty('detailAs');
         expect(taken(survived())).not.toHaveProperty('detailAs');
     });

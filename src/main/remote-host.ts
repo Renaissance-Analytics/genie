@@ -51,6 +51,7 @@ import {
 } from '../core/remote-protocol.js';
 import { AnswerParts } from '../core/answer-parts.js';
 import { fitDetail, roomForRows } from '../core/window-fit.js';
+import { readInstallAsk, unsavedOf } from '../core/update-unsaved.js';
 import { CAP_AGENT_WINDOW, CAP_ANSWER_PARTS, CAP_UNSUPPORTED_RESULT, SUPPORT_WINDOW_DAYS, negotiate, offerOf, remoteOffer, supports, type HostUpdateAnswer, type Negotiated, type ProtocolOffer } from '../core/protocol-version.js';
 import { CAP_ELEVATION_PROMPT, CAP_IDENTITY_PROMPT, type ELEVATION_EVENT } from '../core/elevation.js';
 import type { Device, DeviceStore } from './remote-devices.js';
@@ -433,7 +434,7 @@ export class RemoteHost {
      */
     readonly #offer: () => ProtocolOffer;
     /** Asks for this host's update (Tynn #894): a stub until the launcher step wires it. */
-    readonly #requestUpdate: (who: { label: string; connectionId: string }) => Promise<HostUpdateAnswer>;
+    readonly #requestUpdate: (who: { label: string; connectionId: string; anyway?: boolean }) => Promise<HostUpdateAnswer>;
     /** CONFERENCE MODE: several owners asking at once start one update, and every one of them hears its answer. */
     #updating: Promise<HostUpdateAnswer> | null = null;
     readonly #baton: Baton;
@@ -502,7 +503,7 @@ export class RemoteHost {
      * `confirm`: the desktop's "Pair this device?" (core/pair-confirm.ts). Required — a correct PIN pairs nothing until the
      * person presses Allow on this machine (q_8c07b142; Genie 1's confirmPair).
      */
-    constructor(deps: { api: HostApi; hostName: string; baton: Baton; pins: PairingPins; devices: DeviceStore; confirm: PairConfirm; transport: ServerTransport; now?: () => number; build?: string; openBlob?: BlobOpener; openPage?: PageOpener; createLocalUploads?: () => LocalUploads | Promise<LocalUploads>; localSnapshot?: (connectionId: string) => Readonly<Record<string, unknown>> | null; hostErrors?: (here: boolean) => readonly unknown[]; schedule?: (ms: number, fn: () => void) => () => void; protocol?: ProtocolOffer | (() => ProtocolOffer); requestUpdate?: (who: { label: string; connectionId: string }) => Promise<HostUpdateAnswer>; crossStation?: CrossStationPort; contactMail?: ContactMailPort; guestMail?: GuestMailPort; guestMailOff?: GuestMailOff; log?: (line: string) => void }) {
+    constructor(deps: { api: HostApi; hostName: string; baton: Baton; pins: PairingPins; devices: DeviceStore; confirm: PairConfirm; transport: ServerTransport; now?: () => number; build?: string; openBlob?: BlobOpener; openPage?: PageOpener; createLocalUploads?: () => LocalUploads | Promise<LocalUploads>; localSnapshot?: (connectionId: string) => Readonly<Record<string, unknown>> | null; hostErrors?: (here: boolean) => readonly unknown[]; schedule?: (ms: number, fn: () => void) => () => void; protocol?: ProtocolOffer | (() => ProtocolOffer); requestUpdate?: (who: { label: string; connectionId: string; anyway?: boolean }) => Promise<HostUpdateAnswer>; crossStation?: CrossStationPort; contactMail?: ContactMailPort; guestMail?: GuestMailPort; guestMailOff?: GuestMailOff; log?: (line: string) => void }) {
         this.#log = deps.log ?? (() => {});
         this.#api = deps.api;
         // Given at construction (the review of #2180, finding 1): no call can arrive before it is here.
@@ -1570,8 +1571,15 @@ export class RemoteHost {
                 if (!this.#fullControl(connection)) return refuse(needsFullControl(this.#hostName));
                 // Blocked changes stop everybody but the owner, who set it.
                 if (this.#locked && !auth.isOwner) return refuse(CHANGES_BLOCKED);
-                const running = this.#updating ?? (this.#updating = this.#requestUpdate({ label: auth.label, connectionId: connection.id }).finally(() => { this.#updating = null; }));
-                try { return ok(await running); } catch (error) { return refuse(error instanceof Error ? error.message : String(error)); }
+                const anyway = readInstallAsk(args[0]).anyway === true;
+                const ask = () => this.#updating ?? (this.#updating = this.#requestUpdate({ label: auth.label, connectionId: connection.id, ...(anyway ? { anyway } : {}) }).finally(() => { this.#updating = null; }));
+                try {
+                    for (;;) {
+                        const joined = this.#updating !== null, answer = await ask();
+                        // Another person's ask, held back for unsaved edits, is no answer to "Update anyway" (Tynn #1360).
+                        if (!(anyway && joined && unsavedOf(answer) > 0)) return ok(answer);
+                    }
+                } catch (error) { return refuse(error instanceof Error ? error.message : String(error)); }
             }
             case 'agent.watch':
                 if (connection.local) return this.#watchLocalAgent(connection, String(args[0] ?? ''), true) ? ok({ watching: true }) : refuse('this host does not offer agent details');

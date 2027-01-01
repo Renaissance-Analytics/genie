@@ -136,7 +136,7 @@ export interface FilesPanelProps {
     readonly baseline?: string | undefined;
     /** Genie's resolved theme — the editor follows the APP, not the OS (Genie 1 useResolvedTheme). Absent = `auto`. */
     readonly theme?: 'light' | 'dark' | undefined;
-    /** Files with unsaved edits: marked in the tree, not only on their tab. */
+    /** Files with unsaved edits: marked in the tree and on their tab, whichever is in front. */
     readonly unsaved?: readonly string[] | undefined;
     /** Git's state of each changed file (Genie 1's tree colours). */
     readonly git?: Readonly<Record<string, 'modified' | 'added' | 'deleted' | 'untracked'>> | undefined;
@@ -328,7 +328,8 @@ export function FilesPanel({ workspace, tree, state, tabs, open, pinned, onSelec
         list.style.setProperty('scroll-padding-inline', `${clearOfEdges(list.clientWidth, front.getBoundingClientRect().width)}px`);
         front.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
     }, [activePath, maySave, doing !== null, width]);
-    const tabDirty = (t: string) => (pluginTabs.find((p) => p.path === t)?.dirty ?? false) || (edit?.dirty === true && open?.path === t);
+    // A document says it itself; a text file also while another tab is in front of it (Tynn #1360).
+    const tabDirty = (t: string) => pluginTabs.find((p) => p.path === t)?.dirty ?? (rows.unsaved.has(t) || (edit?.dirty === true && open?.path === t));
     // The row or tab right-clicked: the menu's items depend on what it is.
     const [menuFor, setMenuFor] = useState<{ path: string; target: FileMenuTarget } | null>(null);
     const folders = useTreeExpansion(expanded, onExpandedChange);
@@ -475,7 +476,7 @@ export function FilesPanel({ workspace, tree, state, tabs, open, pinned, onSelec
                                 <div key={t} data-file-tab={t} {...(fileActions ? { 'data-file-menu': 'tab' } : {})} {...(tabDirty(t) ? { 'data-dirty': 'true' } : {})} {...(plugin ? { 'data-plugin-tab': t } : {})} {...(paused.some((p) => p.path === t) ? { 'data-paused': 'true' } : {})} className={`flex shrink-0 items-center gap-1 whitespace-nowrap border-r border-[var(--border-1)] px-3 text-xs ${active ? 'bg-[var(--bg-0)] text-[var(--fg-1)]' : 'text-[var(--fg-3)]'} ${mark?.tone === 'writing' ? 'shadow-[inset_0_-2px_0_var(--accent)]' : ''}`}>
                                     <Button variant="ghost" size="xs" type="button" data-file-open={t} onClick={() => onSelect(t)} className="font-mono">{t.split('/').pop()}</Button>
                                     {plugin ? <span data-plugin-name="" className="rounded bg-[var(--bg-2)] px-1 text-[10px] text-[var(--fg-3)]" title={`Open in the ${plugin.pluginName} plugin's editor`}>{plugin.pluginName}</span> : null}
-                                    {tabDirty(t) ? <span data-dirty-dot="" title="Unsaved changes (Ctrl+S saves)" className="text-[var(--accent)]">●</span> : null}
+                                    {tabDirty(t) ? <span data-dirty-dot="" title={active ? 'Unsaved changes (Ctrl+S saves)' : 'Unsaved changes'} className="text-[var(--accent)]">●</span> : null}
                                     {onOpenInPane && !single ? <Button size="xs" type="button" data-action="open-in-pane" aria-label={`open ${t} in a pane`} title="Open in its own pane beside the terminals" onClick={() => onOpenInPane(t)} className="text-[var(--fg-4)] hover:text-[var(--fg-1)]">⧉</Button> : null}
                                     <Button variant="ghost" size="xs" type="button" aria-label={`close ${t}`} onClick={() => onCloseTab(t)} className="text-[var(--fg-4)] hover:text-[var(--fg-1)]">×</Button>
                                 </div>

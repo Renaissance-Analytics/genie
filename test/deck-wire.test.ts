@@ -59,7 +59,7 @@ describe('main wires it', () => {
     // test/split-2g4b1-settings-watch.test.ts). The person's Deck is genie-host's, and it follows attention and approvals.
     it('main builds no Deck into its window registry; the main process’s recorded errors reach the Deck through its own window', () => {
         expect(main).not.toMatch(/registry\.setDeckSource\(/);
-        expect(main).toMatch(/mainErrors: \{\s*deckItems: \(\) => mainErrors\.deckItems\(\),\s*dismiss: \(id\) => dismissMainError\(mainErrors, id, \(update\) => clearFailedUpdate\(update\.at\)\),/);
+        expect(main).toMatch(/mainErrors: \{\s*deckItems: \(\) => mainErrors\.deckItems\(\),\s*dismiss: \(id\) => dismissMainError\(mainErrors, id, \(update\) => clearFailedUpdate\(update\.at\), \(\) => \{ lostEdits\?\.dismiss\(\); \}, \(\) => \{ unsavedShelf\?\.leftOverTold\(\); \}\),/);
     });
     it('an attention change refreshes the Deck: genie-host’s features follow its attention', () => {
         expect(readFileSync(new URL('../src/main/genie-host.ts', import.meta.url), 'utf8')).toMatch(/own\.attention\.onChange\(listener\)/);

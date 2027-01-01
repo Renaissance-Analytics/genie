@@ -58,6 +58,7 @@ const OPENS_HERE = new Map<string, string>([
     ['components/WorkspaceTabs.tsx "share-workspace"', 'its dialog opens, and shows the links loading'],
     ['components/NoticeToasts.tsx data-notice-more', 'unfolds the notices this window has already'],
     ['components/NoticeToasts.tsx data-notice-fewer', 'folds them again'],
+    ['components/UnsavedThere.tsx "cancel-update"', 'the question goes; nothing is asked of the host'],
     ['components/InboxFlyout.tsx "inbox-question"', 'the questions open under it, and say that they load'],
     ['components/InboxFlyout.tsx "inbox-remove-file"', 'takes a file off the message that is being written'],
     // The Genie browser's window: its main process does each of these at once, and why one was not done is said in the window's own line.

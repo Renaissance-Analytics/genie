@@ -5,6 +5,8 @@ import type { SecurityAbout } from '../core/security-notices.js';
 import type { ApplyWhen, BudgetDecision, DeletePlan, SwitchDecision } from '../core/agent-ops.js';
 import type { FilesViewEvent, FilesViewWant } from '../core/local-files-watch.js';
 export type { FilesViewEvent, FilesViewWant } from '../core/local-files-watch.js';
+import { installAsked } from '../core/install-asked.js';
+import type { InstallAsk, InstallHeld } from '../core/update-unsaved.js';
 import { localSession, type LocalProtocolControl, type WorkspaceProtocolKey } from './local-session.js';
 import type { BoardActionInput, BoardLiveSignal, BoardScope, TynnBoardHost } from '../core/tynn-board.js';
 import type { TynnPage, TynnPageActionInput, TynnPageQuery, TynnTabHost } from '../core/tynn-pages.js';
@@ -653,6 +655,8 @@ export interface GenieBridge {
      * refusals come back in words. `onChange` is a push from the host's watcher, never a poll.
      */
     files: {
+        /** Why this window has no files at all, for the person; absent where it has them. */
+        elsewhere?: string;
         /** The workspace tree without .git or node_modules; `null` for an unknown workspace. */
         tree(workspaceId: string): Promise<readonly TreeNode[] | null>;
         /** ONE folder's direct children (`''` = the root), listed when the panel opens it; `null` outside the workspace. Absent on an older host. */
@@ -743,7 +747,8 @@ export interface GenieBridge {
         subscribe(onChange: (state: UpdateState) => void): () => void;
         check(): Promise<UpdateState>;
         download(): Promise<boolean>;
-        install(): Promise<{ report: string } | null>;
+        /** `unsaved`: not started, for so many files on that computer have edits only in memory; asked again with `anyway`, it is. */
+        install(ask?: InstallAsk): Promise<{ report: string } | InstallHeld | null>;
         forceDrain?(): Promise<boolean>;
         /** Read the release notes again when what is held is empty, unavailable or partial (UpdateHost.refreshNotes). */
         notes?(): Promise<UpdateState | null>;
@@ -838,6 +843,9 @@ export const SERVABLE: readonly Surface[] = ['dashboard', 'mail', 'agent', 'work
  * exists. Every call is a no-op and every list is empty, which is the honest answer: nothing
  * is opened, nothing is written, nothing is claimed. Never a fake terminal.
  */
+/** What a window says that shows another computer (Tynn #1360): nothing of its files crosses to here. */
+export const FILES_ELSEWHERE = 'This window shows another computer. Its files open only in Genie on that computer.';
+
 export const NO_FILES: GenieBridge['files'] = {
     tree: () => Promise.resolve(null),
     children: () => Promise.resolve(null),
@@ -933,7 +941,7 @@ export function pageBridge(preload: PreloadBridge): GenieBridge {
     const local = localSession(typeof window === 'undefined' ? undefined : window.genieLocalProtocol);
     const views = new AgentDetailViews<Omit<AgentDetail, 'rows'>, TimedEvent>(local.agentWire);
     const bridge: GenieBridge = { ...preload, workspaces: { ...preload.workspaces, ...local.workspaces }, agents: local.agents, localProtocol: local.control,
-        updates: local.updates, tynnRecheck: local.tynnRecheck, activity: local.activity, activityLog: local.activityLog, councils: local.councils, pins: local.pins, compliance: local.compliance, access: local.access, contacts: local.contacts, onHeadroom: local.onHeadroom, accountRetry: local.accountRetry,
+        updates: { ...local.updates, install: (ask) => installAsked(preload.unsavedFiles, () => local.updates.install(ask)) }, tynnRecheck: local.tynnRecheck, activity: local.activity, activityLog: local.activityLog, councils: local.councils, pins: local.pins, compliance: local.compliance, access: local.access, contacts: local.contacts, onHeadroom: local.onHeadroom, accountRetry: local.accountRetry,
         accounts: local.accounts, accountsAct: local.accountsAct, keepAccountKey: local.keepAccountKey, dismissSwitchOffer: local.dismissSwitchOffer,
         crashReport: local.crashReport,
         chooseProviderProgram: local.chooseProviderProgram,

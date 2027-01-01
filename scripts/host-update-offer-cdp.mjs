@@ -11,13 +11,16 @@
  * keeps in the row's test keyring; after the update the row types NOTHING, so the window can come back only through it. GUEST welcomes the same way but NOT as its owner, on a link to one workspace; PARTNER on one to the whole workstation. All are opened the real way
  * (window.genie.remoteWindows.open) and paired with a PIN in the window's own form; nothing is written to a keychain.
  *
+ * (2c) First STUDIO holds it back, three files there have edits that are only in memory: the window says how many,
+ * with Update anyway and Cancel; Cancel asks nothing more, and only Update anyway starts it (Tynn #1360).
+ *
  * Checks: (1) the owner's window shows the prompt, naming both builds, with Update host; (2) the REMOTE badge has the host's
  * menu, says the host is behind, and the menu offers Update host; (3) Update host asks STUDIO's `host.update` and says the
  * host's words; (4) while STUDIO restarts the window still says where the update stands; (5) once it is back on the new
  * build, the result is said IN the host: connected, the shell drawn, no pairing error, no PIN form, the badge no longer
  * offering the update; (2b) at 1280, 720 and 480 px the badge, with its update and its buttons, is whole and inside the window (Tynn #1317); (5b) it came back through the saved token, with no second PIN; (6) `host.update` was asked exactly once; (7) CONTROL: the window of a guest of ONE workspace on an older
  * host shows neither the prompt nor the menu, and never asks `host.update`; (8) with control of the whole workstation it shows both.
- * Out: 1-prompt.png, 2-host-menu.png, 3-updating.png, 4-restarting.png, 5-done.png, 6-guest.png, 7-full-control.png, proof.json.
+ * Out: 1-prompt.png, 2-host-menu.png, 2c-unsaved-there.png (light, 480 px), 3-updating.png, 4-restarting.png, 5-done.png, 6-guest.png, 7-full-control.png, proof.json.
  * Exit 0 all proven; 1 a check failed; 2 cannot run here.
  */
 import { callFunction } from './cdp-call.mjs';
@@ -48,6 +51,8 @@ const PIN = '246810';
 /** What a test host mints on a PIN pairing: the window's host keeps it in the test keyring, and the next dial says it. */
 const MINTED = 'tok_minted_by_a_test_host';
 const VERSION = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version;
+/** So many files at the test host are in memory only. */
+const UNSAVED = 3;
 const OLD_BUILD = '2.0.0-beta.61+0123abcd4567';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const say = (text) => console.log(`[${new Date().toISOString().slice(11, 19)}] ${text}`);
@@ -75,7 +80,7 @@ function fakeHost(name, isOwner, workspaceId = null) {
     const { WebSocketServer } = require('ws');
     const server = createServer();
     const wss = new WebSocketServer({ server });
-    const heard = { hellos: 0, pinHellos: 0, tokenHellos: 0, refusedHellos: 0, updates: 0, calls: [], build: OLD_BUILD, sockets: new Set(), downUntil: 0 };
+    const heard = { hellos: 0, pinHellos: 0, tokenHellos: 0, refusedHellos: 0, updates: 0, held: [], calls: [], build: OLD_BUILD, sockets: new Set(), downUntil: 0 };
     wss.on('connection', (socket) => {
         // Restarting on its update: nothing answers for a while, as a host whose launcher is swapping it.
         if (Date.now() < heard.downUntil) { socket.terminate(); return; }
@@ -104,6 +109,8 @@ function fakeHost(name, isOwner, workspaceId = null) {
                 case 'host.version': return answer({ track: 'host', build: heard.build, schema: offer?.schema, minSchema: offer?.minSchema, capabilities: offer?.capabilities ?? [], windowDays: 30 });
                 case 'host.update':
                     if (!isOwner) return refuse(`only ${name}'s owner may update it`);
+                    // Windows there have edits that are only in memory: it starts only when this window's person says so (Tynn #1360).
+                    if (frame.args?.[0]?.anyway !== true) { heard.held.push(frame.args?.[0] ?? null); return answer({ started: false, reason: `${UNSAVED} files are not saved`, unsaved: UNSAVED }); }
                     heard.updates++;
                     answer({ started: true, reason: `${name} is updating to ${VERSION}: its agents pause at a safe moment and come back after.` });
                     // Its install drains, then the launcher swaps it: the link drops, and it comes back on the new build.
@@ -342,8 +349,28 @@ try {
     await win.send('Emulation.setDeviceMetricsOverride', { width: WIDTH, height: HEIGHT, deviceScaleFactor: 1, mobile: false });
     await sleep(1_000);
 
-    // (3) Update host, from the prompt.
+    // (2c) Update host, from the prompt: held back over edits that are only in memory there; Cancel; and once more, with Update anyway.
+    const HELD = `${PROMPT} [data-unsaved-there]`, held = () => waitFor(win, 'the question', [EXISTS, HELD], 15_000);
     await press(win, `${PROMPT} [data-action="update-host"]`);
+    const asked = await held();
+    proof.seen.held = await win.evaluate(TEXT, HELD);
+    await shot(win, '2c-unsaved-there');
+    await win.evaluate(() => { document.documentElement.classList.remove('dark'); document.documentElement.setAttribute('data-theme', 'light'); });
+    await shot(win, '2c-unsaved-there-light');
+    await win.evaluate(() => { document.documentElement.classList.add('dark'); document.documentElement.setAttribute('data-theme', 'dark'); });
+    await win.send('Emulation.setDeviceMetricsOverride', { width: 480, height: HEIGHT, deviceScaleFactor: 1, mobile: false });
+    await shot(win, '2c-unsaved-there-480');
+    const wide = await win.evaluate((at) => { const r = document.querySelector(at)?.getBoundingClientRect(); return r ? r.left >= 0 && r.right <= window.innerWidth : null; }, HELD);
+    await win.send('Emulation.setDeviceMetricsOverride', { width: WIDTH, height: HEIGHT, deviceScaleFactor: 1, mobile: false });
+    await press(win, `${HELD} [data-action="cancel-update"]`);
+    const offeredAgain = await waitFor(win, 'Update host again', [EXISTS, `${PROMPT} [data-action="update-host"]`], 10_000);
+    check('2c-held-back-over-unsaved-edits-it-says-how-many-and-cancel-starts-nothing', asked && wide === true && offeredAgain && studio.heard.updates === 0 && studio.heard.held.length === 1
+        && proof.seen.held === `${UNSAVED} files on that computer have edits that are not saved.Update anywayCancel`, { said: proof.seen.held, wide, held: studio.heard.held, updates: studio.heard.updates });
+
+    // (3) Update host again, and this time Update anyway.
+    await press(win, `${PROMPT} [data-action="update-host"]`);
+    await held();
+    await press(win, `${HELD} [data-action="update-anyway"]`);
     const updating = await waitFor(win, 'updating', [EXISTS, `${PROMPT} [data-host-update="updating"]`], 15_000);
     proof.seen.updating = await win.evaluate(TEXT, PROMPT);
     check('3-update-host-asks-the-host-and-says-its-words', updating && studio.heard.updates === 1 && proof.seen.updating.includes(`studio is updating to ${VERSION}`), { updates: studio.heard.updates, said: proof.seen.updating });

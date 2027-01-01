@@ -1,3 +1,5 @@
+import { unsavedOf, type InstallAsk, type InstallHeld } from './update-unsaved.js';
+
 /**
  * UPGRADE A REMOTE HOST FROM HERE (Tynn #822; Genie 1's remote.upgradeHost, owner only).
  *
@@ -18,14 +20,18 @@ export type HostUpgradeStep =
     | { kind: 'reconnecting'; version: string }
     | { kind: 'done'; version: string }
     | { kind: 'lost'; version: string }
+    /** Not started: so many files there have edits that are only in memory (Tynn #1360). */
+    | { kind: 'unsaved'; version: string; files: number }
     | { kind: 'failed'; reason: string };
 
 export interface HostUpgradePorts {
     readonly updates: {
         check(): Promise<{ phase: string; version: string | null; error: string | null }>;
         download(): Promise<boolean>;
-        install(): Promise<{ report: string } | null> | { report: string } | null;
+        install(ask?: InstallAsk): Promise<{ report: string } | InstallHeld | null> | { report: string } | null;
     };
+    /** The person said so where it was asked. */
+    readonly anyway?: true;
     /** One reconnect attempt; `true` once the host answers again. */
     reconnect(): Promise<boolean>;
     sleep(ms: number): Promise<void>;
@@ -58,8 +64,11 @@ export async function upgradeHost(ports: HostUpgradePorts): Promise<HostUpgradeS
         if (!(await ports.updates.download().catch(() => false))) return say({ kind: 'failed', reason: `the host could not download ${version}` });
     }
     say({ kind: 'installing', version });
-    const installed = await Promise.resolve(ports.updates.install()).catch(() => null);
+    const installed = await Promise.resolve(ports.anyway ? ports.updates.install({ anyway: true }) : ports.updates.install()).catch(() => null);
     if (installed === null) return say({ kind: 'failed', reason: `the host refused to install ${version}` });
+
+    const files = unsavedOf(installed);
+    if (files > 0) return say({ kind: 'unsaved', version, files });
 
     // The host restarts: the link drops, and that is the plan — reconnect until it answers, or say it is lost.
     say({ kind: 'reconnecting', version });

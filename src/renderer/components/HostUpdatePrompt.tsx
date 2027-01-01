@@ -1,5 +1,6 @@
 import { Button } from '@particle-academy/react-fancy';
 import { shownBuild } from '../../core/host-version.js';
+import { UnsavedThere, type UpdateAnswer } from './UnsavedThere.js';
 import { hostUpdateRunning, hostUpdateWords, type HostUpdateStep } from '../../core/host-update-offer.js';
 
 /**
@@ -17,7 +18,7 @@ export interface HostUpdateControl {
     readonly hostBuild: string | null;
     /** Where an update stands; `null` = none asked yet. */
     readonly step: HostUpdateStep | null;
-    readonly onUpdate: () => void;
+    readonly onUpdate: (answer?: UpdateAnswer) => void;
 }
 
 const BUTTON = 'rounded border border-[var(--primary)]/40 px-2 py-0.5 text-[12px] font-medium text-[var(--primary)] hover:bg-[var(--primary)]/15';
@@ -30,7 +31,7 @@ export function HostUpdatePrompt({ host, hostBuild, clientBuild, step, onUpdate,
     readonly hostBuild: string | null;
     readonly clientBuild: string | null;
     readonly step: HostUpdateStep | null;
-    readonly onUpdate: () => void;
+    readonly onUpdate: (answer?: UpdateAnswer) => void;
     readonly onDismiss: () => void;
 }) {
     const running = hostUpdateRunning(step);
@@ -38,19 +39,21 @@ export function HostUpdatePrompt({ host, hostBuild, clientBuild, step, onUpdate,
     const said = hostBuild ? `${host} runs Genie ${shownBuild(hostBuild)}, older than this Genie${mine}.` : `${host} runs an older Genie than this one${mine}.`;
     return (
         <div data-host-update-prompt="" role="status" className="flex shrink-0 flex-wrap items-center gap-3 border-b border-[var(--primary)]/30 bg-[var(--primary)]/10 px-3 py-1.5 text-[12px] text-[var(--fg-1)]">
+            {step?.kind === 'unsaved' ? <UnsavedThere files={step.files} onAnswer={onUpdate} /> : <>
             <span className="min-w-0 flex-1">
                 {step === null
                     ? <>{said} Update it now: its agents pause at a safe moment and come back after.</>
                     : <span data-host-update={step.kind}>{hostUpdateWords(step, host)}</span>}
             </span>
             {offerButton(step) || running ? (
-                <Button size="xs" type="button" data-action="update-host" loading={running} disabled={running} onClick={onUpdate} className={BUTTON}>Update host</Button>
+                <Button size="xs" type="button" data-action="update-host" loading={running} disabled={running} onClick={() => onUpdate()} className={BUTTON}>Update host</Button>
             ) : null}
             {running ? null : (
                 <Button size="xs" variant="ghost" type="button" data-action="dismiss-host-update" onClick={onDismiss} className="rounded px-2 py-0.5 text-[12px] text-[var(--fg-3)] hover:bg-[var(--bg-2)]">
                     {step === null ? 'Not now' : 'Dismiss'}
                 </Button>
             )}
+            </>}
         </div>
     );
 }
@@ -63,8 +66,10 @@ export function HostUpdateMenu({ host, update }: { readonly host: string; readon
         <div data-host-menu={host} className="flex w-72 flex-col gap-2 p-2 font-sans text-[12px] text-[var(--fg-1)]">
             <span className="font-semibold">{host}</span>
             <span className="text-[var(--fg-2)]">{version}{update.behind ? ' It is older than this Genie.' : ''}</span>
+            {update.step?.kind === 'unsaved' ? <UnsavedThere files={update.step.files} onAnswer={update.onUpdate} /> : <>
             {update.step ? <span data-host-update={update.step.kind} className="text-[var(--fg-3)]">{hostUpdateWords(update.step, host)}</span> : null}
-            <Button size="xs" type="button" data-action="update-host" loading={running} disabled={running} onClick={update.onUpdate} className={`self-start ${BUTTON}`}>Update host</Button>
+            <Button size="xs" type="button" data-action="update-host" loading={running} disabled={running} onClick={() => update.onUpdate()} className={`self-start ${BUTTON}`}>Update host</Button>
+            </>}
         </div>
     );
 }

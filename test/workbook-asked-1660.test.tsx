@@ -5,6 +5,7 @@ import { Agent as SheetAgent } from '@particle-academy/holy-sheet';
 import type { WorkbookData } from '@particle-academy/fancy-sheets';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { openRefusal } from '../src/core/files-panel.js';
+import type { DocumentContent, UnsavedFile } from '../src/core/unsaved-files.js';
 import { WORKBOOK_LIMITS as LIMITS } from '../src/core/workbook-limits.js';
 import type { WorkbookTurn } from '../src/core/workbook-read.js';
 import { NO_FILES, type GenieBridge } from '../src/renderer/bridge.js';
@@ -32,18 +33,18 @@ registerAppIcons();
 let root: Root | null = null;
 afterEach(async () => { await act(async () => root?.unmount()); root = null; at.change = null; at.beside = null; document.body.innerHTML = ''; });
 
-async function opened(path = 'berths.xlsx', changed: string | null = null) {
+async function opened(path = 'berths.xlsx', changed: string | null = null, kept?: UnsavedFile) {
     const box = document.createElement('div');
     document.body.append(box);
     root = createRoot(box);
     const written: { bytes: Uint8Array; expected: string | null }[] = [], dirty: boolean[] = [];
-    let save: PluginSave = async () => undefined;
+    let save: PluginSave = async () => undefined, content: DocumentContent | null = null;
     const files: GenieBridge['files'] = {
         ...NO_FILES,
         readBytes: async () => ({ ok: true, path, sha: 'sha:first', base64: bytesToBase64(path.endsWith('.csv') ? new TextEncoder().encode('Berth\n') : SheetAgent.toBytes({ sheets: [{ name: 'Berths', rows: [['North']] }] })) }),
         writeBytes: async (_ws, _plugin, _path, base64, expected) => { written.push({ bytes: base64ToBytes(base64), expected }); if (changed !== null && expected !== changed) return { ok: false, reason: 'It changed on disk.', conflict: { path, sha: changed } }; return { ok: true, sha: `sha:${written.length}` }; },
     };
-    await act(async () => root?.render(<PluginEditorBody pluginId="p" fancyExport="SheetWorkbook" workspaceId="harbour" path={path} files={files} onDirtyChange={(d) => { dirty.push(d); }} registerSave={(s) => { save = s; }} />));
+    await act(async () => root?.render(<PluginEditorBody pluginId="p" fancyExport="SheetWorkbook" workspaceId="harbour" path={path} files={files} onDirtyChange={(d) => { dirty.push(d); }} registerSave={(s) => { save = s; }} registerContent={(c) => { content = c; }} kept={kept} />));
     const ready = () => vi.waitFor(async () => { await act(async () => {}); expect(at.change).not.toBeNull(); });
     const type = (value: string) => act(async () => {
         const book = at.shown as WorkbookData;
@@ -51,7 +52,7 @@ async function opened(path = 'berths.xlsx', changed: string | null = null) {
     });
     const press = (action: string) => act(async () => { box.querySelector<HTMLElement>(`[data-action="${action}"]`)?.click(); });
     const saves = async () => { let out: Awaited<ReturnType<PluginSave>> = undefined; await act(async () => { out = await save(); }); return out; };
-    return { box, written, dirty, ready, type, press, saves, asked: () => box.querySelector('[data-would-not-open]')?.textContent ?? null };
+    return { box, written, dirty, ready, type, press, saves, now: () => content?.now(), asked: () => box.querySelector('[data-would-not-open]')?.textContent ?? null };
 }
 const BIG = 'x'.repeat(LIMITS.fileBytes);
 
@@ -124,4 +125,23 @@ it('a workbook that waits for its turn says so, and says "Opening" once it is re
     expect(words()).toBe('Opening berths.xlsx…');
     await act(async () => { go(); });
     await o.ready();
+});
+
+it('one that was edited and not saved opens with that again, read beside the window, and Save writes it over the version it was edited on (Tynn #1360)', async () => {
+    const before = await opened(); await before.ready();
+    await before.type('note');
+    const now = before.now();
+    if (!now?.ok) throw new Error('its editor gave nothing');
+    await act(async () => root?.unmount()); at.change = null; at.shown = null;
+    let beside = 0;
+    at.beside = async () => { beside += 1; };
+    const o = await opened('berths.xlsx', null, { path: 'berths.xlsx', text: now.base64, read: { text: '', sha: now.sha }, editor: 'p' });
+    await o.ready();
+    expect([beside, (at.shown as WorkbookData).sheets[0]?.cells.B1?.value, o.dirty]).toEqual([1, 'note', []]);
+    expect(await o.saves()).toBe(true);
+    // Written anew on Save, so the file is compared by what is in it, cell by cell, not by its bytes.
+    const cellsOf = (bytes: Uint8Array) => workbookFromBytes('berths.xlsx', bytes).workbook.sheets.map((s) => [s.name, s.cells]);
+    expect(o.written.map((w) => w.expected)).toEqual(['sha:first']);
+    expect(cellsOf(o.written[0]!.bytes)).toEqual(cellsOf(base64ToBytes(now.base64)));
+    expect(workbookFromBytes('berths.xlsx', o.written[0]!.bytes).workbook.sheets[0]?.cells).toMatchObject({ A1: { value: 'North' }, B1: { value: 'note' } });
 });

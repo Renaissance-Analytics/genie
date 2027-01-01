@@ -1,5 +1,5 @@
-import type { FilesWaiting } from '../core/unsaved-files.js';
-import type { ShelfAnswer, ShelfTaken, UnsavedPlace } from '../core/unsaved-shelf.js';
+import type { AskedOfWindow, FilesWaiting } from '../core/unsaved-files.js';
+import type { LeftOver, ShelfAnswer, ShelfTaken, UnsavedPlace } from '../core/unsaved-shelf.js';
 import type { SecurityAbout } from '../core/security-notices.js';
 import { contextBridge, ipcRenderer } from 'electron';
 import { WORKBOOK_PORT, type WorkbookReadEnd } from '../core/workbook-read.js';
@@ -96,11 +96,31 @@ const bridge: PreloadBridge = {
         put: (at, panel, files, gone) => ipcRenderer.invoke('genie:unsaved-files-put', at, panel, files, gone) as Promise<ShelfAnswer>,
         unsaved: (machine, workspaceId) => ipcRenderer.invoke('genie:unsaved-files-list', machine, workspaceId) as Promise<readonly string[]>,
         letGo: (machine, workspaceId) => ipcRenderer.invoke('genie:unsaved-files-let-go', machine, workspaceId) as Promise<void>,
+        workspaces: (machine, there) => { ipcRenderer.send('genie:unsaved-files-workspaces', machine, there); },
+        leftOver: () => ipcRenderer.invoke('genie:unsaved-files-left-over-list') as Promise<readonly LeftOver[]>,
+        onLeftOver: (listener) => {
+            const handler = () => listener();
+            ipcRenderer.on('genie:unsaved-files-left-over', handler);
+            return () => { ipcRenderer.removeListener('genie:unsaved-files-left-over', handler); };
+        },
+        removeLeftOver: (ids, how) => ipcRenderer.invoke('genie:unsaved-files-left-over-remove', ids, how) as Promise<number>,
         onFree: (listener) => {
             const handler = (_e: unknown, at: UnsavedPlace) => listener(at);
             ipcRenderer.on('genie:unsaved-files-free', handler);
             return () => { ipcRenderer.removeListener('genie:unsaved-files-free', handler); };
         },
+        notHanded: (at, panel, files) => { ipcRenderer.send('genie:unsaved-files-not-handed', at, panel, files); },
+        onAsked: (answer) => {
+            const handler = (_e: unknown, id: number, what: AskedOfWindow) => {
+                void answer(what).catch((error: unknown) => ({ why: error instanceof Error ? error.message : String(error) }))
+                    .then((value) => { ipcRenderer.send('genie:unsaved-files-answer', id, value); });
+            };
+            ipcRenderer.on('genie:unsaved-files-asked', handler);
+            ipcRenderer.send('genie:unsaved-files-here');
+            return () => { ipcRenderer.removeListener('genie:unsaved-files-asked', handler); };
+        },
+        mayInstall: () => ipcRenderer.invoke('genie:unsaved-files-may-install') as Promise<boolean>,
+        notInstalled: () => { ipcRenderer.send('genie:unsaved-files-not-installed'); },
     },
     // The connected machine's questions in THIS machine's question window (Tynn #726): reported while driving it; an
     // answer main sends back is put to the host here, and how it went is said to main.

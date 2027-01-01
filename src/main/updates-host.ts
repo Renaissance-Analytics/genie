@@ -2,6 +2,8 @@ import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, isAbsolute } from 'node:path';
 import { channelFrom, type UpdateChannel } from '../core/update-channel.js';
 import type { AgentId } from '../core/identity.js';
+import { installQuit } from '../core/quit.js';
+import { readInstallAsk, unsavedThereWords, type InstallAsk, type InstallHeld } from '../core/update-unsaved.js';
 import type { UpdateFailedRecord, UpdateFailedSource } from '../core/update-failed.js';
 import { recordThenStopAll } from './shutdown-record.js';
 import { AUTO_CHECK, UpdateHost, type DrainAgentsPort, type UpdateHostOptions, type UpdateState, type UpdaterPort } from './updater.js';
@@ -203,6 +205,8 @@ export class UpdatesService {
     #windowPids: number[] = [];
     /** Every local window linked now, by its link, with its pid (Tynn #898): each is spared by the teardown and waited for. */
     readonly #windows = new Map<string, number>();
+    /** How many files each of them has only in memory (Tynn #1360). */
+    readonly #unsaved = new Map<string, number>();
     /** The launcher's own update, being waited for before an install. */
     #first: Promise<void> | null = null;
 
@@ -332,6 +336,13 @@ export class UpdatesService {
                 this.#windows.set(caller.connection, pid);
                 return null;
             }
+            case 'unsaved': {
+                const files = args[0];
+                if (!caller.window || !caller.connection) throw new Error('Only a local window says what is not saved in it.');
+                if (typeof files !== 'number' || !Number.isInteger(files) || files < 0) throw new Error('that is not a number of files');
+                this.#unsaved.set(caller.connection, files);
+                return null;
+            }
             case 'launch':
                 if (!isLaunch(args[0])) throw new Error('that is not how to start Genie’s updater');
                 this.#launch = { file: args[0].file, args: [...args[0].args] };
@@ -354,6 +365,13 @@ export class UpdatesService {
                     if (started === null) throw new Error('The update is not ready to install.');
                     void started;
                     return { installing: true, version: this.#host.state().version };
+                }
+                // A page of this computer's own window has asked about what is in it, and the number is without what was given up there.
+                const ask: InstallAsk = caller.remote === true ? readInstallAsk(args[0]) : { anyway: true };
+                const unsaved = ask.anyway === true || !['downloaded', 'error'].includes(this.#host.state().phase) ? 0 : this.unsavedThere();
+                if (unsaved > 0) {
+                    if (ask.canAsk !== true) throw new Error(`${unsavedThereWords(unsaved)} Save them there first, or update from a newer Genie.`);
+                    return { unsaved } satisfies InstallHeld;
                 }
                 const own = this.#launcherFirst();
                 if (own) await own;
@@ -379,9 +397,16 @@ export class UpdatesService {
         return this.#first;
     }
 
+    /** The files that the update on offer would take from this computer's windows, which nobody there was asked about (Tynn #1360). */
+    unsavedThere(): number {
+        if (installQuit(this.#host.state().scope, this.#options.port !== undefined) === 'stay') return 0;
+        return [...this.#unsaved.values()].reduce((sum, files) => sum + files, 0);
+    }
+
     /** A window's link closed: it is no longer spared, waited for, or counted as a window open here. */
     windowDropped(connection: string): void {
         this.#windows.delete(connection);
+        this.#unsaved.delete(connection);
     }
 
     /** A window asked; or a remote client did while a Genie window is open on this host (as when a window answered it). */
@@ -566,7 +591,7 @@ export function remoteUpdatesPort(service: UpdatesService): NonNullable<HostApiD
         onChange: (listener) => service.onEvent(listener),
         check: () => service.call('check', [], caller) as Promise<UpdateState>,
         download: async () => (await service.call('download', [], caller)) === true,
-        install: () => service.call('install', [], caller) as Promise<{ report: string }>,
+        install: (ask) => service.call('install', [ask], caller) as Promise<{ report: string } | InstallHeld>,
         forceDrain: async () => (await service.call('forceDrain', [], caller)) === true,
         notes: () => service.call('notes', [], caller) as Promise<UpdateState | null>,
         openLauncher: () => service.openLauncher(),

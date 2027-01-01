@@ -26,10 +26,11 @@ describe('no raw activation anywhere in src/main', () => {
         expect(found).toEqual(['doctor.ts: win.show()']);
     });
 
-    it('the question window still opens inactive, and is the only always-on-top window', () => {
+    it('the question window still opens inactive; it is always on top, and Genie’s own window only while a question with a limit is on it', () => {
         const q = code('../src/main/question-window-electron.ts');
         expect(q).toMatch(/onceShowable\(win, process\.platform, \(\) => win\.showInactive\(\)\)/);
-        expect(sources.filter(({ text }) => /setAlwaysOnTop\(/.test(text)).map(({ file }) => file)).toEqual(['question-window-electron.ts']);
+        expect(sources.filter(({ text }) => /setAlwaysOnTop\(/.test(text)).map(({ file }) => file)).toEqual(['question-in-front.ts', 'question-window-electron.ts']);
+        expect(main.match(/\binFront\(/g)).toHaveLength(1);
     });
 });
 
@@ -41,7 +42,7 @@ describe('a NEW window is shown when Wayland lets it be (genie#1370)', () => {
         expect(bare).toEqual([]);
         const through = sources.flatMap(({ file, text }) => (text.match(/onceShowable\(\w+, process\.platform, /g) ?? []).map(() => file)).sort();
         // main.ts: the take-over, route, files and flow windows, and the host directory (Tynn #1058 L4).
-        expect(through).toEqual(['doctor.ts', 'genie-browser-electron.ts', 'main.ts', 'main.ts', 'main.ts', 'main.ts', 'main.ts', 'question-window-electron.ts']);
+        expect(through).toEqual(['close-question-window.ts', 'doctor.ts', 'genie-browser-electron.ts', 'main.ts', 'main.ts', 'main.ts', 'main.ts', 'main.ts', 'question-window-electron.ts']);
     });
 });
 

@@ -11,6 +11,7 @@ import { HeldLine, HeldUp, HostButton, useAtWork, useCarried, useHeldUp, type Ho
 import { HostChoice, isNo, SAID } from './HostChoice.js';
 import { WhoHasAccess } from './WhoHasAccess.js';
 import { KeptFilesPage } from './KeptFilesPage.js';
+import { LeftOverEdits } from './LeftOverEdits.js';
 import type { WhoHasAccessApi } from '../../core/who-has-access.js';
 import { NoToolScan, useToolScan, type ToolScan } from './ToolScan.js';
 import { deviceExpiryText, isExpiringSoon } from '../../core/device-expiry.js';
@@ -64,6 +65,8 @@ import type { KnownHost } from '../remote-session.js';
 import { LockAskLine } from './LockAskLine.js';
 import { agoText } from '../../core/remote-window.js';
 import type { HostUpgradeStep } from '../../core/host-upgrade.js';
+import { unsavedThereWords } from '../../core/update-unsaved.js';
+import { UnsavedThere, type UpdateAnswer } from './UnsavedThere.js';
 import type { TynnWorkstationList, TynnWorkstationRow } from '../relay-transport.js';
 import type { DockerView } from '../../core/docker-keeper.js';
 import type { ConnectProgress } from '../../core/connect-machine.js';
@@ -2661,7 +2664,7 @@ export function SettingsSurface({ data, onAction, onNavigate, section, workspace
                             {active === 'remote' ? <RemoteAccess remote={data.remote} workspaces={workspaces} onAction={onAction} onNavigate={onNavigate} connect={remoteConnect} /> : null}
                             {active === 'access' && access ? <WhoHasAccess api={access} workspaces={workspaces.map((w) => ({ id: w.id, name: workspaceLabel(workspaces, w.id) }))} signedInAs={data.integrations?.tynn.user?.email ?? null} onSignIn={() => onNavigate('genie://settings/tynn')} pairedDevices={(data.remote?.devices.length ?? 0) > 0 ? () => onNavigate('genie://settings/remote') : undefined} /> : null}
                             {active === 'terminals' ? <SetSection title="Terminals" desc="Shells and builds in your workspaces.">{rows('terminals')}</SetSection> : null}
-                            {active === 'storage' ? <KeptFilesPage view={data.kept ?? null} machine={data.remote?.host ?? null} onAction={onAction} /> : null}
+                            {active === 'storage' ? <><LeftOverEdits nameOf={(at) => computerName(remoteConnect, at)} /><KeptFilesPage view={data.kept ?? null} machine={data.remote?.host ?? null} onAction={onAction} /></> : null}
                             {/* TOOLCHAIN LIVES HERE (beta.33 item 20; the owner: "Tool chain is a Settings thing, it should not be its own page in the menu"): the whole of it, in this section. */}
                             {active === 'toolchain' ? <div data-settings-toolchain="" className="flex min-h-0 flex-1 flex-col"><ToolchainSurface data={data} onAction={onAction} onNavigate={onNavigate} /></div> : null}
                         </div>
@@ -3057,6 +3060,12 @@ function UpdatesBlock({ state, onCheck, onTynn = false }: UpdateCheckProps) {
 }
 
 /** The client side of §6.8: this window driving another machine. Absent when the window cannot connect. */
+/** The name of a computer this window knows, by its address; `null` = it does not know it. */
+export function computerName(connect: RemoteConnectProps | undefined, at: string): string | null {
+    const known = connect?.known?.find((k) => k.url === at)?.name, list = connect?.tynnWorkstations;
+    return known ?? (list?.ok ? list.workstations.find((w) => `relay:${w.id}` === at)?.name : undefined) ?? null;
+}
+
 export interface RemoteConnectProps {
     /** `null` until a connection has been attempted. */
     readonly state: RemoteState | null;
@@ -3075,7 +3084,7 @@ export interface RemoteConnectProps {
     /** The clock "last connected" is read against (tests pass a fixed one). */
     readonly now?: number | undefined;
     /** Upgrade the connected host (Genie 1's remote.upgradeHost, Tynn #822) — offered to its OWNER only. */
-    readonly onUpgradeHost?: (() => void) | undefined;
+    readonly onUpgradeHost?: ((answer?: UpdateAnswer) => void) | undefined;
     /** Where an upgrade stands (core/host-upgrade.ts); absent = none running. */
     readonly upgrade?: HostUpgradeStep | null | undefined;
     /** The workstations Tynn says this person can see (Tynn #837); absent/`null` = not asked. */
@@ -3101,6 +3110,7 @@ function upgradeWords(step: HostUpgradeStep, host: string): string {
         case 'reconnecting': return `${host} is restarting on ${step.version} — reconnecting…`;
         case 'done': return `${host} is on ${step.version}.`;
         case 'lost': return `${host} did not come back after installing ${step.version}. Check that machine.`;
+        case 'unsaved': return unsavedThereWords(step.files);
         case 'failed': return `Not upgraded: ${step.reason}.`;
     }
 }
@@ -3120,14 +3130,14 @@ export function ConnectRemote({ state, remembered, onConnect, onDisconnect, know
     };
     // An upgrade in flight is said in place of its button — connected or not: the link DROPS while the host restarts.
     const upgrading = upgrade !== null && upgrade.kind !== 'up-to-date' && upgrade.kind !== 'done' && upgrade.kind !== 'failed' && upgrade.kind !== 'lost';
-    const upgradeLine = upgrade && state?.host ? <span data-host-upgrade={upgrade.kind} className="text-xs text-[var(--fg-3)]">{upgradeWords(upgrade, state.host)}</span> : null;
+    const upgradeLine = upgrade?.kind === 'unsaved' && onUpgradeHost ? <UnsavedThere files={upgrade.files} onAnswer={onUpgradeHost} /> : upgrade && state?.host ? <span data-host-upgrade={upgrade.kind} className="text-xs text-[var(--fg-3)]">{upgradeWords(upgrade, state.host)}</span> : null;
     if (state?.connected && state.host) {
         return (
             <div data-remote-connected className="flex flex-wrap items-center gap-3 text-sm">
                 <span>Driving {state.host} — {state.viewOnly ? 'view only' : state.locked ? 'changes blocked' : state.driving ? 'you hold the baton' : state.driver ? `${state.driver} is driving` : 'nobody is driving'}</span>
                 {upgradeLine}
                 {/* The host's OWNER only: a shared workspace cannot change the host itself (main/remote-host.ts refuses it). */}
-                {onUpgradeHost && hostUpdatesFromHere(state) && !upgrading ? <Button size="xs" type="button" data-action="upgrade-host" className={`ml-auto ${button}`} onClick={onUpgradeHost}>Upgrade {state.host}</Button> : null}
+                {onUpgradeHost && hostUpdatesFromHere(state) && !upgrading ? <Button size="xs" type="button" data-action="upgrade-host" className={`ml-auto ${button}`} onClick={() => onUpgradeHost()}>Upgrade {state.host}</Button> : null}
                 <Button size="xs" type="button" className={`${onUpgradeHost && hostUpdatesFromHere(state) && !upgrading ? '' : 'ml-auto '}${button}`} onClick={onDisconnect}>Disconnect</Button>
             </div>
         );
@@ -3456,12 +3466,12 @@ function githubCapabilityList(rows: readonly GithubCapability[]) {
 }
 
 /** Upgrade the host this window drives (its owner only): the button, or where an upgrade in flight has got to. */
-function HostUpgradeRow({ host, upgrade, onUpgradeHost }: { host: string; upgrade: HostUpgradeStep | null; onUpgradeHost: () => void }) {
+function HostUpgradeRow({ host, upgrade, onUpgradeHost }: { host: string; upgrade: HostUpgradeStep | null; onUpgradeHost: (answer?: UpdateAnswer) => void }) {
     const upgrading = upgrade !== null && upgrade.kind !== 'up-to-date' && upgrade.kind !== 'done' && upgrade.kind !== 'failed' && upgrade.kind !== 'lost';
     return (
         <div data-remote-host-upgrade="" className="flex flex-wrap items-center gap-3 text-sm">
-            {upgrade ? <span data-host-upgrade={upgrade.kind} className="text-xs text-[var(--fg-3)]">{upgradeWords(upgrade, host)}</span> : null}
-            {upgrading ? null : <Button size="xs" type="button" data-action="upgrade-host" className="rounded-lg border border-[var(--border-1)] px-2.5 py-1 text-[13px]" onClick={onUpgradeHost}>Upgrade {host}</Button>}
+            {upgrade?.kind === 'unsaved' ? <UnsavedThere files={upgrade.files} onAnswer={onUpgradeHost} /> : upgrade ? <span data-host-upgrade={upgrade.kind} className="text-xs text-[var(--fg-3)]">{upgradeWords(upgrade, host)}</span> : null}
+            {upgrading ? null : <Button size="xs" type="button" data-action="upgrade-host" className="rounded-lg border border-[var(--border-1)] px-2.5 py-1 text-[13px]" onClick={() => onUpgradeHost()}>Upgrade {host}</Button>}
         </div>
     );
 }

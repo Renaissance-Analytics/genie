@@ -18,6 +18,7 @@ export function shelfRig(disk = new Map<string, UnsavedEdit>()) {
         put: async (at, panel, files, gone) => shelf.put(at, panel, structuredClone(files), gone),
         unsaved: async (machine, workspaceId) => shelf.unsaved(machine, workspaceId),
         letGo: async (machine, workspaceId) => { shelf.letGo(machine, workspaceId); },
+        notHanded: (at, panel, names) => { shelf.notHanded(at, panel, names); },
         onFree: (l) => { free.add(l); return () => { free.delete(l); }; },
     };
     const onDisk = () => [...disk.values()].map((e) => ({ machine: e.machine, workspaceId: e.workspaceId, path: e.path, text: e.text }));

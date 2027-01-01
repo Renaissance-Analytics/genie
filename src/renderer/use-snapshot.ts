@@ -61,8 +61,10 @@ export class PushedState<T> {
 /** Why the estate could not be read, or is not kept up any more, and the way to ask again (Tynn #1260: another machine's). */
 export interface SnapshotProblem { readonly reason: string; readonly retry: () => void }
 
-/** The estate, read once and then kept current by main's pushes. */
-export function useSnapshot(bridge: Pick<GenieBridge, 'snapshot' | 'subscribe'> | undefined, onProblem?: (problem: SnapshotProblem | null) => void): GenieSnapshot {
+/** The estate, read once and then kept current by main's pushes. `onRead`: each one as it arrives, told to the caller that read from this bridge. */
+export function useSnapshot(bridge: Pick<GenieBridge, 'snapshot' | 'subscribe'> | undefined, onProblem?: (problem: SnapshotProblem | null) => void, onRead?: (snapshot: GenieSnapshot) => void): GenieSnapshot {
+    const readNow = useRef(onRead);
+    readNow.current = onRead;
     const problemNow = useRef(onProblem);
     problemNow.current = onProblem;
     const [snapshot, setSnapshot] = useState<GenieSnapshot>(EMPTY_SNAPSHOT);
@@ -76,6 +78,7 @@ export function useSnapshot(bridge: Pick<GenieBridge, 'snapshot' | 'subscribe'> 
     useEffect(() => {
         if (!bridge) return;
         let live = true;
+        const heard = readNow.current;
         let pushedYet = false;
         const store = new PushedState<GenieSnapshot>(shown.current, (read, urgent) => {
             if (!live) return;
@@ -95,14 +98,14 @@ export function useSnapshot(bridge: Pick<GenieBridge, 'snapshot' | 'subscribe'> 
         const read = (): void => {
             const from = pushedYet;
             try {
-                void bridge.snapshot().then((s) => { if (live && (from || !pushedYet)) store.offer(share(store.latest, s), true); }).catch((error: unknown) => {
+                void bridge.snapshot().then((s) => { if (live && (from || !pushedYet)) { heard?.(s); store.offer(share(store.latest, s), true); } }).catch((error: unknown) => {
                     const reason = error instanceof Error ? error.message : '';
                     if (reason !== '' && !reason.includes('the connection closed')) said(reason);
                 });
             } catch { /* The bridge can refuse before returning a promise; keep the push subscription below. */ }
         };
         read();
-        const off = bridge.subscribe((s) => { if (!live) return; pushedYet = true; store.offer(share(store.latest, s)); }, said);
+        const off = bridge.subscribe((s) => { if (!live) return; pushedYet = true; heard?.(s); store.offer(share(store.latest, s)); }, said);
 
         return () => { live = false; problemNow.current?.(null); off(); if (state.current === store) state.current = null; };
     }, [bridge]);

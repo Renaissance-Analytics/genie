@@ -47,7 +47,7 @@ type Admit = { label: string; isOwner: boolean; workspaceId: string | null; read
 const OWNER: Admit = { label: 'phone', isOwner: true, workspaceId: null, readonly: false };
 
 /** A RemoteHost over the in-memory pair. `protocol` overrides its offer; `requestUpdate` is its host-update port. */
-function serve(options: { protocol?: Offer | (() => Offer); requestUpdate?: (who: { label: string; connectionId: string }) => Promise<unknown> } = {}) {
+function serve(options: { protocol?: Offer | (() => Offer); requestUpdate?: (who: { label: string; connectionId: string; anyway?: boolean }) => Promise<unknown> } = {}) {
     let accept!: (connection: ServerConnection) => void;
     new RemoteHost({ api: buildHostApi(protocolContractDeps(dir)), hostName: 'alphar', baton: new Baton(), devices, pins: new PairingPins({ now: Date.now }), confirm: allowEveryPairing, build: '2026.11.18-1',
         transport: { onConnection: (l) => { accept = l; return () => {}; } }, ...options } as ConstructorParameters<typeof RemoteHost>[0]);
@@ -294,6 +294,27 @@ describe('conference mode: several people at once, each acting for themselves', 
         expect(await ra).toEqual({ ok: true, value: { started: true, reason: 'updating alphar' } });
         expect(await rb).toEqual({ ok: true, value: { started: true, reason: 'updating alphar' } });
         expect(calls).toBe(1);
+    });
+
+    it('"Update anyway" while somebody else’s ask runs: that one is held back for unsaved edits, and this one starts the update (Tynn #1360)', async () => {
+        const asked: Array<boolean | undefined> = [], release: Array<(answer: unknown) => void> = [];
+        const host = serve({ requestUpdate: (who) => { asked.push(who.anyway); return new Promise((r) => { release.push(r); }); } });
+        const a = host.raw(), b = host.raw();
+        for (const c of [a, b]) { c.send(helloOf(CLIENT)); await c.welcome(); }
+        const plain = a.call('host.update'), anyway = b.call('host.update', { canAsk: true, anyway: true });
+        await until(() => release.length === 1);
+        release[0]!({ started: false, reason: '2 files', unsaved: 2 });
+        expect(await plain).toMatchObject({ value: { unsaved: 2 } });
+        await until(() => release.length === 2);
+        expect(asked).toEqual([undefined, true]);
+        release[1]!({ started: true, reason: 'on its way' });
+        expect(await anyway).toMatchObject({ value: { started: true } });
+        // CONTROL: one that joins an ask that starts the update asks nothing of its own.
+        const first = a.call('host.update'), joins = b.call('host.update', { canAsk: true, anyway: true });
+        await until(() => release.length === 3);
+        release[2]!({ started: true, reason: 'on its way' });
+        await Promise.all([first, joins]);
+        expect(asked).toHaveLength(3);
     });
 });
 

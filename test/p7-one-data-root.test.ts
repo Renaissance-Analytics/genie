@@ -271,7 +271,7 @@ describe('the window wires its scratch from its root, and stops the sweep on qui
         expect(readFileSync('src/main/workspace-lifecycle-api.ts', 'utf8')).toMatch(/nodeEnvelopePorts\(\{ stagingBase: w\.stagingDirectory \}\)/);
         expect(main).toMatch(/scheduleScratchSweep\(genieRoot\(\)/);
         const beforeQuit = main.slice(main.indexOf("app.on('before-quit'"));
-        expect(beforeQuit.slice(0, 3000)).toMatch(/scratchSweepStop\?\.\(\)/);
+        expect(beforeQuit.slice(0, beforeQuit.indexOf('\n});'))).toMatch(/scratchSweepStop\?\.\(\)/);
     });
 });
 

@@ -27,7 +27,7 @@ function oldFamily(invoke: (channel: string, ...args: unknown[]) => Promise<unkn
         activity: { feeds: (id: string) => invoke('genie:activity', id) },
     };
 }
-type Row = { group: 'updates' | 'activity'; name: string; method: string; channel: string; args: unknown[]; result: unknown };
+type Row = { group: 'updates' | 'activity'; name: string; method: string; channel: string; args: unknown[]; result: unknown; /** What goes to the host where that is more than the caller gave. */ sends?: unknown[] };
 const available = { phase: 'available', version: '2.0.0-beta.58', percent: null, error: null, checkedAt: 123,
     changelog: { groups: [{ version: '2.0.0-beta.58', notes: 'A fixed release-note fixture.' }], partial: false } } satisfies UpdateState;
 const feeds = { agent_a: { agentId: 'agent_a', running: true, since: 100, lastAt: 123,
@@ -37,10 +37,11 @@ const rows: Row[] = [
     { group: 'updates', name: 'state', method: 'updates.state', channel: 'genie:updates-state', args: [], result: { phase: 'idle', version: null, percent: null, error: null, checkedAt: null } },
     { group: 'updates', name: 'check', method: 'updates.check', channel: 'genie:updates-check', args: [], result: available },
     { group: 'updates', name: 'download', method: 'updates.download', channel: 'genie:updates-download', args: [], result: true },
-    { group: 'updates', name: 'install', method: 'updates.install', channel: 'genie:updates-install', args: [], result: { report: 'No agents were running. No processes were running from the install directory.' } },
+    { group: 'updates', name: 'install', method: 'updates.install', channel: 'genie:updates-install', args: [], sends: [{ canAsk: true }], result: { report: 'No agents were running. No processes were running from the install directory.' } },
     { group: 'updates', name: 'notes', method: 'updates.notes', channel: 'genie:updates-notes', args: [], result: available },
     { group: 'activity', name: 'feeds', method: 'activity', channel: 'genie:activity', args: ['work'], result: feeds },
 ];
+const sent = (row: Row) => row.sends ?? row.args;
 const call = (bridge: object, row: Row) => {
     const group = (bridge as Record<string, Record<string, (...args: unknown[]) => Promise<unknown>>>)[row.group]!;
     return Reflect.apply(group[row.name]!, group, row.args);
@@ -106,8 +107,8 @@ describe('family4 update/activity reads and actions', () => {
         const invoke = vi.fn(async (_channel: string, ..._args: unknown[]) => row.result);
         expect(await call(client.bridge, row)).toEqual(await call(oldFamily(invoke), row));
         expect(invoke).toHaveBeenCalledExactlyOnceWith(row.channel, ...row.args);
-        expect(source.invoke).toHaveBeenCalledExactlyOnceWith(row.method, row.args, expect.anything());
-        expect(operation).toHaveBeenCalledExactlyOnceWith(...row.args);
+        expect(source.invoke).toHaveBeenCalledExactlyOnceWith(row.method, sent(row), expect.anything());
+        expect(operation).toHaveBeenCalledExactlyOnceWith(...sent(row));
     });
     it.each(rows)('pageBridge routes $method through the shared client, preserving stable identity and unmoved calls', async (row) => {
         const deps = protocolContractDeps(dir), operation = operationFor(deps, row), source = serve(deps);
@@ -117,8 +118,8 @@ describe('family4 update/activity reads and actions', () => {
         const preload = { ...oldFamily(oldInvoke), popOutTerminals, subscribeAgentWire: () => () => {}, workspaces: {} } as unknown as PreloadBridge;
         const bridge = pageBridge(preload); expect(pageBridge(preload)).toBe(bridge);
         expect(await call(bridge, row)).toEqual(row.result);
-        expect(source.invoke).toHaveBeenCalledExactlyOnceWith(row.method, row.args, expect.anything());
-        expect(operation).toHaveBeenCalledExactlyOnceWith(...row.args); expect(oldInvoke).not.toHaveBeenCalled();
+        expect(source.invoke).toHaveBeenCalledExactlyOnceWith(row.method, sent(row), expect.anything());
+        expect(operation).toHaveBeenCalledExactlyOnceWith(...sent(row)); expect(oldInvoke).not.toHaveBeenCalled();
         expect(await bridge.popOutTerminals!('work')).toEqual({ ok: false, reason: 'still on its window port' }); expect(popOutTerminals).toHaveBeenCalledTimes(1);
     });
     it.each(rows)('$method removes native handler/preload/table rows while Take over stays a window port', (row) => {
@@ -132,7 +133,7 @@ describe('family4 update/activity reads and actions', () => {
     it.each(rows)('$method preserves a null result without introducing a default', async (row) => {
         const deps = protocolContractDeps(dir), operation = operationFor(deps, row, null), source = serve(deps), client = await source.connect();
         expect(await call(client.bridge, row)).toBeNull();
-        expect(operation).toHaveBeenCalledExactlyOnceWith(...row.args);
+        expect(operation).toHaveBeenCalledExactlyOnceWith(...sent(row));
     });
     it.each(rows)('$method preserves a thrown failure as a visible page rejection', async (row) => {
         const deps = protocolContractDeps(dir); operationFor(deps, row).mockImplementation(() => { throw new Error('fixture operation unavailable'); });
@@ -173,7 +174,7 @@ describe('family4 update/activity reads and actions', () => {
         const row = rows.find((row) => row.method === method)!, deps = protocolContractDeps(dir), operation = operationFor(deps, row);
         const source = serve(deps), owner = await source.connect(who);
         expect(await call(owner.bridge, row)).toEqual(row.result);
-        expect(source.invoke).toHaveBeenCalledExactlyOnceWith(method, [], expect.anything()); expect(operation).toHaveBeenCalledTimes(1);
+        expect(source.invoke).toHaveBeenCalledExactlyOnceWith(method, sent(row), expect.anything()); expect(operation).toHaveBeenCalledTimes(1);
     });
 });
 

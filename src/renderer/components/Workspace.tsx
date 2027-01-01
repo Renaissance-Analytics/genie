@@ -53,6 +53,7 @@ import { SETTINGS } from '../../core/settings.js';
 import { LAYOUT_MODES, dragSplit, gridTemplate, layoutModeFrom, serializeSplits, splitsFrom, visiblePanes } from '../../core/panel-layout.js';
 import type { TerminalPaneProps } from './TerminalPane.js';
 import { workspaceFileOf } from '../../core/terminal-links.js';
+import { FilesElsewhere } from './FilesElsewhere.js';
 import { FilesPanelContainer } from './FilesPanelContainer.js';
 import { HostChoice, isNo } from './HostChoice.js';
 import { reattachWithState, type ReattachState } from '../reattach.js';
@@ -1091,7 +1092,7 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
                                     />
                                 );
                             }
-                            if (p.kind === 'files') return files ? <FilesPanelContainer workspace={workspace} files={files} pinned={false} onPin={onPinFiles} onClose={() => {}} onPause={onPauseAgent} onResume={onResumeAgent} /> : <p className="p-4 text-[12px] text-[var(--fg-3)]">This window has no file host.</p>;
+                            if (p.kind === 'files') return files?.elsewhere !== undefined ? <FilesElsewhere words={files.elsewhere} /> : files ? <FilesPanelContainer workspace={workspace} files={files} pinned={false} onPin={onPinFiles} onClose={() => {}} onPause={onPauseAgent} onResume={onResumeAgent} /> : <p className="p-4 text-[12px] text-[var(--fg-3)]">This window has no file host.</p>;
                             if (p.kind === 'widget') return <WorkspaceDashboard name={label} workspaceId={workspace.id} root={workspace.path} view={dashboard} onOpenAgent={(id) => onOpenAgent?.(id)} onOpenDeckItem={onOpenDeckItem} questions={questions} onAddAgent={addHere} {...(onSaveToRepo ? { onSaveToRepo } : {})} offers={offers} onStartAgent={onStartAgent} />;
                             if (p.kind === 'artboard') {
                                 const board = pluginPanels.find((pp) => pp.pluginId.includes('artboard'));

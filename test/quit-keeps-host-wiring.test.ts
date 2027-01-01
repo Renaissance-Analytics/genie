@@ -76,7 +76,11 @@ describe('main.ts', () => {
     });
 
     it('the client stays attached to the launcher and ends when the launcher closes the UI', () => {
-        expect(main()).toMatch(/keepAttached\(launcherWire\(runtimeDir\(genieRoot\(\)\), 'client'\), \{ pid: process\.pid, onCloseUi: \(\) => \{ endClient\('the launcher closed the UI'\); \}/);
+        expect(main()).toMatch(/keepAttached\(launcherWire\(runtimeDir\(genieRoot\(\)\), 'client'\), \{ pid: process\.pid, onCloseUi: \(\) => \{ closeForLauncher\(\); \}/);
+        // After the question about what cannot be kept, which has a limit (Tynn #1360): it ends whatever the answer, and not when another question took its place.
+        const close = block(main(), 'function closeForLauncher(', '\n}\n');
+        expect(close).toMatch(/if \(quit\.quitting\) return;/);
+        expect(close).toMatch(/mayClose\(WHEN_THE_LAUNCHER_CLOSES\) \?\? Promise\.resolve\(true\)\)\.catch\(\(\) => true\)\.then\(\(may\) => \{ if \(may\) endClient\('the launcher closed the UI'\); \}\);/);
     });
 
     it('a site panel’s Restart still asks first (panelRestart, confirmTray), and restarts through the launcher', () => {

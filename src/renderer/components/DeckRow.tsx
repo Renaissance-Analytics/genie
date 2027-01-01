@@ -330,6 +330,8 @@ function DeckItemBody({ item }: { item: DeckItem }) {
                 word is cut only when it is longer than a line (Tynn #1363). */}
             {!item.detail ? null : item.detailAs === 'output'
                 ? <pre data-deck-detail={item.id} className="overflow-x-auto whitespace-pre-wrap rounded-md border border-[var(--border-1)] bg-[var(--bg-1)] p-2 font-mono text-[12px] text-[var(--fg-3)] [overflow-wrap:anywhere]">{item.detail}</pre>
+                : item.detailAs === 'files'
+                ? <div data-deck-detail={item.id} role="region" aria-label="The files" tabIndex={0} className="max-h-48 overflow-y-auto whitespace-pre-wrap rounded-md border border-[var(--border-1)] bg-[var(--bg-1)] p-2 [overflow-wrap:anywhere]">{item.detail}</div>
                 : <p data-deck-detail={item.id} className="whitespace-pre-wrap [overflow-wrap:anywhere]">{item.detail}</p>}
         </div>
     );

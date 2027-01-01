@@ -40,7 +40,7 @@ import { themePreferenceFrom } from '../core/theme.js';
 import { Shell } from './Shell.js';
 import { mayAskLock, useAskLockOnFocus } from './lock-ask.js';
 import { openSiteHere, siteGuestOf, useSharedSites } from './shared-sites-view.js';
-import { chatSubjectInScope, routeInScope, windowScopeOf } from '../core/workspace-window.js';
+import { chatSubjectInScope, routeInScope, seesAll, windowScopeOf } from '../core/workspace-window.js';
 import { TakeOverWindow } from './components/TakeOverWindow.js';
 import { RemoteRefusalBar } from './components/RemoteRefusalBar.js';
 import { FilesWindow } from './components/FilesWindow.js';
@@ -139,8 +139,10 @@ import { upgradeHost as runHostUpgrade, type HostUpgradeStep } from '../core/hos
 import { hasFullControl } from '../core/full-control.js';
 import { hostBehind, hostUpdatesFromHere, hostUpdateOffered, hostUpdateRunning, runHostUpdate, type HostUpdateStep } from '../core/host-update-offer.js';
 import { HostUpdatePrompt } from './components/HostUpdatePrompt.js';
+import type { UpdateAnswer } from './components/UnsavedThere.js';
 import { openedHere } from './opened-here.js';
 import { useOwnTynnSignIn } from './own-tynn-sign-in.js';
+import { SHOW_LEFT_OVER_OPTION } from '../core/main-errors.js';
 import { KEPT_DISK_DECK_ID, KEPT_DISK_OPEN_OPTION, STORAGE_ROUTE } from '../core/kept-files.js';
 import { webSocketTransport } from './ws-transport.js';
 import { MOBILE_PATH, councilsOnPhone, deviceLabelFromUserAgent, fitWithin, mobileEntry, mobileHash, mobilePhase, mobileView, previewKind, previewMime, reconnectDelay, type MobileEntry } from '../core/mobile.js';
@@ -151,7 +153,7 @@ import { answerGoing, answersOf, keepAnswersWith, useWithLeftAnswers } from './k
 import { deviceAnswers } from './kept-answers-device.js';
 import { formsOf, keepFormsWith, whenDeleted } from './kept-forms.js';
 import { deviceForms } from './kept-forms-device.js';
-import { filesOf, keepFilesWith, letFilesGo, unsavedIn } from './kept-files.js';
+import { filesOf, keepFilesWith, letFilesGo, unsavedIn, useListFrom, workspacesIn } from './kept-files.js';
 import { deviceFiles } from './kept-files-device.js';
 import type { QuestionImageDraft } from '../core/question-images.js';
 import { ComplianceBody } from './components/CompliancePage.js';
@@ -640,12 +642,14 @@ function useRemote(): { client: RemoteClient | null; shownAt: string | null; sta
     // UPGRADE THE CONNECTED HOST (Tynn #822; Genie 1's remote.upgradeHost): its own updater over the link; the drop while
     // it restarts is expected, and the window reconnects until it answers (core/host-upgrade.ts).
     const [upgrade, setUpgrade] = useState<HostUpgradeStep | null>(null);
-    const startUpgrade = (): void => {
+    const startUpgrade = (answer?: UpdateAnswer): void => {
         const c = client;
         const target = last.current;
+        if (answer === 'cancel') { setUpgrade(null); return; }
         if (!c || !target) return;
         void runHostUpgrade({
-            updates: { check: () => c.bridge.updates.check(), download: () => c.bridge.updates.download(), install: () => c.bridge.updates.install() },
+            updates: { check: () => c.bridge.updates.check(), download: () => c.bridge.updates.download(), install: (ask) => c.bridge.updates.install(ask) },
+            ...(answer === 'anyway' ? { anyway: true as const } : {}),
             reconnect: () => connectTo(target.url, target.label),
             sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
             now: () => Date.now(),
@@ -665,8 +669,9 @@ function useRemote(): { client: RemoteClient | null; shownAt: string | null; sta
     const [updateDismissed, setUpdateDismissed] = useState<string[]>([]);
     const clientNow = useRef<RemoteClient | null>(null);
     useEffect(() => { clientNow.current = client; }, [client]);
-    const startHostUpdate = (): void => {
+    const startHostUpdate = (answer?: UpdateAnswer): void => {
         const c = client;
+        if (answer === 'cancel') { hostStepNow.current = null; setHostStep(null); return; }
         if (!c || hostUpdateRunning(hostStepNow.current)) return;
         const step = (next: HostUpdateStep): void => { hostStepNow.current = next; setHostStep(next); };
         /*
@@ -678,7 +683,7 @@ function useRemote(): { client: RemoteClient | null; shownAt: string | null; sta
         const updateOnly = c.state().compatible === false;
         let dialing: Promise<unknown> | null = null;
         void runHostUpdate({
-            request: () => c.requestHostUpdate(),
+            request: () => c.requestHostUpdate(answer === 'anyway' ? true : undefined),
             read: async () => {
                 const now = clientNow.current;
                 if (now) {
@@ -854,7 +859,7 @@ interface RemoteHostUpdate {
     /** The prompt is shown: offered to the owner on connection, or an update is running or has a result. */
     readonly offered: boolean;
     readonly host: string | null;
-    readonly start: () => void;
+    readonly start: (answer?: UpdateAnswer) => void;
     readonly dismiss: () => void;
 }
 
@@ -1386,7 +1391,8 @@ function DesktopApp({ bridge }: AppProps) {
     // Which computer it shows, by its address: two can have one name (Tynn #1438). '' is this one.
     const shownAt = resolvedBridge === ownBridge ? '' : remote.shownAt ?? 'another host';
     // What is typed in its files belongs to that computer.
-    useLayoutEffect(() => { filesOf(shownAt); }, [shownAt]);
+    const filesThere = resolvedBridge?.files;
+    useLayoutEffect(() => { filesOf(shownAt, filesThere); }, [shownAt, filesThere]);
     const local = resolvedBridge?.localProtocol;
     const localState = useSyncExternalStore(local?.onState ?? noLocalSubscription, local?.state ?? noLocalState, local?.state ?? noLocalState);
     const localRevision = localState?.revision ?? 0;
@@ -1414,7 +1420,9 @@ function DesktopApp({ bridge }: AppProps) {
     };
     // As this window draws it: without the approvals the person has just answered (Tynn #1255). The alerts hear the host's own.
     const [listProblem, setListProblem] = useState<AgentReadProblem | null>(null);
-    const hostSnapshot = useSnapshot(resolvedBridge, setListProblem);
+    const hostSnapshot = useSnapshot(resolvedBridge, setListProblem, (s) => { if (shownAt === '' || seesAll(remote.client?.state())) workspacesIn(shownAt, s); });
+    // Not connected, that list is no longer the one of now (Tynn #1360).
+    useListFrom(shownAt, shownAt === '' ? localState === null || localState.phase === 'ready' : seesAll(remote.state), resolvedBridge?.snapshot);
     const { snapshot, refused: refusedAnswer, send: sendAnswer } = useSentAnswers(hostSnapshot, shownAt);
     // THE CONNECTED MACHINE'S QUESTIONS (Tynn #726): driving another machine, its live questions reach THIS machine's
     // question window; an answer from there is put to the host's own features.act, through this window, while connected.
@@ -2938,6 +2946,7 @@ function DesktopApp({ bridge }: AppProps) {
             onAnswerDeckItem={(item, optionId, note): void | Promise<void> => {
                 // Its page opens in this window; the answer puts the notice away (Tynn #1526).
                 if (item.id === KEPT_DISK_DECK_ID && optionId === KEPT_DISK_OPEN_OPTION) navigate(STORAGE_ROUTE);
+                if (optionId === SHOW_LEFT_OVER_OPTION) navigate(STORAGE_ROUTE);
                 if (openedHere(item, optionId, resolvedBridge !== ownBridge, (url) => { window.open(url, '_blank', 'noopener'); })) return;
                 // The Deck answers for an agent the route is NOT on, so the id comes from the
                 // item rather than from the URL — and the item's id says which channel it takes.
