@@ -350,7 +350,7 @@ const activityLayout = [() => {
     const deck = [...t.querySelectorAll('[data-activity-row]')].filter((r) => (r.getAttribute('data-cue-id') ?? '').startsWith('deck:genie:'));
     const says = (r, sel) => (r.querySelector(sel)?.textContent ?? '').trim() === 'Genie';
     const deckRows = deck.length;
-    const genieRows = deck.filter((r) => says(r, '[data-activity-col="agent"]') && (!r.querySelector('[data-activity-col="workspace"]') || says(r, '[data-activity-workspace-name]'))).length;
+    const genieRows = deck.filter((r) => says(r, '[data-activity-col="agent"], [data-activity-agent-line]') && (!r.querySelector('[data-activity-col="workspace"]') || says(r, '[data-activity-workspace-name]'))).length;
     return { board: Math.round(t.getBoundingClientRect().width), columns: [...t.querySelectorAll('[role="columnheader"]')].map((h) => h.getAttribute('data-activity-col')), folded: t.getAttribute('data-activity-folded') ?? '', what: width('what'), context: width('context'), agent: width('agent'), deckRows, genieRows, internal: words.includes('__gen') };
 }];
 // Pictures of the Activity rows themselves, at 1280x800 with Genie's chat open (the board at its narrowest) and at 1920x1000

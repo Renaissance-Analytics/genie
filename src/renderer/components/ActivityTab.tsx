@@ -11,6 +11,7 @@ import { rowHandled, useSoundCues, type CueHandled } from '../sound-cues-context
 import { useNow } from '../use-now.js';
 import { useOnlyLook } from '../only-look.js';
 import { HostButton } from './HostButton.js';
+import { NameWithEnd } from './NameWithEnd.js';
 import { WorkspaceSwatch } from '../workspace-colors.js';
 import { ProviderLogo } from './ProviderLogo.js';
 import { SaidAt } from './SaidAt.js';
@@ -208,7 +209,7 @@ export function ActivityTab({ rows = [], workspaces = [], waiting, now: pinned, 
                     const agentCell: ReactNode = <>
                         {agent ? <span data-activity-state={shownState(agent)} style={agentStatusStyle(shownState(agent))} className="size-2 shrink-0 rounded-full bg-[var(--agent-status)]" /> : null}
                         {agent ? <ProviderLogo provider={agent.provider} /> : null}
-                        <span title={item.subject} className="truncate font-medium">{item.subject}</span>
+                        <NameWithEnd name={item.subject} className="font-medium" />
                     </>;
                     const workspaceCell: ReactNode = <>
                         {colorOf(item.workspaceId) ? <WorkspaceSwatch color={colorOf(item.workspaceId)!} /> : null}
@@ -236,12 +237,13 @@ export function ActivityTab({ rows = [], workspaces = [], waiting, now: pinned, 
                                     <span data-activity-event="" className="truncate text-[var(--fg-1)]">{item.event}{cue.what ? <span className="text-[var(--fg-2)]">{` · ${cue.what}`}</span> : null}</span>
                                     {item.count > 1 ? <span data-activity-count={item.count} className="shrink-0 rounded bg-[var(--bg-3)] px-1 font-mono text-[10px] leading-[15px] text-[var(--fg-2)]">{item.count}</span> : null}
                                 </span>
+                                {/* Its name has a line of its own, so it is told from one that begins alike (Tynn #1134). */}
+                                {fit.folded.includes('agent') ? <span data-activity-agent-line="" className="flex min-w-0 items-center gap-1.5 text-[11.5px] leading-4 text-[var(--fg-2)]">{agentCell}</span> : null}
                                 {folds ? (
                                     // THE SECOND LINE (Tynn #1141): what folded out of the columns, under the event text, with its badge.
                                     <span data-activity-secondary="" className="flex min-w-0 items-center gap-1.5 text-[11.5px] leading-4 text-[var(--fg-3)]">
-                                        {fit.folded.includes('agent') ? <span className="flex min-w-0 max-w-[35%] shrink-0 items-center gap-1.5 font-medium text-[var(--fg-2)]">{agentCell}</span> : null}
                                         {/* Not when it only repeats the agent: Genie's own row in Genie's own workspace, a flow named for its workspace. */}
-                                        {fit.folded.includes('workspace') && item.workspace !== item.subject ? <span className="flex min-w-0 max-w-[40%] shrink-0 items-center gap-1.5">{workspaceCell}</span> : null}
+                                        {fit.folded.includes('workspace') && item.workspace !== item.subject ? <span className="flex min-w-0 max-w-[40%] items-center gap-1.5">{workspaceCell}</span> : null}
                                         {fit.folded.includes('context') ? contextCell : null}
                                     </span>
                                 ) : null}

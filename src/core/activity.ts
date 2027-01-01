@@ -292,10 +292,11 @@ export const FOLD_ORDER: readonly ActivityColumn[] = ['workspace', 'context', 'a
 
 /**
  * EACH COLUMN'S FLOOR, in px, for fitting: the width under which its words are cut to a few letters (the #2282 picture).
+ * The agent's holds its dot, its logo and 88 px of its name: its end and some of its start, so two are told apart (Tynn #1134).
  * The dot's track holds the row's left edge too (2 px border, 18 px padding: a subgrid row's padding is taken out of its
  * first track). Actions is as wide as the widest row's buttons: Answer/Review/Retry with Open and Clear, else the two icons.
  */
-const FLOOR_PX: Readonly<Record<Exclude<ActivityColumn, 'actions'>, number>> = { dot: 28, when: 40, agent: 96, workspace: 96, what: 160, context: 120 };
+const FLOOR_PX: Readonly<Record<Exclude<ActivityColumn, 'actions'>, number>> = { dot: 28, when: 40, agent: 124, workspace: 96, what: 160, context: 120 };
 const ACTIONS_PX = { withAction: 132, iconsOnly: 52 } as const;
 /** The table's column gap (`gap-x-3`) and the row's right padding (`pr-5`, added to the last track). */
 const GAP_PX = 12;
@@ -332,7 +333,7 @@ export function fitActivityColumns({ width, actions }: { width: number | null; a
  * last fold the table scrolls sideways rather than cut the event.
  */
 const TRACK: Readonly<Record<ActivityColumn, string>> = {
-    dot: '28px', when: '40px', agent: 'minmax(80px,3fr)', workspace: 'minmax(80px,2.5fr)', what: 'minmax(150px,4fr)', context: 'minmax(100px,6fr)', actions: 'auto',
+    dot: '28px', when: '40px', agent: 'minmax(124px,3fr)', workspace: 'minmax(80px,2.5fr)', what: 'minmax(150px,4fr)', context: 'minmax(100px,6fr)', actions: 'auto',
 };
 
 /**
@@ -341,6 +342,7 @@ const TRACK: Readonly<Record<ActivityColumn, string>> = {
  * Agent column kept its 3 : 4 and the second line was cut to a word (the first #1141 picture at 1280).
  */
 export function activityGridTemplate(columns: readonly ActivityColumn[]): string {
-    const what = columns.includes('context') ? TRACK.what : 'minmax(150px,10fr)';
+    // Without the agent's column it is the narrowest board there is (382 px in a 480 px window): the row stays inside it, beside an Answer.
+    const what = columns.includes('context') ? TRACK.what : columns.includes('agent') ? 'minmax(150px,10fr)' : 'minmax(120px,10fr)';
     return columns.map((c) => (c === 'what' ? what : TRACK[c])).join(' ');
 }
