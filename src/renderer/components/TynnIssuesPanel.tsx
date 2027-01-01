@@ -333,8 +333,8 @@ function IssueForm({ view, issue, op, triaging, onTriaging, onAction, onClose, o
     const question = useRef<HTMLDivElement>(null), danger = useRef<HTMLSpanElement>(null), wasKept = useRef(false);
     const keep = () => { wasKept.current = true; setAsking(false); };
     useEffect(() => {
-        if (asking) question.current?.querySelector<HTMLElement>('[data-issue-delete-keep]')?.focus();
-        else if (wasKept.current) { wasKept.current = false; danger.current?.querySelector<HTMLElement>('button')?.focus(); }
+        if (asking) question.current?.querySelector<HTMLElement>('[data-issue-delete-keep]')?.focus({ preventScroll: true });
+        else if (wasKept.current) { wasKept.current = false; danger.current?.querySelector<HTMLElement>('button')?.focus({ preventScroll: true }); }
     }, [asking]);
     const maySave = isNew || view.canTriage;
     const set = <K extends keyof FormValue>(key: K, value: FormValue[K]) => over(key).put(value);
