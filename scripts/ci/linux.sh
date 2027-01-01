@@ -42,8 +42,8 @@ ROWS=(
     deps electron-binary
     typecheck unit build bundles sounds
     seed no-pty smoke layout local-door-break local-door host-late-ready files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table dashboard-still pinned deck-card toolchain-remove toolchain-cli-found toolchain-offers dashboard-notices connect-roles tynn-approvals compliance-write council-notices compliance-journey approval-cards councils-page compliance-page host-update-offer chat-long-lines chat-end chat-mail chat-activity ftq-survives-restart
-    trust-step accounts-popover claude-accounts codex-accounts signed-out-says-so account-cards-stay usage-on-switch limit-hold account-switch-truth title-bar-calm panel-notices sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills file-at-line kept-files repo-files-foot lived-in-pages question-note-images question-draft-kept site-panel site-panel-locked browser-process site-open-in-your-browser spawn-host safe-mode hang renderer-crash rebuilt-machine cli-drain move-workspace
-    finished-call agent-narrow narrow-window narrow-words notices-narrow notices-letters approval-buttons approval-request dashboard-badge own-errors claude-tools council-change take-over-tynn computer-load agent-key-renew agent-sync tynn-tab helpers
+    trust-step accounts-popover claude-accounts codex-accounts signed-out-says-so account-cards-stay usage-on-switch limit-hold account-switch-truth title-bar-calm panel-notices sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills file-at-line kept-files repo-files-foot app-mcp lived-in-pages question-note-images question-draft-kept site-panel site-panel-locked browser-process site-open-in-your-browser spawn-host safe-mode hang renderer-crash rebuilt-machine cli-drain move-workspace
+    finished-call agent-narrow narrow-window narrow-words notices-narrow notices-letters approval-buttons approval-request dashboard-badge own-errors claude-tools council-change take-over-tynn computer-load agent-key-renew agent-sync tynn-tab tynn-too-old helpers
     flows zip64 host-plain-node mailpit genie-mail mail-html launcher-unit
     package package-fuse
     package-tracks packed-tree-client packed-tree-browser packed-tree-host track-manifest launcher-install client-no-host quit-keeps-host stop-remembers
@@ -648,6 +648,8 @@ row_question-visuals() { need_build && need_display && on_display timeout 420 no
 row_question-window-fills() { need_build && need_display && on_display timeout 420 node scripts/question-window-fills-cdp.mjs; }
 row_file-at-line() { need_build && need_display && on_display timeout 420 node scripts/file-at-line-cdp.mjs; }
 row_kept-files() { need_build && need_display && on_display timeout 540 node scripts/kept-files-cdp.mjs; }
+# The MCP servers of a workspace's apps, given to one agent and seen from its side (Tynn #1033).
+row_app-mcp() { need_build && need_display && on_display timeout 760 node scripts/app-mcp-cdp.mjs "$OUT/app-mcp"; }
 row_repo-files-foot() { need_build && need_display && on_display timeout 640 node scripts/repo-files-foot-cdp.mjs; }
 row_lived-in-pages() { need_build && need_display && on_display timeout 1620 node scripts/ci/counted-row.mjs lived-in-pages node scripts/lived-in-pages-cdp.mjs "$OUT/lived-in-pages"; }
 # Tynn #1105: an image pasted or dropped into a question's note reaches the asking agent's mail as an attachment.
@@ -830,6 +832,8 @@ row_agent-key-renew() { app_check_signed_in 1140 agent-key-renew scripts/agent-k
 row_agent-sync() { app_check_signed_in 900 agent-sync scripts/agent-sync-cdp.mjs "$OUT/agent-sync"; }
 # The Tynn tab, and its rules button (#1366, #1416). Linux only, for the same keychain.
 row_tynn-tab() { app_check_signed_in 1140 tynn-tab scripts/tynn-tab-cdp.mjs "$OUT/tynn-tab"; }
+# This Genie is too old for Tynn: said in its three places, with one Update (#1106). Linux only, for the same keychain.
+row_tynn-too-old() { app_check_signed_in 600 tynn-too-old scripts/tynn-too-old-cdp.mjs "$OUT/tynn-too-old"; }
 # What an agent's helpers do, above the message box and on the phone page (#1426). Linux only: it ends what it started, and reads what runs, with programs of Linux.
 row_helpers() { app_check_signed_in 840 helpers scripts/helpers-cdp.mjs "$OUT/helpers"; }
 
@@ -1100,7 +1104,7 @@ ceiling() {
         pinned) echo 840 ;;
         deck-card) echo 480 ;;
         finished-call|agent-narrow|approval-buttons|approval-request|own-errors|claude-tools) echo 480 ;;
-        narrow-window|notices-narrow|notices-letters|dashboard-badge|computer-load) echo 660 ;;
+        narrow-window|notices-narrow|notices-letters|dashboard-badge|computer-load|tynn-too-old) echo 660 ;;
         narrow-words|council-change|take-over-tynn|helpers) echo 900 ;;
         agent-key-renew|tynn-tab) echo 1200 ;;
         agent-sync) echo 960 ;;
@@ -1129,6 +1133,7 @@ ceiling() {
         kept-files) echo 600 ;;
         lived-in-pages) echo 1680 ;;
         repo-files-foot) echo 660 ;;
+        app-mcp) echo 780 ;;
         esc-unsend) echo 300 ;;
         usage-on-switch) echo 540 ;;
         limit-hold) echo 540 ;;
@@ -1364,7 +1369,7 @@ run_rows() {
     for name in "${selected[@]}"; do
         echo "=== $name"
         machine_line "$name"
-        case " finished-call agent-narrow narrow-window narrow-words notices-narrow notices-letters approval-buttons approval-request dashboard-badge own-errors claude-tools council-change take-over-tynn computer-load agent-key-renew agent-sync tynn-tab helpers local-door-break local-door files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table dashboard-still pinned deck-card toolchain-remove toolchain-cli-found toolchain-offers toolchain-patch composer-page dashboard-notices alerts-awake connect-roles tynn-approvals compliance-write council-notices compliance-journey approval-cards councils-page compliance-page genie-mail mail-html host-update-offer chat-long-lines chat-end chat-mail chat-activity ftq-survives-restart trust-step accounts-popover claude-accounts codex-accounts signed-out-says-so account-cards-stay usage-on-switch limit-hold account-switch-truth title-bar-calm panel-notices sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills file-at-line kept-files repo-files-foot question-note-images question-draft-kept site-panel site-panel-locked browser-process safe-mode hang renderer-crash quit-keeps-host stop-remembers cli-drain move-workspace host-late-ready package-fuse launcher-install client-no-host logon full-control shared-listed link-end-date who-has-access who-gets-in contacts only-look title-bar-menus guest-sites guest-mail browser-workstation browser-windows remote-long-chat inbox-answers account-key actions-show actions-everywhere feature-actions long-install agent-key-renew-guest agent-keys-again mail-closed machine-lock lock-this-machine cloud-never-locks phone-pages phone-start phone-pinned toolchain client-only-update host-update host-update-rollback host-update-slow-tools host-update-rollback-hung launcher-self-update migrate-single-install version-skew links machine-pages dashboard-buttons workspace-buttons add-workspace inbox-buttons git-address inbox-narrow browser-buttons site-inside lived-in-pages files-buttons " in
+        case " finished-call agent-narrow narrow-window narrow-words notices-narrow notices-letters approval-buttons approval-request dashboard-badge own-errors claude-tools council-change take-over-tynn computer-load agent-key-renew agent-sync tynn-tab tynn-too-old helpers local-door-break local-door files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table dashboard-still pinned deck-card toolchain-remove toolchain-cli-found toolchain-offers toolchain-patch composer-page dashboard-notices alerts-awake connect-roles tynn-approvals compliance-write council-notices compliance-journey approval-cards councils-page compliance-page genie-mail mail-html host-update-offer chat-long-lines chat-end chat-mail chat-activity ftq-survives-restart trust-step accounts-popover claude-accounts codex-accounts signed-out-says-so account-cards-stay usage-on-switch limit-hold account-switch-truth title-bar-calm panel-notices sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills file-at-line kept-files repo-files-foot app-mcp question-note-images question-draft-kept site-panel site-panel-locked browser-process safe-mode hang renderer-crash quit-keeps-host stop-remembers cli-drain move-workspace host-late-ready package-fuse launcher-install client-no-host logon full-control shared-listed link-end-date who-has-access who-gets-in contacts only-look title-bar-menus guest-sites guest-mail browser-workstation browser-windows remote-long-chat inbox-answers account-key actions-show actions-everywhere feature-actions long-install agent-key-renew-guest agent-keys-again mail-closed machine-lock lock-this-machine cloud-never-locks phone-pages phone-start phone-pinned toolchain client-only-update host-update host-update-rollback host-update-slow-tools host-update-rollback-hung launcher-self-update migrate-single-install version-skew links machine-pages dashboard-buttons workspace-buttons add-workspace inbox-buttons git-address inbox-narrow browser-buttons site-inside lived-in-pages files-buttons " in
             *" $name "*) reap_leftovers "$name" ;;
         esac
         from="$(now_ms)"
