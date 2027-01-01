@@ -124,13 +124,9 @@
 }
 
 /*
- * The card of the changed files is as high as they are, and the column scrolls (Tynn #1719): with the package's `overflow: hidden` it shrinks to what
- * is left and cuts off its own end, the buttons for the ticked files with it. `clip` keeps the round corners and does not let it shrink. Those
- * buttons stay at the lower edge while the files go by under them, and a file reached with the keys stops above them.
+ * The card of the changed files is as high as they are, and the column scrolls (Tynn #1719); the package does that itself since 0.7.2. The buttons
+ * for the ticked files stay at the lower edge while the files go by under them, and a file reached with the keys stops above them.
  */
-[data-repo-panel] [data-git-working-tree] {
-    overflow: clip;
-}
 [data-repo-panel] [data-git-working-tree] > footer {
     position: sticky;
     bottom: 0;

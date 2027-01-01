@@ -517,20 +517,20 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
                             data-terminal-tab={t.id}
                             data-active={isActive ? 'true' : 'false'}
                             {...(t.exited === null ? {} : { 'data-exited': String(t.exited) })}
-                            className={`flex min-h-8 items-center gap-2 border-r border-[var(--border-1)] px-3 text-[12px] ${
+                            className={`flex min-h-8 min-w-0 max-w-full items-center gap-2 border-r border-[var(--border-1)] px-3 text-[12px] ${
                                 isActive ? 'bg-[var(--bg-0)] text-[var(--fg-1)]' : 'text-[var(--fg-3)] hover:bg-[var(--bg-2)]'
                             }`}
                         >
-                            <Button variant="ghost" size="xs" labelClassName="contents" type="button" onClick={() => setState((s) => activate(s, t.id))} className="flex h-auto items-center gap-2 rounded-none p-0 text-[12px] font-normal text-inherit hover:bg-transparent">
-                                <Icon name="square-terminal" className="h-3.5 w-3.5" />
-                                <span className="font-mono">{t.shell.split(/[\\/]/).pop()}</span>
+                            <Button variant="ghost" size="xs" labelClassName="contents" type="button" onClick={() => setState((s) => activate(s, t.id))} className="flex h-auto min-w-0 items-center gap-2 rounded-none p-0 text-[12px] font-normal text-inherit hover:bg-transparent">
+                                <Icon name="square-terminal" className="h-3.5 w-3.5 shrink-0" />
+                                <span title={t.shell} className="min-w-0 truncate font-mono">{t.shell.split(/[\\/]/).pop()}</span>
                                 {/*
                                  * An ended shell says so, with its code. `0` is an exit too: the
                                  * attribute is present for any number and absent only while
                                  * running — never a truthiness check (§5).
                                  */}
                                 {t.exited === null ? null : (
-                                    <span className="font-mono text-[11px] text-[var(--fg-4)]">exit {t.exited}</span>
+                                    <span className="shrink-0 font-mono text-[11px] text-[var(--fg-4)]">exit {t.exited}</span>
                                 )}
                             </Button>
                             {/* HIDE keeps the shell running (§6.5); CLOSE ends it. Two controls, two words. */}
@@ -544,7 +544,7 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
                                 {...(t.suspended ? { 'data-terminal-suspended': t.id } : {})}
                                 data-terminal-suspend={t.id}
                                 onClick={() => setState((s) => terminalSuspended(s, t.id, !t.suspended))}
-                                className="h-auto gap-0 rounded px-1 py-0 font-normal text-[var(--fg-4)] hover:bg-[var(--bg-3)] hover:text-[var(--fg-1)]"
+                                className="h-auto shrink-0 gap-0 rounded px-1 py-0 font-normal text-[var(--fg-4)] hover:bg-[var(--bg-3)] hover:text-[var(--fg-1)]"
                             >
                                 <Icon name={t.suspended ? 'play' : 'pause'} className="h-3 w-3" />
                                 {t.suspended ? <span className="ml-1 font-mono text-[10px]">{formatHeld(t.droppedWhileSuspended ?? 0)} held</span> : null}
@@ -558,7 +558,7 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
                                 title="Hide — the shell keeps running; show it again from the hidden chip"
                                 data-terminal-hide={t.id}
                                 onClick={() => setState((s) => terminalHidden(s, t.id))}
-                                className="h-auto gap-0 rounded px-1 py-0 font-normal text-[var(--fg-4)] hover:bg-[var(--bg-3)] hover:text-[var(--fg-1)]"
+                                className="h-auto shrink-0 gap-0 rounded px-1 py-0 font-normal text-[var(--fg-4)] hover:bg-[var(--bg-3)] hover:text-[var(--fg-1)]"
                             >
                                 <Icon name="eye-off" className="h-3 w-3" />
                             </Button>
@@ -571,7 +571,7 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
                                 aria-label="Close terminal"
                                 data-terminal-close={t.id}
                                 onClick={() => requestClose(t.id)}
-                                className="h-auto gap-0 rounded px-1 py-0 font-normal text-[var(--fg-4)] hover:bg-[var(--bg-3)] hover:text-[var(--fg-1)]"
+                                className="h-auto shrink-0 gap-0 rounded px-1 py-0 font-normal text-[var(--fg-4)] hover:bg-[var(--bg-3)] hover:text-[var(--fg-1)]"
                             >
                                 <Icon name="x" className="h-3 w-3" />
                             </Button>
@@ -580,12 +580,12 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
                     );
                 })}
                 {(state.hidden ?? []).length > 0 ? (
-                    <div data-terminal-hidden-list className="flex min-h-8 items-center gap-1 border-r border-[var(--border-1)] px-2 text-[12px] text-[var(--fg-3)]">
+                    <div data-terminal-hidden-list className="flex min-h-8 min-w-0 max-w-full flex-wrap items-center gap-1 border-r border-[var(--border-1)] px-2 text-[12px] text-[var(--fg-3)]">
                         <Icon name="eye-off" className="h-3 w-3" />
                         <span>{(state.hidden ?? []).length} hidden</span>
                         {(state.hidden ?? []).map((h) => (
-                            <Button variant="ghost" size="xs" key={h.id} type="button" data-terminal-show={h.id} title={`Show ${h.shell.split(/[\\/]/).pop()} (pid ${h.pid})`} onClick={() => setState((s) => terminalShown(s, h.id))} className="h-auto rounded px-1 py-0 font-mono text-[11px] font-normal text-inherit hover:bg-[var(--bg-3)] hover:text-[var(--fg-1)]">
-                                {h.shell.split(/[\\/]/).pop()}
+                            <Button variant="ghost" size="xs" key={h.id} type="button" data-terminal-show={h.id} title={`Show ${h.shell.split(/[\\/]/).pop()} (pid ${h.pid})`} onClick={() => setState((s) => terminalShown(s, h.id))} labelClassName="contents" className="h-auto max-w-full rounded px-1 py-0 font-mono text-[11px] font-normal text-inherit hover:bg-[var(--bg-3)] hover:text-[var(--fg-1)]">
+                                <span className="min-w-0 truncate">{h.shell.split(/[\\/]/).pop()}</span>
                             </Button>
                         ))}
                     </div>
@@ -594,12 +594,12 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
                 {(state.codes ?? []).map((c) => {
                     const isActive = c.id === state.active;
                     return (
-                        <div key={c.id} data-code-tab={c.id} data-active={isActive ? 'true' : 'false'} className={`flex min-h-8 items-center gap-2 border-r border-[var(--border-1)] px-3 text-[12px] ${isActive ? 'bg-[var(--bg-0)] text-[var(--fg-1)]' : 'text-[var(--fg-3)] hover:bg-[var(--bg-2)]'}`}>
-                            <Button variant="ghost" size="xs" labelClassName="contents" type="button" onClick={() => setState((s) => activate(s, c.id))} className="flex h-auto items-center gap-2 rounded-none p-0 text-[12px] font-normal text-inherit hover:bg-transparent">
-                                <Icon name="file-code" className="h-3.5 w-3.5" />
-                                <span className="font-mono">{c.path.split('/').pop()}</span>
+                        <div key={c.id} data-code-tab={c.id} data-active={isActive ? 'true' : 'false'} className={`flex min-h-8 min-w-0 max-w-full items-center gap-2 border-r border-[var(--border-1)] px-3 text-[12px] ${isActive ? 'bg-[var(--bg-0)] text-[var(--fg-1)]' : 'text-[var(--fg-3)] hover:bg-[var(--bg-2)]'}`}>
+                            <Button variant="ghost" size="xs" labelClassName="contents" type="button" onClick={() => setState((s) => activate(s, c.id))} className="flex h-auto min-w-0 items-center gap-2 rounded-none p-0 text-[12px] font-normal text-inherit hover:bg-transparent">
+                                <Icon name="file-code" className="h-3.5 w-3.5 shrink-0" />
+                                <span title={c.path} className="min-w-0 truncate font-mono">{c.path.split('/').pop()}</span>
                             </Button>
-                            <Button variant="ghost" size="xs" labelClassName="contents" type="button" aria-label={`close ${c.path}`} data-code-close={c.id} onClick={() => setState((s) => codeClosed(s, c.id))} className="h-auto gap-0 rounded px-1 py-0 font-normal text-[var(--fg-4)] hover:bg-[var(--bg-3)] hover:text-[var(--fg-1)]">×</Button>
+                            <Button variant="ghost" size="xs" labelClassName="contents" type="button" aria-label={`close ${c.path}`} data-code-close={c.id} onClick={() => setState((s) => codeClosed(s, c.id))} className="h-auto shrink-0 gap-0 rounded px-1 py-0 font-normal text-[var(--fg-4)] hover:bg-[var(--bg-3)] hover:text-[var(--fg-1)]">×</Button>
                         </div>
                     );
                 })}
@@ -608,12 +608,12 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
                     const isActive = p.id === state.active;
                     const panel = pluginPanels.find((x) => x.pluginId === p.pluginId && x.id === p.panelId);
                     return (
-                        <div key={p.id} data-plugin-tab={p.id} data-active={isActive ? 'true' : 'false'} className={`flex min-h-8 items-center gap-2 border-r border-[var(--border-1)] px-3 text-[12px] ${isActive ? 'bg-[var(--bg-0)] text-[var(--fg-1)]' : 'text-[var(--fg-3)] hover:bg-[var(--bg-2)]'}`}>
-                            <Button variant="ghost" size="xs" labelClassName="contents" type="button" onClick={() => setState((s) => activate(s, p.id))} className="flex h-auto items-center gap-2 rounded-none p-0 text-[12px] font-normal text-inherit hover:bg-transparent">
-                                <Icon name="layout-grid" className="h-3.5 w-3.5" />
-                                <span>{panel?.title ?? p.panelId}</span>
+                        <div key={p.id} data-plugin-tab={p.id} data-active={isActive ? 'true' : 'false'} className={`flex min-h-8 min-w-0 max-w-full items-center gap-2 border-r border-[var(--border-1)] px-3 text-[12px] ${isActive ? 'bg-[var(--bg-0)] text-[var(--fg-1)]' : 'text-[var(--fg-3)] hover:bg-[var(--bg-2)]'}`}>
+                            <Button variant="ghost" size="xs" labelClassName="contents" type="button" onClick={() => setState((s) => activate(s, p.id))} className="flex h-auto min-w-0 items-center gap-2 rounded-none p-0 text-[12px] font-normal text-inherit hover:bg-transparent">
+                                <Icon name="layout-grid" className="h-3.5 w-3.5 shrink-0" />
+                                <span title={panel?.title ?? p.panelId} className="min-w-0 truncate">{panel?.title ?? p.panelId}</span>
                             </Button>
-                            <Button variant="ghost" size="xs" labelClassName="contents" type="button" aria-label={`close ${panel?.title ?? p.panelId}`} data-plugin-close={p.id} onClick={() => setState((s) => pluginClosed(s, p.id))} className="h-auto gap-0 rounded px-1 py-0 font-normal text-[var(--fg-4)] hover:bg-[var(--bg-3)] hover:text-[var(--fg-1)]">×</Button>
+                            <Button variant="ghost" size="xs" labelClassName="contents" type="button" aria-label={`close ${panel?.title ?? p.panelId}`} data-plugin-close={p.id} onClick={() => setState((s) => pluginClosed(s, p.id))} className="h-auto shrink-0 gap-0 rounded px-1 py-0 font-normal text-[var(--fg-4)] hover:bg-[var(--bg-3)] hover:text-[var(--fg-1)]">×</Button>
                         </div>
                     );
                 })}
