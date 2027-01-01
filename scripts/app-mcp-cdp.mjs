@@ -45,7 +45,14 @@ async function finish() {
     process.exit(failures.length === 0 ? 0 : 1);
 }
 
-const freePort = () => new Promise((ok, no) => { const s = createServer(); s.once('error', no); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => ok(port)); }); });
+/** So many free ports, each another: they are held until all are there. */
+const freePorts = async (count) => {
+    const held = [];
+    for (let i = 0; i < count; i += 1) held.push(await new Promise((ok, no) => { const s = createServer(); s.once('error', no); s.listen(0, '127.0.0.1', () => ok(s)); }));
+    const ports = held.map((s) => s.address().port);
+    await Promise.all(held.map((s) => new Promise((ok) => s.close(ok))));
+    return ports;
+};
 const serve = (name, port, ...more) => { const child = spawn(process.execPath, [join(h.root, 'bin', 'app-mcp-stub-app.mjs'), '--port', String(port), ...more], { stdio: 'ignore', windowsHide: true }); apps.set(name, child); return until(() => fetch(`http://127.0.0.1:${port}/`).then((r) => r.ok), 10_000, 100); };
 const lines = (file) => { try { return readFileSync(file, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)); } catch { return []; } };
 
@@ -57,8 +64,7 @@ try {
     rmSync(RECORD, { force: true }); writeFileSync(RECORD, '', { mode: 0o600 });
 
     // ── THE APPS OF THE WORKSPACE ──
-    const ports = {};
-    for (const name of ['admin', 'moved', 'pages', 'stock', 'prices', 'ledger']) ports[name] = await freePort();
+    const NAMES = ['admin', 'moved', 'pages', 'stock', 'prices', 'ledger'], free = await freePorts(NAMES.length), ports = Object.fromEntries(NAMES.map((name, i) => [name, free[i]]));
     const site = (name, hostPort) => ({ repo: '', runMode: 'host', kind: 'http', enabled: true, name, genName: `${name}.gen`, hostPort });
     const manifest = join(shop, 'project.json'), base = JSON.parse(readFileSync(manifest, 'utf8'));
     const sitesAt = (admin) => writeFileSync(manifest, `${JSON.stringify({ ...base, sites: { shopadminaaaaaaa: site('shop-admin', admin), cataloguepagesaa: site('catalogue-pages', ports.pages), stockroomaaaaaaa: site('stock-room', ports.stock) } }, null, 2)}\n`);
@@ -175,6 +181,10 @@ try {
         await shot(`2-refused-${name}-1440`);
     }
     await type('https://stock-room.gen/mcp');
+    check(await until(() => has(`${mine('stock-room')} [data-app-mcp-state="silent"]`), 15_000, 200), 'a-site-whose-app-does-not-answer-says-so', await words(APPS));
+    await act({ kind: 'hosting.stopSite', siteId: (await sites()).find((s) => s.host === 'stock-room.gen')?.id });
+    await until(async () => (await sites()).find((s) => s.host === 'stock-room.gen')?.state === 'stopped', 15_000, 300);
+    await press(`${APPS} [data-action="app-mcp-look"]`);
     check(await until(() => has(`${mine('stock-room')} [data-app-mcp-state="not-running"]`), 15_000, 200), 'a-site-that-does-not-run-is-kept-and-says-so', await words(APPS));
     await press(`${mine('price-service')} [role="switch"]`);
     check(await until(async () => (await detail(WRITER.id)).mcpOff.includes('price-service'), 10_000, 200), 'one-is-switched-off');
@@ -234,7 +244,7 @@ try {
     await startAgain(BOSS);
     let n = 0;
     const calls = async (name, args, ms) => { const label = `call-${(n += 1)}`; return say(BOSS, label, `CALL ${label} ${JSON.stringify({ name, arguments: args })}`, ms); };
-    const waiting = (text) => page((t) => window.genieTest.features.snapshot().then((d) => (d.deck?.items ?? d.deck ?? []).find?.((i) => JSON.stringify(i).includes(t)) ?? null), text);
+    const waiting = (text) => page((t) => window.genieTest.snapshot().then((d) => (d.deckItems ?? []).find((i) => JSON.stringify(i).includes(t)) ?? null), text);
     /** The person opens what waits on that agent, on the Dashboard, and presses. */
     async function answerCard(text, option, picture) {
         const item = await until(() => waiting(text), 30_000, 300);

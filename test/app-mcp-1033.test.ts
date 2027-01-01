@@ -148,7 +148,7 @@ describe('what a session is handed', () => {
     });
 
     it('a record someone changed by hand (not local, Genie’s name, a query, a path elsewhere) hands none of them over', () => {
-        const bad = [{ name: 'x', url: 'https://evil.example.com/mcp' }, { name: 'genie', url: 'http://127.0.0.1:1/mcp' }, { name: 'q', url: 'http://127.0.0.1:1/mcp?token=1' }, { name: 'p', site: 's1', path: '@evil.example.com/' }, null] as unknown as AppMcpEntry[];
+        const bad = [{ name: 'x', url: 'https://evil.example.com/mcp' }, { name: 'y', url: 'http://evil.example.com:8080/mcp' }, { name: 'genie', url: 'http://127.0.0.1:1/mcp' }, { name: 'q', url: 'http://127.0.0.1:1/mcp?token=1' }, { name: 'p', site: 's1', path: '@evil.example.com/' }, null] as unknown as AppMcpEntry[];
         expect(appMcpServersFor({ appMcp: bad }, now).servers).toEqual([]);
         expect(appMcpServersFor({ appMcp: [shop] }, { ...now, routes: [{ host: 'shop.gen', target: '10.0.0.5:80' }] }).servers).toEqual([]);
     });

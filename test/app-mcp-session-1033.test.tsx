@@ -158,7 +158,7 @@ describe('the person’s change, kept on the agent’s record', () => {
     it('its page lists each with its address as a person reads it; a host without sites gives no such list', async () => {
         const w = await world();
         await setAppMcp(w.ports, w.scout.id, { add: { site: 'shop' } });
-        const base = { registry: w.registry, engine: null, cwdFor: () => dir } as unknown as Parameters<typeof agentDetailFor>[0];
+        const base = { registry: w.registry, engine: { probe: () => null, ledgerFor: () => [], turnsFor: () => 0, recentStderrFor: () => [], rowsFor: () => [], refusals: new Map() }, cwdFor: () => dir } as unknown as Parameters<typeof agentDetailFor>[0];
         const withSites = await agentDetailFor({ ...base, appSites: () => SITES }, w.scout.id);
         expect((withSites as { agent: { appMcp?: unknown } }).agent.appMcp).toEqual([{ name: 'shop', address: 'shop.gen/mcp' }]);
         expect((await agentDetailFor(base, w.scout.id) as { agent: { appMcp?: unknown } }).agent.appMcp).toBeUndefined();

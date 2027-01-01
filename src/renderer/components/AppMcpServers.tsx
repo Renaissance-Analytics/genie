@@ -65,8 +65,8 @@ export function AppMcpServers({ agentId, agentName, servers, choices, workspaceO
                                 <span className="min-w-0 break-all font-mono text-[var(--fg-1)]">{s.name}</span>
                                 <HostChoice action="agent.setting" of={`${agentId} app-mcp ${s.name}`} value={on} run={(next) => onSwitch(s.name, next).then((r) => { setSaved(r.ok); return r; })}>{({ change: flip, busy }) => <Switch checked={on} disabled={busy} onCheckedChange={flip} aria-label={`${s.name}, on for ${agentName}`} />}</HostChoice>
                                 {state ? <State of={state} /> : null}
-                                <span className="min-w-0 flex-1 break-all text-[11px] text-[var(--fg-3)]">{s.address}</span>
-                                <HostButton action="agent.app-mcp" of={`${agentId} remove ${s.name}`} type="button" size="xs" data-action="app-mcp-remove" aria-label={`${W.remove} ${s.name}`} run={() => change({ remove: s.name })}>{W.remove}</HostButton>
+                                <HostButton action="agent.app-mcp" of={`${agentId} remove ${s.name}`} type="button" size="xs" data-action="app-mcp-remove" className="ml-auto" aria-label={`${W.remove} ${s.name}`} run={() => change({ remove: s.name })}>{W.remove}</HostButton>
+                                <span className="min-w-0 basis-full break-all font-mono text-[11px] text-[var(--fg-3)]">{s.address}</span>
                             </li>
                         );
                     })}
@@ -82,10 +82,10 @@ export function AppMcpServers({ agentId, agentName, servers, choices, workspaceO
                             <li key={f.url} data-app-mcp-offer={f.add.name} data-app-mcp-kind={f.kind} className={ROW}>
                                 <span className="min-w-0 break-words text-[var(--fg-1)]">{f.label}</span>
                                 <State of={f.state} />
-                                <span className="min-w-0 flex-1 break-all font-mono text-[11px] text-[var(--fg-3)]">{f.url}</span>
                                 {f.state === 'answers'
-                                    ? <HostButton action="agent.app-mcp" of={`${agentId} add ${f.url}`} type="button" size="xs" icon="plus" data-action="app-mcp-add" aria-label={`${W.add} ${f.label}`} run={() => change({ add: f.add })}>{W.add}</HostButton>
+                                    ? <HostButton action="agent.app-mcp" of={`${agentId} add ${f.url}`} type="button" size="xs" icon="plus" data-action="app-mcp-add" className="ml-auto" aria-label={`${W.add} ${f.label}`} run={() => change({ add: f.add })}>{W.add}</HostButton>
                                     : <span data-app-mcp-locked="" className="basis-full text-[11px] text-[var(--fg-3)]">{W.about.locked}</span>}
+                                <span className="min-w-0 basis-full break-all font-mono text-[11px] text-[var(--fg-3)]">{f.url}</span>
                             </li>
                         ))}
                     </ul>
@@ -94,7 +94,7 @@ export function AppMcpServers({ agentId, agentName, servers, choices, workspaceO
             {view?.trusted && found.length === 0 && view.silent.length === 0 ? <p data-app-mcp-none="" className="mt-2 text-[11px] text-[var(--fg-3)]">{W.nothingRuns}</p> : null}
             {view !== null && view.silent.length > 0 ? <p data-app-mcp-silent={view.silent.length} className="mt-2 max-w-[80ch] break-words text-[11px] leading-normal text-[var(--fg-3)]">{W.silentHere(view.silent)}</p> : null}
             <form className="mt-2 flex min-w-0 flex-wrap items-center gap-2" onSubmit={(event) => { event.preventDefault(); }}>
-                <Input data-field="app-mcp-url" size="sm" aria-label={W.urlLabel} title={W.urlLabel} value={address} placeholder={W.urlPlaceholder} onChange={(event) => setAddress(event.target.value)} className="min-w-0 max-w-full basis-80 font-mono" />
+                <div className="min-w-0 max-w-[26rem] flex-1 basis-60"><Input data-field="app-mcp-url" size="sm" aria-label={W.urlLabel} title={W.urlLabel} value={address} placeholder={W.urlPlaceholder} onChange={(event) => setAddress(event.target.value)} className="w-full font-mono text-[12px]" /></div>
                 <HostButton action="agent.app-mcp" of={`${agentId} add-address`} type="submit" size="xs" icon="plus" data-action="app-mcp-add-address" disabled={address.trim() === ''} run={() => change({ add: { url: address.trim() } }, () => setAddress(''))}>{W.add}</HostButton>
             </form>
             {saved ? <p data-app-mcp-saved="" role="status" className="mt-2 text-[11px] text-[var(--fg-2)]">{W.saved(agentName)}</p> : null}

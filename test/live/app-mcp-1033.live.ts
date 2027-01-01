@@ -61,6 +61,16 @@ function offered(tools: any[], tool: string): { name: string; namespace?: string
     }
     return null;
 }
+/** Claude Code names an MCP tool in its words to the model, which fetches it with ToolSearch before it calls it. */
+let searched = false;
+function claudeCall(body: any, tool: string): { name: string; input?: object } | null {
+    const now = offered(body.tools ?? [], tool);
+    if (now) return now;
+    const named = new RegExp(`mcp__[A-Za-z0-9_-]+?__${tool}`).exec(JSON.stringify([body.system ?? '', body.messages ?? []]))?.[0];
+    if (named === undefined) return null;
+    if (searched || !(body.tools ?? []).some((t: any) => t.name === 'ToolSearch')) return { name: named };
+    return { name: 'ToolSearch', input: { query: `select:${named}`, max_results: 5 } };
+}
 const model = createServer((req, res) => {
     let raw = '';
     req.on('data', (c) => { raw += c; });
@@ -72,8 +82,8 @@ const model = createServer((req, res) => {
             json(200, url.includes('count_tokens') ? { input_tokens: 1 } : url.includes('oauth') ? {} : { data: [], models: [] }); return;
         }
         bodies.push(body);
-        const call = want === null || wanted ? null : offered(body.tools ?? [], want);
-        if (call) wanted = true;
+        const call: { name: string; input?: object; namespace?: string } | null = want === null || wanted ? null : which === 'claude' ? claudeCall(body, want) : offered(body.tools ?? [], want);
+        if (call?.name === 'ToolSearch') searched = true; else if (call) wanted = true;
         const send = (event: string, data: object) => res.write(`event: ${event}\ndata: ${JSON.stringify({ type: event, ...data })}\n\n`);
         if (which === 'claude') {
             const base = { id: `msg_${randomUUID()}`, type: 'message', role: 'assistant', model: body.model ?? 'm', stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } };
@@ -81,7 +91,7 @@ const model = createServer((req, res) => {
             res.writeHead(200, { 'content-type': 'text/event-stream' });
             send('message_start', { message: { ...base, content: [], stop_reason: null } });
             send('content_block_start', { index: 0, content_block: call ? { type: 'tool_use', id: `toolu_${randomUUID().replaceAll('-', '')}`, name: call.name, input: {} } : { type: 'text', text: '' } });
-            send('content_block_delta', { index: 0, delta: call ? { type: 'input_json_delta', partial_json: '{}' } : { type: 'text_delta', text: 'done' } });
+            send('content_block_delta', { index: 0, delta: call ? { type: 'input_json_delta', partial_json: JSON.stringify(call.input ?? {}) } : { type: 'text_delta', text: 'done' } });
             send('content_block_stop', { index: 0 });
             send('message_delta', { delta: { stop_reason: call ? 'tool_use' : 'end_turn', stop_sequence: null }, usage: { output_tokens: 1 } });
             send('message_stop', {});
@@ -115,7 +125,7 @@ let n = 0, right = 0;
 const wrong: string[] = [];
 
 async function row(r: Row): Promise<void> {
-    bodies = []; calls.length = 0; wanted = false; want = r.calls[0]?.split(':')[1] ?? null;
+    bodies = []; calls.length = 0; wanted = false; searched = false; want = r.calls[0]?.split(':')[1] ?? null;
     const dir = join(root, `s-${++n}`), ws = join(dir, 'ws'), home = join(dir, 'home');
     for (const d of [ws, home]) mkdirSync(d, { recursive: true });
     execFileSync('git', ['init', '-q'], { cwd: ws, stdio: 'ignore' });
@@ -149,12 +159,13 @@ async function row(r: Row): Promise<void> {
         reports = d.mcpServers ?? [];
     } catch (e) { words = e instanceof Error ? e.message : String(e); }
     await Promise.resolve(d?.stop?.()).catch(() => {});
-    const all = JSON.stringify(bodies.map((b) => b.tools ?? []));
-    const got = TOOLS.filter((t) => all.includes(`${t}"`)), called = [...calls];
+    const all = JSON.stringify(bodies.map((b) => (which === 'claude' ? [b.tools ?? [], b.system ?? '', b.messages ?? []] : b.tools ?? [])));
+    const got = TOOLS.filter((t) => new RegExp(`${which === 'claude' ? 'mcp__[A-Za-z0-9_-]+__' : '"'}${t}(?![A-Za-z0-9_])`).test(all)), called = [...calls];
     const started = turns > 0 && bodies.length > 0;
     const ok = started && asks === 0 && got.join() === [...r.tools].sort((a, b) => TOOLS.indexOf(a) - TOOLS.indexOf(b)).join() && called.join() === r.calls.join();
     if (ok) right += 1; else wrong.push(r.label);
     say(`${ok ? 'RIGHT' : 'WRONG'} ${r.label}\n    answered ${started ? `yes, after ${(took / 1000).toFixed(1)} s` : 'NO'} | tools offered ${got.join(', ') || 'none'} | called ${called.join(', ') || 'none'} | asked the person ${asks} | reported ${reports.map((s) => `${s.name}:${s.status}`).join(', ') || 'none'} | left out ${made.left.map((l) => l.name).join(', ') || 'none'}`);
+    if (!ok) say(`    REQUESTS ${bodies.length}, the last one's tools ${JSON.stringify((bodies.at(-1)?.tools ?? []).map((t: any) => t.name)).slice(0, 900)} | mcp names ${[...new Set(JSON.stringify(bodies).match(/mcp__[A-Za-z0-9_-]+/g) ?? [])].join(', ') || 'none'}`);
     if (!ok) say(`    WORDS ${[words, ...problems].filter(Boolean).slice(0, 8).join(' // ').replaceAll(root, '<root>').replace(/\s+/g, ' ').slice(0, 1200) || 'none'}`);
     await sleep(300);
     try { rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); } catch { /* its folder stays, in a VM */ }

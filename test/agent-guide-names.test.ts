@@ -276,7 +276,7 @@ describe('what the guide says about automation is what the code does', () => {
         expect(SWITCH_ANSWERS).toEqual({ 'page.submit': 'drivePages', 'page.click': 'drivePages', 'workspace.tabs': 'manageTabs' });
         const agents = skill('genie-agents').body;
         const never = agents.split('\n').find((l) => l.includes('“Autonomous”')) ?? '';
-        expect(never).toMatch(/Never: creating an agent, a page submit or a click that changes or deletes something, and stopping a flow you did not make/);
+        expect(never).toMatch(/Never: creating an agent, giving another agent an MCP server, a page submit or a click that changes or deletes something, and stopping a flow you did not make/);
         expect(agents).toMatch(/“May manage workspace tabs”[^\n]*`workspaceTabs`/);
         expect(agents).toMatch(/“May drive pages”[^\n]*`pages`/);
         expect(skill('genie-automation').body).toMatch(/Arming a flow[^\n]*always the person/);
