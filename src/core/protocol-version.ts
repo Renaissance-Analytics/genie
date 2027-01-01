@@ -72,6 +72,10 @@ export const CAP_RELAY_E2E = 'relay-e2e';
  */
 export const CAP_AGENT_WINDOW = 'agent-window';
 export const CAP_ANSWER_PARTS = 'answer-parts';
+/** Holds an agent's mail and takes only what changed of it (Tynn #1718, core/mail-once.ts). */
+export const CAP_MAIL_ONCE = 'mail-once';
+/** `prompt` takes the id the window gave the message, and its row carries it (Tynn #1718, core/send-id.ts). */
+export const CAP_SEND_ID = 'send-id';
 /**
  * Tynn #1078: a connection made by address and PIN carries the host's `.gen` sites beside the protocol (main/direct-sites.ts).
  * A host that does not say it is asked for none. Over the Tynn relay sites have a channel of their own and need no word.
@@ -248,7 +252,7 @@ export interface HostUpdateAnswer {
 
 /** The capabilities this build speaks on the remote wire, whichever side it is. */
 export function remoteCapabilities(): string[] {
-    return [capability(CAP_UNSUPPORTED_RESULT, 1), catalogCapability(), capability(CAP_RELAY_E2E, 1), capability(CAP_AGENT_WINDOW, 1), capability(CAP_ANSWER_PARTS, 1), capability(CAP_DIRECT_SITES, 1)];
+    return [capability(CAP_UNSUPPORTED_RESULT, 1), catalogCapability(), capability(CAP_RELAY_E2E, 1), capability(CAP_AGENT_WINDOW, 1), capability(CAP_ANSWER_PARTS, 1), capability(CAP_MAIL_ONCE, 1), capability(CAP_SEND_ID, 1), capability(CAP_DIRECT_SITES, 1)];
 }
 
 /** This build's offer on `track`: the wire's schema, the fixed window's floor, its capabilities and any a caller adds. */

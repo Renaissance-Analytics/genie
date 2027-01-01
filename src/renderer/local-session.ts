@@ -1,3 +1,4 @@
+import { answerLost } from '../core/chat-send.js';
 import type { OlderReply } from '../core/older-chat.js';
 import type { RenewTynnKeyAnswer } from '../core/tynn-key-state.js';
 import type { SyncAnswer } from '../core/agent-sync-state.js';
@@ -201,8 +202,8 @@ export function localSession(port: LocalFramePort | undefined): { control: Local
         return () => { alive = false; off(); };
     });
     // P4 family 9b (Tynn #563): a command's caller shows a refusal, so a connection that went is one, never a throw.
-    const answered = async <T>(call: (bridge: GenieBridge) => Promise<T>): Promise<T | { ok: false; reason: string }> => {
-        try { return await read(call); } catch (error) { return { ok: false, reason: error instanceof Error ? error.message : String(error) }; }
+    const answered = async <T>(call: (bridge: GenieBridge) => Promise<T>): Promise<T | { ok: false; reason: string; lost?: true }> => {
+        try { return await read(call); } catch (error) { return { ok: false, reason: error instanceof Error ? error.message : String(error), ...(answerLost(error) ? { lost: true as const } : {}) }; }
     };
     const agentCommands: Pick<GenieBridge, 'openAgent' | 'stopAgent' | 'resumeLimit' | 'cancelTurn' | 'stopToolCall' | 'prompt' | 'resolvePrompt' | 'answerApproval' | 'addAgent' | 'takeOver' | 'providerLogin' | 'switchAccount'> = {
         openAgent: (id) => { void read(async (b) => { b.openAgent(id); }).catch(() => {}); },
@@ -210,7 +211,7 @@ export function localSession(port: LocalFramePort | undefined): { control: Local
         resumeLimit: (id) => answered((b) => b.resumeLimit(id)),
         cancelTurn: (id, intent) => answered((b) => b.cancelTurn(id, intent)),
         stopToolCall: (id, toolCallId) => answered((b) => b.stopToolCall ? b.stopToolCall(id, toolCallId) : Promise.resolve({ ok: false as const, reason: 'this Genie cannot stop one call; Stop the turn instead' })),
-        prompt: (id, text, attachments) => answered((b) => b.prompt(id, text, attachments)),
+        prompt: (id, text, attachments, sendId) => answered((b) => b.prompt(id, text, attachments, sendId)),
         resolvePrompt: (id, promptId, action) => answered((b) => b.resolvePrompt(id, promptId, action)) as never,
         answerApproval: (id, optionId, note, request) => answered((b) => b.answerApproval(id, optionId, note, request)),
         addAgent: (workspaceId, input) => answered((b) => b.addAgent(workspaceId, input)),
@@ -438,6 +439,7 @@ export function localSession(port: LocalFramePort | undefined): { control: Local
             diagnose: (id) => requestAgent((agents) => agents.diagnose(id)),
             toolOutput: (id, toolCallId) => requestAgent((agents) => agents.toolOutput(id, toolCallId)),
             attachment: (id, attachmentId) => requestAgent((agents) => agents.attachment(id, attachmentId)),
+            gone: (id) => requestAgent((agents) => agents.gone?.(id) ?? Promise.resolve({ ok: false as const, reason: 'this host cannot tell' })),
             olderMessages: (id, ask) => requestAgent((agents) => agents.olderMessages?.(id, ask) ?? Promise.resolve<OlderReply>({ ok: false, reason: 'this host cannot read earlier messages' })),
             // Tynn #730: what this window types, and what another window on an agent types, across a reconnect.
             typing: (id, text, source) => requestAgent((agents) => agents.typing?.(id, text, source) ?? Promise.resolve({ ok: false, reason: 'this host relays no typing' })),
