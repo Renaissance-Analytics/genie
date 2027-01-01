@@ -14,7 +14,7 @@ html,body{height:100%;overflow:hidden;user-select:none}
 /* A desktop that tiles its windows gives this one the whole screen: what it says stays as wide as its own window. */
 .body{width:100%;max-width:520px;box-sizing:border-box;margin:0 auto}
 .tb{-webkit-app-region:drag}
-.tb-ctl i{cursor:pointer;-webkit-app-region:no-drag}
+.tb-ctl button{cursor:pointer;-webkit-app-region:no-drag}
 .lead{color:var(--ink);font-size:14.5px;overflow-wrap:anywhere}
 .versions{display:flex;gap:10px;align-items:center;justify-content:center;margin:6px 0 14px}
 .versions span{padding:8px 14px;border-radius:12px;background:var(--card);border:1px solid var(--line-soft);font-size:13.5px}
@@ -24,7 +24,6 @@ html,body{height:100%;overflow:hidden;user-select:none}
 .versions i{font-style:normal;color:var(--muted)}
 .actions{display:flex;gap:10px}
 .actions .btn{flex:1;padding:12px}
-.btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 </style>
 </head>
 <body class="only">
@@ -49,7 +48,7 @@ html,body{height:100%;overflow:hidden;user-select:none}
 <main class="board">
 <section class="screen on">
   <div class="win">
-    <div class="tb"><svg class="tb-lamp"><use href="#lamp"/></svg><span>Update Genie</span><div class="tb-ctl"><i data-say="minimize">–</i><i id="x" data-say="close">×</i></div></div>
+    <div class="tb"><svg class="tb-lamp"><use href="#lamp"/></svg><span>Update Genie</span><div class="tb-ctl"><button data-say="minimize" aria-label="Minimize">–</button><button id="x" data-say="close" aria-label="Close">×</button></div></div>
     <div class="body">
       <div class="hero" id="hero" style="--p:0"><div class="glow"></div><div class="smoke"><i></i><i></i><i></i></div><svg class="lamp"><use href="#lamp"/></svg><span class="done-badge" id="badge" hidden><svg><use href="#i-check"/></svg></span></div>
       <h1 class="center" id="title"></h1>

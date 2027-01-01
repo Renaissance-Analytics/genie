@@ -100,6 +100,12 @@ const SHOTS = [
         { name: `went-back-newer-ready-${n}-agents`, width: 520, height: 640, open: false, went: 'newer', view: wentBack(n, true) },
         { name: `went-back-see-updates-${n}-agents`, width: 520, height: 569, open: false, went: 'dismissed', press: 'back-list', view: wentBack(n, false) },
     ]),
+    { name: 'updates-agents-own-programs', width: 520, height: 640, open: false, says: ['Agents pause briefly for the host, Claude Code and Codex.', 'its agents pause briefly'], view: { ...VIEW, tools: { ...VIEW.tools, rows: [
+        { tool: 'claude-code', label: 'Claude Code', installed: '2.1.310', to: '2.1.358', tone: 'update-available' },
+        { tool: 'codex', label: 'Codex', installed: '0.167.0', to: '0.168.0', tone: 'security-update', advisory: 'A security fix' },
+        ...VIEW.tools.rows.slice(1),
+    ] } } },
+    { name: 'host-swapping-older-host', width: 520, height: 640, open: false, says: ['Your agents pick up right where they left off.', 'Paused safely'], view: hostView('swapping', 3) },
     { name: 'launcher-first-all-ready', width: 520, height: 640, open: false, first: ['Update', 'Update', 'Update', 'Update', 'Update all'], view: firstView(false) },
     { name: 'launcher-first-updating', width: 520, height: 640, open: false, first: ['Updating…', 'Waiting…', 'Waiting…', 'Waiting…', 'Updating…'], view: firstView(true, { launcher: { step: 'updating' }, host: waits, client: waits, browser: waits }) },
     { name: 'launcher-first-kept', width: 520, height: 640, open: false, first: ['Retry', 'Waiting…', 'Updating…', 'Waiting…', 'Updating…'], why: KEPT, view: firstView(true, { launcher: { applyFailed: { why: KEPT, at: 1, build: '2026.12.19-1' } }, host: waits, client: { step: 'updating' }, browser: waits }) },
@@ -161,7 +167,7 @@ app.whenReady().then(async () => {
                 const box = (e) => { if (!e) return null; const r = e.getBoundingClientRect(); return { top: Math.round(r.top), bottom: Math.round(r.bottom), height: Math.round(r.height) }; };
                 const list = document.getElementById('\${s.list}'), body = list.parentElement;
                 return { vh: innerHeight, docHeight: document.documentElement.scrollHeight, body: { client: body.clientHeight, scroll: body.scrollHeight }, list: { ...box(list), scrollTop: list.scrollTop, client: list.clientHeight, scroll: list.scrollHeight, rows: list.children.length }, last: box(list.lastElementChild),
-                    hero: box(body.querySelector('.hero')), heroWant: parseFloat(getComputedStyle(body.querySelector('.hero')).height), bar: box(body.querySelector('.bar')), foot: box(body.querySelector('.foot')), button: box(body.querySelector('.foot button')), buttons: [...body.querySelectorAll('.foot button')].map((b) => ({ ...box(b), text: b.textContent, fits: b.scrollWidth <= b.clientWidth })), said: box(body.querySelector('p')) };
+                    hero: box(body.querySelector('.hero')), heroWant: parseFloat(getComputedStyle(body.querySelector('.hero')).height), bar: box(body.querySelector('.bar')), foot: box(body.querySelector('.foot')), button: box(body.querySelector('.foot button')), buttons: [...body.querySelectorAll('.foot .btn')].map((b) => ({ ...box(b), text: b.textContent, fits: b.scrollWidth <= b.clientWidth })), said: box(body.querySelector('p')) };
             })()\`);
             fs.writeFileSync(path.join(out, s.name + '.png'), (await w.webContents.capturePage()).toPNG());
             measured.push({ ...s, view: undefined, scrolled, ...seen });
@@ -177,7 +183,7 @@ app.whenReady().then(async () => {
             const pill = document.getElementById('ready-pill');
             const waited = { rows: [...document.querySelectorAll('#host-agents li .grow')].map((g) => g.firstChild.textContent), ready: document.getElementById('host-ready')?.textContent ?? null, said: (() => { const e = document.getElementById('host-said'); return e?.textContent || null; })(), bar: box(document.getElementById('host-bar')), foot: box(document.querySelector('#s-host .foot')) };
             return { waited, tracks, pill: pill.closest('[hidden]') ? null : pill.textContent, all: { text: all.textContent, off: all.disabled, shown: all.getClientRects().length > 0 }, screen: ['s-list', 's-host', 's-error', 's-back'].filter((i) => !document.getElementById(i).hidden), hostRow: host && { ...box(host), button: host.querySelector('button') && host.querySelector('button').textContent, why: host.querySelector('.why') ? host.querySelector('.why').textContent : null, earlier: earlier && { text: earlier.textContent, fits: earlier.scrollWidth <= earlier.clientWidth, height: box(earlier).bottom - box(earlier).top } },
-                vw: innerWidth, vh: innerHeight, docHeight: document.documentElement.scrollHeight, foot: box(all), list: { client: list.clientHeight, scroll: list.scrollHeight }, phpRow: box(php), phpText: php ? php.textContent : null, phpButton: Boolean(php && php.querySelector('button')),
+                text: [...document.querySelectorAll('.body')].filter((b) => !b.hidden).map((b) => b.textContent).join(' '), vw: innerWidth, vh: innerHeight, docHeight: document.documentElement.scrollHeight, foot: box(all), list: { client: list.clientHeight, scroll: list.scrollHeight }, phpRow: box(php), phpText: php ? php.textContent : null, phpButton: Boolean(php && php.querySelector('button')),
                 names: names ? { count: names.children.length, client: names.clientHeight, scroll: names.scrollHeight } : null };
         })()\`);
         const img = await w.webContents.capturePage();
@@ -214,6 +220,10 @@ for (const m of measured) {
         continue;
     }
     check(m.docHeight <= m.vh, `${m.name}: the page is no taller than its window (${m.vh})`, { docHeight: m.docHeight });
+    if (m.says) {
+        check(m.says.every((words) => m.text.includes(words)) && !/keep working|Only the host/.test(m.text), `${m.name}: says what pauses the agents`, m.text.replace(/ +/g, ' ').slice(0, 300));
+        continue;
+    }
     if (m.waits) {
         check(m.screen.join() === 's-host' && JSON.stringify(m.waited.rows) === JSON.stringify(m.waits.rows) && m.waited.ready === m.waits.ready, `${m.name}: names only whom the update waits for, and counts the others`, m.waited);
         check(m.waited.said === (m.waits.said ?? null), `${m.name}: says what the host is at only while it stops`, m.waited.said);
