@@ -1,5 +1,5 @@
 import { appWakeCapOf } from '../core/app-inbox.js';
-import { appMcpAddress, type AppSite } from '../core/app-mcp.js';
+import { appMcpAddress, appMcpOf, type AppSite } from '../core/app-mcp.js';
 import { chatCommsOf } from '../core/chat-view.js';
 import type { CodexNotUsed } from '../core/codex-not-used.js';
 import type { AgentId, AgentRecord } from '../core/identity.js';
@@ -85,7 +85,7 @@ export function agentDetailFor(ports: AgentDetailPorts, agentId: AgentId): Agent
             ...(record.mcpOn && record.mcpOn.length > 0 ? { mcpOn: record.mcpOn } : {}),
             ...(notUsed.length > 0 ? { codexNotUsed: notUsed } : {}),
             // The MCP servers of its workspace's apps that it is given (Tynn #1033).
-            ...(ports.appSites ? { appMcp: (record.appMcp ?? []).map((e) => ({ name: e.name, address: appMcpAddress(e, ports.appSites!(record.workspaceId)) })) } : {}),
+            ...(ports.appSites ? { appMcp: appMcpOf(record).map((e) => ({ name: e.name, address: appMcpAddress(e, ports.appSites!(record.workspaceId)) })) } : {}),
             // What its workspace has off by default, which it inherits where it made no choice.
             ...((ports.registry.workspaceMcpOff?.(record.workspaceId) ?? []).length > 0 ? { workspaceMcpOff: ports.registry.workspaceMcpOff!(record.workspaceId) } : {}),
             // What it hears from IssueWatch now: its own setting, or the default its place in the workspace gives it (Tynn #806).

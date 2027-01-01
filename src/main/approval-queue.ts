@@ -62,9 +62,9 @@ const VERBS: Record<string, string> = {
     'processes.remove': 'remove a background process',
     // An agent's `workspaceTabs` tool (mcp-tools-workspace-tabs.ts): the detail says which tab and what changes.
     'workspace.tabs': 'change this workspace’s tabs',
-    // An agent's `pages` tool (mcp-tools-pages.ts): the detail names the button or form and the page.
-    // The default agent's `agentMcp` (mcp-tools-agent-mcp.ts, Tynn #1033): the detail names the agent, the server and why.
+    // The default agent's `agentMcp` (mcp-tools-agent-mcp.ts, Tynn #1033): the detail names the agent, the server, its address and why.
     'agents.mcp': 'change another agent’s MCP servers',
+    // An agent's `pages` tool (mcp-tools-pages.ts): the detail names the button or form and the page.
     'page.submit': 'submit a form on a page',
     'page.click': 'click something that changes or deletes on a page',
 };

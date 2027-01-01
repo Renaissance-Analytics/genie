@@ -1044,6 +1044,7 @@ async function main(): Promise<void> {
     };
     const NOT_YET = { ok: false as const, reason: 'Genie’s agents are still starting' };
     const appSites = (workspaceId: string) => hostingStack?.sites.list(workspaceId) ?? [];
+    const appProcesses = (which: (p: { readonly workspaceId: string }) => boolean) => (processBookNow?.kept() ?? []).filter((p) => which(p) && processSupervisor.status(p.id)?.state === 'running').map((p) => ({ id: p.id, name: p.name, command: p.command, said: processSupervisor.saidThisRun(p.id) }));
     /**
      * THE VERDICT READ NOW (Tynn #364), for what acts on it at once (a Playwright install): the person's own yes stands as it
      * is; anything else is read again. A folder in no workspace here is as `hostUntrustedNow` has it; with no hosting, none is.
@@ -3965,7 +3966,8 @@ async function main(): Promise<void> {
             look: (record: AgentRecord) => lookForAppMcp(record, {
                 sites: appSites,
                 routes: () => hostingStack.sites.routes(),
-                processes: (workspaceId) => (processBookNow?.kept() ?? []).filter((p) => p.workspaceId === workspaceId && processSupervisor.status(p.id)?.state === 'running').map((p) => ({ id: p.id, name: p.name, command: p.command, said: processSupervisor.readLog(p.id)?.text })),
+                processes: (workspaceId) => appProcesses((p) => p.workspaceId === workspaceId),
+                elsewhere: (workspaceId) => appProcesses((p) => p.workspaceId !== workspaceId),
                 trusted: (workspaceId) => !hostUntrustedNow({ workspaceId }),
             }),
         } } : {}),
@@ -4522,6 +4524,7 @@ async function main(): Promise<void> {
         // agentMcp, the default agent's (Tynn #1033): through the same operations as an agent's settings.
         ...(hostingStack ? { agentMcp: {
             sites: appSites,
+            tell: (id: string, text: string) => { host.notice(id as AgentId, text, { chat: true }); },
             workspaceMcpOff: (workspaceId: string) => hostRegistry.workspaceMcpOff(workspaceId),
             look: async (id: string) => (await phoneApi?.invoke('agents.appMcp', [id]) ?? NOT_YET) as AppMcpView | typeof NOT_YET,
             setAppMcp: async (id: string, change: AppMcpChange) => (await phoneApi?.invoke('agents.setAppMcp', [id, change]) ?? NOT_YET) as { ok: true } | typeof NOT_YET,

@@ -21,9 +21,9 @@ export interface AppMcpProps {
     readonly seen?: AppMcpView | undefined;
 }
 
-const TONE: Record<AppMcpState, string> = { answers: 'bg-[var(--success)]', locked: 'bg-[var(--warning)]', silent: 'bg-[var(--fg-4)]', 'not-running': 'bg-[var(--fg-4)]', 'site-gone': 'bg-[var(--danger)]', invalid: 'bg-[var(--danger)]' };
+const TONE: Record<AppMcpState, string> = { answers: 'bg-[var(--success)]', locked: 'bg-[var(--warning)]', silent: 'bg-[var(--fg-4)]', 'not-running': 'bg-[var(--fg-4)]', 'site-gone': 'bg-[var(--danger)]', invalid: 'bg-[var(--danger)]', 'not-asked': 'bg-[var(--fg-4)]' };
 const State = ({ of }: { of: AppMcpState }) => (
-    <span data-app-mcp-state={of} title={W.about[of]} className="inline-flex shrink-0 items-center gap-1.5 text-[11px] text-[var(--fg-3)]"><span aria-hidden="true" className={`h-1.5 w-1.5 rounded-full ${TONE[of]}`} />{W.state[of]}</span>
+    <span data-app-mcp-state={of} className="inline-flex shrink-0 items-center gap-1.5 text-[11px] text-[var(--fg-3)]"><span aria-hidden="true" className={`h-1.5 w-1.5 rounded-full ${TONE[of]}`} />{W.state[of]}</span>
 );
 const ROW = 'flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-[var(--border-1)]/50 py-1.5 text-[12px]';
 
@@ -67,6 +67,8 @@ export function AppMcpServers({ agentId, agentName, servers, choices, workspaceO
                                 {state ? <State of={state} /> : null}
                                 <HostButton action="agent.app-mcp" of={`${agentId} remove ${s.name}`} type="button" size="xs" data-action="app-mcp-remove" className="ml-auto" aria-label={`${W.remove} ${s.name}`} run={() => change({ remove: s.name })}>{W.remove}</HostButton>
                                 <span className="min-w-0 basis-full break-all font-mono text-[11px] text-[var(--fg-3)]">{s.address}</span>
+                                {/* On the page, not in a title: a keyboard and a screen reader reach it. What runs needs no more words, and the line above says all of "not trusted". */}
+                                {state && state !== 'answers' && state !== 'not-asked' ? <span data-app-mcp-about="" className="basis-full text-[11px] text-[var(--fg-3)]">{W.about[state]}</span> : null}
                             </li>
                         );
                     })}

@@ -180,12 +180,17 @@ try {
         check((await page(() => document.body.innerText)).includes(why) && (await detail(WRITER.id)).appMcp?.length === 2, `an-address-${name}-is-refused-in-words-and-not-kept`, await detail(WRITER.id));
         await shot(`2-refused-${name}-1440`);
     }
+    await type('https://shop-admin.gen/other');
+    check(await until(() => has(mine('shop-admin-2')), 15_000, 200) && (await words(mine('shop-admin-2')))?.includes('shop-admin.gen/other'), 'a-second-address-of-one-site-gets-a-name-of-its-own', await words(APPS));
+    await press(`${mine('shop-admin-2')} [data-action="app-mcp-remove"]`);
+    await until(async () => !(await has(mine('shop-admin-2'))), 10_000, 200);
     await type('https://stock-room.gen/mcp');
     check(await until(() => has(`${mine('stock-room')} [data-app-mcp-state="silent"]`), 15_000, 200), 'a-site-whose-app-does-not-answer-says-so', await words(APPS));
     await act({ kind: 'hosting.stopSite', siteId: (await sites()).find((s) => s.host === 'stock-room.gen')?.id });
     await until(async () => (await sites()).find((s) => s.host === 'stock-room.gen')?.state === 'stopped', 15_000, 300);
     await press(`${APPS} [data-action="app-mcp-look"]`);
     check(await until(() => has(`${mine('stock-room')} [data-app-mcp-state="not-running"]`), 15_000, 200), 'a-site-that-does-not-run-is-kept-and-says-so', await words(APPS));
+    check((await words(`${mine('stock-room')} [data-app-mcp-about]`))?.includes('the agent starts without this server'), 'and-what-that-means-is-on-the-page', await words(mine('stock-room')));
     await press(`${mine('price-service')} [role="switch"]`);
     check(await until(async () => (await detail(WRITER.id)).mcpOff.includes('price-service'), 10_000, 200), 'one-is-switched-off');
     for (const [theme, width, high] of [['dark', 1440, 900], ['dark', 480, 900], ['light', 1440, 900], ['light', 480, 900]]) {
@@ -246,7 +251,7 @@ try {
     const calls = async (name, args, ms) => { const label = `call-${(n += 1)}`; return say(BOSS, label, `CALL ${label} ${JSON.stringify({ name, arguments: args })}`, ms); };
     const waiting = (text) => page((t) => window.genieTest.snapshot().then((d) => (d.deckItems ?? []).find((i) => JSON.stringify(i).includes(t)) ?? null), text);
     /** The person opens what waits on that agent, on the Dashboard, and presses. */
-    async function answerCard(text, option, picture) {
+    async function answerCard(text, option, picture, before) {
         const item = await until(() => waiting(text), 30_000, 300);
         if (!item) return null;
         await goTo('genie://dashboard');
@@ -256,6 +261,7 @@ try {
         await there(row);
         const said = await words(row);
         if (picture) await shot(picture);
+        await before?.();
         await press(`${row} [data-approval-option="${option}"]`);
         return said;
     }
@@ -275,6 +281,20 @@ try {
     got = await toolsOf({ ...made, name: 'shop-tester' });
     check(JSON.stringify(tools(got, 'shop-admin')) === '["shop_ping"]', 'its-agent-has-the-tools', got && Object.keys(got));
     check(Array.isArray(tools(got, 'genie')) && !tools(got, 'genie').includes('agentMcp'), 'and-not-the-tool-to-give-itself-more');
+    await calls('agentMcp', { action: 'off', agent: 'shop-tester', name: 'shop-admin', why: 'A pause in the tests' });
+    check((await detail(made.id)).mcpOff.includes('shop-admin'), 'CONTROL-it-switches-it-off-unasked');
+    const AGAIN = 'The tests go on', on = () => calls('agentMcp', { action: 'on', agent: 'shop-tester', name: 'shop-admin', why: AGAIN });
+    // The default agent is another one by the time the person says yes.
+    const defaultIs = (id) => page((ws, a) => window.genieTest.workspaces.setDefaultAgent(ws, a).then(() => true), SHOP, id);
+    r = await during(on, () => answerCard(AGAIN, 'allow', '5-the-card-of-an-on-1440', () => defaultIs(OTHER.id)));
+    check(['shop-tester', 'shop-admin', 'shop-admin.gen/mcp', AGAIN].every((part) => r.said?.includes(part)), 'the-card-of-an-on-has-the-address-too', r.said ?? 'none');
+    check(r.answer?.isError === true && r.answer.text.includes('no longer') && (await detail(made.id)).mcpOff.includes('shop-admin'), 'no-longer-the-default-agent-its-yes-changes-nothing', r.answer?.text ?? 'none');
+    await goTo(`genie://agent/${BOSS.id}`);
+    check(await until(() => page(() => document.body.innerText.includes('it came to nothing')), 15_000, 300), 'and-the-person-reads-why-in-that-chat');
+    await shot('6-a-yes-that-came-to-nothing-1440');
+    await defaultIs(BOSS.id);
+    r = await during(on, () => answerCard(AGAIN, 'allow'));
+    check(r.answer?.isError === false && !(await detail(made.id)).mcpOff.includes('shop-admin'), 'the-default-agent-again-its-yes-switches-it-on', r.answer?.text ?? 'none');
     r = { answer: await calls('agentMcp', { action: 'remove', agent: 'shop-tester', name: 'shop-admin', why: 'The tests are done' }) };
     check(r.answer?.isError === false && ((await detail(made.id)).appMcp ?? []).length === 0, 'it-takes-it-away-from-its-own-agent-unasked', r.answer?.text ?? 'none');
     r = { answer: await calls('agentMcp', { action: 'add', agent: 'shop-tester', url: 'https://mcp.example.com/mcp', why: WHY }) };

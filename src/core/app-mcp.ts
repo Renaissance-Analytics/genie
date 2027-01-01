@@ -23,7 +23,7 @@ export type AppMcpEntry =
 
 /** A site of the workspace as this module needs it (main/site-manager.ts SiteInfo). */
 export interface AppSite { readonly id: string; readonly name: string; readonly host: string }
-/** A running background process as this module needs it. `said`: the last of what it printed. */
+/** A running background process as this module needs it. `said`: what its run of now printed. */
 export interface AppProcess { readonly id: string; readonly name: string; readonly command: string; readonly said?: string | undefined }
 /** The router's table (core/gen-router.ts GenRoute): `<name>.gen → 127.0.0.1:<port>` for every site that is up. */
 export interface AppRoute { readonly host: string; readonly target: string }
@@ -31,7 +31,7 @@ export interface AppRoute { readonly host: string; readonly target: string }
 /** What answered at an address: an MCP server; something that wants a key first; nothing that speaks MCP. */
 export type AppMcpAnswer = 'answers' | 'locked' | 'silent';
 /** One of the agent's own, as its settings show it. */
-export type AppMcpState = AppMcpAnswer | 'not-running' | 'site-gone' | 'invalid';
+export type AppMcpState = AppMcpAnswer | 'not-running' | 'site-gone' | 'invalid' | 'not-asked';
 
 /** Somewhere an MCP server may be: a running site, or a port of a running process. */
 export interface AppMcpPlace {
@@ -62,6 +62,8 @@ export interface AppMcpView {
 export interface AppMcpServer { type: 'http'; name: string; url: string; headers: { name: string; value: string }[] }
 
 export const DEFAULT_APP_MCP_PATH = '/mcp';
+/** The most ports of one process that are asked: one that prints many addresses (a proxy) is not asked at each of them. */
+export const PROCESS_PORTS_MOST = 8;
 /** The names of the servers Genie hands a session itself. */
 const RESERVED: readonly string[] = [...REQUIRED_MCP, ...BUILT_IN_MCP_SERVERS.map((s) => s.name)];
 const NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
@@ -80,10 +82,11 @@ export const APP_MCP_WORDS = {
     name: 'A name has letters, digits, dots, dashes and underscores only, 64 at most.',
     reserved: (name: string) => `“${name}” is the name of a server Genie gives every agent. Choose another.`,
     taken: (name: string) => `It has an MCP server named “${name}” already. Choose another name.`,
+    has: (name: string) => `It has the MCP server at this address already, named “${name}”.`,
     unknown: (name: string) => `It has no app MCP server named “${name}”.`,
     change: 'Say what to add, or which one to remove.',
     untrusted: 'This workspace is not trusted, so its agents get no MCP server of its apps.',
-    state: { answers: 'Running', locked: 'Wants a key', silent: 'No answer', 'not-running': 'Site not running', 'site-gone': 'Site removed', invalid: 'Not a local address' } satisfies Record<AppMcpState, string>,
+    state: { answers: 'Running', locked: 'Wants a key', silent: 'No answer', 'not-running': 'Site not running', 'site-gone': 'Site removed', invalid: 'Not a local address', 'not-asked': 'Not asked: workspace not trusted' } satisfies Record<AppMcpState, string>,
     about: {
         answers: 'It answers now.',
         locked: 'It answers, but asks for a key. Genie cannot give it one yet.',
@@ -91,6 +94,7 @@ export const APP_MCP_WORDS = {
         'not-running': 'Its site is not running. Until it runs, the agent starts without this server.',
         'site-gone': 'The site it belonged to is no longer in this workspace.',
         invalid: 'Its saved address is not one on this computer, so the agent is not given it.',
+        'not-asked': 'Genie asks nothing of the apps of a workspace that is not trusted.',
     } satisfies Record<AppMcpState, string>,
     saved: (agent: string) => `Saved. It applies the next time ${agent} starts a session.`,
     add: 'Add',
@@ -123,11 +127,27 @@ function plainUrl(raw: string): URL | 'secret' | null {
     return url.username !== '' || url.password !== '' || /[?#]/.test(raw) ? 'secret' : url;
 }
 
+/** The port an address names; one typed out counts also where it is its scheme's own (80, 443), which `URL` leaves out. */
+const portOf = (raw: string, url: URL): string => url.port || (/^https?:\/\/(?:\[[^/]*\]|[^/:]*):0*(80|443)(?:\/|$)/i.exec(raw.trim())?.[1] ?? '');
+
+type WithApps = McpChoices & { readonly appMcp?: readonly AppMcpEntry[] | undefined };
+/** The agent's own, as far as its list is whole: the record is a file, and what is damaged in it is not read. */
+export function appMcpOf(record: WithApps): readonly AppMcpEntry[] {
+    const list: unknown = record.appMcp;
+    return !Array.isArray(list) ? [] : list.filter((e: Record<string, unknown> | null) => typeof e?.['name'] === 'string' && (typeof e['url'] === 'string' || (typeof e['site'] === 'string' && typeof e['path'] === 'string')));
+}
+
+/** Gives each wanted name as it is, or with a number behind it: never Genie's own, and none that the agent has or that was given out before. */
+function freeNames(record: WithApps): (wanted: string) => string {
+    const names = new Set([...RESERVED, ...appMcpOf(record).map((e) => e.name), ...(record.mcpSeen ?? [])].map((n) => n.toLowerCase()));
+    return (wanted) => { let name = wanted; for (let n = 2; names.has(name); n += 1) name = `${wanted.slice(0, 60)}-${n}`; names.add(name); return name; };
+}
+
 /**
  * What someone asked to add, checked: the entry kept on the record, or the refusal in words. `sites` are the agent's
- * workspace's: a site elsewhere is "no site" here.
+ * workspace's: a site elsewhere is "no site" here. Without a name given it gets one that is free for `record`.
  */
-export function parseAppMcpEntry(input: unknown, sites: readonly AppSite[]): { ok: true; entry: AppMcpEntry } | Refused {
+export function parseAppMcpEntry(input: unknown, sites: readonly AppSite[], record: WithApps = {}): { ok: true; entry: AppMcpEntry } | Refused {
     const no = (reason: string): Refused => ({ ok: false, reason });
     if (input === null || typeof input !== 'object' || Array.isArray(input)) return no(APP_MCP_WORDS.what);
     const raw = input as Record<string, unknown>;
@@ -140,7 +160,7 @@ export function parseAppMcpEntry(input: unknown, sites: readonly AppSite[]): { o
         if (!found) return no(APP_MCP_WORDS.noSite(key));
         if (/[?#]/.test(path)) return no(APP_MCP_WORDS.noSecrets);
         if (!PATH.test(path)) return no(APP_MCP_WORDS.path);
-        const name = given ?? slug(found.name), refused = nameRefusal(name);
+        const name = given ?? freeNames(record)(slug(found.name)), refused = nameRefusal(name);
         return refused !== null ? no(refused) : { ok: true as const, entry: { name, site: found.id, path } };
     };
     if (site !== undefined) return forSite(site, str(raw.path) ?? DEFAULT_APP_MCP_PATH);
@@ -150,13 +170,15 @@ export function parseAppMcpEntry(input: unknown, sites: readonly AppSite[]): { o
     if (parsed === null) return no(APP_MCP_WORDS.localOnly);
     const host = parsed.hostname.toLowerCase();
     if (host.endsWith('.gen')) return forSite(host, parsed.pathname === '/' ? DEFAULT_APP_MCP_PATH : parsed.pathname);
-    if (!LOOPBACK.has(host) || parsed.port === '') return no(APP_MCP_WORDS.localOnly);
+    const port = portOf(url!, parsed);
+    if (!LOOPBACK.has(host) || port === '') return no(APP_MCP_WORDS.localOnly);
     if (!PATH.test(parsed.pathname)) return no(APP_MCP_WORDS.path);
-    const name = given ?? `app-${parsed.port}`, refused = nameRefusal(name);
-    return refused !== null ? no(refused) : { ok: true, entry: { name, url: `${parsed.protocol}//${parsed.host}${parsed.pathname}` } };
+    const name = given ?? freeNames(record)(`app-${port}`), refused = nameRefusal(name);
+    return refused !== null ? no(refused) : { ok: true, entry: { name, url: `${parsed.protocol}//${host}:${port}${parsed.pathname}` } };
 }
 
-type WithApps = McpChoices & { readonly appMcp?: readonly AppMcpEntry[] | undefined };
+/** Where a kept one is, to tell two of the same place. */
+const placeOf = (e: AppMcpEntry): string => ('url' in e ? e.url.replace('//localhost:', '//127.0.0.1:') : `${e.site} ${e.path}`);
 
 /** What an agent keeps beside a server of this name: its switch, and that a session reported it. */
 function withoutName<T extends McpChoices>(record: T, name: string): T {
@@ -166,37 +188,38 @@ function withoutName<T extends McpChoices>(record: T, name: string): T {
 
 /**
  * The agent with one more. A name that another of its servers has is refused: to the provider the two would be one. An old
- * switch of that name goes, so what is added is on.
+ * switch of that name goes, so what is added is on. An address it has already is refused too.
  */
 export function withAppMcp<T extends WithApps>(record: T, entry: AppMcpEntry): { ok: true; record: T } | Refused {
-    const now = record.appMcp ?? [];
+    const now = appMcpOf(record), at = placeOf(entry), there = now.find((e) => placeOf(e) === at);
     if ([...now.map((e) => e.name), ...(record.mcpSeen ?? [])].some((name) => same(name, entry.name))) return { ok: false, reason: APP_MCP_WORDS.taken(entry.name) };
+    if (there) return { ok: false, reason: APP_MCP_WORDS.has(there.name) };
     return { ok: true, record: { ...withoutName(record, entry.name), appMcp: [...now, entry] } };
 }
 
 /** The agent without the one of that name, and without what was kept beside it. */
 export function withoutAppMcp<T extends WithApps>(record: T, name: unknown): { ok: true; record: T } | Refused {
-    const key = typeof name === 'string' ? name.trim() : '', now = record.appMcp ?? [];
+    const key = typeof name === 'string' ? name.trim() : '', now = appMcpOf(record);
     if (!now.some((e) => e.name === key)) return { ok: false, reason: APP_MCP_WORDS.unknown(key) };
     return { ok: true, record: { ...withoutName(record, key), appMcp: now.filter((e) => e.name !== key) } };
 }
 
 const aPort = (raw: string | undefined): number[] => { const n = Number(raw); return raw !== undefined && /^\d{1,5}$/.test(raw) && n > 0 && n < 65536 ? [n] : []; };
 
-/** The ports a process says it listens on: the `PORT=` or the port in its command, and the local addresses it printed. */
+/** The ports a process says it listens on: the `PORT=` or the port in its command, then the local addresses it printed; `PROCESS_PORTS_MOST` at most. */
 export function processPorts(p: AppProcess): number[] {
     const env = /(?:^|\s)PORT=(\d{1,5})(?=\s|$)/.exec(p.command)?.[1];
     const command = /(?:^|\s)(?:--port(?:=|\s+)|-p\s+|-S\s+(?:localhost|127\.0\.0\.1|0\.0\.0\.0):)(\d{1,5})(?=\s|$)/.exec(p.command)?.[1];
     const plain = (p.said ?? '').replace(/\u001b\[[0-9;]*m/g, '');
     const printed = [...plain.matchAll(/https?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\]):(\d{1,5})(?!\d)/g)].flatMap((m) => aPort(m[1]));
-    return [...new Set([...aPort(env), ...aPort(command), ...printed])];
+    return [...new Set([...aPort(env), ...aPort(command), ...printed])].slice(0, PROCESS_PORTS_MOST);
 }
 
 /**
  * Where a kept entry is reached now, or why it is not. It is checked again: the record is a file that could have been changed.
  */
 export function appMcpReach(entry: AppMcpEntry, sites: readonly AppSite[], routes: readonly AppRoute[]): { readonly url: string } | { readonly why: 'not-running' | 'site-gone' | 'invalid' } {
-    if (nameRefusal(typeof entry?.name === 'string' ? entry.name : '') !== null) return { why: 'invalid' };
+    if (nameRefusal(entry.name) !== null) return { why: 'invalid' };
     if ('site' in entry) {
         if (typeof entry.path !== 'string' || !PATH.test(entry.path)) return { why: 'invalid' };
         const site = sites.find((s) => s.id === entry.site);
@@ -204,16 +227,18 @@ export function appMcpReach(entry: AppMcpEntry, sites: readonly AppSite[], route
         const target = routes.find((r) => r.host === site.host)?.target;
         return target !== undefined && /^127\.0\.0\.1:\d+$/.test(target) ? { url: `http://${target}${entry.path}` } : { why: 'not-running' };
     }
-    const url = typeof entry.url === 'string' ? plainUrl(entry.url) : null;
-    if (url === null || url === 'secret' || !LOOPBACK.has(url.hostname.toLowerCase()) || url.port === '' || !PATH.test(url.pathname)) return { why: 'invalid' };
-    return { url: `${url.protocol}//${url.host}${url.pathname}` };
+    const url = typeof entry.url === 'string' ? plainUrl(entry.url) : null, port = url === null || url === 'secret' ? '' : portOf(entry.url, url);
+    if (url === null || url === 'secret' || !LOOPBACK.has(url.hostname.toLowerCase()) || port === '' || !PATH.test(url.pathname)) return { why: 'invalid' };
+    return { url: `${url.protocol}//${url.hostname}:${port}${url.pathname}` };
 }
 
-/** Where to look for what the agent does not have: `/mcp` of each running site, then of each port of a running process. */
-export function appMcpPlaces(record: WithApps, sites: readonly AppSite[], routes: readonly AppRoute[], processes: readonly AppProcess[]): AppMcpPlace[] {
-    const have = record.appMcp ?? [], path = DEFAULT_APP_MCP_PATH;
-    const names = new Set([...RESERVED, ...have.map((e) => e.name), ...(record.mcpSeen ?? [])].map((n) => n.toLowerCase()));
-    const free = (wanted: string): string => { let name = wanted; for (let n = 2; names.has(name); n += 1) name = `${wanted.slice(0, 60)}-${n}`; names.add(name); return name; };
+/**
+ * Where to look for what the agent does not have: `/mcp` of each running site, then of each port of a running process. A port that
+ * a process of another workspace (`elsewhere`) names too, or that a site of one is on, is not offered: it may be theirs.
+ */
+export function appMcpPlaces(record: WithApps, sites: readonly AppSite[], routes: readonly AppRoute[], processes: readonly AppProcess[], elsewhere: readonly AppProcess[] = []): AppMcpPlace[] {
+    const have = appMcpOf(record), path = DEFAULT_APP_MCP_PATH, free = freeNames(record);
+    const theirs = new Set([...elsewhere.flatMap(processPorts), ...routes.filter((r) => !sites.some((s) => s.host === r.host)).map((r) => Number(r.target.split(':').at(-1)))]);
     const known = new Set(have.flatMap((e) => { const at = appMcpReach(e, sites, routes); return 'url' in at ? [at.url.replace('//localhost:', '//127.0.0.1:')] : []; }));
     const places: AppMcpPlace[] = [];
     const add = (ask: string, place: () => Omit<AppMcpPlace, 'ask'>) => { if (!known.has(ask)) { known.add(ask); places.push({ ...place(), ask }); } };
@@ -221,7 +246,7 @@ export function appMcpPlaces(record: WithApps, sites: readonly AppSite[], routes
         const at = appMcpReach({ name: 'a', site: site.id, path }, sites, routes);
         if ('url' in at) add(at.url, () => ({ kind: 'site', label: site.host, url: `https://${site.host}${path}`, add: { name: free(slug(site.name)), site: site.id, path } }));
     }
-    for (const p of processes) for (const port of processPorts(p)) {
+    for (const p of processes) for (const port of processPorts(p).filter((n) => !theirs.has(n))) {
         const url = `http://127.0.0.1:${port}${path}`;
         add(url, () => ({ kind: 'process', label: p.name, url, add: { name: free(slug(p.name)), url } }));
     }
@@ -244,8 +269,8 @@ export function appMcpServersFor(
 ): { servers: AppMcpServer[]; left: { name: string; why: string }[] } {
     const off = new Set(mcpOffFor(record, now.workspaceOff ?? []));
     const servers: AppMcpServer[] = [], left: { name: string; why: string }[] = [];
-    for (const entry of record.appMcp ?? []) {
-        const name = String(entry?.name ?? '');
+    for (const entry of appMcpOf(record)) {
+        const name = entry.name;
         if (off.has(name)) continue;
         if (!now.trusted) { left.push({ name, why: APP_MCP_WORDS.untrusted }); continue; }
         const at = appMcpReach(entry, now.sites, now.routes);

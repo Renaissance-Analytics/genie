@@ -86,7 +86,7 @@ export interface GenieToolParts {
     readonly serviceExec?: ServiceExec;
     readonly plugins: PluginToolsDeps['plugins'] & { readonly run: PluginToolsDeps['run'] };
     /** `agentMcp` (Tynn #1033): the host's own sites and operations. Absent = no such tool (the window, doctor mode). */
-    readonly agentMcp?: Pick<AgentMcpToolDeps, 'sites' | 'workspaceMcpOff' | 'look' | 'setAppMcp' | 'setMcpServer'>;
+    readonly agentMcp?: Pick<AgentMcpToolDeps, 'sites' | 'workspaceMcpOff' | 'look' | 'setAppMcp' | 'setMcpServer' | 'tell'>;
     /** A workspace's default agent and registering a new agent (`createAgent`, the default agent's only). Absent = no such tool (doctor mode). */
     readonly agents?: { defaultAgentOf(workspaceId: string): string | null; create: AgentToolsDeps['create']; approvedInTynn?: AgentToolsDeps['approvedInTynn'] };
     /** `workspaceTabs` (beta.35 item 36): writing a workspace's tabs, and the sites a site panel may show. Absent = no such tool (doctor mode). */

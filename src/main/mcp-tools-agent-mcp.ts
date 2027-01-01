@@ -1,6 +1,6 @@
 import type { JsonObject, McpToolResult } from '@particle-academy/prism-mcp';
 import { mcpRows } from '../core/agent-mcp.js';
-import { appMcpAddress, parseAppMcpEntry, withAppMcp, withoutAppMcp, type AppMcpChange, type AppMcpView, type AppSite } from '../core/app-mcp.js';
+import { appMcpAddress, appMcpOf, parseAppMcpEntry, withAppMcp, withoutAppMcp, type AppMcpChange, type AppMcpView, type AppSite } from '../core/app-mcp.js';
 import { refusalWords } from '../core/approval-words.js';
 import type { AgentRecord } from '../core/identity.js';
 import { builtinToolDefinition, declareBuiltinTool, type BuiltinTool } from './builtin-tool.js';
@@ -17,7 +17,8 @@ import type { Caller, McpCall, Registration } from './mcp-tools.js';
  *   or `off`. The same changes as in the agent's settings, made by the same operations of the host.
  * - THE PERSON DECIDES what gives an agent more: an add and an on ask them (`agents.mcp`, never auto-approved, as createAgent).
  *   For an agent this one did not create, or of which it is not known, every change asks.
- * - A yes is for what was shown: the change is checked and made on the record as it is then, not as it was when asked.
+ * - A yes is for what was shown, and for the agent that asked: the change is checked and made on the record as it is then, by an agent
+ *   that is still the default one. A yes that comes to nothing says so to both: in the answer, and to the person in that chat.
  * - Every change says why; the host's log keeps who, what and why.
  */
 
@@ -32,6 +33,9 @@ export const AGENT_MCP_WORDS = {
     name: 'Name the server (`name`). `list` shows its servers.',
     unknown: (name: string) => `It has no MCP server “${name}”. \`list\` shows its servers.`,
     applies: (agent: string) => `It applies the next time ${agent} starts a session.`,
+    noLonger: (caller: string) => `${caller} is no longer this workspace’s default agent, so nothing was changed.`,
+    moved: (name: string) => `The MCP server “${name}” is not at the address that was asked about any more, so nothing was changed.`,
+    cameToNothing: (why: string) => `You allowed a change to another agent’s MCP servers, and it came to nothing. ${why}`,
     asks: { mine: 'You created it: an add and an on ask the person, a remove and an off do not.', others: 'You did not create it: every change asks the person.' },
 } as const;
 
@@ -53,6 +57,8 @@ export interface AgentMcpToolDeps {
     /** The host's own `agents.setMcpServer`. */
     readonly setMcpServer: (agentId: string, name: string, on: boolean) => Promise<Done>;
     readonly log?: (line: string) => void;
+    /** Words for the person, in the chat of this agent. */
+    readonly tell?: (agentId: string, text: string) => void;
 }
 
 const ok = (payload: Record<string, unknown>): McpToolResult => ({ text: JSON.stringify({ ok: true, ...payload }), isError: false });
@@ -83,7 +89,9 @@ export function agentMcpTools(deps: AgentMcpToolDeps): Registration[] {
             if (target.id === caller.agentId) return err(AGENT_MCP_WORDS.notItself);
             const sites = deps.sites(ws), mine = target.createdBy === caller.agentId;
             const applies = AGENT_MCP_WORDS.applies(target.name);
-            const own = (target.appMcp ?? []).map((e) => e.name);
+            const own = appMcpOf(target).map((e) => e.name);
+            /** Where one of its apps' servers is, as the person reads it. `null`: it is none of them. */
+            const addressOf = (record: AgentRecord | undefined, name: string): string | null => { const e = record && appMcpOf(record).find((one) => one.name === name); return e ? appMcpAddress(e, sites) : null; };
             const rows = mcpRows({ ...target, mcpSeen: [...(target.mcpSeen ?? []), ...own] }, deps.workspaceMcpOff(ws));
 
             if (action === 'list') {
@@ -105,16 +113,16 @@ export function agentMcpTools(deps: AgentMcpToolDeps): Registration[] {
                     const verdict = await deps.approve(caller, AGENT_MCP_ACTION, `${words.ask}. Why: ${why}`, context);
                     if (verdict !== 'allowed') return err(refusalWords(verdict, words.what, words.undone));
                 }
-                const made = await make();
-                if (!made.ok) return err(made.reason);
-                deps.log?.(`agent mcp changed agent=${target.id} by=${caller.agentId} ${action} ${JSON.stringify(Object.values(answer)[0])} why=${JSON.stringify(why)}`);
+                const made = isDefault(caller) ? await make() : { ok: false as const, reason: AGENT_MCP_WORDS.noLonger(caller.agentName) };
+                if (!made.ok) { if (asks) deps.tell?.(caller.agentId, AGENT_MCP_WORDS.cameToNothing(made.reason)); return err(made.reason); }
+                deps.log?.(`agent mcp changed agent=${target.id} by=${caller.agentId} ${action} ${JSON.stringify(Object.values(answer)[0])}${answer['address'] === undefined ? '' : ` address=${JSON.stringify(answer['address'])}`} why=${JSON.stringify(why)}`);
                 return ok({ agent: target.name, ...answer, why, applies });
             };
             const undone = `${target.name}’s MCP servers are as they were`;
 
             if (action === 'add') {
                 const input = Object.fromEntries(Object.entries(args).filter(([key]) => !OWN_ARGS.has(key)));
-                const parsed = parseAppMcpEntry(input, sites);
+                const parsed = parseAppMcpEntry(input, sites, target);
                 if (!parsed.ok) return err(parsed.reason);
                 const { entry } = parsed, next = withAppMcp(target, entry);
                 if (!next.ok) return err(next.reason);
@@ -130,8 +138,12 @@ export function agentMcpTools(deps: AgentMcpToolDeps): Registration[] {
                 return change({ ask: `Take the MCP server “${server}” away from ${target.name}`, what: 'removing the MCP server', undone }, !mine, () => deps.setAppMcp(target.id, { remove: server }), { removed: server });
             }
             if (!rows.some((r) => r.name === server)) return err(AGENT_MCP_WORDS.unknown(server));
-            const on = action === 'on';
-            return change({ ask: `Switch the MCP server “${server}” ${action} for ${target.name}`, what: `switching the MCP server ${action}`, undone }, on || !mine, () => deps.setMcpServer(target.id, server, on), { switched: server, on });
+            const on = action === 'on', address = on ? addressOf(target, server) : null;
+            return change({ ask: `Switch the MCP server “${server}”${address === null ? '' : ` (${address})`} ${action} for ${target.name}`, what: `switching the MCP server ${action}`, undone }, on || !mine, async () => {
+                // The person said yes to the address on the card.
+                if (on && addressOf(deps.roster().find((a) => a.id === target.id), server) !== address) return { ok: false, reason: AGENT_MCP_WORDS.moved(server) };
+                return deps.setMcpServer(target.id, server, on);
+            }, { switched: server, on, ...(address === null ? {} : { address }) });
         },
     };
     return [tool];

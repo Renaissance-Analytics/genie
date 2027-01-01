@@ -723,9 +723,9 @@ export async function setAppMcp(ports: AgentOpsPorts, agentId: string, change: u
     const asked = (change !== null && typeof change === 'object' ? change : {}) as Record<string, unknown>;
     let make: (now: AgentRecord) => { ok: true; record: AgentRecord } | Refusal;
     if ('add' in asked) {
-        const parsed = parseAppMcpEntry(asked['add'], ports.appMcp.sites(record.workspaceId));
-        if (!parsed.ok) return parsed;
-        make = (now) => withAppMcp(now, parsed.entry);
+        const sites = ports.appMcp.sites(record.workspaceId);
+        // Read again on the record as it is then: a name that Genie chose is free there too.
+        make = (now) => { const parsed = parseAppMcpEntry(asked['add'], sites, now); return parsed.ok ? withAppMcp(now, parsed.entry) : parsed; };
     } else if ('remove' in asked) make = (now) => withoutAppMcp(now, asked['remove']);
     else return { ok: false, reason: APP_MCP_WORDS.change };
     const next = make(record);

@@ -1,4 +1,4 @@
-import { appMcpAddress, appMcpPlaces, appMcpReach, type AppMcpAnswer, type AppMcpState, type AppMcpView, type AppProcess, type AppRoute, type AppSite } from '../core/app-mcp.js';
+import { appMcpAddress, appMcpOf, appMcpPlaces, appMcpReach, type AppMcpAnswer, type AppMcpState, type AppMcpView, type AppProcess, type AppRoute, type AppSite } from '../core/app-mcp.js';
 import type { AgentRecord } from '../core/identity.js';
 
 /**
@@ -54,6 +54,8 @@ export interface AppMcpLookPorts {
     routes(): readonly AppRoute[];
     /** The workspace's background processes that run now. */
     processes(workspaceId: string): readonly AppProcess[];
+    /** Those of every other workspace: their ports are theirs. */
+    elsewhere?(workspaceId: string): readonly AppProcess[];
     trusted(workspaceId: string): boolean;
     ask?(url: string): Promise<AppMcpAnswer>;
 }
@@ -61,11 +63,11 @@ export interface AppMcpLookPorts {
 export async function lookForAppMcp(record: Pick<AgentRecord, 'workspaceId' | 'appMcp' | 'mcpSeen'>, ports: AppMcpLookPorts): Promise<AppMcpView> {
     const sites = ports.sites(record.workspaceId), routes = ports.routes(), ask = ports.ask ?? askMcp;
     const trusted = ports.trusted(record.workspaceId);
-    const state = async (at: ReturnType<typeof appMcpReach>): Promise<AppMcpState> => ('why' in at ? at.why : trusted ? ask(at.url) : 'silent');
+    const state = async (at: ReturnType<typeof appMcpReach>): Promise<AppMcpState> => ('why' in at ? at.why : trusted ? ask(at.url) : 'not-asked');
     // Nothing is asked of the apps of a workspace nobody trusts.
-    const places = trusted ? appMcpPlaces(record, sites, routes, ports.processes(record.workspaceId)) : [];
+    const places = trusted ? appMcpPlaces(record, sites, routes, ports.processes(record.workspaceId), ports.elsewhere?.(record.workspaceId)) : [];
     const [servers, asked] = await Promise.all([
-        Promise.all((record.appMcp ?? []).map(async (entry) => ({ name: entry.name, address: appMcpAddress(entry, sites), state: await state(appMcpReach(entry, sites, routes)) }))),
+        Promise.all(appMcpOf(record).map(async (entry) => ({ name: entry.name, address: appMcpAddress(entry, sites), state: await state(appMcpReach(entry, sites, routes)) }))),
         Promise.all(places.map(async ({ ask: url, ...place }) => ({ ...place, state: await ask(url) }))),
     ]);
     const found = asked.flatMap((place) => (place.state === 'silent' ? [] : [{ ...place, state: place.state }]));
