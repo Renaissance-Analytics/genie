@@ -13,6 +13,8 @@ export function quote(text: string): string {
 export function seen(text: string, lines = false): string {
     return text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, (c) => (lines && c === '\n' ? c : `[U+${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}]`));
 }
+/** A name as the person types it: as it stands on the card, with what no keyboard has shown for what it is, and single blanks. */
+export const typedAs = (name: string): string => seen(name.replace(/[“”]/g, '"')).replace(/\s+/g, ' ').trim();
 export const quoted = (texts: readonly string[]): string => texts.map(quote).join(', ');
 
 /** A sentence in its parts: `given` is what stood in “ ”. */

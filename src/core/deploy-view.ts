@@ -98,6 +98,8 @@ const DOES: Readonly<Record<StepRead['kind'], readonly [icon: string, words: str
     create: ['plus', 'Make'], update: ['settings', 'Change'], destroy: ['trash-2', 'Destroy'], deploy: ['rocket', 'Deploy'],
     rollback: ['undo-2', 'Go back to an older version of'], 'set-env': ['key-round', 'Set'], 'set-budget': ['gauge', 'Set a budget for'],
 };
+/** A kind this Genie knows; a file of another Genie's may hold one that it does not. */
+export const isStepKind = (kind: unknown): boolean => typeof kind === 'string' && Object.hasOwn(DOES, kind);
 /** A deploy and a variable say what they are by themselves. */
 const NAMES_KIND: ReadonlySet<StepRead['kind']> = new Set(['create', 'update', 'destroy']);
 

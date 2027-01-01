@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { typedAs } from '../core/deploy-words.js';
 import { makePlan, type Plan } from './deploy-plan.js';
 
 /**
@@ -35,7 +36,7 @@ interface Held {
 
 /** The names a person must type to approve this plan: of all it destroys that holds data, or that does not say. */
 export function typedNamesNeeded(plan: Plan): string[] {
-    return [...new Set(plan.steps.filter((step) => step.kind === 'destroy' && (step.data !== false || DATA_KINDS.has(step.resource.kind))).map((step) => step.resource.name))];
+    return [...new Set(plan.steps.filter((step) => step.kind === 'destroy' && (step.data !== false || DATA_KINDS.has(step.resource.kind))).map((step) => typedAs(step.resource.name)))];
 }
 
 export class ApprovalBook {

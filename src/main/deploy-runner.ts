@@ -5,7 +5,7 @@ import type { CloudAccountBook } from './deploy-accounts.js';
 import { ApprovalBook, typedNamesNeeded, type Approver } from './deploy-approval.js';
 import { redactSecrets, type AuditActor, type DeployAudit } from './deploy-audit.js';
 import { repositoryAt } from '../core/repo-address.js';
-import type { CodeRead } from '../core/deploy-view.js';
+import { isStepKind, type CodeRead } from '../core/deploy-view.js';
 import { quoted } from '../core/deploy-words.js';
 import { isHidden, plainValues, unsaid, withShown } from './deploy-shown.js';
 import { asReached } from './deploy-branch.js';
@@ -585,6 +585,6 @@ function isItem(value: unknown): value is DeployItem {
     try {
         return i !== null && typeof i === 'object' && typeof i.id === 'string' && typeof i.targetId === 'string' && typeof i.workspaceId === 'string' && typeof i.at === 'number'
             && ['waiting', 'running', 'done', 'failed', 'unknown'].includes(i.state as string) && Array.isArray(i.first) && Array.isArray(i.own) && Array.isArray(i.uses) && typeof i.unsure === 'boolean' && typeof i.marks === 'string' && Array.isArray(i.steps)
-            && i.plan !== undefined && i.steps.length === i.plan.steps.length && makePlan(i.plan).hash === i.plan.hash;
+            && i.plan !== undefined && i.steps.length === i.plan.steps.length && i.plan.steps.every((s) => isStepKind(s.kind)) && makePlan(i.plan).hash === i.plan.hash;
     } catch { return false; }
 }
