@@ -101,6 +101,14 @@ describe('a failed send stays in the chat', () => {
         expect(html.match(/role="alert"/g), 'and is told it, once').toHaveLength(1);
         expect(renderToStaticMarkup(<flyout.ComposerSendError chat="a_lark" error={null} />)).toBe('');
     });
+
+    it('says once that it was not sent, also where the reason says it', () => {
+        const words = (error: string, unknown = false) => renderToStaticMarkup(<flyout.ComposerSendError chat="a_lark" error={error} unknown={unknown} />).replace(/<[^>]*>/g, '');
+        expect(words('/nosuch was not sent: this agent offers no slash commands.')).toBe('/nosuch was not sent: this agent offers no slash commands.');
+        expect(words('Genie is about to stop, so this command was not sent. Send it again then.')).toBe('Genie is about to stop, so this command was not sent. Send it again then.');
+        expect(words('no room there')).toBe('Not sent: no room there');
+        expect(words('the connection closed', true)).toBe('Genie cannot tell whether it arrived: the connection closed');
+    });
 });
 
 describe('a successful send clears it', () => {
