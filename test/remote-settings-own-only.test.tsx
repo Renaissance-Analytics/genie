@@ -18,7 +18,7 @@ import { TitleBar } from '../src/renderer/components/TitleBar.js';
  */
 const base: RemoteSection = { host: 'alphar', url: 'wss://alphar.tail.ts.net:7421/genie', unavailable: null, locked: false, pin: null, devices: [], connections: [], enabled: true, firewall: false } as RemoteSection;
 const connected = { connected: true, host: 'studio', isOwner: true, workspaceId: null, driver: 'pilot', driving: true, locked: false, lastRefusal: null, needsBaton: false } as never;
-const connectFor = (state: unknown) => ({ state, remembered: ['wss://studio.tail.ts.net:7421/genie'], onConnect: () => {}, onDisconnect: () => {}, tynnWorkstations: { ok: true, workstations: [{ id: 'ws_b', name: 'studio', active: true, connected: true, role: 'drone' }] }, onOpenWorkstation: () => {}, onUpgradeHost: () => {} }) as never;
+const connectFor = (state: unknown) => ({ state, remembered: ['wss://studio.tail.ts.net:7421/genie'], onConnect: () => {}, onDisconnect: () => {}, tynnWorkstations: { ok: true, workstations: [{ id: 'ws_b', name: 'studio', active: true, connected: true }] }, onOpenWorkstation: () => {}, onUpgradeHost: () => {} }) as never;
 const page = (remote: RemoteSection | null, connect: unknown) => renderToStaticMarkup(<RemoteAccess remote={remote} workspaces={[]} onAction={() => {}} connect={connect as never} />);
 const others = (html: string) => {
     expect(html).not.toContain('data-drive-another');
@@ -29,8 +29,8 @@ const others = (html: string) => {
 };
 
 describe('the page holds only the remote settings of the machine it shows', () => {
-    it('a local window (a pilot): this machine’s own switch, and no way to other machines', () => {
-        const html = page({ ...base, tynnWorkstation: { registered: true, host: 'https://tynn.ai', workstationId: 'ws_a', role: 'pilot' } as never }, connectFor(null));
+    it('a local window: this machine’s own switch, and no way to other machines', () => {
+        const html = page({ ...base, tynnWorkstation: { registered: true, host: 'https://tynn.ai', workstationId: 'ws_a' } }, connectFor(null));
         others(html);
         expect(html).toContain('data-remote-enabled');
     });
@@ -46,12 +46,6 @@ describe('the page holds only the remote settings of the machine it shows', () =
         const html = page(null, connectFor(connected));
         others(html);
         expect(html).toContain('Open Genie on studio to see its settings');
-    });
-
-    it('a drone: its own settings, and no way out', () => {
-        const html = page({ ...base, tynnWorkstation: { registered: true, host: 'https://tynn.ai', workstationId: 'ws_b', role: 'drone' } as never }, connectFor(null));
-        others(html);
-        expect(html).toContain('data-remote-enabled');
     });
 });
 

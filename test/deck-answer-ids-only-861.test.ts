@@ -126,7 +126,7 @@ function serve(api: HostApi) {
         const pair = inMemoryPair();
         const frames: string[] = [];
         pair.client.onMessage((text) => { frames.push(text); });
-        accept({ ...pair.server, remoteAddress: 'relay:x', preAuth: { label: 'phone', isOwner: true, workspaceId: null, readonly: false } });
+        accept({ ...pair.server, remoteAddress: 'relay:x', preAuth: { label: 'phone', isOwner: true, station: 'ws_laptop', workspaceId: null, readonly: false } });
         const client = connectRemote(pair.client, { kind: 'relay' }, 'phone', profile ? { profile } : {});
         closers.push(() => client.close());
         expect(await client.ready).toEqual({ ok: true });

@@ -9,7 +9,6 @@
  */
 
 import { linkIsOver, linkOf } from '../core/who-has-access.js';
-import { TYNN_ROLE_RESTRICTED, type TynnRole } from '../core/tynn-role.js';
 
 type SessionRequest = (path: string, init: { method: 'GET' | 'POST' | 'DELETE'; body?: unknown }) => Promise<{ ok: boolean; status: number; json(): Promise<unknown> }>;
 
@@ -65,11 +64,8 @@ async function refusal(res: { status: number; json(): Promise<unknown> }, what: 
     return { ok: false, reason: typeof body?.message === 'string' && body.message !== '' ? body.message : `Tynn refused to ${what} (${res.status})` };
 }
 
-/**
- * WHAT A MACHINE IN TYNN'S RESTRICTED ROLE IS TOLD WHEN TYNN REFUSES ITS SHARE LINKS (Tynn #963): signed in, so "sign in to
- * Tynn" was untrue. Tynn refuses that role's share links; that is Tynn's rule, not this person's sign-in.
- */
-export const RESTRICTED_SHARE_REFUSAL = 'Tynn does not let this workstation make share links, and refused them. You are signed in, so signing in again will not change this';
+/** Tynn refused a share link and its sign-in stands (Tynn #963): "sign in to Tynn" would be untrue. */
+export const SIGNED_IN_SHARE_REFUSAL = 'Tynn does not show this workstation’s share links to this Genie, and refused them. You are signed in, so signing in again will not change this';
 
 const reach = (error: unknown) => `Tynn could not be reached (${error instanceof Error ? error.message : String(error)})`;
 const linksPath = (workstationId: string) => `/api/v1/workstations/${encodeURIComponent(workstationId)}/share-links`;
@@ -138,12 +134,12 @@ export async function revokeShareLink(
  * a window did. The workstation is read at each call (it registers after start); `endSessions` re-checks the relay's
  * live sessions after a revoke.
  */
-export function shareLinksOver(ports: { request: SessionRequest; workstation: () => string | null; endSessions?: () => Promise<void>; rereadRole?: () => Promise<TynnRole | null> }) {
-    // Tynn's 404, worded from the role read again (Tynn #963): a restricted machine's share links of ANOTHER machine stay refused; only {ok, reason} leaves.
+export function shareLinksOver(ports: { request: SessionRequest; workstation: () => string | null; endSessions?: () => Promise<void>; stillSignedIn?: () => Promise<boolean> }) {
+    // Tynn's 404 is the same for a sign-in that ended and for a machine it does not show: which of the two is asked (Tynn #963).
     const worded = async <R extends { ok: true }>(pending: Promise<R | ShareRefusal>): Promise<R | { ok: false; reason: string }> => {
         const r = await pending;
         if (r.ok) return r;
-        if (r.refusedByTynn && ports.rereadRole && (await ports.rereadRole().catch(() => null)) === TYNN_ROLE_RESTRICTED) return { ok: false, reason: RESTRICTED_SHARE_REFUSAL };
+        if (r.refusedByTynn && ports.stillSignedIn && await ports.stillSignedIn().catch(() => false)) return { ok: false, reason: SIGNED_IN_SHARE_REFUSAL };
         return { ok: false, reason: r.reason };
     };
     return {

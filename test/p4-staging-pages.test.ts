@@ -179,7 +179,7 @@ describe('7B bounded metadata pages over the admitted local door', () => {
         expect(source.close).toHaveBeenCalledTimes(8); void calls;
     });
     const nonlocals: Array<[string, PreAuth | 'tailnet', boolean]> = [
-        ['owner', 'tailnet', false], ['relay', { label: 'owner', isOwner: true, workspaceId: null, readonly: false }, false],
+        ['owner', 'tailnet', false], ['relay', { label: 'owner', isOwner: true, workspaceId: null, readonly: false, station: 'ws_laptop' }, false],
         ['guest', { label: 'guest', isOwner: false, workspaceId: 'ws', readonly: false }, false],
         ['readonly', { label: 'read', isOwner: false, workspaceId: 'ws', readonly: true }, false], ['phone', 'tailnet', true],
     ];
@@ -236,7 +236,7 @@ describe('7B bounded metadata pages over the admitted local door', () => {
         expect(b.size).toBe(bytes.length); expect(await local.uploads!.abort(b.id)).toEqual({ aborted: true });
         expect(await local.pages!.readAll('chat-drafts', 'ref_all')).toEqual(items);
         expect(f.calls.filter(c => c.method === 'localUpload.chunk').map(c => c.args[1])).toEqual([0, 1]);
-        const remote = await f.client({ label: 'owner', isOwner: true, workspaceId: null, readonly: false });
+        const remote = await f.client({ label: 'owner', isOwner: true, workspaceId: null, readonly: false, station: 'ws_laptop' });
         expect((remote as unknown as { uploads?: unknown }).uploads).toBeUndefined(); expect((remote as unknown as { pages?: unknown }).pages).toBeUndefined();
     });
 });

@@ -57,7 +57,7 @@ function serve(api: HostApi) {
     };
     const connectRelay = async () => {
         const pair = inMemoryPair();
-        accept({ ...pair.server, remoteAddress: 'relay:x', preAuth: { label: 'pat', isOwner: true, workspaceId: null, readonly: false } });
+        accept({ ...pair.server, remoteAddress: 'relay:x', preAuth: { label: 'pat', isOwner: true, station: 'ws_laptop', workspaceId: null, readonly: false } });
         const client = connectRemote(pair.client, { kind: 'relay' }, 'pat');
         closers.push(() => client.close());
         expect(await client.ready).toEqual({ ok: true });
