@@ -23,6 +23,7 @@ import { SCHEDULE_PRESETS, nextRunWords } from '../../core/flow-schedule.js';
 import type { FlowRecord, FlowRun } from '../../main/flow-store.js';
 import type { FeatureAction, FeatureData } from '../features.js';
 import { LookOff, OnlyLookLine, useOnlyLook } from '../only-look.js';
+import { useWindowLook } from '../window-look.js';
 
 /**
  * THE FLOW EDITOR, IN A WINDOW OF ITS OWN (genie#1204 item 1). Genie 1's editor (renderer/pages/flow-editor.tsx and
@@ -70,6 +71,7 @@ export function FlowEditorWindow({ flowId, workspaceId, run: openRun = null, hib
     const flows = data.flows?.flows ?? null;
     // Put on View while this window is open (Tynn #1265): the canvas stays as it is, and nothing is saved, run or stopped.
     const looking = useOnlyLook() !== null;
+    const look = useWindowLook();
     // GENIE'S TOOLS AS STEPS (genie#1204): their kinds arrive in the snapshot and are registered BEFORE any graph is read
     // or the canvas mounts — a canvas that mounted first would draw them as bare boxes (Genie 1's lesson,
     // FlowEditorPanel.tsx:43-54). Idempotent, so every render may call it.
@@ -198,7 +200,8 @@ export function FlowEditorWindow({ flowId, workspaceId, run: openRun = null, hib
                     ))}
                 </ul>
             ) : null}
-            <div ref={shell} className="min-h-0 flex-1">
+            {/* fancy-flow's side panels take the computer's look unless something around them says light (its styles.css): the canvas alone says it for itself. */}
+            <div ref={shell} className={`min-h-0 flex-1 ${look === 'light' ? 'ff-canvas--light' : ''}`}>
                 {run !== null && flow ? (
                     <FlowRunOverlay
                         key={`${viewing}:${run.at}`}

@@ -1,5 +1,8 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -15,6 +18,7 @@ import { refusedWords } from '../src/core/mcp-wait.js';
 import { findRows, ledgerRow, LedgerRowCache, type TimedEvent } from '../src/core/stream-view.js';
 import { firstLineOf, readTimed, timedText } from '../src/core/timed-text.js';
 import { workspaceDashboard } from '../src/core/workspace-dashboard.js';
+import { FlowStore, RUN_LOG_LIMIT } from '../src/main/flow-store.js';
 import { AccountsChip } from '../src/renderer/components/AccountsChip.js';
 import { ChatFlyout } from '../src/renderer/components/ChatFlyout.js';
 import { FlowRunOverlay } from '../src/renderer/components/FlowEditorWindow.js';
@@ -243,13 +247,42 @@ describe('what the window is given, and where it says it', () => {
         expect(findRows(rows, 'Jan 9')).toEqual([]);
     });
 
+    it('Genie’s own words after it are never folded: who can be signed in to, and what becomes of what was sent', () => {
+        london();
+        const view = sent(activeOutView({ kind: 'no-room', active: { id: 'a', label: 'Harbour' }, resetsAtMs: MOMENT, signedOut: { id: 'b', label: 'The account of the lab. Second floor' } } as never)!);
+        tokyo(); vi.useFakeTimers({ toFake: ['Date'], now: NOW });
+        const drawn = ledgerRow(line({ message: view.words, ...asNotice(view) }));
+        expect([drawn.main, drawn.clamp, drawn.expandable]).toEqual([`No signed-in Claude account has room: Harbour is out until ${TOKYO}. The account of the lab. Second floor has room but is not signed in. What you send waits and goes then.`, false, false]);
+    });
+
+    it('a short reason of another program stands with them', () => {
+        london();
+        const view = sent(activeOutView({ kind: 'failed', active: { id: 'a', label: 'Harbour' }, resetsAtMs: MOMENT, other: { id: 'b', label: 'Lab', leftPct: 40 }, reason: 'it is signed out' } as never)!);
+        tokyo(); vi.useFakeTimers({ toFake: ['Date'], now: NOW });
+        const drawn = ledgerRow(line({ message: view.words, ...asNotice(view) }));
+        expect([drawn.main, drawn.expandable]).toEqual([`Harbour is out until ${TOKYO}. Genie could not switch to Lab: it is signed out`, false]);
+    });
+
+    it('a flow’s log keeps each time beside its own line, over the cut to its last lines and a restart', async () => {
+        const dir = await mkdtemp(join(tmpdir(), 'limit-times-'));
+        try {
+            const store = await FlowStore.open(dir), flow = await store.create({ workspaceId: 'w', name: 'nightly', document: { version: 1, graph: { nodes: [], edges: [] } } as never, by: { kind: 'user', label: 'you' } as never, armed: false });
+            const said = timedText('it resumes at ', { at: MOMENT }), lines = Array.from({ length: RUN_LOG_LIMIT + 3 }, (_, i) => `line ${i}`);
+            await store.recordRun(flow.id, { trigger: 'manual', outcome: 'ran', startedAt: NOW, log: [...lines, said.text, 'last'], logTimes: [...lines.map(() => []), said.times, []] });
+            const run = (await FlowStore.open(dir)).get(flow.id)!.runs.at(-1)!, n = run.log!.indexOf(said.text);
+            expect([run.log!.length, run.logTimes!.length, n]).toEqual([RUN_LOG_LIMIT, RUN_LOG_LIMIT, RUN_LOG_LIMIT - 2]);
+            expect(run.logTimes!.map((t) => t.length)).toEqual(run.log!.map((_, i) => (i === n ? 1 : 0)));
+            expect(run.logTimes![n]).toEqual(said.times);
+        } finally { await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
+    });
+
     it('another program’s words after it open on a click, and are found', () => {
         london();
         const view = sent(activeOutView({ kind: 'failed', active: { id: 'a', label: 'Harbour' }, resetsAtMs: MOMENT, other: { id: 'b', label: 'Lab', leftPct: 40 }, reason: `the server said ${'no '.repeat(60)}end` } as never)!);
         const event = line({ message: view.words, ...asNotice(view) });
         tokyo(); vi.useFakeTimers({ toFake: ['Date'], now: NOW });
         const drawn = ledgerRow(event);
-        expect([drawn.main, drawn.clamp, drawn.expandable]).toEqual([`Harbour is out until ${TOKYO}. …`, false, true]);
+        expect([drawn.main, drawn.clamp, drawn.expandable]).toEqual([`Harbour is out until ${TOKYO}. Genie could not switch to Lab: …`, false, true]);
         expect(drawn.full).toContain(`until ${TOKYO}. Genie could not switch to Lab: the server said no`);
         expect(findRows([event], 'could not switch')).toHaveLength(1);
         const foreign = ledgerRow(line({ message: `Queued input was not delivered: ${'x'.repeat(200)}` }));

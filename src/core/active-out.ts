@@ -122,6 +122,8 @@ export interface ActiveOutView {
     readonly words: string;
     /** The times in `words`, which the window words for its reader (core/timed-text.ts, Tynn #1735). Absent = none, or an older host. */
     readonly times?: readonly TimeInText[];
+    /** Where in `words` the reason begins that another program gave. Absent = all Genie's own words. */
+    readonly foreignFrom?: number;
     readonly switchTo?: { readonly id: string; readonly label: string };
     /** `switchTo` is the way back to the account that was left (Tynn #1428, core/switch-back.ts). */
     readonly back?: true;
@@ -136,7 +138,7 @@ export interface ActiveOutView {
 export function activeOutView(out: ActiveOut, provider = 'claude'): ActiveOutView | null {
     if (out.kind === 'fine') return null;
     const said = activeOutText(out, provider);
-    return { words: said.text, times: said.times, ...(out.kind === 'ask' || out.kind === 'failed' ? { switchTo: { id: out.other.id, label: out.other.label } } : out.kind === 'switch' ? { calm: true as const } : {}) };
+    return { words: said.text, times: said.times, ...(out.kind === 'failed' ? { foreignFrom: said.text.length - out.reason.length } : {}), ...(out.kind === 'ask' || out.kind === 'failed' ? { switchTo: { id: out.other.id, label: out.other.label } } : out.kind === 'switch' ? { calm: true as const } : {}) };
 }
 
 export interface ActiveOutPorts {
@@ -236,5 +238,6 @@ export class ActiveOutService {
     }
 }
 
-/** How its line goes into an agent's stream: the sentence that says until when is never cut, and its times go with it. */
-export const asNotice = (view: ActiveOutView): { readonly whole: true; readonly times?: readonly TimeInText[] } => ({ whole: true, ...(view.times ? { times: view.times } : {}) });
+/** How its line goes into an agent's stream: Genie's own words are never cut, and its times go with it. */
+export const asNotice = (view: ActiveOutView): { readonly whole: true; readonly times?: readonly TimeInText[]; readonly foreignFrom?: number } =>
+    ({ whole: true, ...(view.times ? { times: view.times } : {}), ...(view.foreignFrom === undefined ? {} : { foreignFrom: view.foreignFrom }) });

@@ -37,15 +37,21 @@ describe('reading the update', () => {
     it('every command and skill, its source, the plugins and the subagents', () => {
         const ext = extensionsFrom(UPDATE)!;
         expect(ext.commands).toEqual([
-            { name: 'help', description: 'Command', source: 'command' },
-            { name: 'genie-handoff', description: 'Skill', source: 'skill' },
-            { name: 'plugin-dev:skill-development', description: 'Skill', source: 'skill' },
+            { name: 'help', description: '', source: 'command' },
+            { name: 'genie-handoff', description: '', source: 'skill' },
+            { name: 'plugin-dev:skill-development', description: '', source: 'skill' },
         ]);
         expect(ext.plugins).toEqual([
             { name: 'code-simplifier', source: 'code-simplifier@example.org', version: '1.0.0' },
             { name: 'plugin-dev', source: null, version: null },
         ]);
         expect(ext.subagents).toEqual(['Explore', 'Plan']);
+    });
+
+    it('a description that is only the word for its kind is none; one that begins with it is kept (Tynn #1844)', () => {
+        const read = (description: string) => extensionsFrom({ sessionUpdate: 'available_commands_update', availableCommands: [{ name: 'x', description }] })!.commands[0]!.description;
+        for (const word of ['Command', 'command', 'Skill', ' skill. ', 'COMMAND']) expect(read(word), word).toBe('');
+        for (const words of ['Command the crew', 'Skill for tests', 'Commands', 'What x does.']) expect(read(words)).toBe(words);
     });
 
     it('a provider’s own update with no _meta: commands, sources unknown, plugins and subagents NOT reported (null, not [])', () => {
@@ -60,9 +66,9 @@ describe('reading the update', () => {
 
     it('the composer menu: names with the slash, the description as the hint', () => {
         expect(toPromptCmds(extensionsFrom(UPDATE)!.commands)).toEqual([
-            { name: '/help', hint: 'Command' },
-            { name: '/genie-handoff', hint: 'Skill' },
-            { name: '/plugin-dev:skill-development', hint: 'Skill' },
+            { name: '/help', hint: '' },
+            { name: '/genie-handoff', hint: '' },
+            { name: '/plugin-dev:skill-development', hint: '' },
         ]);
         expect(toPromptCmds(null)).toEqual([]);
     });

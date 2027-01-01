@@ -18,7 +18,7 @@ export type MachineFeatureServices = Pick<WindowServices, 'remote' | 'pairing' |
 };
 export type MachineFeaturePorts = Pick<FeaturePorts, 'tynnAccount' | 'githubAccount' | 'keyring' | 'issueWatch'
     | 'issueWatchRefresh' | 'issueWatchSetRepo' | 'storage' | 'kept' | 'tailscale' | 'firewall' | 'toolchain' | 'tynnWorkstation'
-    | 'remoteAccess' | 'appVersion' | 'whatsNew' | 'genieMcp'>;
+    | 'remoteAccess' | 'appVersion' | 'whatsNew' | 'whatsNewAsked' | 'whatsNewSeen' | 'genieMcp'>;
 
 /** The account, or a refusal in words: without one nothing pretends to sign in. */
 function tynnAccountOf(ports: MachineFeaturePorts): TynnAccountPort {
@@ -256,10 +256,11 @@ export async function applyMachineFeatureAction(services: MachineFeatureServices
             break;
         // WHAT'S NEW (Tynn #762): asked for again from Help; closing records the version as seen.
         case 'whatsNew.show':
+            ports.whatsNewAsked?.();
             next.whatsNewShown = true;
             break;
         case 'whatsNew.close':
-            await services.settings.set('whats_new_seen_version', action.version);
+            await services.settings.set('whats_new_seen_version', ports.whatsNewSeen?.(action.seen) ?? action.version);
             next.whatsNewShown = false;
             break;
         case 'workspace.untrust': {

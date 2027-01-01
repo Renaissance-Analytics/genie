@@ -1,5 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import { releaseChoices } from '../src/core/release-picker.js';
 import { detailsBody, homeActionRequest, parseHome, parseTynnPage, tynnPagePath, TYNN_FIRST_SECTION, TYNN_PAGES, TYNN_SECTIONS } from '../src/core/tynn-pages.js';
 import { TynnHomePanel } from '../src/renderer/components/TynnHomePanel.js';
 import { TynnTab } from '../src/renderer/components/TynnTab.js';
@@ -65,8 +66,9 @@ describe('reading the Home', () => {
         expect(home.details).toBeNull();
         const d = home.dashboard!;
         expect(d.range).toBe(30);
-        // #848: the picker's releases are the current roadmap only, so the released v0 is not offered.
-        expect(d.releases.map((v) => v.id)).toEqual(['v1']);
+        // #848, #1815: the page keeps them all; the picker offers the released v0 only when asked to.
+        expect(d.releases.map((v) => v.id)).toEqual(['v1', 'v0']);
+        expect([false, true].map((shipped) => releaseChoices(d.releases, shipped).map((v) => v.value))).toEqual([['v1'], ['v1', 'v0']]);
         expect(d.sliceStates).toMatchObject({ ready: 1, running: 1, blocked: 1, accepted: 3 });
         expect(d.release).toMatchObject({ id: 'v1', completedTasks: 5, totalTasks: 10, completedSlices: 1, totalSlices: 3, cycleTimeDays: 2.5, creep: { atActivation: 8, addedAfter: 2 }, window: { endsAt: '2026-11-15' } });
         expect(d.release!.forecast).toEqual({ tone: 'on_track', label: 'On track', etaDate: '2026-11-10', targetDate: '2026-11-15', daysDelta: 5, remaining: 5 });

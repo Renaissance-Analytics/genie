@@ -2824,7 +2824,7 @@ export class SessionHost {
         if (carried !== null) entry.session.carry(carried);
         const words = newChatWords({ agentName: record.name, gone, carried, spoken: (record.lastTurn ?? 0) > 0 });
         entry.readingRecord = false;
-        if (words !== null) entry.session.notice(words, { chat: true });
+        if (words !== null) entry.session.notice(words, { chat: true, carries: carried });
         this.#releaseWork(entry);
         this.#emit(record.id);
     }

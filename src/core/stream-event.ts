@@ -219,6 +219,8 @@ export type StreamEvent =
           times?: readonly TimeInText[];
           /** Never cut to a line in the stream: it says until when, or what becomes of what the person sent (Tynn #1735). */
           whole?: true;
+          /** Where in `message` another program's own words begin: with `whole`, long ones are folded there (Tynn #1735). Absent = all Genie's. */
+          foreignFrom?: number;
           /** Host-authored reference to the actual visible command, available before completion (#633). */
           commandRun?: CommandRunRef;
           /** The provider's own command this row says was run (Tynn #1549): `compact`. Minted by the session, never read off the wire. */

@@ -53,11 +53,3 @@ export function readTimed(text: string, times: unknown, nowMs: number = Date.now
     }
     return said + text.slice(done);
 }
-
-/** Up to the end of the sentence its last time is in, where more than a line follows; `null` = it is read whole. */
-export function timedSentence(text: string, times: readonly TimeInText[] | undefined, line: number): string | null {
-    const last = Array.isArray(times) ? times.at(-1) : undefined;
-    if (last === undefined) return null;
-    const end = text.slice(last.to).search(/[.!?;](\s|$)/);
-    return end < 0 || text.length - (last.to + end + 1) <= line ? null : text.slice(0, last.to + end + 1);
-}

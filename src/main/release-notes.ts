@@ -13,7 +13,7 @@ const files: Record<string, string> = (() => {
         // Source-mode host tools/tests run through Node/tsx, which has no Vite glob transform.
         // Read the same documents; never substitute empty notes or hide a missing/unreadable source book.
         const directory = new URL('../../docs/releases/', import.meta.url);
-        return Object.fromEntries(readdirSync(directory).filter(name => /^v.+\.md$/.test(name))
+        return Object.fromEntries(readdirSync(directory).filter(name => /^(?:(?:host|client|browser)-)?v.+\.md$/.test(name))
             .map(name => [new URL(name, directory).href, readFileSync(new URL(name, directory), 'utf8')]));
     }
 })();
@@ -21,6 +21,14 @@ const files: Record<string, string> = (() => {
 export const RELEASE_NOTES: Readonly<Record<string, string>> = Object.fromEntries(
     Object.entries(files).flatMap(([path, text]) => {
         const match = /\/v([^/]+)\.md$/.exec(path);
+        return match ? [[match[1]!, text]] : [];
+    }),
+);
+
+/** Each part's notes by its release's tag, `host-v<build>` (Tynn #1075): the launcher's host, client and Browser have releases of their own. */
+export const PART_NOTES: Readonly<Record<string, string>> = Object.fromEntries(
+    Object.entries(files).flatMap(([path, text]) => {
+        const match = /\/((?:host|client|browser)-v[^/]+)\.md$/.exec(path);
         return match ? [[match[1]!, text]] : [];
     }),
 );

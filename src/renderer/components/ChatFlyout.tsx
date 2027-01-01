@@ -1530,8 +1530,9 @@ const KeptDraft = memo(
  */
 export function ChatCarriedRow({ m }: { m: ChatThreadMessage }) {
     return (
-        <details data-chat-message={m.id} data-who="system" data-chat-carried="" className="max-w-[94%] text-[12px] text-[var(--fg-3)]">
+        <details data-chat-message={m.id} data-who="system" data-chat-carried="" className="group/carried max-w-[94%] text-[12px] text-[var(--fg-3)]">
             <summary className="group flex cursor-pointer select-none items-center gap-1.5 font-mono text-[11px] hover:text-[var(--fg-2)]">
+                <span data-opens="" className="shrink-0 group-open/carried:rotate-90"><Icon name="chevron-right" size="xs" /></span>
                 <Icon name="arrow-right-left" size="xs" />
                 <span className="group-hover:underline">{personLine(m.text)}</span>
             </summary>

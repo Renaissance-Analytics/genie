@@ -11,7 +11,7 @@ import { costWords } from './cost-words.js';
 import type { OpenCallState } from './call-state.js';
 import type { PromptDelivery } from './prompt-delivery.js';
 import type { LiveSession } from './roster.js';
-import { readTimed, timedSentence } from './timed-text.js';
+import { readTimed } from './timed-text.js';
 
 /**
  * HOW THE STREAM IS READ — the ledger's presentation decisions, with no React in sight.
@@ -597,8 +597,11 @@ export function ledgerRow(row: TimedEvent, context: RowContext = {}): LedgerRow 
 
 function noticeWords(e: Extract<StreamEvent, { kind: 'notice' }>): Pick<LedgerRow, 'main'> & Partial<LedgerRow> {
     if (e.headroom) return { main: headroomLine(e.headroom, e.account ?? null), clamp: false };
-    const full = readTimed(e.message, e.times), sentence = e.whole && !e.commandRun ? timedSentence(e.message, e.times, NOTICE_LINE) : null;
-    if (sentence !== null) return { main: `${readTimed(sentence, e.times)} …`, clamp: false, expandable: true, full };
+    const full = readTimed(e.message, e.times), from = e.foreignFrom;
+    // Genie's own words stand; a long text of another program after them opens (Tynn #1735).
+    if (e.whole && from !== undefined && e.message.length - from > NOTICE_LINE) {
+        return { main: `${readTimed(e.message.slice(0, from).trimEnd(), (e.times ?? []).filter((t) => t.to <= from))} …`, clamp: false, expandable: true, full };
+    }
     if (e.whole) return { main: full, clamp: false };
     return { main: full, ...(!e.commandRun && e.message.length > NOTICE_LINE ? { expandable: true, full } : {}) };
 }
