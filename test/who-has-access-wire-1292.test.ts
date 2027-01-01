@@ -25,7 +25,7 @@ const ARGS: Readonly<Record<string, unknown>> = { 'access.newLink': { workspaceI
 const MORE: Readonly<Record<string, readonly unknown[]>> = { 'contacts.change': [{ askEachVisit: true }], 'contacts.show': [['agent_1'], ['agent_2']] };
 const argsOf = (m: string): unknown[] => [ARGS[m], ...(MORE[m] ?? [])];
 const asked = { read: vi.fn(async () => ({ state: 'signed-out' as const })), newLink: vi.fn(async () => ({ ok: false as const, reason: 'x' })), endLink: vi.fn(async () => ({ ok: true as const })), takeAway: vi.fn(async () => ({ ok: true as const })),
-    lock: vi.fn(async () => ({ ok: true as const })), remove: vi.fn(async () => ({ ok: true as const })), addAgain: vi.fn(async () => ({ ok: true as const })) };
+    lock: vi.fn(async () => ({ ok: true as const })), remove: vi.fn(async () => ({ ok: true as const })), addAgain: vi.fn(async () => ({ ok: true as const })), cancelAddAgain: vi.fn(async () => ({ ok: true as const })) };
 const done = () => vi.fn(async () => ({ ok: true as const }));
 const contacts = { read: vi.fn(async () => ({ machine: 'here', contacts: [], unsaved: [], invitations: [], agents: [], trouble: null })), invite: vi.fn(async () => ({ ok: true as const, url: 'a link' })), withdraw: done(), open: vi.fn(async () => ({ ok: false as const, reason: 'x' })),
     accept: done(), decline: done(), change: done(), show: done(), cut: vi.fn(async () => ({ ok: true as const, told: true })) };

@@ -300,7 +300,7 @@ export async function twoGenies({ out, host = {}, viewer = {}, second = null, gr
             const code = /(?:^|;)[ ]*genie_token=([A-Za-z0-9]{64})/.exec(String(req.headers.cookie ?? ''))?.[1];
             if (path === '/api/v1/me' && auth === '' && codes.has(code)) {
                 const { person: who, pairing } = codes.get(code);
-                codes.delete(code); people.set(pairing, who);
+                codes.delete(code); people.set(pairing, { ...who, since: Date.now() });
                 return reply(200, { id: who.id, name: who.name, email: who.email, pairing_token: pairing, pairing_scopes: SCOPES });
             }
             if (path === '/api/v1/pairing-token' && req.method === 'DELETE' && people.delete(auth.replace(/^Bearer /, ''))) return reply(200, { revoked: true });
@@ -320,6 +320,8 @@ export async function twoGenies({ out, host = {}, viewer = {}, second = null, gr
             if (!person) return reply(404, { message: 'Not Found' });
             if (path === '/api/v1/me') return reply(200, { id: person.id, name: person.name, email: person.email });
             if (path === '/api/v1/projects') return reply(200, { data: [] });
+            // `state.removedAt`: as Tynn does it, a sign-in from before the removal adds nothing back (Tynn #1790).
+            if (path === '/api/v1/workstations/self-register' && person.side === 'host' && state.removed && state.removedAt !== undefined && (person.since ?? 0) <= state.removedAt) { state.refusedOld = (state.refusedOld ?? 0) + 1; return reply(410, { error: 'workstation_removed', message: 'This machine was removed from Tynn.' }); }
             if (path === '/api/v1/workstations/self-register' && person.side === 'host') { state.registered = (state.registered ?? 0) + 1; state.removed = false; }
             if (path === '/api/v1/workstations/self-register') return reply(201, { workstation: { id: person.workstation }, enrollment: { workstation_id: person.workstation, secret: 'enroll-once' } });
             if (path === `/api/v1/workstations/${person.workstation}/enroll`) { state.enrolled.set(person.workstation, body.host_public_key); return reply(200, { ok: true }); }

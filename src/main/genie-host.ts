@@ -368,6 +368,7 @@ import { CAP_CROSS_STATION, CROSS_STATION_MAIL, sharedWorkspaceId } from '../cor
 import { deviceSocket } from './device-socket.js';
 import { configWriter, removeEarlierStopHook, writeWorkspaceConfig } from './workspace-config-sync.js';
 import { deviceTokenStore } from './device-tokens.js';
+import { AddAgain } from './add-again.js';
 import { KeyringService, restartBrowserOnUnlock } from './keyring-service.js';
 import { hostTynnRecovery, wallClockJumps } from './host-tynn-recovery.js';
 import { hostTynnPorts } from './host-tynn-account.js';
@@ -1750,7 +1751,9 @@ async function main(): Promise<void> {
     let lookWhoIsHeld: (now?: true) => void = () => {};
     /** Said once remote access, this machine's lock and its shared sites stand, below: Tynn may answer before that (Tynn #1732). */
     let letsPeopleIn!: () => void;
+    let addAgainNow: AddAgain | null = null;
     const relayHostService: RelayHostService = new RelayHostService({
+        addingAgain: () => addAgainNow?.view() ?? {},
         ready: new Promise<void>((resolve) => { letsPeopleIn = resolve; }),
         managed: managed !== null,
         account: () => tynnAccountNow,
@@ -1974,6 +1977,22 @@ async function main(): Promise<void> {
         schedule: (ms, fn) => { const t = setTimeout(fn, ms); t.unref?.(); return () => clearTimeout(t); },
         log: say,
     });
+    const addAgain: AddAgain = new AddAgain({
+        // Added again it is another machine to Tynn: whether that one is locked is asked at once.
+        add: async () => { const added = await relayHostService.addAgain(); if (added.ok) await machineLock.check(); return added; },
+        startSignIn: async (context) => {
+            const account = await tynnOpening, ui = context ? featureCallers.presentation(context) : null;
+            if (featureKeyring.dump().view) throw new Error('No keyring is answering, so a sign-in could not be kept. Set one up in Settings, under Integrations.');
+            const started = await account.startSignIn();
+            // No browser here: its link is on the page, for another device.
+            await ui?.openExternal?.(started.url).catch(() => {});
+            return started;
+        },
+        schedule: (ms, fn) => { const t = setTimeout(fn, ms); t.unref?.(); return () => clearTimeout(t); },
+        changed: () => relayHostService.addingChanged(),
+    });
+    addAgainNow = addAgain;
+    void tynnOpening.then((account) => { account.onSignedIn(() => { void addAgain.signedIn(); }); }, () => {});
     // Settings > Network > Who has access (Tynn #1292): this machine's people and share links, as Tynn has them.
     const accessPort = whoHasAccess({
         ready: () => tynnOpening,
@@ -1982,8 +2001,9 @@ async function main(): Promise<void> {
         register: () => relayHostService.register(),
         endSessions: async () => { await relayHostService.call('revalidate', []); },
         removed: (id) => relayHostService.removed(id),
-        // Added again it is another machine to Tynn: whether that one is locked is asked at once.
-        addAgain: async () => { const added = await relayHostService.addAgain(); if (added.ok) await machineLock.check(); return added; },
+        addAgain: (context) => addAgain.press(context),
+        cancelAddAgain: () => addAgain.cancel(),
+        addingAgain: () => addAgain.view(),
         locked: (id) => machineLock.lockedHere(id),
         notLetIn: (id, count) => relayHostService.notLetIn(id, count),
         log: say,

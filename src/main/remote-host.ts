@@ -377,7 +377,7 @@ function withoutRemoteSecrets(value: unknown): unknown {
     const remote = (value as { remote: unknown }).remote;
     if (typeof remote !== 'object' || remote === null) return value;
     const own = (remote as { tynnWorkstation?: unknown }).tynnWorkstation;
-    const { notLetIn: _owners, ...tynnWorkstation } = (typeof own === 'object' && own !== null ? own : {}) as Record<string, unknown>;
+    const { notLetIn: _owners, adding: _adding, ...tynnWorkstation } = (typeof own === 'object' && own !== null ? own : {}) as Record<string, unknown>;
     return { ...value, remote: { ...remote, ...(typeof own === 'object' && own !== null ? { tynnWorkstation } : {}), pin: null, devices: [], connections: [], pairRequests: [] } };
 }
 

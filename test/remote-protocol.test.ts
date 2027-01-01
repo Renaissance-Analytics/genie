@@ -174,7 +174,7 @@ describe('the capability table', () => {
         // 228 with who has access to this machine (Tynn #1292): `access.read`, `.newLink`, `.endLink` and `.takeAway`, all local.
         expect((['access.read', 'access.newLink', 'access.endLink', 'access.takeAway'] as const).map((m) => capabilityOf(m))).toEqual(['local', 'local', 'local', 'local']);
         // 232 with locking it, narrowing whom it lets in, taking it off Tynn and adding it again (Tynn #1293), all local; nothing unlocks or widens.
-        expect((['access.lockMachine', 'access.remove', 'access.addAgain'] as const).map((m) => capabilityOf(m))).toEqual(['local', 'local', 'local']);
+        expect((['access.lockMachine', 'access.remove', 'access.addAgain', 'access.cancelAddAgain'] as const).map((m) => capabilityOf(m))).toEqual(['local', 'local', 'local', 'local']);
         expect(REMOTE_METHODS.filter((m) => m.startsWith('access.'))).toHaveLength(7);
         // 234 with an entry of a workspace's .codex/config.toml switched off and put back (Tynn #1246): writes, agent-scoped, with full control.
         for (const method of ['agents.switchOffCodexEntry', 'agents.putBackCodexEntry'] as const) { expect(capabilityOf(method)).toBe('write'); expect(AGENT_SCOPED_METHODS).toContain(method); }

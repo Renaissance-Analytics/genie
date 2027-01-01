@@ -81,7 +81,7 @@ export type ComplianceMethod = (typeof COMPLIANCE_METHODS)[number];
  */
 export const ACCESS_METHODS = ['access.read', 'access.newLink', 'access.endLink', 'access.takeAway',
     // Lock it, take it off Tynn and put it back (Tynn #1293). There is no unlock: that is Tynn's.
-    'access.lockMachine', 'access.remove', 'access.addAgain'] as const;
+    'access.lockMachine', 'access.remove', 'access.addAgain', 'access.cancelAddAgain'] as const;
 export type AccessMethod = (typeof ACCESS_METHODS)[number];
 
 /**
@@ -658,6 +658,7 @@ const CAPABILITIES: Readonly<Record<RemoteMethod, RemoteCapability>> = {
     'access.lockMachine': 'local',
     'access.remove': 'local',
     'access.addAgain': 'local',
+    'access.cancelAddAgain': 'local',
 };
 
 /**
