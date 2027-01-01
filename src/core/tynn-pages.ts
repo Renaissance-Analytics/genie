@@ -279,11 +279,23 @@ export const HOME_FIELDS = {
     workflow: ['versioning_pattern', 'versioning_patterns', 'auto_version_number', 'max_active_releases', 'feature_locking', 'rules_url', 'can_open_rules'],
 } as const;
 export const HOME_DETAILS = ['can_edit', 'identity', 'vision', 'ai_guidance', 'knowledge', 'repositories', 'members', 'agents', 'workflow', 'approvals', 'related'] as const;
+/** What Tynn's Details answer and the page does not show yet, and the Slice that brings it. */
+export const HOME_DETAILS_GAPS: Readonly<Record<string, string>> = {
+    new_work: 'Who may start new work where: shown with the rest of the Details (Tynn #1829)',
+    invitations: 'The people asked to join: shown with the rest of the Details (Tynn #1829)',
+};
+/** Their rows' fields, for the same reason. */
+export const HOME_FIELD_GAPS: Readonly<Record<string, string>> = {
+    newWork: HOME_DETAILS_GAPS.new_work!,
+    newWorkRepository: HOME_DETAILS_GAPS.new_work!,
+    newWorkProblem: HOME_DETAILS_GAPS.new_work!,
+    invitation: HOME_DETAILS_GAPS.invitations!,
+};
 /** The Details fields the web form saves (`manage/details`), each optional: one group saves at a time. */
 export const HOME_DETAILS_FIELDS = [
     'name', 'slug', 'vision', 'ai_guidance',
     'personas', 'strategic_themes', 'constraints', 'risk_register', 'technologies', 'scripts', 'integration_catalog', 'servers', 'design_tokens',
-    'feature_locking', 'auto_version_number', 'versioning_pattern', 'max_active_releases', 'is_ops_project', 'is_gapp', 'sacred_agent_name',
+    'feature_locking', 'auto_version_number', 'versioning_pattern', 'max_active_releases', 'is_gapp',
 ] as const;
 /** Who may save: the Details answer's own `can_edit` (Tynn still decides; a refusal is its 404). */
 export const HOME_WRITE_GUARD = 'can_edit';
