@@ -5,7 +5,7 @@ import { NO_TERMINALS } from '../src/renderer/bridge.js';
 import { Workspace } from '../src/renderer/components/Workspace.js';
 
 /**
- * THE STRIP OF TABS OVER A WORKSPACE'S PANES (Tynn #1723) never makes its page scroll sideways: what has no room goes on in a further row, and a long
+ * THE STRIP OF TABS OVER A WORKSPACE'S PANES (Tynn #1855) never makes its page scroll sideways: what has no room goes on in a further row, and a long
  * name is cut and says itself whole on hover. The widths themselves are measured in the real app (scripts/repo-files-foot-cdp.mjs).
  */
 const LONG = 'powershell-with-the-settings-of-the-spring-catalogue-and-its-suppliers';

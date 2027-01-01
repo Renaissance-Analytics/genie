@@ -8,7 +8,7 @@ export const FOLDERS_AFTER_MS = 1_000;
 export interface TerminalPlace { readonly folder?: string | undefined; readonly number?: number | undefined }
 
 /** Each terminal's place, asked for when they come on screen and again once they have printed. `ids` are those on screen ('' = none), `printed` moves with their output. */
-export function useTerminalFolders(terminals: Pick<GenieBridge['terminals'], 'list'>, workspaceId: string, ids: string, printed: number): Readonly<Record<string, TerminalPlace>> {
+export function useTerminalFolders(terminals: Pick<GenieBridge['terminals'], 'list'>, workspaceId: string, ids: string, printed: number | string): Readonly<Record<string, TerminalPlace>> {
     const [folders, setFolders] = useState<Readonly<Record<string, TerminalPlace>>>({});
     /** The terminals whose folders have been asked for since they came on screen: the first time does not wait, nor does one that comes. */
     const asked = useRef<string | null>(null);

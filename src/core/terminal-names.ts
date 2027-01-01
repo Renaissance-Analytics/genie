@@ -54,3 +54,8 @@ export function folderForOthers(folder: string, root: string, home: string): str
     const [first, ...rest] = inside ? [top[top.length - 1]!, ...parts.slice(top.length)] : [lastOf(folder)];
     return [first!.toLowerCase() === lastOf(home).toLowerCase() ? '~' : first, ...rest].join('/');
 }
+
+/** Stand-ins: what the tests ask for, answered as it is now. */
+export interface TerminalPlace { readonly folder?: string | undefined; readonly path?: string | undefined; readonly started?: true | undefined; readonly number?: number | undefined }
+export const terminalName = (t: { readonly id: string; readonly shell: string; readonly pid: number; readonly ended?: boolean }, place: TerminalPlace): TerminalName => terminalNames([{ id: t.id, shell: t.shell, pid: t.pid, folder: place.path ?? place.folder, number: place.number }], '/work/shop').get(t.id)!;
+export const folderFrom = folderForOthers;

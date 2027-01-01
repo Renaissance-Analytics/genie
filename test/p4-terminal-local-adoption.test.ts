@@ -87,11 +87,11 @@ it('native resize floors numbers without coercing non-numbers or adding a positi
     expect(await h.port.invoke('resize', ['live', -2.1, 0])).toBe(true);
     expect(h.calls.filter(call => call.method === 'resize').map(call => call.args)).toEqual([['live', -3, 0]]);
 });
-it('native list returns id, pid, shell, number and the whole folder for the named workspace; null is not a list-all request', async () => {
+it('native list returns id, pid, shell, number and the folder, its whole path too, for the named workspace; null is not a list-all request', async () => {
     const h = await nativeFixture();
     expect(await h.port.invoke('list', ['work'])).toEqual([{ id: 'live', pid: 41, shell: 'native-shell', number: 1 }]);
     Object.assign(h.records.get('live')!, { cwd: '/workspace/api', number: 3 });
-    expect(await h.port.invoke('list', ['work'])).toEqual([{ id: 'live', pid: 41, shell: 'native-shell', number: 3, folder: '/workspace/api' }]);
+    expect(await h.port.invoke('list', ['work'])).toEqual([{ id: 'live', pid: 41, shell: 'native-shell', number: 3, folder: 'workspace/api', path: '/workspace/api' }]);
     expect(await h.port.invoke('list', [null])).toEqual([]); expect(await h.port.invoke('list', ['missing'])).toEqual([]);
 });
 it('native attach uses one fresh snapshot and preserves its old public shape and UTF-16 text', async () => {
