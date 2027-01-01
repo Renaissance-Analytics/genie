@@ -65,7 +65,7 @@ describe('the notice', () => {
 });
 
 describe('the Tynn tab', () => {
-    const tynn = () => ({ page: vi.fn(async () => ({ ok: false as const, state: 'signed-out' as const, reason: 'Sign in to Tynn' })), board: vi.fn(async () => ({ ok: false as const, state: 'signed-out' as const, reason: 'Sign in to Tynn' })) });
+    const tynn = () => ({ page: vi.fn(async () => ({ ok: false as const, state: 'signed-out' as const, reason: 'Sign in to Tynn' })), act: vi.fn(async () => ({ ok: false as const, state: 'signed-out' as const, reason: 'Sign in to Tynn' })), board: vi.fn(async () => ({ ok: false as const, state: 'signed-out' as const, reason: 'Sign in to Tynn' })) });
 
     it('too old: the notice in place of the page, and no page is asked for', async () => {
         const h = tynn();

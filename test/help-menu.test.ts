@@ -85,6 +85,6 @@ describe('the wiring', () => {
     it('App: What’s new asked for over the page; closing goes through whatsNew.close', () => {
         const app = readFileSync('src/renderer/App.tsx', 'utf8');
         expect(app).toMatch(/if \(route === WHATS_NEW_ROUTE\) \{ onWhatsNew\(\); return; \}/);
-        expect(app).toMatch(/featureAct\(\{ kind: 'whatsNew\.close', version: features\.whatsNew!?\.version \}/);
+        expect(app).toContain("onClose={(seen) => { void featureAct({ kind: 'whatsNew.close', version: features.whatsNew!.version, ...(seen ? { seen } : {}) })");
     });
 });

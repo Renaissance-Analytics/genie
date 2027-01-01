@@ -54,8 +54,8 @@ describe('remote calls own transport-send failures and a closed link (#636)', ()
         ['agent restart', (client: RemoteClient) => client.bridge.agents.restart('agent_fixture', 'graceful')],
     ] as const)('%s returns a refusal when sending throws, rather than rejecting its answered contract', async (_label, request) => {
         const w = fixture(); await w.client.ready; w.failSend();
-        await expect(request(w.client)).resolves.toEqual({ ok: false, reason: 'the connection closed' });
-        expect(w.calls).toHaveLength(1); // Never replay a mutation whose delivery is uncertain.
+        await expect(request(w.client)).resolves.toEqual({ ok: false, reason: 'the connection closed', lost: true });
+        expect(w.calls).toHaveLength(1); // It went out, so its fate is not known (`lost`, Tynn #1718). Never replay a mutation whose delivery is uncertain.
     });
 
     it('a raw read still rejects with a closed-link reason when sending throws', async () => {
@@ -79,7 +79,7 @@ describe('remote calls own transport-send failures and a closed link (#636)', ()
     it('CONTROL: a close settles both kinds of call that were already in flight', async () => {
         const w = fixture(); await w.client.ready;
         const read = expect(w.client.bridge.snapshot()).rejects.toThrow(/^the connection closed$/);
-        const answer = expect(w.client.bridge.workspaces.listRepos('workspace_fixture')).resolves.toEqual({ ok: false, reason: 'the connection closed' });
+        const answer = expect(w.client.bridge.workspaces.listRepos('workspace_fixture')).resolves.toEqual({ ok: false, reason: 'the connection closed', lost: true });
         w.client.close(); await Promise.all([read, answer]);
         expect(w.calls.map((call) => call.method)).toEqual(['snapshot', 'workspaces.listRepos']);
     });

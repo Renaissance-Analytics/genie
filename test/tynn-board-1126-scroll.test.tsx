@@ -40,12 +40,12 @@ describe('opening Proposed shows it', () => {
         expect(lanes().scrollLeft).toBe(0);
     });
 
-    it('a board whose flow empties (a live update, the owner\'s case) opens Proposed and shows it', () => {
+    it('a board whose flow empties under the person (a live update) opens nothing and moves nothing (Tynn #1815)', () => {
         draw({ state: 'ready', view: MIXED });
         lanes().scrollLeft = 320;
         draw({ state: 'ready', view: OWNERS });
-        expect(host.querySelector('[data-tynn-lanes] > [data-tynn-column="proposed"]')).not.toBeNull();
-        expect(lanes().scrollLeft).toBe(0);
+        expect(host.querySelector('[data-tynn-lanes] > [data-tynn-column="proposed"]')).toBeNull();
+        expect(lanes().scrollLeft).toBe(320);
     });
 
     it('a re-read that leaves Proposed as it was moves nothing (control)', () => {

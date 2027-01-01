@@ -22,6 +22,7 @@ import { FilesHost } from '../src/main/files-host.js';
 import { GenCa } from '../src/main/gen-ca.js';
 import { applyMachinePath, machinePathStatus, nodeMachinePathFs, removeMachinePath } from '../src/main/machine-path.js';
 import { runOfficialTool } from '../src/main/official-tools.js';
+import { UnsentStore } from '../src/main/unsent-store.js';
 import { prepareQuestionVisuals, recordQuestionOnBoard } from '../src/main/question-visuals.js';
 import { changeProjectJson } from '../src/main/project-json.js';
 import { addRepoTo, listReposOf, removeRepoFrom } from '../src/main/repo-ops-host.js';
@@ -39,6 +40,8 @@ import { nodeWorkspaceFs } from '../src/main/workspace-fs.js';
 const hook = vi.hoisted(() => ({
     /** Every read of this path fails with the code. */
     fail: new Map<string, string>(),
+    /** Nothing can be moved away from this path: another program has it. */
+    stuck: new Set<string>(),
     /** After a read of the path, before whoever asked has it. */
     read: null as ((path: string) => unknown) | null,
     real: null as unknown as typeof import('node:fs'),
@@ -55,7 +58,10 @@ vi.mock('node:fs/promises', async (original) => {
 vi.mock('node:fs', async (original) => {
     const real = await original<typeof import('node:fs')>();
     hook.real = real;
-    const over = { readFileSync: (path: never, ...rest: never[]) => { refuse(path); return real.readFileSync(path, ...rest); } };
+    const over = {
+        readFileSync: (path: never, ...rest: never[]) => { refuse(path); return real.readFileSync(path, ...rest); },
+        renameSync: (from: never, to: never) => { if (hook.stuck.has(key(from))) throw Object.assign(new Error('EBUSY: held by the test'), { code: 'EBUSY' }); real.renameSync(from, to); },
+    };
     return { ...real, ...over, default: { ...real, ...over } };
 });
 
@@ -73,7 +79,7 @@ beforeEach(async () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
 });
 afterEach(async () => {
-    hook.fail.clear(); hook.read = null;
+    hook.fail.clear(); hook.stuck.clear(); hook.read = null;
     vi.restoreAllMocks();
     await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
 });
@@ -544,6 +550,63 @@ const SWALLOWS: Readonly<Record<string, readonly [times: number, why: typeof LOO
     'workspace-reads-api.ts': [1, LOOKED],
     'workspace-relocate-host.ts': [1, LOOKED],
 };
+
+describe('the messages that are not with their host yet (Tynn #1718)', () => {
+    const DESK = 'ws://desk', log: string[] = [];
+    const file = () => join(dir, 'unsent-messages.json');
+    const open = () => UnsentStore.open(dir, { log: (line) => log.push(line) });
+    const message = (text: string) => ({ id: text, chat: 'agent_a', text, pressedAt: text.length, state: 'here' as const });
+    const texts = (store: UnsentStore) => store.take(DESK, 1).map((m) => m.text).sort();
+    const lists = () => readdirSync(dir).filter((n) => n.startsWith('unsent-messages') && n.endsWith('.json'));
+    beforeEach(() => { log.length = 0; });
+
+    it.each(['EBUSY', 'EPERM', 'EACCES'])('%s: the list stays as it is, what is written meanwhile is as safe, and all of it is there once it can be read', async (code) => {
+        const first = open();
+        const bytesOf = await first.putFile(Uint8Array.from([1, 2, 3]));
+        first.save(DESK, { ...message('from before'), files: [{ id: 'f', name: 'a.png', type: 'image/png', size: 3, kept: bytesOf! }] }, 1);
+        const was = bytes(file());
+        hook.fail.set(key(file()), code);
+        const second = open();
+        expect(texts(second)).toEqual([]);
+        expect(log.join()).toContain(code);
+        second.save(DESK, message('meanwhile'), 1); second.save(DESK, message('sent meanwhile'), 1); second.drop(DESK, 'sent meanwhile');
+        expect(bytes(file()), 'never written over').toEqual(was);
+        expect(existsSync(join(dir, 'unsent-messages', bytesOf!)), 'nor is its file taken for one of no message').toBe(true);
+        const third = open();
+        expect(texts(third), 'started again, and it still cannot be read').toEqual(['meanwhile']);
+        third.save(DESK, message('the third'), 1);
+        expect(bytes(file())).toEqual(was);
+        hook.fail.clear();
+        third.save(DESK, message('the fourth'), 1);
+        expect(texts(open())).toEqual(['from before', 'meanwhile', 'the fourth', 'the third']);
+        expect(lists(), 'one list again').toEqual(['unsent-messages.json']);
+        expect(existsSync(join(dir, 'unsent-messages', bytesOf!))).toBe(true);
+    });
+    it('readable again at the next start: all of it is there, and a message that went is not', () => {
+        open().save(DESK, message('from before'), 1);
+        hook.fail.set(key(file()), 'EBUSY');
+        open().save(DESK, message('meanwhile'), 1);
+        hook.fail.clear();
+        const third = open();
+        expect(texts(third)).toEqual(['from before', 'meanwhile']);
+        third.drop(DESK, 'meanwhile');
+        expect(texts(open())).toEqual(['from before']);
+        expect(lists()).toEqual(['unsent-messages.json']);
+    });
+    it('one that is no list and cannot be set aside either: the same', () => {
+        put(file(), '{ not json');
+        hook.stuck.add(key(file()));
+        const store = open();
+        store.save(DESK, message('meanwhile'), 1);
+        expect(bytes(file()).toString()).toBe('{ not json');
+        expect(texts(open())).toEqual(['meanwhile']);
+        hook.stuck.clear();
+        store.save(DESK, message('later'), 1);
+        expect(texts(open())).toEqual(['later', 'meanwhile']);
+        const aside = readdirSync(dir).filter((n) => n.includes('.unreadable-'));
+        expect(aside.map((n) => bytes(join(dir, n)).toString())).toEqual(['{ not json']);
+    });
+});
 
 describe('a new place that takes a failed read for a missing file', () => {
     const READ = String.raw`(?:readFile(?:Sync|Text)?|readText)\(`;
