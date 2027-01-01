@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { answersAtOnce } from '../src/core/at-once.js';
 import type { DeckItem } from '../src/core/deck.js';
 import type { DeployPlanView } from '../src/core/deploy-view.js';
+import { KEPT_DISK_OPEN_OPTION } from '../src/core/kept-files.js';
 import { sentKey, type RefusedAnswer } from '../src/core/sent-answers.js';
 import { EMPTY_SNAPSHOT, type GenieSnapshot } from '../src/renderer/bridge.js';
 import type { AlertToast } from '../src/renderer/components/AlertToasts.js';
@@ -498,7 +499,7 @@ describe('a card that is higher than its room', () => {
         });
         it('the button decides, and one that nobody named is held', () => {
             const atOnce = (...options: { id: string; label: string; link?: string }[]) => answersAtOnce(says(...options)), one = (id: string, link?: string) => atOnce({ id, label: id, ...(link ? { link } : {}) }, DISMISS);
-            expect(['dismiss', 'later', 'not-now', 'open-log', 'open-update-log', 'open-updates', 'report', 'open-storage', 'show', 'copy-detail', 'retry'].filter((id) => !one(id))).toEqual([]);
+            expect(['dismiss', 'later', 'not-now', 'open-log', 'open-update-log', 'open-updates', 'report', KEPT_DISK_OPEN_OPTION, 'show', 'copy-detail', 'retry'].filter((id) => !one(id))).toEqual([]);
             expect(['approve', 'allow', 'trust', 'stop', 'restart', 'empty', 'runtime', 'untrack', 'write', 'save-chat', 'remove', 'tynn-sign-in', 'another'].filter((id) => one(id))).toEqual([]);
             // A page on GitHub; a site that is set up on the computer first.
             expect([one('open', 'https://github.com/acme/web/security/1'), one('open')]).toEqual([true, false]);

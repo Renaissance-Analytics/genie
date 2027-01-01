@@ -1,5 +1,4 @@
 import { COPY_DETAIL_OPTION, type DeckItem } from './deck.js';
-import { KEPT_DISK_OPEN_OPTION } from './kept-files.js';
 import { MAIL_LOST_SHOW_OPTION } from './mail-lost.js';
 import { OPEN_UPDATES_OPTION, OPEN_UPDATE_LOG_OPTION } from './main-errors.js';
 import { SECURITY_OPEN_OPTION } from './security-notices.js';
@@ -16,7 +15,7 @@ const TELLS: ReadonlySet<string> = new Set([
     // It goes, or it waits for later.
     'dismiss', 'later', 'not-now',
     // Something opens, or is copied.
-    'open-log', OPEN_UPDATE_LOG_OPTION, OPEN_UPDATES_OPTION, 'report', KEPT_DISK_OPEN_OPTION, MAIL_LOST_SHOW_OPTION, COPY_DETAIL_OPTION,
+    'open-log', OPEN_UPDATE_LOG_OPTION, OPEN_UPDATES_OPTION, 'report', 'open-storage', MAIL_LOST_SHOW_OPTION, COPY_DETAIL_OPTION,
     // What Genie was doing by itself is done once more.
     'retry',
 ]);
