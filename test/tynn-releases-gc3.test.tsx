@@ -190,6 +190,28 @@ describe('the read: the overview, the list (by kind), and each waiting release\'
         expect(view.waiting[0]!.decisionRefused).toContain('no repository');
     });
 
+    const row = (n: number, status = 'released') => ({ id: `r${n}`, number: `1.${n}.0`, title: `Release ${n}`, status, release_kind: n % 2 ? 'hotfix' : 'roadmap' });
+    const shipped = (n: number) => ({ id: `r${n}`, number: `1.${n}.0`, title: `Release ${n}`, released_at: '2026-12-02T00:00:00+00:00', slice_count: 0, slices_accepted_count: 0, top_slices: [] });
+    const many = { project_id: 'p1', releases: Array.from({ length: 130 }, (_, i) => shipped(i + 1)) };
+    const first = { status: 200, body: { data: Array.from({ length: 100 }, (_, i) => row(i + 1)), paging: { next: 'c=2' } } };
+
+    it('more releases than one page: every card has its kind, and one that waits on a later page is there (Tynn #1815)', async () => {
+        const { p } = ports({
+            [`${P}/releases/overview`]: { status: 200, body: many }, [`${P}/releases?limit=100`]: first,
+            [`${P}/releases?limit=100&cursor=c%3D2`]: { status: 200, body: { data: [...Array.from({ length: 30 }, (_, i) => row(i + 101)), { ...row(131), id: 'v3', status: 'review' }] } },
+            [`${P}/releases/v3/decision`]: { status: 200, body: DRAFT },
+        });
+        const view = ((await readTynnReleases(p, 'ws1', {})) as { ok: true; view: ReleasesView }).view;
+        expect(view.releases).toHaveLength(130);
+        expect(view.releases.filter((r) => r.kind === null)).toEqual([]);
+        expect(view.waiting.map((w) => [w.id, w.decision?.source])).toEqual([['v3', 'draft']]);
+    });
+
+    it('a page of that list that Tynn refuses is said, and the page never looks complete without it (Tynn #1815)', async () => {
+        const { p } = ports({ [`${P}/releases/overview`]: { status: 200, body: many }, [`${P}/releases?limit=100`]: first, [`${P}/releases?limit=100&cursor=c%3D2`]: { status: 500, body: { message: 'Tynn is busy.' } } });
+        expect(await readTynnReleases(p, 'ws1', {})).toEqual({ ok: false, state: 'error', reason: 'Tynn is busy.' });
+    });
+
     it('not linked and signed out read as the board\'s do', async () => {
         const { p } = ports({});
         expect(await readTynnReleases(p, 'other', {})).toMatchObject({ ok: false, state: 'not-linked' });
