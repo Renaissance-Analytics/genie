@@ -302,7 +302,7 @@ export interface EnsureWorkstationPorts {
 export type EnsureWorkstationResult =
     | { readonly ok: true; readonly status: 'exists' | 'enrolled'; readonly workstationId: string }
     /** `removed`: Tynn says this machine was taken off it, so it was not registered (Tynn #1293). */
-    | { readonly ok: false; readonly reason: string; readonly removed?: true };
+    | { readonly ok: false; readonly reason: string; readonly removed?: true; /** A new sign-in to Tynn is needed first (Tynn #1790). */ readonly signIn?: true };
 
 const refusal = async (what: string, res: { status: number; json(): Promise<unknown> }): Promise<string> => {
     const body = (await res.json().catch(() => null)) as { message?: unknown } | null;
@@ -310,7 +310,7 @@ const refusal = async (what: string, res: { status: number; json(): Promise<unkn
 };
 
 /** Said wherever this machine is off Tynn; the page that adds it again is named. */
-export const REMOVED_FROM_TYNN = 'This computer was removed from Tynn. You can add it again in Settings, under Who has access';
+export const REMOVED_FROM_TYNN = 'This computer was removed from Tynn. It can be added again on the computer itself: Settings, Who has access';
 const REMOVED = { ok: false, removed: true, reason: REMOVED_FROM_TYNN } as const;
 
 /**
@@ -397,7 +397,8 @@ export async function addWorkstationAgain(ports: EnsureWorkstationPorts): Promis
     } catch (error) {
         return { ok: false, reason: `Tynn could not be reached (${error instanceof Error ? error.message : String(error)})` };
     }
-    if (registered.status === 401 || registered.status === 404 || registered.status === 419) return { ok: false, reason: 'Sign in to Tynn to add this machine again' };
+    // 410: a removal holds for the sign-ins from before it.
+    if ([401, 404, 410, 419].includes(registered.status)) return { ok: false, reason: 'Sign in to Tynn to add this machine again', signIn: true };
     if (!registered.ok) return { ok: false, reason: await refusal('add this machine again', registered) };
     const answer = (await registered.json().catch(() => null)) as { workstation?: { id?: unknown }; enrollment?: { workstation_id?: unknown; secret?: unknown } | null } | null;
     if (old && !answer?.enrollment && answer?.workstation?.id === old.workstationId) {

@@ -20,6 +20,8 @@ describe('what Genie asked of the agent, in the chat', () => {
         const html = renderToStaticMarkup(<ChatCarriedRow m={m!} />);
         expect(html).toMatch(/^<details(?![^>]* open)/);
         expect(html.slice(0, html.indexOf('</summary>'))).toContain(LINE);
+        // It looks like what it is: something that opens (Tynn #1244).
+        expect(html.slice(0, html.indexOf('</summary>'))).toMatch(/<span data-opens=""[^>]*><(?:svg|i|span)/);
         const whole = html.slice(html.indexOf('</summary>'));
         for (const part of ['- a1: the helper', 'Both are gone.', '- a1: resumed']) expect(whole).toContain(part);
     });
