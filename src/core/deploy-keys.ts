@@ -35,13 +35,19 @@ export type KeysRead = { readonly looked: true; readonly found: readonly KeyAt[]
 
 /** Every one that a yes lets pass is said. More than this nobody goes through: then Genie says that, and none of them passes for good. */
 export const MOST_KEYS = 500;
-export function keyLines(keys: KeysRead | undefined): string[] {
+/** One line of it. `kind`: what it looks like, where the count above does not say it for all of them. */
+export interface KeyLine { readonly as: 'count' | 'place' | 'note'; readonly text: string; readonly kind: string | null }
+export function keysSaid(keys: KeysRead | undefined): KeyLine[] {
+    const note = (text: string): KeyLine => ({ as: 'note', text, kind: null });
     if (keys === undefined) return [];
-    if (!keys.looked) return [`Genie could not look for keys in this commit: ${keys.reason}`];
-    const found = keys.found.filter((k) => !k.own);
+    if (!keys.looked) return [note(`Genie could not look for keys in this commit: ${keys.reason}`)];
+    const found = keys.found.filter((k) => !k.own), count = found.length, [first] = found, same = found.every((k) => k.what === first?.what);
     return [
-        ...(found.length > 1 ? [`${found.length} places look like a key:`] : []), ...found.map((k) => `${k.file}, line ${k.line}: looks like ${k.what}`),
-        ...(keys.unread ?? []).map((n) => `Not looked through: ${n.file}, ${n.what}`),
-        ...(keys.unreadMany ? [`Not looked through: ${keys.unreadMany.count} files in Git LFS or submodules`] : []),
+        ...(first ? [{ as: 'count', text: `${count} ${count === 1 ? 'place looks' : 'places look'} like ${same ? first.what : 'a key'}:`, kind: null } as const] : []),
+        ...found.map((k) => ({ as: 'place', text: `${k.file}, line ${k.line}`, kind: same ? null : `looks like ${k.what}` }) as const),
+        ...(keys.unread ?? []).map((n) => note(`Not looked through: ${n.file}, ${n.what}`)),
+        ...(keys.unreadMany ? [note(`Not looked through: ${keys.unreadMany.count} files in Git LFS or submodules`)] : []),
     ];
 }
+/** The same as plain lines. */
+export const keyLines = (keys: KeysRead | undefined): string[] => keysSaid(keys).map(({ text, kind }) => (kind === null ? text : `${text}: ${kind}`));

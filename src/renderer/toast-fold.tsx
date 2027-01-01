@@ -93,8 +93,8 @@ export function useToastRoom(ids: readonly string[], waits: readonly string[], [
     return { room: useMemo(() => ({ tight, open, urgent: urgentCards, onOpen: (id) => { brought.current = cardOf(id); setChosen(cardOf(id)); setTimes((n) => n + 1); }, asked: brought }), [tight, open, times, urgentCards]), page: setPage };
 }
 
-/** One card of the column, or its line. `title` is what the line says, `needs` that it waits for the person: then it is one of those of which one is open. */
-export function ToastFold({ id, title, needs = false, children }: { id: string; title: string; needs?: boolean; children: ReactNode }) {
+/** One card of the column, or its line. `title` is what the line says, `who` the agent it is from, said before it unless it begins with it; `needs` that it waits for the person: then it is one of those of which one is open. */
+export function ToastFold({ id, title, who = null, needs = false, children }: { id: string; title: string; who?: string | null | undefined; needs?: boolean; children: ReactNode }) {
     const room = useContext(ToastRoomContext), { tight, open, onOpen, asked } = room;
     const shown = useShown();
     const folds = tight || needs, folded = folds && open !== null && open !== cardOf(id), urgent = folded && room.urgent?.has(cardOf(id)) === true, comesUp = useComesUp(shown && !folded);
@@ -104,6 +104,7 @@ export function ToastFold({ id, title, needs = false, children }: { id: string; 
     // Two at one edge would lie on each other: the one next to the card stays, the others scroll by.
     const stays = urgent && [...room.urgent!][0] === cardOf(id);
     const pressed = useRef(false);
+    const whose = who && !title.startsWith(`${who} `) ? who : null;
     useEffect(() => {
         if (folded || !asked || asked.current !== cardOf(id)) return;
         asked.current = null;
@@ -128,10 +129,15 @@ export function ToastFold({ id, title, needs = false, children }: { id: string; 
         // The open one lies in the corner, what is more urgent right above it, then the other lines. The order is the column's (ToastColumn).
         <div data-toast-fold={folded ? 'line' : 'card'} data-toast-id={id} {...(folds && !folded ? { 'data-toast-corner': '' } : {})} className={`pointer-events-auto shrink-0 ${folds && !folded ? '-order-2' : urgent ? `${stays ? 'sticky top-0 z-10 ' : ''}-order-1` : ''}`}>
             {folded ? (
-                <Button type="button" size="xs" labelClassName="contents" data-toast-line={id} {...(urgent ? { 'data-urgent': '' } : {})} aria-expanded={false} title={title} onClick={() => { pressed.current = true; onOpen(id); }}
+                <Button type="button" size="xs" labelClassName="contents" data-toast-line={id} {...(urgent ? { 'data-urgent': '' } : {})} aria-expanded={false} title={whose === null ? title : `${whose}: ${title}`} onClick={() => { pressed.current = true; onOpen(id); }}
                     className={`flex h-7 w-full items-center justify-start gap-1.5 rounded-lg border px-3 text-left text-[12px] shadow-lg ${!stays && (room.urgent?.size ?? 0) > 0 ? 'scroll-mt-9' : ''} ${urgent ? 'border-[var(--warning)] bg-[color-mix(in_srgb,var(--warning)_22%,var(--bg-1))] font-semibold dark:border-[var(--warning)] dark:bg-[color-mix(in_srgb,var(--warning)_22%,var(--bg-1))]' : 'bg-[var(--bg-1)]'} ${urgent ? '' : needs ? 'border-[var(--warning)]/40' : 'border-[var(--border-1)]'}`}>
                     <Icon name={urgent ? 'triangle-alert' : needs ? 'hand' : 'sparkles'} size="xs" className={`shrink-0 ${needs ? 'text-[var(--warning)]' : 'text-[var(--fg-3)]'}`} />
-                    <span className="min-w-0 flex-1 truncate">{urgent ? <span className="sr-only">Urgent: </span> : null}{title}</span>
+                    {urgent ? <span className="sr-only">Urgent: </span> : null}
+                    {/* A long name is cut at two fifths of the line before the title is; a short title leaves it more. */}
+                    <span className="flex min-w-0 flex-1 gap-1.5">
+                        {whose === null ? null : <><span data-toast-line-who="" className={`min-w-0 max-w-max shrink-0 grow-[1000] basis-2/5 truncate ${urgent ? 'font-normal' : 'text-[var(--fg-3)]'}`}>{whose}</span><span className="sr-only">: </span></>}
+                        <span className="min-w-0 truncate">{title}</span>
+                    </span>
                     <Icon name="chevron-up" size="xs" className="shrink-0 text-[var(--fg-3)]" />
                 </Button>
             ) : null}

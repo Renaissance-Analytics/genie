@@ -34,6 +34,9 @@ const MUTED = 'text-xs text-[var(--fg-3)]';
 /** Large enough for a finger; and no zoom into a field that is typed in. */
 const TOUCH = '[&_button]:min-h-11 [&_a]:min-h-11 [&_input]:min-h-11 [&_input]:text-[16px]';
 
+/** A line of its own each, also where a long path takes two; only how many there are is in the colour of the mark. */
+const KEY_LOOK = { count: 'font-medium text-[var(--danger)]', place: 'py-px pl-3 -indent-3 text-[var(--fg-1)]', note: 'text-[var(--warning)]' } as const;
+
 function Step({ step, first }: { step: DeployStepView; /** Nobody approves what they saw nothing of (read-down.ts). */ first: boolean }) {
     return (
         <li data-deploy-step="" {...(first ? { 'data-read-end': '' } : {})} data-destroys={step.destroys ? 'true' : undefined} className={`relative flex flex-wrap items-start gap-x-3 gap-y-0.5 px-3 py-2 text-[13px] ${step.destroys ? 'text-[var(--danger)]' : ''}`}>
@@ -86,7 +89,7 @@ export function DeployPlanCardView({ item, plan, onAnswer, refusal = null, answe
             <Icon name="key-round" size="sm" className="mt-0.5 shrink-0" />
             <div className="flex min-w-0 flex-1 flex-col">
                 {/* One yes lets all of them pass, so all are here; what is around them scrolls, in a notice and on the Deck. */}
-                <div data-deploy-key-list="" className="flex flex-col">{plan.keys.lines.map((line, i) => <span key={i}>{line}</span>)}</div>
+                <div data-deploy-key-list="" className="flex flex-col">{(plan.keys.said ?? plan.keys.lines.map((text) => ({ as: 'note', text, kind: null }) as const)).map(({ as, text, kind }, i) => <p key={i} data-deploy-key={as} className={KEY_LOOK[as]}>{text}{kind === null ? null : <span className="text-[var(--fg-3)]">: {kind}</span>}</p>)}</div>
                 {found ? <span className="text-[var(--fg-3)]">Approve only if none of these is in use.</span> : null}
             </div>
         </div>
