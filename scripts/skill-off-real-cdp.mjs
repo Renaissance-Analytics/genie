@@ -139,6 +139,8 @@ try {
         await sleep(8_000);
         await shot(tui, `2-take-over-${agent.name}-open`);
         // The first start in a folder asks whether the workspace's own MCP servers are wanted, before it takes a word: no.
+        // The press comes first: a window that was not pressed yet passes no key on.
+        await press(tui, '[data-surface="takeover"] .xterm');
         for (const type of ['keyDown', 'keyUp']) await tui.send('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 });
         await sleep(6_000);
         await shot(tui, `2-take-over-${agent.name}-ready`);
@@ -171,6 +173,12 @@ try {
         await sleep(1_500);
         if (width === 1440) { const note = await on(cdp, () => document.querySelector('[data-skills-note]')?.textContent ?? null); check(/Take Over/.test(note ?? ''), '3. the Skills page says where the switch holds', note); }
         await shot(cdp, `3-skills-${width}`);
+        // The skill itself, with its switch off.
+        await press(cdp, '[data-field="command-search"]');
+        if (width === 1440) await cdp.send('Input.insertText', { text: 'release-word' });
+        const shown = await until(() => on(cdp, () => document.querySelector('[data-skill-switch="release-word"]')?.getAttribute('data-skill-state') ?? null), 10_000);
+        check(shown === 'off', `3. at ${width}: its switch is off on the page`, shown);
+        await shot(cdp, `3-skill-off-${width}`);
     }
     const pageText = await on(cdp, () => document.body.innerText);
     check(!pageText.includes(token), '4. the token is not on the page');
