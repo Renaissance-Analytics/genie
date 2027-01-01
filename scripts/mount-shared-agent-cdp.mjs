@@ -95,7 +95,7 @@ function tynnAnswers(req, res) {
         let body = null;
         try { body = sent ? JSON.parse(sent) : null; } catch { body = null; }
         const reply = (status, answer) => { tynn.log.push(`${req.method} ${path}${url.search} ${status}`); res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(answer)); };
-        if (path === '/api/meta') return reply(200, { current: '2026-12-01', versions: [{ date: '2026-12-01', sunset: null }], min_genie: '2.0.0-beta.66' });
+        if (path === '/api/meta') return reply(200, { current: '2026-12-31', versions: [{ date: '2026-12-31', sunset: null }], min_genie: '2.0.0-beta.66' });
         if (req.headers.authorization !== `Bearer ${PAIRING}`) return reply(404, { message: 'Not Found' });
         const base = `/api/v1/projects/${PROJECT}`;
         if (path === '/api/v1/me') return reply(200, USER);

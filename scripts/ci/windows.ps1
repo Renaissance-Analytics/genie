@@ -67,7 +67,7 @@ $Rows = @(
     'installer-over-faults',
     'logon',
     'launcher-unit',
-    'full-control', 'shared-listed', 'link-end-date', 'who-has-access', 'contacts', 'only-look', 'title-bar-menus', 'guest-sites', 'guest-mail', 'browser-workstation', 'browser-windows', 'remote-long-chat', 'inbox-answers', 'account-key',
+    'full-control', 'shared-listed', 'link-end-date', 'who-has-access', 'who-gets-in', 'contacts', 'only-look', 'title-bar-menus', 'guest-sites', 'guest-mail', 'browser-workstation', 'browser-windows', 'remote-long-chat', 'inbox-answers', 'account-key',
     'actions-show', 'actions-everywhere', 'feature-actions', 'long-install', 'machine-pages', 'dashboard-buttons', 'workspace-buttons', 'add-workspace', 'inbox-buttons', 'git-address', 'inbox-narrow', 'browser-buttons', 'site-inside', 'files-buttons', 'agent-key-renew-guest', 'agent-keys-again', 'alerts-awake', 'mail-closed', 'machine-lock', 'lock-this-machine', 'cloud-never-locks',
     'client-only-update',
     'host-update',
@@ -570,7 +570,7 @@ function Row-renderer-crash { Need-Build; Need-TestMachine; Run 'renderer-crash-
 function Row-cli-drain { Need-Build; Need-TestMachine; $env:CLI_DRAIN_CDP_PORT = '9471'; $env:CLI_DRAIN_INSPECT = '9472'; Run 'cli-drain-real-cdp' { node scripts/cli-drain-real-cdp.mjs } }
 # Move workspace with an agent running: it resumes its conversation in the new folder; a junction's target outside is untouched (Tynn #1133).
 # THE APP CHECKS THAT RAN ONLY ONCE (Tynn #1530, #1523), as scripts/ci/linux.sh says: each counted, red when no check ran.
-# Linux only, with their reasons there: agent-key-renew, tynn-tab, helpers.
+# Linux only, with their reasons there: agent-key-renew, agent-sync, tynn-tab, helpers.
 function Row-finished-call { Need-Build; Need-TestMachine; Run 'finished-call' { node scripts/ci/counted-row.mjs 'finished-call' node scripts/finished-call-cdp.mjs (Join-Path $Out 'finished-call') } }
 function Row-agent-narrow { Need-Build; Need-TestMachine; Run 'agent-narrow' { node scripts/ci/counted-row.mjs 'agent-narrow' node scripts/agent-narrow-cdp.mjs (Join-Path $Out 'agent-narrow') } }
 function Row-narrow-window { Need-Build; Need-TestMachine; Run 'narrow-window' { node scripts/ci/counted-row.mjs 'narrow-window' node scripts/narrow-window-cdp.mjs (Join-Path $Out 'narrow-window') } }
@@ -593,6 +593,7 @@ function Row-full-control { Two-Genies 'full-control' 'scripts/full-control-cdp.
 function Row-shared-listed { Two-Genies 'shared-listed' 'scripts/shared-listed-cdp.mjs' }
 function Row-link-end-date { Two-Genies 'link-end-date' 'scripts/link-end-date-cdp.mjs' }
 function Row-who-has-access { Two-Genies 'who-has-access' 'scripts/who-has-access-cdp.mjs' }
+function Row-who-gets-in { Two-Genies 'who-gets-in' 'scripts/who-gets-in-cdp.mjs' }
 function Row-contacts { Two-Genies 'contacts' 'scripts/contacts-cdp.mjs' }
 function Row-only-look { Two-Genies 'only-look' 'scripts/only-look-cdp.mjs' }
 function Row-title-bar-menus { Two-Genies 'title-bar-menus' 'scripts/title-bar-menus-cdp.mjs' }
@@ -982,7 +983,7 @@ function Ceiling([string]$name) {
         { $_ -in 'remote-long-chat', 'inbox-answers', 'actions-everywhere', 'inbox-buttons', 'git-address', 'inbox-narrow', 'files-buttons' } { return 1020 }
         { $_ -in 'guest-sites', 'guest-mail', 'lock-this-machine', 'cloud-never-locks', 'account-key', 'workspace-buttons' } { return 1080 }
         { $_ -in 'full-control', 'only-look', 'long-install', 'add-workspace', 'browser-buttons', 'site-inside' } { return 1200 }
-        { $_ -in 'machine-lock' } { return 1320 }
+        { $_ -in 'machine-lock', 'who-gets-in' } { return 1320 }
         'links' { return 1800 }
         'installer-over' { return 3300 }
         'installer-over-faults' { return 3300 }

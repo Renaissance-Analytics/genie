@@ -40,7 +40,7 @@ const thumbprint = (jwk: { crv: string; kty: string; x: string }) => createHash(
 function mintGrant(jwk: PopJwk): string {
     const b64 = (v: unknown) => Buffer.from(JSON.stringify(v)).toString('base64url');
     const head = b64({ alg: 'EdDSA', typ: 'wsgrant+jwt', kid: 'tynn-1' });
-    const body = b64({ aud: THERE, exp: Math.floor(Date.now() / 1000) + 300, jti: 'g1', sub: 'user_2', name: 'wren', aud_role: 'pilot', src: 'invite', cap: 'control', scope: ['workspace:shared'], cnf: { jkt: thumbprint(jwk) } });
+    const body = b64({ aud: THERE, exp: Math.floor(Date.now() / 1000) + 300, jti: 'g1', sub: 'user_2', name: 'wren', src: 'invite', cap: 'control', scope: ['workspace:shared'], cnf: { jkt: thumbprint(jwk) } });
     return `${head}.${body}.${sign(null, Buffer.from(`${head}.${body}`), tynnKey.privateKey).toString('base64url')}`;
 }
 const visitId = createHash('sha256').update(THERE).digest('hex');

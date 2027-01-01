@@ -66,9 +66,8 @@ const DUMP: AppInboxDump = {
 };
 
 /** genie-host's own parts, as genie-host.ts hands them over; each records what reached it. */
-function owner(over: { role?: 'pilot' | 'drone' | null; account?: boolean; status?: number; rows?: unknown[]; roleAfterRead?: 'pilot' | 'drone' | null } = {}) {
+function owner(over: { account?: boolean; status?: number; rows?: unknown[] } = {}) {
     const calls: unknown[][] = [];
-    let role = over.role === undefined ? 'pilot' : over.role;
     const restarted: string[] = [];
     const account = {
         host: () => 'https://tynn.ai',
@@ -76,7 +75,7 @@ function owner(over: { role?: 'pilot' | 'drone' | null; account?: boolean; statu
         request: async (path: string, init: { method: string; body?: unknown }) => {
             calls.push(['tynn', init.method, path, init.body]);
             const status = over.status ?? 200;
-            const body = path.endsWith('/role') ? { workstation: { role: (init.body as { role: string }).role } } : { workstations: over.rows ?? [] };
+            const body = { workstations: over.rows ?? [] };
             return { ok: status < 300, status, json: async () => body };
         },
     };
@@ -90,8 +89,6 @@ function owner(over: { role?: 'pilot' | 'drone' | null; account?: boolean; statu
         deviceLink: { call: async (who, method, args) => { calls.push(['device', who, method, [...args]]); return method === 'hosts' ? ['wss://beta:7443'] : true; } },
         tynn: {
             account: () => (over.account === false ? null : account),
-            role: () => role,
-            readRole: async () => { calls.push(['readRole']); if (over.roleAfterRead !== undefined) role = over.roleAfterRead; },
             registered: () => 'ws_this_launch',
             stored: async (host) => (host === 'https://tynn.ai' ? 'ws_stored' : null),
             v1Settings: () => ({ workstation_id: 'ws_genie1' }),
@@ -100,7 +97,7 @@ function owner(over: { role?: 'pilot' | 'drone' | null; account?: boolean; statu
     return { s, calls, restarted };
 }
 
-const row = (id: string, extra: Record<string, unknown> = {}) => ({ id, name: id, status: 'active', connectable: true, source: 'owner', registered_by_you: true, role: 'drone', ...extra });
+const row = (id: string, extra: Record<string, unknown> = {}) => ({ id, name: id, status: 'active', connectable: true, source: 'owner', registered_by_you: true, ...extra });
 
 beforeEach(async () => {
     dir = await mkdtemp(join(tmpdir(), 'genie-split-2d3b-'));
@@ -248,19 +245,13 @@ describe('the owner operations are genie-host\'s', () => {
         expect(calls).toContainEqual(['tynn', 'GET', '/api/v1/workstations/connectable', undefined]);
     });
 
-    it('no account is said before Tynn is asked; a drone is asked of Tynn like any machine, and Tynn\'s refusal stays Tynn\'s (Tynn #423)', async () => {
+    it('no account is said before Tynn is asked, and Tynn\'s refusal stays Tynn\'s (Tynn #423)', async () => {
         const none = owner({ account: false });
         expect(await hostAloneApi(ports({ owner: hostOwnerOps(none.s) })).invoke('tynnNetwork.workstations', [])).toEqual({ ok: false, reason: 'this Genie has no Tynn account' });
-        const drone = owner({ role: 'drone', rows: [row('ws_beta')] });
-        const listed = await hostAloneApi(ports({ owner: hostOwnerOps(drone.s) })).invoke('tynnNetwork.workstations', []) as { ok: boolean; workstations?: Array<{ id: string }> };
-        expect(listed.ok).toBe(true);
-        expect(listed.workstations?.map((w) => w.id)).toEqual(['ws_beta']);
-        expect(drone.calls).toContainEqual(['tynn', 'GET', '/api/v1/workstations/connectable', undefined]);
-        const refused = owner({ status: 404, roleAfterRead: 'drone' });
+        const refused = owner({ status: 404 });
         const answer = await hostAloneApi(ports({ owner: hostOwnerOps(refused.s) })).invoke('tynnNetwork.workstations', []) as { ok: boolean; reason?: string };
         expect(answer.ok).toBe(false);
-        expect(answer.reason).not.toMatch(/\brole\b/);
-        expect(refused.calls).not.toContainEqual(['readRole']);
+        expect(refused.calls).toEqual([['tynn', 'GET', '/api/v1/workstations/connectable', undefined]]);
     });
 
     it('every owner method is answered by genie-host: none says to open a window', async () => {

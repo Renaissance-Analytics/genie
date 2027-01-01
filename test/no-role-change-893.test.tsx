@@ -9,13 +9,13 @@ import { TynnWorkstationRows } from '../src/renderer/components/ConnectMenu.js';
 /**
  * NO ROLE, AND NO ROLE CHANGE, IN GENIE (Tynn #893; coordinator ruling 2026-12-16). A machine is a host or a client by what
  * it does, so a workstation row shows no role badge and offers no "Make …" button, and Genie never asks Tynn to change a
- * role (it replaced genie#1278 W6's switch). Tynn's own role, which still decides who a host admits, is read and never
- * shown (test/admission-unchanged-893.test.ts).
+ * role (it replaced genie#1278 W6's switch). Nor is the value
+ * read (test/who-gets-in-1117.test.ts).
  */
 const json = (status: number, body: unknown) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
 
 describe('the workstation rows', () => {
-    // As Tynn lists them: each still says its role.
+    // As an older Tynn lists them: each says its role.
     const tynnRows = [
         { id: 'ws_desk', name: 'desk', status: 'active', is_local: true, connectable: true, source: 'owner', registered_by_you: true, role: 'pilot' },
         { id: 'ws_cloud', name: 'cloud', status: 'active', is_local: false, connectable: true, source: 'owner', registered_by_you: true, role: 'drone' },
