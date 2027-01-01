@@ -228,6 +228,8 @@ export interface RemoteSection {
     readonly pin: { code: string; expiresAt: number; replaces?: string | undefined } | null;
     /** Why the last PIN went without pairing (Tynn #751): the desktop says so and offers a new one. */
     readonly pinEnded?: PinEnded | null | undefined;
+    /** Why the list of paired devices cannot be read now (Tynn #1733); absent = it is known. */
+    readonly devicesUnread?: string | undefined;
     readonly devices: readonly Device[];
     /** "Pair this device?" waiting for Allow on this screen (q_8c07b142); for a remote window only a cloud workstation's, and only its owner's (Tynn #1117). */
     readonly pairRequests?: readonly PairRequest[] | undefined;
@@ -422,7 +424,7 @@ export interface FeatureData {
     /** What is kept beside the agents' chats on the machine Genie runs on, and the limit (Tynn #1526); absent/`null` = it cannot be read here. */
     readonly kept?: KeptView | null;
     /** What's New for the running version, once (Tynn #762); `null`/absent = nothing to show. */
-    readonly whatsNew?: { version: string; notes: string } | null;
+    readonly whatsNew?: import('../core/whats-new.js').WhatsNew | null;
     /** The running version (Tynn #763: the header shows it); absent/`null` = not known yet. */
     readonly version?: string | null;
     /** GENIE MAIL, the sidebar Inbox (Tynn #1135): Mailpit's unread count; `list`/`message`/`pictures` answer `mail.list`/`mail.read`/`mail.pictures`. Absent/`null` = no Genie Mail here. */
@@ -577,7 +579,8 @@ export type FeatureAction =
     | { kind: 'hangNotice.dismiss' }
     | { kind: 'rendererNotice.dismiss' }
     | { kind: 'hangNotice.stopAll' }
-    | { kind: 'whatsNew.close'; version: string }
+    /** `seen`: under the launcher, the build of each part that was shown (Tynn #1075). */
+    | { kind: 'whatsNew.close'; version: string; seen?: import('../core/whats-new.js').PartBuilds }
     | { kind: 'knowledge.search'; query: string }
     | { kind: 'knowledge.openAdd'; workspaceId?: string }
     | { kind: 'knowledge.cancelForm' }
@@ -779,6 +782,8 @@ export type FeatureAction =
     | { kind: 'remote.issuePin'; replaces?: string }
     | { kind: 'remote.answerPair'; id: string; allow: boolean }
     | { kind: 'remote.revokeDevice'; deviceId: string }
+    /** Read the list of paired devices again (Tynn #1733). */
+    | { kind: 'remote.readDevices' }
     | { kind: 'remote.lock' }
     /** Watch only, or full control, for one connected person (Tynn #732): from this machine's own window only. */
     | { kind: 'remote.setMode'; label: string; mode: DriveMode }

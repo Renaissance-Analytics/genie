@@ -809,6 +809,7 @@ async function clientOnlyUpdate() {
     check(hostRecord()?.build === OLD, `15b. the host still runs ${OLD}`, JSON.stringify(hostRecord()));
     check(!a.app.gone && alive(a.app.pid), '15c. the open client window still runs: it was left on its build', `pid ${a.app.pid}`);
     await ledgersStreamedThrough(a, '15d', 'through the client update');
+    await whatsNewByPart(a, { host: OLD, client: NEW, browser: NEW });
 
     step('16', `the next window: it runs from ${join(CODE_ROOT, 'client', NEW)}`);
     await endClient(a);
@@ -826,6 +827,29 @@ async function clientOnlyUpdate() {
     endPid(pid, true);
     await until(() => (!alive(pid) ? true : null), 15_000);
     await clientTakenBack();
+}
+
+/**
+ * WHAT'S NEW, PART BY PART (Tynn #1075): the name and the build in the title bar are pressed, and each part is there with its build and its own
+ * notes. Now is when the parts differ: the client and the Browser are updated, the host is not. This row's window is the
+ * tree's own (`electron .`), no installed client, so it has no build of its own and says what the launcher has installed.
+ */
+async function whatsNewByPart(session, builds) {
+    const evaluate = (expression) => session.cdp.evaluate(expression, 15_000);
+    await closeWhatsNew(evaluate);
+    await evaluate(`document.querySelector('[data-action="whats-new"]').click(); true`);
+    const read = `[...document.querySelectorAll('[data-whats-new-part]')].map((e) => ({ part: e.dataset.whatsNewPart, title: e.querySelector('h3').textContent, words: e.textContent, none: e.querySelector('[data-no-notes]') !== null }))`;
+    const wanted = Object.entries(builds).map(([part, build]) => `Genie ${part} ${build}`).join(', ');
+    // The first look may be from before the updates: the press has the launcher asked again, and the window follows.
+    const parts = await until(async () => { const now = await evaluate(read).catch(() => []); return now.map((p) => p.title).join(', ') === wanted ? now : null; }, 20_000) ?? await evaluate(read);
+    check(parts.map((p) => p.title).join(', ') === wanted, `15e. What's New names each part and its build: ${wanted}`, JSON.stringify(parts.map((p) => p.title)));
+    for (const { part, words, none } of parts) {
+        const doc = readOr(join(process.cwd(), 'docs', 'releases', `${part}-v${builds[part]}.md`));
+        const first = /\*\*(.+?)\*\*/.exec(doc)?.[1] ?? null;
+        check(first === null ? none : words.includes(first), `15f. the ${part}'s part has ${first === null ? 'no notes, and says so' : `its own notes ("${first}")`}`, words.slice(0, 200));
+    }
+    await pageShot(session, `whats-new-parts-${OS}.png`);
+    check((await closeWhatsNew(evaluate)).closed, "15g. What's New closes by its own button");
 }
 
 /** A client's package put on the feed, made ready and applied. */

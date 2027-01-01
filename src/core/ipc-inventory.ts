@@ -33,6 +33,7 @@ export const WINDOW_CAPABILITIES = [
     'unsaved-file', // what is typed in a file and not saved, kept on this device (Tynn #1360)
     'unsent-answer', // what the person has written in a question and not sent, kept on this device (Tynn #1250)
     'unsent-form', // what is typed in a form and not saved, kept on this device the same way (Tynn #1287)
+    'unsent-message', // what was sent and is not with its host yet, kept on this device (Tynn #1718)
     'workbook-read', // a workbook read in a process of the window's own, never in the page (Tynn #1660)
     'host-wait', // the windows shown while genie-host does not answer or there is none (the wait, the host directory): they cannot be on the protocol
 ] as const;
@@ -108,6 +109,11 @@ export const IPC_INVENTORY: readonly IpcInventoryEntry[] = [
     ['genie:question-answer', 'window:unsent-answer'],
     ['genie:form-drafts', 'window:unsent-form'],
     ['genie:form-draft', 'window:unsent-form'],
+    ['genie:unsent-take', 'window:unsent-message'],
+    ['genie:unsent-save', 'window:unsent-message'],
+    ['genie:unsent-drop', 'window:unsent-message'],
+    ['genie:unsent-file-put', 'window:unsent-message'],
+    ['genie:unsent-file-read', 'window:unsent-message'],
     // A pasted share link (Tynn #896, 2b-4): genie-host decides what it is (tynnNetwork.classifyLink); the window opens it,
     // in the person's browser or a workstation's window.
     ['genie:connect-link', 'window:os-shell'],

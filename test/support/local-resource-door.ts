@@ -53,14 +53,14 @@ export async function resourceDoor(cleanups: Array<() => Promise<void>>, sources
             },
         };
     }
-    async function raw(proof?: PreAuth | 'tailnet', mobile = false) {
+    async function raw(proof?: PreAuth | 'tailnet', mobile = false, offer: Record<string, unknown> = {}) {
         const p = proof === undefined ? null : inMemoryPair(), transport = p?.client ?? localTransport(port());
         const frames: WireMessage[] = [], waiting = new Map<number, (r: WireMessage) => void>();
         transport.onMessage(text => { const r: WireMessage = JSON.parse(text); frames.push(r); if (r.kind === 'result') waiting.get(r.id)?.(r); });
         closes.push(() => transport.close());
         if (p) accept({ ...p.server, ...(proof && proof !== 'tailnet' ? { preAuth: proof } : {}) });
         const auth = proof === undefined ? { kind: 'local' } : proof === 'tailnet' ? { kind: 'token', token: devices.pair('test owner').token } : { kind: 'relay' };
-        transport.send(JSON.stringify({ kind: 'hello', auth, ...(mobile ? { profile: 'mobile' } : {}) })); await tick();
+        transport.send(JSON.stringify({ kind: 'hello', auth, ...(mobile ? { profile: 'mobile' } : {}), ...offer })); await tick();
         expect(frames.some(f => f.kind === 'welcome')).toBe(true); await devices.flushed();
         let id = 0;
         return { transport, frames, call(method: string, args: unknown[]) {

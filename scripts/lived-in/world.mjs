@@ -15,6 +15,8 @@ import { dirname, join, resolve } from 'node:path';
 const id = (n) => `agent_${n.toString(16).padStart(8, '0').repeat(4)}`;
 /** The workspace everything goes on in, and one whose only agent runs on Codex. */
 export const SHOP = 'shop', NOTES = 'notes';
+/** Its project in Tynn (scripts/lived-in/tynn.mjs); the other workspace has none. */
+export const PROJECT = 'proj-storefront';
 /** `busy` works, `waits` asked for a yes, `restarted` was started again twice, `quiet` was never started. */
 export const AGENTS = {
     busy: { id: id(1), name: 'storefront-checkout', provider: 'claude' },
@@ -66,7 +68,7 @@ export function seedLivedIn(home) {
     const runtime = join(home.genie, 'runtime'), shop = join(home.root, 'riverside-print-works-storefront'), notes = join(home.root, 'field-notes'), bin = join(home.root, 'bin');
     for (const [file, text] of Object.entries(FILES)) { mkdirSync(dirname(join(shop, file)), { recursive: true }); writeFileSync(join(shop, file), text); }
     mkdirSync(notes); mkdirSync(bin);
-    writeFileSync(join(shop, 'project.json'), `${JSON.stringify({ name: 'Riverside Print Works storefront', repos: [{ name: 'storefront', slug: 'host', path: '.' }] }, null, 2)}\n`);
+    writeFileSync(join(shop, 'project.json'), `${JSON.stringify({ name: 'Riverside Print Works storefront', repos: [{ name: 'storefront', slug: 'host', path: '.' }], tynn: { projectId: PROJECT } }, null, 2)}\n`);
     writeFileSync(join(notes, 'project.json'), `${JSON.stringify({ name: 'Field notes' }, null, 2)}\n`);
     writeFileSync(join(notes, '.gitignore'), '.ai/compliance/\n');
     for (const at of [shop, notes]) {

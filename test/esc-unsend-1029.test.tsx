@@ -24,8 +24,7 @@ vi.mock('@particle-academy/react-fancy', async (original) => {
     const PromptInput = (props: Record<string, unknown>) => { seen.push(props); return (real.PromptInput as unknown as { render: (p: unknown, ref: null) => unknown }).render(props, null); };
     return { ...real, PromptInput };
 });
-const { ChatFlyout } = await import('../src/renderer/components/ChatFlyout.js');
-const { ChatHeldSends } = await import('../src/renderer/components/ChatHeldSend.js');
+const { ChatFlyout, ChatMessages } = await import('../src/renderer/components/ChatFlyout.js');
 const grace = await import('../src/core/send-grace.js');
 const { SendGrace, UNDO_SEND_MS, draftWithUndone, holdsSend, putBackUndone, unsendOnEscape } = grace;
 type ChatThread = import('../src/renderer/components/ChatFlyout.js').ChatThread;
@@ -166,24 +165,25 @@ describe('attachments ride the window and come back (core/send-grace.ts)', () =>
     });
 });
 
+const row = (h: HeldSend, now: number): string => renderToStaticMarkup(<ChatMessages messages={[{ id: h.id, sendId: h.id, who: 'you', from: 'you', text: h.text, delivered: false, at: null, send: h, ...(h.attachments ? { attachments: h.attachments.map((a) => a.name) } : {}) }]} thread={null} refs={undefined as never} mailOnly={false} now={now} sendActions={{ onUndo: () => {}, onSendNow: () => {}, onRemove: () => {} }} />);
+
 describe('the held message says Esc (ChatHeldSend.tsx)', () => {
     const held = (over: Partial<HeldSend> = {}): HeldSend => ({ id: 'h1', chat: 'a_lark', text: 'fix the header', until: 10_000, sending: false, ...over });
 
     it('beside the countdown: "Esc to unsend", and Undo names the key', () => {
-        const html = renderToStaticMarkup(<ChatHeldSends held={[held()]} now={7_500} onUndo={() => {}} onSendNow={() => {}} />);
+        const html = row(held(), 7_500);
         expect(html).toContain('Sending in 3 s');
         expect(html).toMatch(/data-unsend-hint=""[^>]*>[\s\S]*Esc[\s\S]*to unsend/);
         expect(html).toMatch(/data-action="undo-send"[^>]*aria-keyshortcuts="Escape"|aria-keyshortcuts="Escape"[^>]*data-action="undo-send"/);
     });
 
     it('CONTROL: once it is Sending there is no Esc hint (nothing left to unsend)', () => {
-        const html = renderToStaticMarkup(<ChatHeldSends held={[held({ sending: true })]} now={7_500} onUndo={() => {}} onSendNow={() => {}} />);
+        const html = row(held({ sending: true }), 7_500);
         expect(html).not.toContain('data-unsend-hint');
     });
 
     it('its files are named on it, so the person sees what is waiting', () => {
-        const html = renderToStaticMarkup(<ChatHeldSends held={[held({ attachments: [{ id: 'f1', name: 'shot.png' }] })]} now={7_500} onUndo={() => {}} onSendNow={() => {}} />);
-        expect(html).toContain('data-chat-held-file="f1"');
+        const html = row(held({ attachments: [{ id: 'f1', name: 'shot.png' }] }), 7_500);
         expect(html).toContain('shot.png');
     });
 });
