@@ -67,7 +67,8 @@ describe('approvals and alerts share one column', () => {
         // COUNTED: every toast card is a plain block in the flow of the column.
         const cards = html.match(/<div[^>]*data-(approval-toast|alert-toast)="[^"]+"[^>]*>/g) ?? [];
         expect(cards).toHaveLength(3); // one approval, two alerts
-        for (const card of cards) expect(card).not.toMatch(/\b(fixed|absolute)\b/);
+        // By its own classes: the line of its edge is drawn by `after:`, over the card, and places nothing (CARD_EDGE, Tynn #1744).
+        for (const card of cards) { const own = /class="([^"]*)"/.exec(card)![1]!.split(' '); expect([own.length > 3, own.filter((c) => /^(fixed|absolute|sticky)$/.test(c))]).toEqual([true, []]); }
     });
 
     it('never reach the composer: the column is inside the page column, before the chat dock, and nothing of either kind is in the dock', () => {

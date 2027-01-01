@@ -597,6 +597,7 @@ describe('a card that is higher than its room', () => {
 describe('nothing of a card is under its answers', () => {
     const classes = (el: Element) => el.className.split(' ');
     it('its edge is drawn over it and takes no room', () => {
+        vi.useFakeTimers();
         show([approval(1)]); later();
         const box = q('[data-approval-toast]')!;
         expect(classes(box).filter((c) => /^border/.test(c))).toEqual([]);
