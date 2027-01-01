@@ -1,3 +1,5 @@
+import { notLetInWords } from '../../core/who-has-access.js';
+import { NotLetInBadge, NotLetInCorner } from './NotLetIn.js';
 import { Button, Icon, Sidebar as FancySidebar, type SidebarDotColor } from '@particle-academy/react-fancy';
 import { countRender } from '../render-count.js';
 import { useState } from 'react';
@@ -103,6 +105,8 @@ export interface SidebarProps {
      * naming the device and the date (core/device-expiry.ts `deviceExpiryAlert`). Absent or `null` = no mark.
      */
     settingsAlert?: { readonly label: string } | null | undefined;
+    /** People on this machine's list of who has access who are not let in yet (Tynn #1117); none or `null` = no mark. */
+    notLetIn?: number | null | undefined;
     /** Genie Mail's unread count, on the Inbox row (Tynn #742); `null` = not read yet: no count, never a 0. */
     unreadMail?: number | null | undefined;
 }
@@ -156,6 +160,7 @@ function NavRow({
     compact = false,
     within = false,
     cue = null,
+    held = 0,
 }: {
     route: string;
     current: string;
@@ -176,6 +181,8 @@ function NavRow({
     within?: boolean;
     /** What sounded here and is not seen yet (Tynn #1057): its icon beside the label, at the icon's corner collapsed. */
     cue?: SoundCue | null | undefined;
+    /** People who are not let in yet (Tynn #1117): in words beside the label, a small count at the icon collapsed. */
+    held?: number | undefined;
 }) {
     // A route carries query state (`?group=workspace`), so the comparison is on the path.
     // Matching the whole string would un-highlight the Dashboard the moment someone regrouped
@@ -188,11 +195,12 @@ function NavRow({
             data-nav={route}
             active={active}
             onClick={() => onNavigate(route)}
-            icon={compact && cue ? <span className="relative inline-flex"><Icon name={icon} size="sm" className="shrink-0 text-[var(--fg-4)]" /><CueCorner cue={cue} /></span> : <Icon name={icon} size="sm" className="shrink-0 text-[var(--fg-4)]" />}
-            badge={!compact && cue ? <span className="ml-auto flex items-center gap-1"><span title={cueWords(cue)} className="inline-flex"><CueIcon cue={cue} /></span>{children}</span> : children ?? undefined}
-            {...(dot ? { dot, ...(dotLabel ? { dotLabel, dotTooltip } : {}) } : {})}
+            icon={compact && held > 0 ? <NotLetInCorner count={held} also={dotLabel}><Icon name={icon} size="sm" className="shrink-0 text-[var(--fg-4)]" /></NotLetInCorner> : compact && cue ? <span className="relative inline-flex"><Icon name={icon} size="sm" className="shrink-0 text-[var(--fg-4)]" /><CueCorner cue={cue} /></span> : <Icon name={icon} size="sm" className="shrink-0 text-[var(--fg-4)]" />}
+            badge={!compact && cue ? <span className="ml-auto flex items-center gap-1"><span title={cueWords(cue)} className="inline-flex"><CueIcon cue={cue} /></span>{children}</span> : !compact && held > 0 ? <NotLetInBadge count={held} /> : children ?? undefined}
+            // The count is where the dot would be: then it says both.
+            {...(dot && !(compact && held > 0) ? { dot, ...(dotLabel ? { dotLabel, dotTooltip } : {}) } : {})}
             // Collapsed with a dot, Sidebar names the item by its label AND the dot's words; without one, name it here.
-            {...(compact && !dot ? { 'aria-label': label } : {})}
+            {...(compact && (held > 0 || !dot) ? { 'aria-label': held > 0 ? [`${label}, ${notLetInWords(held)}`, dotLabel].filter(Boolean).join('. ') : label } : {})}
             className={compact ? RAIL_ITEM_COMPACT : RAIL_ITEM}
         >
             {label}
@@ -254,7 +262,7 @@ function readShowAsleep(): boolean {
     try { return typeof window !== 'undefined' && window.localStorage.getItem(SHOW_ASLEEP_KEY) === '1'; } catch { return false; }
 }
 
-export function Sidebar({ route, deckCount, deckStaleCount = null, workspaces, available, onNavigate, onWakeWorkspace, onAddWorkspace, railStorage, currentWorkspaceId = null, onOpenProcesses, onOpenSites, onOpenBrowser, pulsing, rateLimitAlert = null, settingsAlert = null, unreadMail = null, narrow, onCollapse }: SidebarProps) {
+export function Sidebar({ route, deckCount, deckStaleCount = null, workspaces, available, onNavigate, onWakeWorkspace, onAddWorkspace, railStorage, currentWorkspaceId = null, onOpenProcesses, onOpenSites, onOpenBrowser, pulsing, rateLimitAlert = null, settingsAlert = null, notLetIn = null, unreadMail = null, narrow, onCollapse }: SidebarProps) {
     countRender('Sidebar');
     // WHAT SOUNDED AND IS NOT SEEN (Tynn #1057): on the row it belongs to — its workspace's, Genie's own agent's,
     // or the Dashboard's for what belongs to no workspace.
@@ -332,7 +340,7 @@ export function Sidebar({ route, deckCount, deckStaleCount = null, workspaces, a
                 {has('hosting') ? <NavRow route="genie://hosting" current={route} icon="server" label="Hosting" onNavigate={onNavigate} compact /> : null}
                 {has('browser') ? (onOpenBrowser ? <BrowserDoor onOpen={onOpenBrowser} compact /> : <NavRow route="genie://browser" current={route} icon="globe" label="Browser" onNavigate={onNavigate} compact />) : null}
                 {has('settings') ? (
-                    <NavRow route="genie://settings" current={route} icon="settings" label="Settings" onNavigate={onNavigate} compact {...(settingsAlert ? { dot: 'amber' as const, dotLabel: settingsAlert.label, dotTooltip: true } : {})} />
+                    <NavRow route="genie://settings" current={route} icon="settings" label="Settings" onNavigate={onNavigate} compact held={notLetIn ?? 0} {...(settingsAlert ? { dot: 'amber' as const, dotLabel: settingsAlert.label, dotTooltip: true } : {})} />
                 ) : null}
                 {has('workspace') ? <div className="my-1 h-px w-6 bg-[var(--border-1)]" /> : null}
                 {(has('workspace') ? shown : []).map((w) => {
@@ -461,7 +469,7 @@ export function Sidebar({ route, deckCount, deckStaleCount = null, workspaces, a
 
             {/* Settings, as a labelled row: the palette is an accelerator, never the only route to a surface. */}
             {has('settings') ? (
-                <NavRow route="genie://settings" current={route} icon="settings" label="Settings" onNavigate={onNavigate} {...(settingsAlert ? { dot: 'amber' as const, dotLabel: settingsAlert.label, dotTooltip: true } : {})} />
+                <NavRow route="genie://settings" current={route} icon="settings" label="Settings" onNavigate={onNavigate} held={notLetIn ?? 0} {...(settingsAlert ? { dot: 'amber' as const, dotLabel: settingsAlert.label, dotTooltip: true } : {})} />
             ) : null}
 
             {/*
