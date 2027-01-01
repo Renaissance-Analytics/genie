@@ -64,10 +64,13 @@ export const BOARD_CLAIMS = {
 export type ClaimMode = (typeof BOARD_CLAIMS.modes)[number];
 export type StartPlan = (typeof BOARD_CLAIMS.start)[keyof typeof BOARD_CLAIMS.start];
 
-/** The actions the board offers, and the call behind each, under `/api/v1/projects/{projectId}`. */
 /** A Tynn door's method; PUT is the Rules' ruleset edit (PM GC-4). */
 export type BoardMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 const post = (path: string) => ({ method: 'POST' as const, path });
+/**
+ * The actions the board offers, and the call behind each, under `/api/v1/projects/{projectId}`. Only what something in the
+ * tab can send is here (Tynn #1816): an action without a button is no action, and is named in BOARD_GAPS instead.
+ */
 export const BOARD_API: Readonly<Record<string, { readonly method: BoardMethod; readonly path: string }>> = {
     'slice.propose': post('/slices'),
     'slice.ready': post('/slices/{sliceId}/ready'),
@@ -90,37 +93,41 @@ export const BOARD_API: Readonly<Record<string, { readonly method: BoardMethod; 
     'slice.detail': { method: 'GET', path: '/slices/{sliceId}' },
     'release.create': post('/releases'),
     'release.edit': { method: 'PATCH', path: '/releases/{releaseId}' },
-    'release.accept': post('/releases/{releaseId}/accept'),
-    'release.reject': post('/releases/{releaseId}/reject'),
-    'release.activate': post('/releases/{releaseId}/activate'),
-    'release.review': post('/releases/{releaseId}/review'),
-    'release.release': post('/releases/{releaseId}/release'),
-    'release.reopen': post('/releases/{releaseId}/reopen'),
-    'release.archive': post('/releases/{releaseId}/archive'),
-    'release.delete': { method: 'DELETE', path: '/releases/{releaseId}' },
     'task.start': post('/tasks/{taskId}/start'),
     'task.submit': post('/tasks/{taskId}/submit'),
     'task.done': post('/tasks/{taskId}/done'),
     'task.reopen': post('/tasks/{taskId}/reopen'),
     'task.block': post('/tasks/{taskId}/block'),
-    'task.claim': post('/tasks/{taskId}/claim'),
-    'task.unclaim': post('/tasks/{taskId}/unclaim'),
-    'task.assign': post('/tasks/{taskId}/assign'),
-    'task.delete': { method: 'DELETE', path: '/tasks/{taskId}' },
     'task.create': post('/tasks'),
     'task.edit': { method: 'PATCH', path: '/tasks/{taskId}' },
-    'task.move': post('/tasks/{taskId}/move'),
     // A proposed Slice with no history only; anything else is refused (422) naming cancel or abandon.
     'slice.delete': { method: 'DELETE', path: '/slices/{sliceId}' },
     'board.claimants': { method: 'GET', path: '/claimants' },
 };
 
-/** The contract's actions this board does not offer, and why. GC-2 (Tynn #1064) is the Slice evidence panel. */
-const GC2 = 'GC-2 (Tynn #1064)';
+/** The contract's actions this board does not offer, and why: the Slice that brings each, or where its thing is shown. */
+const RELEASE_STEPS = 'No button yet: a release\'s own steps come with the Releases page (Tynn #1827)';
+const TASK_STEPS_LATER = 'No button yet: it comes with the Slice\'s page (Tynn #1828)';
 export const BOARD_GAPS: Readonly<Record<string, string>> = {
     'board.pull': 'Tynn gives the web\'s Pull next no API; the board\'s Pull next runs slice.run on the answer\'s `next` instead',
     'release.detail': 'Tynn\'s contract gives a release\'s page no API; the Releases page shows a release',
-    'task.detail': `A task is read in its Slice's slice.v1 body, which the Slice evidence panel draws (${GC2}); no call of its own`,
+    'task.detail': 'A task is read in its Slice\'s slice.v1 body, which the Slice evidence panel draws (Tynn #1064); no call of its own',
+    'release.accept': RELEASE_STEPS,
+    'release.reject': RELEASE_STEPS,
+    'release.activate': RELEASE_STEPS,
+    'release.review': RELEASE_STEPS,
+    'release.release': RELEASE_STEPS,
+    'release.reopen': RELEASE_STEPS,
+    'release.archive': RELEASE_STEPS,
+    'release.delete': RELEASE_STEPS,
+    'task.claim': TASK_STEPS_LATER,
+    'task.unclaim': TASK_STEPS_LATER,
+    'task.assign': TASK_STEPS_LATER,
+    'task.delete': TASK_STEPS_LATER,
+    'task.move': TASK_STEPS_LATER,
+    'slice.releases': 'Tynn\'s contract gives it no API; the move picker offers the project\'s own release list',
+    'release.slices': 'Tynn\'s contract gives it no API; choosing a release\'s Slices comes with the Releases page (Tynn #1827)',
+    'release.slices.move': 'Tynn\'s contract gives it no API; choosing a release\'s Slices comes with the Releases page (Tynn #1827)',
 };
 
 /**
@@ -390,8 +397,9 @@ export function parseBoard(json: unknown, scope: BoardScope = {}): BoardView | n
     const repositoryRow = isRow(json.repository) ? json.repository : null;
     const repositoryId = str(json.repository_id);
     const pullUrl = str(json.pull_url);
-    // Tynn's read-only board (PullBoard::readOnly): one repository's, with no pull door. The whole project's never has one.
-    const readOnly = repositoryId !== null && pullUrl === null;
+    // Tynn says whether this person may change the board (`can_act`, Tynn #1816). One that does not say it yet shows it by
+    // taking the pull door away (PullBoard::readOnly), which only one repository's board has.
+    const readOnly = typeof json.can_act === 'boolean' ? !json.can_act : repositoryId !== null && pullUrl === null;
     const given = new Map(json.columns.filter(isRow).map((c) => [c.key, c]));
     const columns = BOARD_COLUMNS.map((key): BoardColumnView => {
         const c = given.get(key);
@@ -536,8 +544,8 @@ function picked(b: Row, spec: { readonly text: readonly string[]; readonly lists
 }
 
 /**
- * The body of a board write that is not a step — a Slice's edit and move, a release's create and edit, a task's create,
- * edit and move — shaped to the fields Tynn's own rules take (SlicesController::EDIT_RULES, BoardItems' task and release
+ * The body of a board write that is not a step — a Slice's edit and move, a release's create and edit, a task's create
+ * and edit — shaped to the fields Tynn's own rules take (SlicesController::EDIT_RULES, BoardItems' task and release
  * rules, GenieBoardController::moveInput), or why it is refused here before anything is sent. Null: not one of these.
  */
 export function writeShape(action: string, raw: unknown): Shaped | null {
@@ -573,11 +581,6 @@ export function writeShape(action: string, raw: unknown): Shaped | null {
             if ('title' in b && text(b.title) === '') return { refused: 'A task keeps a title.' };
             const body = picked(b, TASK_EDIT);
             return Object.keys(body).length === 0 ? { refused: 'Nothing here is something Tynn edits on a task.' } : { body };
-        }
-        case 'task.move': {
-            const status = text(b.status);
-            const order = num(b.order);
-            return status === '' || order === null ? { refused: 'A task moves to a column and a place in it.' } : { body: { status, order } };
         }
         default:
             return null;
@@ -670,6 +673,8 @@ export interface BoardDetail {
     readonly runs: readonly DetailRun[];
     readonly history: readonly DetailStep[];
     readonly acceptance: DetailAcceptance;
+    /** Tynn says this person may read the Slice and change nothing (`can_act` false); false too when Tynn does not say. */
+    readonly readOnly: boolean;
 }
 
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
@@ -717,6 +722,7 @@ export function parseDetail(json: unknown): BoardDetail | null {
             return tid === null || verb === null ? [] : [{ id: tid, verb, from: str(t.from), to: str(t.to), by: actorName(t.actor), reason: str(t.reason), at: str(t.at) }];
         }),
         acceptance: acceptanceOf(s.acceptance),
+        readOnly: s.can_act === false,
     };
 }
 

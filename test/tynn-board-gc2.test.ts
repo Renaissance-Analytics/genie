@@ -132,11 +132,10 @@ describe('releases and tasks are written from the board', () => {
         expect(calls).toEqual([{ path: `${P}/tasks/t1`, method: 'PATCH', body: { title: 'Columns', verification_steps: ['open the board'], code_area: 'src/board' } }]);
     });
 
-    it('task move: POST /tasks/{id}/move with its status column and order', async () => {
+    it('an action with no button is not sent (Tynn #1816): task.move reaches nobody', async () => {
         const { p, calls } = ports();
-        expect(await run(p, 'task.move', { taskId: 't1' }, { status: 'doing' })).toMatchObject({ ok: false, state: 'error' });
-        await run(p, 'task.move', { taskId: 't1' }, { status: 'doing', order: 2 });
-        expect(calls).toEqual([{ path: `${P}/tasks/t1/move`, method: 'POST', body: { status: 'doing', order: 2 } }]);
+        expect(await run(p, 'task.move', { taskId: 't1' }, { status: 'doing', order: 2 })).toMatchObject({ ok: false });
+        expect(calls).toEqual([]);
     });
 });
 
@@ -172,7 +171,7 @@ describe('a refusal keeps everything Tynn said (slice.refusal: code, rule, missi
 
 describe('the core: what the board now offers', () => {
     it('accept, reject, edit, move, delete and the release and task writes are offered, not gaps', () => {
-        for (const id of ['slice.accept', 'slice.reject', 'slice.edit', 'slice.move', 'slice.delete', 'release.create', 'release.edit', 'task.create', 'task.edit', 'task.move']) {
+        for (const id of ['slice.accept', 'slice.reject', 'slice.edit', 'slice.move', 'slice.delete', 'release.create', 'release.edit', 'task.create', 'task.edit']) {
             expect(BOARD_API[id], id).toBeDefined();
             expect(BOARD_GAPS[id], id).toBeUndefined();
         }
