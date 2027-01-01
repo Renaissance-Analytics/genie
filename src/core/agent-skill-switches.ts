@@ -2,7 +2,8 @@
  * AN AGENT'S SKILLS, SWITCHED ON AND OFF (Tynn #1114), the way its MCP servers are (Tynn #628, core/agent-mcp.ts).
  *
  * `skillsOff` on the agent's record: the skills switched off for it, by the name its CLI reports. Kept there, and handed
- * to its provider when its next session starts (main/session-host.ts realDriverFor), so one agent's switch is never
+ * to its provider when its next session starts (main/session-host.ts realDriverFor) and when its Take Over window opens
+ * (main/take-over-launch.ts, Tynn #1764), so one agent's switch is never
  * another's, and a skill in the workspace's own folder stays for the agents that keep it on:
  *
  * - Claude Code: a deny rule for the skill, `Skill(<name>)` and `Skill(<name> *)` (a call with arguments), passed as the
@@ -17,8 +18,8 @@ import type { ProviderCommand } from './provider-commands.js';
 
 export const SKILL_WORDS = {
     invalid: 'Name the skill, and say on or off.',
-    note: (agent: string) => `Each skill ${agent}’s CLI reported, with its switch. A skill switched off is denied to ${agent}’s CLI from its next session start; the skill stays in its folder for every other agent.`,
-    saved: (agent: string) => `Saved. It applies the next time ${agent} starts a session.`,
+    note: (agent: string) => `Each skill ${agent}’s CLI reported, with its switch. A skill switched off cannot be used by ${agent} from its next session start and in every Take Over window opened after; it stays in its folder for every other agent.`,
+    saved: (agent: string) => `Saved. It applies the next time ${agent} starts a session or is taken over.`,
 } as const;
 
 /**
@@ -60,4 +61,10 @@ export function skillPolicyOptions(provider: string, record: { readonly skillsOf
     if (provider === 'claude') return { disallowedTools: off.flatMap((n) => [`Skill(${n})`, `Skill(${n} *)`]) };
     if (provider === 'codex') return { config: { 'skills.config': off.map((name) => ({ name, enabled: false })) } };
     return {};
+}
+
+/** The same for a Take Over window, which is told on its command line and by its own settings file (Tynn #1764): Codex's one `-c` value, with no quotation mark a batch file could trip on. */
+export function skillPolicyLaunch(record: { readonly skillsOff?: readonly string[] | undefined }): { claude: { permissions?: { deny: string[] } }; codex: string[] } {
+    const deny = skillPolicyOptions('claude', record).disallowedTools, rules = skillPolicyOptions('codex', record).config?.['skills.config'];
+    return { claude: deny ? { permissions: { deny } } : {}, codex: rules ? [`skills.config=[${rules.map((r) => `{name='${r.name}',enabled=${r.enabled}}`).join(',')}]`] : [] };
 }
