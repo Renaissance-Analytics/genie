@@ -8,7 +8,7 @@
  * One state per picture, in `mobile-evidence/why/`; a failed check fails the run.
  */
 import { X509Certificate, createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, hostname } from 'node:os';
 import { join } from 'node:path';
 import { chromium, devices } from 'playwright-core';
@@ -42,7 +42,7 @@ async function doesNotStart(g, w) {
         await g.call((id) => { void (window.genieTest ?? window.genie).prompt(id, 'Look at the spring catalogue before it goes out.').catch(() => {}); return true; }, w.id);
     }
     let was = null, since = 0;
-    return until(90_000, async () => {
+    return until(45_000, async () => {
         const now = await failureOf(g, w.id);
         if (now.start === null || !same(now, was)) { was = now; since = Date.now(); return null; }
         return Date.now() - since > 3_000 ? now : null;
@@ -52,6 +52,12 @@ async function doesNotStart(g, w) {
 /** What the phone shows of it. */
 const seen = (page) => page.evaluate(() => {
     const box = (el) => { const b = el.getBoundingClientRect(); return { left: b.left, right: b.right, top: b.top, bottom: b.bottom, width: b.width, height: b.height }; };
+    /** Its words alone: an icon beside them, or the box they stand in, is no line. */
+    const lines = (el) => {
+        const tops = new Set(), walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), r = document.createRange();
+        for (let n = walk.nextNode(); n; n = walk.nextNode()) if (n.data.trim()) { r.selectNodeContents(n); for (const c of r.getClientRects()) tops.add(Math.round(c.top)); }
+        return tops.size;
+    };
     const card = document.querySelector('[data-mobile-start-failure]'), chat = document.querySelector('[data-mobile-panel="chat"]');
     if (!card) return null;
     const at = box(card), room = chat ? box(chat) : null;
@@ -60,7 +66,7 @@ const seen = (page) => page.evaluate(() => {
     return {
         cause: card.querySelector('[data-start-failure]')?.getAttribute('data-start-failure') ?? null, words: card.querySelector('[data-start-words]')?.textContent ?? '', said: card.querySelector('[data-start-said]')?.textContent ?? '',
         instead: card.querySelector('[data-start-instead]')?.textContent ?? null, text: card.innerText,
-        buttons: [...card.querySelectorAll('button')].map((b) => { const r = document.createRange(); r.selectNodeContents(b); return { text: b.textContent.trim(), high: Math.round(box(b).height), lines: new Set([...r.getClientRects()].map((c) => Math.round(c.top))).size, whole: box(b).bottom <= window.innerHeight }; }),
+        buttons: [...card.querySelectorAll('button')].map((b) => { return { text: b.textContent.trim(), high: Math.round(box(b).height), lines: lines(b), whole: box(b).bottom <= window.innerHeight }; }),
         /** Below what is seen of it: it scrolls. */
         below: Math.max(0, card.scrollHeight - card.clientHeight), talk, out, wide: document.documentElement.scrollWidth - window.innerWidth, state: document.querySelector('header [data-running]')?.textContent ?? '',
         presses: [...document.querySelectorAll('footer button, [data-mobile-start-failure] button')].filter((b) => !b.disabled).map((b) => b.textContent.trim()),
@@ -127,6 +133,8 @@ try {
     let remote = await act(g, { kind: 'settings.set', key: 'remote_access', value: true });
     for (let i = 0; i < 40 && !remote.url; i++) { await sleep(500); remote = await within(30_000, 'features.snapshot', g.evaluate('(window.genieTest ?? window.genie).features.snapshot().then((d) => d.remote)')); }
     check('remote access listens on the tailnet name', remote.url === `wss://${DNS}:7421/genie`, `url=${remote.url}`);
+    const copies = (process.env.PATH ?? '').split(':').map((dir) => join(dir, 'claude')).filter((file) => existsSync(file));
+    check('the Claude Code of this check is the only one here', same([...new Set(copies)], [CLAUDE]), copies.join(', '));
     check('this machine has a long name', hostname().length >= 40, hostname());
     const spki = createHash('sha256').update(new X509Certificate(readFileSync(CERT)).publicKey.export({ type: 'spki', format: 'der' })).digest('base64');
     rmSync('/tmp/phone-why', { recursive: true, force: true });

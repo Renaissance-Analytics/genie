@@ -885,11 +885,14 @@ row_cloud-never-locks() { two_genies 1020 cloud-never-locks scripts/cloud-never-
 # resolved under the real home first, as need_app does (mise refuses under another one).
 phone_row() {
     need_build && need_display || return 1
-    local home node_bin code=0
+    local home node_bin path code=0
     node_bin="$( (command -v mise >/dev/null 2>&1 && mise which node 2>/dev/null) || readlink -f "$(command -v node)")"
     [ -x "$node_bin" ] || { block "node could not be resolved to its own binary (got '$node_bin')"; return 1; }
+    path="$(dirname "$node_bin"):$PATH"
+    # Why one does not start: the row's own Claude Code is the only one there is. Genie puts the newest of several first on its PATH.
+    [ "$1" != why ] || path="$(path_without claude "$path")"
     home="$(mktemp -d /tmp/genie-ci-phone-XXXXXX)"
-    HOME="$home" XDG_CONFIG_HOME="$home/.config" PATH="$(dirname "$node_bin"):$PATH" MOBILE_PROOF="$1" \
+    HOME="$home" XDG_CONFIG_HOME="$home/.config" PATH="$path" MOBILE_PROOF="$1" \
         MOBILE_PROOF_BUILT=1 timeout 900 node scripts/ci/counted-row.mjs "phone-$1" bash scripts/mobile-proof/run.sh || code=$?
     mkdir -p "$OUT/phone-$1" && cp -r mobile-evidence/. "$OUT/phone-$1/" && rm -rf mobile-evidence
     return "$code"
