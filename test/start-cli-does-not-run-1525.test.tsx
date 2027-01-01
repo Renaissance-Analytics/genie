@@ -258,7 +258,7 @@ describe('what its button does', () => {
 describe('genie-host joins the two', () => {
     const src = readFileSync(new URL('../src/main/genie-host.ts', import.meta.url), 'utf8');
     it('every measurement of a CLI is told to the sessions, and a start nothing explains asks for one', () => {
-        expect(src).toMatch(/new ProviderHealthBook\(async \(provider, own\) => \{[^}]*hostForNotes\?\.cliRuns\(provider, cannotRunWords\(health\)\);[^}]*return health;/);
+        expect(src).toMatch(/new ProviderHealthBook\(async \(provider, own, signal\) => \{[^}]*signal\?\.throwIfAborted\(\);[^}]*hostForNotes\?\.cliRuns\(provider, cannotRunWords\(health\)\);[^}]*return health;/);
         expect(src).toContain('startUnexplained: (provider) => { void providerHealth.refresh(provider); return providerHealth.problem(provider); },');
     });
 });

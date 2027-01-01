@@ -433,6 +433,13 @@ export interface OverloadedPrompt {
     readonly sent: { content: readonly PromptBlock[]; attachments: readonly string[] } | null;
 }
 
+/** How long after its grace a driver may take to say that its stop is over. Then Genie ends the programs itself, so a stop always ends (Tynn #1771). */
+export const STOP_ANSWER_MS = 2_000;
+async function answeredWithin<T>(answer: Promise<T> | T, ms: number): Promise<T | undefined> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try { return await Promise.race([answer, new Promise<undefined>((late) => { timer = setTimeout(() => { late(undefined); }, ms); })]); } finally { clearTimeout(timer); }
+}
+
 /**
  * CLAUDE'S CANCEL STATE UNCERTAIN (prism-acp 0.37.0): its cancel receipt was missing (30 s) or did not account for the
  * prompts in flight, so prism-acp ended them all cancelled (raw `cancel accounting mismatch`), stopped the CLI and said
@@ -2561,7 +2568,7 @@ export class AgentSession {
             // PRISM-ACP 0.21.1 OWNS THE TREE: its stop closes stdin, waits the grace, ends the supervised tree (a Job Object
             // on Windows) and reports. Genie's reading then verifies it as before — and reaps anything it still finds.
             const stopDriver = driver.stop.bind(driver);
-            const ended = (earlyOffLoop ?? Promise.resolve(earlyOnLoop())).then(() => stopDriver({ graceMs }));
+            const ended = (earlyOffLoop ?? Promise.resolve(earlyOnLoop())).then(() => answeredWithin(stopDriver({ graceMs }), graceMs + STOP_ANSWER_MS));
             // The supervisor counted the tree itself and nothing is left: Genie's own sweep has nothing to add. Anything less
             // (a count nobody observed, survivors, a failed stop) gets the sweep (Tynn #575).
             this.#stopping = ended.catch(() => undefined).then((returned): Promise<StopVerdict> | StopVerdict => {

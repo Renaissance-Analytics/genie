@@ -8,11 +8,11 @@
 ; "Wish Orb", rendered in WebView2. NSIS cannot host a webview for its install step cleanly, so this installer only puts
 ; the launcher and its packages in place and opens Genie: the launcher, finding nothing installed and packages\ beside it,
 ; shows those screens itself (native/launcher/src/ui.rs), installs from packages\ and removes it, so the NSIS folder holds
-; the launcher alone. The choice is the launcher's: client + local host (the default) or Genie only.
+; the launcher alone. A fresh computer gets the client, the browser and the host (Tynn #1801).
 ;
 ; AUTOMATED (and electron-updater's silent run): Genie-setup.exe /S [/PROFILE=both|client] shows nothing; the launcher
 ; installs the packages here (`Genie.exe install --from`), checking each signature and every file exactly as a download
-; is, and a launcher that refuses fails the install with its words.
+; is, and a launcher that refuses fails the install with its words. /PROFILE is for the tests: no window offers it.
 ;
 ; THE UNINSTALL: only a real one (an update also runs the old uninstaller over the folder) asks the launcher to stop the
 ; host gracefully and remove the code root. The data root (~\.genie) is kept, as it always was.
@@ -54,7 +54,7 @@ Var pid
       ${elseif} $R1 == "both"
         StrCpy $GenieProfile "both"
       ${else}
-        MessageBox MB_ICONSTOP "/PROFILE= is both or client, not $R1." /SD IDOK
+        MessageBox MB_ICONSTOP "This installer does not know the option /PROFILE=$R1." /SD IDOK
         SetErrorLevel 2
         Quit
       ${endif}

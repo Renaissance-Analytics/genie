@@ -119,12 +119,10 @@ async function startHost(): Promise<Running> {
 }
 
 interface Window { client: SessionEngineClient; own: OwnProtocolClient; close(): void }
-/** The thread each agent's provider named: a window hears it and writes it to the registry (main.ts does); this row is that window. */
-const threadHeard = new Map<string, string>();
 async function windowOn(host: Running): Promise<Window> {
     const token = readFileSync(join(runtime, 'host.token'), 'utf8').trim();
     const transport = await connectSocket(host.record.endpoint);
-    const client = new SessionEngineClient({ env: () => ({ ...process.env, GENIE2_CODEX_BINARY: STUB }), onThreadId: (agentId, threadId) => { threadHeard.set(agentId, threadId); } });
+    const client = new SessionEngineClient({ env: () => ({ ...process.env, GENIE2_CODEX_BINARY: STUB }) });
     const connected = await client.connect(transport, token);
     if (!(connected as { ok?: boolean }).ok) throw new Error(`the window was refused: ${JSON.stringify(connected)}`);
     const own = ownProtocolClient();
@@ -251,12 +249,9 @@ async function main(): Promise<void> {
     const pidsBefore = await until('two providers in the spawn ledger', 30_000, () => { const p = providerPids(); return p.length >= 2 ? p : null; });
     for (const p of pidsBefore) everPids.add(p);
     check(pidsBefore.every(pidAlive), '3-two-providers-running', `pids ${pidsBefore.join(', ')}`);
-    await until('the host to name each agent’s thread', 60_000, () => agents.every((a) => threadHeard.has(a.id))).catch(() => null);
-    // One record at a time (Tynn #1007): each agent's thread id, as main's window records it.
-    const withThreads = { patch: agents.filter((a) => threadHeard.has(a.id)).map((a) => ({ id: a.id, set: { threadId: threadHeard.get(a.id)! } })) };
-    const wrote = agents.every((a) => threadHeard.has(a.id)) && (await ask(w1.own, 'registry.write', ['changeAgents', [withThreads]])).ok;
-    const recorded = wrote ? await until('each agent’s thread on record', 30_000, () => { const r = registryOnDisk().filter((x) => agents.some((a) => a.id === x.id)); return r.length === 2 && r.every((x) => typeof x.threadId === 'string' && x.threadId.length > 0) ? r : null; }).catch(() => null) : null;
-    check(recorded !== null, '4-each-agent-has-a-thread-on-record', recorded ? recorded.map((r) => r.threadId).join(', ') : `heard ${threadHeard.size} of 2; agents.json says ${JSON.stringify(registryOnDisk().map((r) => r.threadId))}`);
+    // The host writes it down itself (Tynn #1685); this window only looks at what is on the disk.
+    const recorded = await until('each agent’s thread on record', 60_000, () => { const r = registryOnDisk().filter((x) => agents.some((a) => a.id === x.id)); return r.length === 2 && r.every((x) => typeof x.threadId === 'string' && x.threadId.length > 0) ? r : null; }).catch(() => null);
+    check(recorded !== null, '4-each-agent-has-a-thread-on-record', recorded ? recorded.map((r) => r.threadId).join(', ') : `agents.json says ${JSON.stringify(registryOnDisk().map((r) => r.threadId))}`);
     const growing = threads();
     await sleep(2_000);
     const grown = threads();
