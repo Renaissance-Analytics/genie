@@ -11,6 +11,7 @@ import { ACP_PROVIDERS, isAcpProvider, type AcpProvider } from '../core/engine.j
 import { buildCarryOver, type CarryOver } from '../core/carry-over.js';
 import type { StreamEvent } from '../core/stream-event.js';
 import { withMcpServer } from '../core/agent-mcp.js';
+import { APP_MCP_WORDS, parseAppMcpEntry, withAppMcp, withoutAppMcp, type AppMcpView, type AppSite } from '../core/app-mcp.js';
 import { appWakeCapOf, parseAppWakeCap, type AppWakeCap } from '../core/app-inbox.js';
 import type { AgentPermissions, AgentRecord } from '../core/identity.js';
 import { repairedNotice, type ClaudeConfigRepair } from '../core/claude-config-repair.js';
@@ -55,6 +56,8 @@ export interface AgentOpsPorts {
         setDrivePages(id: AgentRecord['id'], drivePages: boolean): Promise<AgentRecord | null>;
         setMcpOff(id: AgentRecord['id'], mcpOff: readonly string[], mcpOn?: readonly string[]): Promise<AgentRecord | null>;
         setSkillsOff(id: AgentRecord['id'], skillsOff: readonly string[]): Promise<AgentRecord | null>;
+        /** Its app MCP servers (Tynn #1033). */
+        setAppMcp(id: AgentRecord['id'], change: (now: AgentRecord) => AgentRecord): Promise<AgentRecord | null>;
         /** What its workspace has off by default. Absent = a registry with no workspace defaults. */
         workspaceMcpOff?(workspaceId: string): readonly string[];
         /** `null` = none of its own. */
@@ -62,6 +65,8 @@ export interface AgentOpsPorts {
         setPermissions(id: AgentRecord['id'], permissions: AgentPermissions): Promise<AgentRecord | null>;
         setModel(id: AgentRecord['id'], model: string | null): Promise<AgentRecord | null>;
     };
+    /** The MCP servers its workspace's apps serve (Tynn #1033). Absent = this host runs no sites. */
+    readonly appMcp?: { sites(workspaceId: string): readonly AppSite[]; look(record: AgentRecord): Promise<AppMcpView> } | undefined;
     host: {
         start(record: AgentRecord, cwd: string, how?: { readonly why?: StartWhy }): ({ ok: true } | StartRefused) | Promise<{ ok: true } | StartRefused>;
         /** `again`: whoever stops it starts it again, so an update that comes in between brings it back (Tynn #1542). */
@@ -694,6 +699,38 @@ export async function setMcpServer(ports: AgentOpsPorts, agentId: string, name: 
     const changed = withMcpServer(record, name, on, ports.registry.workspaceMcpOff?.(record.workspaceId) ?? []);
     if (!changed.ok) return changed;
     const updated = await ports.registry.setMcpOff(record.id, changed.record.mcpOff ?? [], changed.record.mcpOn ?? []);
+    return updated ? { ok: true, record: updated } : UNKNOWN;
+}
+
+const NO_APPS = 'This Genie runs no sites, so there is no app to take an MCP server from.';
+
+/** What the apps of its workspace serve now, and how the ones it has are (Tynn #1033). */
+export async function lookAppMcp(ports: AgentOpsPorts, agentId: string): Promise<AppMcpView | Refusal> {
+    const record = ports.registry.find(agentId);
+    if (!record) return UNKNOWN;
+    return ports.appMcp ? ports.appMcp.look(record) : { ok: false, reason: NO_APPS };
+}
+
+/**
+ * ONE APP'S MCP SERVER GIVEN TO ONE AGENT OR TAKEN AWAY (Tynn #1033; core/app-mcp.ts): the person's own change in its settings, and
+ * the default agent's once it may (`agentMcp`). Checked here against the record as it is now, whoever asked. Its next session is
+ * handed it; nothing restarts here.
+ */
+export async function setAppMcp(ports: AgentOpsPorts, agentId: string, change: unknown): Promise<{ ok: true; record: AgentRecord } | Refusal> {
+    const record = ports.registry.find(agentId);
+    if (!record) return UNKNOWN;
+    if (!ports.appMcp) return { ok: false, reason: NO_APPS };
+    const asked = (change !== null && typeof change === 'object' ? change : {}) as Record<string, unknown>;
+    let make: (now: AgentRecord) => { ok: true; record: AgentRecord } | Refusal;
+    if ('add' in asked) {
+        const parsed = parseAppMcpEntry(asked['add'], ports.appMcp.sites(record.workspaceId));
+        if (!parsed.ok) return parsed;
+        make = (now) => withAppMcp(now, parsed.entry);
+    } else if ('remove' in asked) make = (now) => withoutAppMcp(now, asked['remove']);
+    else return { ok: false, reason: APP_MCP_WORDS.change };
+    const next = make(record);
+    if (!next.ok) return next;
+    const updated = await ports.registry.setAppMcp(record.id, (now) => { const made = make(now); return made.ok ? made.record : now; });
     return updated ? { ok: true, record: updated } : UNKNOWN;
 }
 

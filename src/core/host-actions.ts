@@ -22,6 +22,9 @@ const progress: HostAction = { shows: 'progress', again: false };
 const opening: HostAction = { shows: 'progress', again: true };
 
 export const HOST_ACTIONS = {
+    // Asked again it says that it is there already, or gone: safe (Tynn #1033).
+    'agent.app-mcp': check,
+    'agent.look-mcp': check,
     'agent.choose-program': check,
     'agent.delete': answer,
     // Its login window is brought up when it is open already.

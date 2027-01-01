@@ -272,7 +272,7 @@ describe('the guide is caught up with what Genie serves', () => {
 describe('what the guide says about automation is what the code does', () => {
     it('autonomy: the actions it never answers, and what each switch answers, are the approval queue’s own lists', () => {
         // The guide spells these out in words. If either list changes, this fails: change genie-agents and genie-automation with it.
-        expect([...PERSON_ONLY_ACTIONS].sort()).toEqual(['agents.create', 'flows.stop', 'page.click', 'page.submit']);
+        expect([...PERSON_ONLY_ACTIONS].sort()).toEqual(['agents.create', 'agents.mcp', 'flows.stop', 'page.click', 'page.submit']);
         expect(SWITCH_ANSWERS).toEqual({ 'page.submit': 'drivePages', 'page.click': 'drivePages', 'workspace.tabs': 'manageTabs' });
         const agents = skill('genie-agents').body;
         const never = agents.split('\n').find((l) => l.includes('“Autonomous”')) ?? '';

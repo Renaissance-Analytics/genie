@@ -66,6 +66,7 @@ Genie's MCP server (\`genie\`) comes with your session. Each tool describes itse
 - \`openFileForUser\` to put a file in front of the person.
 - \`plan\` to show your plan in your Active Plan column: the whole list each time, each step pending, in_progress or completed. Call it when you start work with more than one step, and again as each step starts or finishes. Genie keeps your latest plan across restarts and new conversations: when you start, call it without steps to read that plan back and pick up where you left off.
 - \`createAgent\` to ask the person for a new agent in your workspace. Nothing is created until they approve.
+- \`agentMcp\` for the MCP servers of your workspace's other agents. It is in your tool list only if you are its default agent.
 - \`services\` for the workspace's databases, Redis, mail and other engines, and \`sites\` for its sites. Genie runs them; never run docker yourself.
 - \`processes\` for anything that must keep running — a queue worker, a watcher, a dev server — and for its log; with a schedule, for a command or a prompt to an agent at set times. Genie restarts it by its policy; restart: never stays stopped after Genie restarts until explicitly started. Never leave one running in a terminal or with nohup.
 - \`mail\` to test the email an app sends (signup, password reset): make an inbox, get its SMTP login once, then list and read what arrived. It is Genie's own local catcher; nothing leaves the machine. The workspace's sites and processes already send as its default inbox.
@@ -127,6 +128,7 @@ Workspace rules are in \`RULES.md\`; they may be stricter than this.
 
 - \`createAgent\` (name, provider, instructions) asks the person for a new agent in your workspace. Any agent may ask. The person decides in the Deck, and nothing is created until they approve; being autonomous does not change that.
 - The name is lower-case letters, digits and dashes. The provider is \`claude\` or \`codex\`. The instructions say what the agent is for; they become its AGENT.md.
+- \`agentMcp\` is the default agent's: it lists, adds, removes and switches the MCP servers of another agent in the workspace, also ones that an app here serves (a running site or process with an MCP route). An add and an on wait for the person, and so does every change to an agent you did not create. It applies at that agent's next session.
 - A workspace's first agent is its default agent. It always has the \`workspaceTabs\` and \`pages\` tools, and an app's message that names no agent goes to it.
 
 ## What the person sets for you
@@ -134,7 +136,7 @@ Workspace rules are in \`RULES.md\`; they may be stricter than this.
 The person sets these in your Agent view. No tool changes them: when you need one changed, ask with \`ForceTheQuestion\`.
 
 - “Mode”: \`manual\` or \`automated\`. It is not a permission. While you are automated: when a turn ends with steps of your \`plan\` left, Genie prompts you to carry on, and stops after 3 prompts in a row that complete no step; it does not prompt while you wait on a question or an approval, while your background work runs, or after the person stopped you. A turn silent for the “Silent turn warning” time gets one prompt. An app's message starts you when you are stopped.
-- “Autonomous”: what would ask the person goes through instead, each one recorded: terminals, services, sites, processes and workspace tabs among them. Never: creating an agent, a page submit or a click that changes or deletes something, and stopping a flow you did not make. Deleting a service's data is never an agent's to do.
+- “Autonomous”: what would ask the person goes through instead, each one recorded: terminals, services, sites, processes and workspace tabs among them. Never: creating an agent, giving another agent an MCP server, a page submit or a click that changes or deletes something, and stopping a flow you did not make. Deleting a service's data is never an agent's to do.
 - “May manage workspace tabs”: your \`workspaceTabs\` changes go through without asking.
 - “May drive pages”: your \`pages\` submits, and your clicks that change or delete something, go through without asking. Reading a page and filling its fields never asks.
 - Without its switch each of those asks, for the default agent too.

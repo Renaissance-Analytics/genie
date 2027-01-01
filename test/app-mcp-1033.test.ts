@@ -85,9 +85,9 @@ describe('the agent’s list', () => {
 describe('where Genie looks', () => {
     const routes = [{ host: 'shop.gen', target: '127.0.0.1:41001' }];
 
-    it('a process’s port: its PORT, its command’s, and the local addresses it printed, each once', () => {
-        const p = (command: string, over: { env?: Record<string, string>; said?: string } = {}) => processPorts({ id: 'p', name: 'p', command, ...over });
-        expect(p('node server.js', { env: { PORT: '7000' } })).toEqual([7000]);
+    it('a process’s port: the PORT or the port in its command, and the local addresses it printed, each once', () => {
+        const p = (command: string, over: { said?: string } = {}) => processPorts({ id: 'p', name: 'p', command, ...over });
+        expect(p('PORT=7000 node server.js')).toEqual([7000]);
         expect(p('php artisan serve --port=8001')).toEqual([8001]);
         expect(p('npx vite --port 5173', { said: '  \u001b[32m➜\u001b[39m  Local:   http://localhost:\u001b[1m5174\u001b[22m/\n' })).toEqual([5173, 5174]);
         expect(p('php -S 127.0.0.1:9000 -t public')).toEqual([9000]);
@@ -98,7 +98,7 @@ describe('where Genie looks', () => {
 
     it('each site that is up, and each port of a process; not one it has, and not the same port twice', () => {
         const places = appMcpPlaces({ appMcp: [{ name: 'api', url: 'http://localhost:7000/mcp' }] }, SITES, routes, [
-            { id: 'p1', name: 'api', command: 'node server.js', env: { PORT: '7000' } },
+            { id: 'p1', name: 'api', command: 'PORT=7000 node server.js' },
             { id: 'p2', name: 'My worker', command: 'node w.js --port 7100' },
             { id: 'p3', name: 'shop dev', command: 'vite --port 41001' },
         ]);

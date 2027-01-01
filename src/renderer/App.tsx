@@ -2218,8 +2218,16 @@ function DesktopApp({ bridge }: AppProps) {
               manageTabs: detail?.agent.manageTabs === true,
               drivePages: detail?.agent.drivePages === true,
               // Its MCP servers (Tynn #628): Genie's own, every one a session reported, and the ones switched off.
-              mcp: mcpRows({ mcpOff: detail?.agent.mcpOff, mcpOn: detail?.agent.mcpOn, mcpSeen: detail?.agent.mcpSeen }, detail?.agent.workspaceMcpOff ?? []),
+              // Those of its apps have a list of their own.
+              mcp: mcpRows({ mcpOff: detail?.agent.mcpOff, mcpOn: detail?.agent.mcpOn, mcpSeen: detail?.agent.mcpSeen }, detail?.agent.workspaceMcpOff ?? []).filter((row) => !detail?.agent.appMcp?.some((a) => a.name === row.name)),
               onSetMcpServer: (name, on) => resolvedBridge.agents.setMcpServer(agentId, name, on).then((r) => (r.ok ? { ok: true as const } : { ok: false as const, reason: r.reason }), (e: unknown) => ({ ok: false as const, reason: e instanceof Error ? e.message : String(e) })),
+              // What its workspace's apps serve (Tynn #1033), from a host that can say it.
+              ...(detail?.agent.appMcp ? { appMcp: {
+                  servers: detail.agent.appMcp, choices: { mcpOff: detail.agent.mcpOff, mcpOn: detail.agent.mcpOn }, workspaceOff: detail.agent.workspaceMcpOff ?? [],
+                  look: () => resolvedBridge.agents.appMcp(agentId),
+                  onChange: (change) => resolvedBridge.agents.setAppMcp(agentId, change),
+                  onSwitch: (name, on) => resolvedBridge.agents.setMcpServer(agentId, name, on),
+              } } : {}),
               // What it does not use of Codex's own files (Tynn #1246). Who may put back is the Shell's to say.
               codexNotUsed: detail?.agent.codexNotUsed ?? [],
               onPutBackEntry: (id: string) => putBackEntry(agentId, id),

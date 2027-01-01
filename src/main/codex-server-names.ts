@@ -122,8 +122,9 @@ export function codexGiven(handed: readonly McpServer[], files: readonly string[
     for (const server of handed) {
         // A file nobody here can read may hold any name.
         if (!taken.has(server.name) && !unread) { servers.push(server); continue; }
-        // One Genie only provides (Tynn #1017): the file's own of that name serves, unless it is left out.
-        if (!GENIE_MANAGED_MCP.includes(server.name) && !leftOut.has(server.name)) { if (!taken.has(server.name) || !BUILT_IN_MCP_SERVERS.some((b) => b.name === server.name)) servers.push(server); continue; }
+        // One Genie only provides (Tynn #1017): the file's own of that name serves, unless it is left out. An app's of the workspace
+        // (Tynn #1033) is another server than the file's: it goes beside it.
+        if (!GENIE_MANAGED_MCP.includes(server.name) && !leftOut.has(server.name) && (!taken.has(server.name) || BUILT_IN_MCP_SERVERS.some((b) => b.name === server.name))) { if (!taken.has(server.name)) servers.push(server); continue; }
         let name = `${server.name}-own`;
         for (let n = 2; taken.has(name); n += 1) name = `${server.name}-own-${n}`;
         servers.push({ ...server, name }); ours.set(name, server.name);
