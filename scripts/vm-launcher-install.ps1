@@ -15,6 +15,7 @@ only, In-Session as the standard user genie, never on a person's desktop. As a p
      window on screen; the host and the client unchanged after it. Screenshots launch-{2,3,4}-*-windows.png.
   4. the client-only profile into a code root of its own: the client and the browser, no host.
   5. the uninstaller stops the host gracefully and removes the launcher and the programs; ~\.genie stays.
+  6. the installer with /S and no /PROFILE over a Genie without a host: it is updated, and still has no host (Tynn #1777).
 
 Needs the package-tracks row's installer and packages. Prints `### launcher-install=PASS|FAIL <why>`.
 #>
@@ -229,10 +230,10 @@ $coHome = Join-Path $env:LOCALAPPDATA 'GenieClientOnlyRowHome'
 $env:GENIE_CODE_ROOT = $coCode; $env:GENIE_HOME = $coHome
 try {
     $o = (& (Join-Path $Prog 'Genie.exe') install --profile client --from $Pkg --yes 2>&1 | Out-String)
-    $code = $LASTEXITCODE
+    $answered = $LASTEXITCODE
 } finally { Remove-Item Env:GENIE_CODE_ROOT, Env:GENIE_HOME -ErrorAction SilentlyContinue }
 Write-Output $o
-if ($code -ne 0) { Fail 'genie install --profile client refused' }
+if ($answered -ne 0) { Fail 'genie install --profile client refused' }
 if (-not (Test-Path (Join-Path $coCode "client\$build\.complete")) -or -not (Test-Path (Join-Path $coCode "browser\$build\.complete"))) { Fail 'the client-only install has no client or browser' }
 if (Test-Path (Join-Path $coCode 'host')) { Fail 'the client-only install has a host folder' }
 $co = Get-Content -Raw (Join-Path $coCode 'state.json') | ConvertFrom-Json
@@ -274,6 +275,20 @@ if (Test-Path $Code) { Fail "the programs folder $Code is still there after the 
 if (-not (Test-Path $Data)) { Fail 'the data root ~\.genie was removed by the uninstall' }
 $stopped = Select-String -Path (Join-Path $Data 'logs\genie-host.log') -Pattern 'shut|stopp' -Quiet
 Write-Output "the host's log says it stopped: $stopped"
+
+# --- 6. silently, with no kind of install named, over a Genie without a host --------------------------------------------
+foreach ($with in @(@('/S', '/PROFILE=client'), @('/S', '--updated'))) {
+    # An update brings a newer build than the one here: what the first run put is given a build of last year.
+    $stateFile = Join-Path $Code 'state.json'
+    if (Test-Path $stateFile) { [IO.File]::WriteAllText($stateFile, (Get-Content -Raw $stateFile).Replace($build, '2026.01.01-1')) }
+    $quiet = Start-Process -FilePath $installer.FullName -ArgumentList $with -PassThru
+    if (-not $quiet.WaitForExit(300000)) { Fail "the installer with $($with -join ' ') did not end" }
+    $kind = Get-Content -Raw $stateFile | ConvertFrom-Json
+    Write-Output "silently, $($with -join ' '): exit $($quiet.ExitCode), $($kind.profile), client $($kind.tracks.client.current), a host $(Test-Path (Join-Path $Code 'host'))"
+    if ($quiet.ExitCode -ne 0 -or $kind.profile -ne 'client' -or $kind.tracks.client.current -ne $build) { Fail "the installer with $($with -join ' ') did not put this build as a Genie without a host" }
+    if ((Test-Path (Join-Path $Code 'host')) -or $kind.tracks.host) { Fail "the installer with $($with -join ' ') put a host on a computer without one" }
+    Start-Sleep -Seconds 3
+}
 Cleanup
-Write-Output "### launcher-install=PASS the installer put the launcher at $Prog\Genie.exe with the doctor's copy beside it, the launcher installed the client, browser and host ($build) verified, started the host from its own folder, the client window adopted it, the tray opened the Genie Browser through the launcher beside them, client-only installed no host, and the uninstaller stopped the host and removed the programs"
+Write-Output "### launcher-install=PASS the installer put the launcher at $Prog\Genie.exe with the doctor's copy beside it, the launcher installed the client, browser and host ($build) verified, started the host from its own folder, the client window adopted it, the tray opened the Genie Browser through the launcher beside them, client-only installed no host, the uninstaller stopped the host and removed the programs, and a silent install over a Genie without a host left it without one"
 exit 0
