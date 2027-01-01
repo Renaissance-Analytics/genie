@@ -97,7 +97,7 @@ describe('the login window', () => {
         const opened: Array<{ workspaceId: string; cwd: string; command?: string | undefined; shell?: boolean | undefined }> = [];
         const windows: string[] = [];
         const signedIn: string[] = [];
-        const statusRan: Array<{ command: string; cwd: string }> = [];
+        const statusRan: Array<{ run: unknown; cwd: string }> = [];
         let exit: ((id: string, code: number) => void) | null = null;
         const terminals = {
             open: (o: { workspaceId: string; cwd: string; command?: string; shell?: boolean }) => { opened.push(o); return { id: `t${opened.length}`, pid: 1, shell: 'sh' }; },
@@ -106,7 +106,7 @@ describe('the login window', () => {
         const host = new LoginHost({
             terminals: terminals as never,
             openWindow: (route) => windows.push(route),
-            runStatus: async (command, cwd) => { statusRan.push({ command, cwd }); return statusExit; },
+            runStatus: async (run, cwd) => { statusRan.push({ run, cwd }); return statusExit; },
             onSignedIn: (provider) => signedIn.push(provider),
             scratch: () => scratch,
         });
@@ -139,7 +139,7 @@ describe('the login window', () => {
         const scratch = f.opened[0]!.cwd;
         f.exit('t1', 0);
         await new Promise((r) => setTimeout(r, 10));
-        expect(f.statusRan).toEqual([{ command: 'codex login status', cwd: scratch }]);
+        expect(f.statusRan).toEqual([{ run: { file: 'codex login status', args: [], shell: true }, cwd: scratch }]);
         expect(f.signedIn).toEqual(['codex']);
         expect(existsSync(scratch)).toBe(false);
         // Ended, so a new click opens a new login.

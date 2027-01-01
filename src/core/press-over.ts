@@ -1,5 +1,6 @@
 import { askedOf } from './account-settings.js';
 import { turnStopOffered } from './agent-view.js';
+import { onlyItsTurn } from './dashboard-view.js';
 import { workspacePress } from './feature-press.js';
 import type { AtWork } from './at-work.js';
 import type { HostActionName } from './host-actions.js';
@@ -10,7 +11,7 @@ export interface HostSays {
     /** The agents on screen, by id. */
     readonly sessions?: ReadonlyMap<string, LiveSession | null> | undefined;
     /** Every agent's row: what holds it. */
-    readonly rows?: readonly { readonly id: string; readonly name?: string | undefined; readonly provider?: string | undefined; readonly workspaceId?: string | undefined; readonly state?: string | undefined; readonly limit?: { readonly state: string } | null | undefined; readonly waitsForUpdate?: true | undefined; readonly accountPaused?: unknown }[] | undefined;
+    readonly rows?: readonly { readonly id: string; readonly name?: string | undefined; readonly provider?: string | undefined; readonly workspaceId?: string | undefined; readonly state?: string | undefined; readonly runSince?: number | undefined; readonly stoppedByYou?: true | undefined; readonly coming?: unknown; readonly ending?: unknown; readonly limit?: { readonly state: string } | null | undefined; readonly waitsForUpdate?: true | undefined; readonly accountPaused?: unknown }[] | undefined;
     /** The runs under way: when each started tells one from the next. `null` = not known. */
     readonly flows?: readonly { readonly flowId: string; readonly at: string }[] | null | undefined;
     /** Every workspace, the hibernated ones too. */
@@ -23,6 +24,8 @@ export interface HostSays {
     readonly mcp?: { readonly trying: boolean } | null | undefined;
     /** The share links listed, and where: a workspace's own list is not the machine's. */
     readonly links?: { readonly of: string; readonly ids: readonly string[] } | undefined;
+    /** The invitations that wait, and on which machine. */
+    readonly invitations?: { readonly of: string; readonly ids: readonly string[] } | undefined;
     /** What it is doing with the accounts now, asked here or anywhere else (core/at-work.ts). */
     readonly atWork?: readonly AtWork[] | undefined;
     /** ...and with everything FeatureAction asks for. */
@@ -38,7 +41,8 @@ function outcome(action: HostActionName, of: string, now: HostSays): boolean | n
         case 'agent.mount': return now.rows !== undefined && now.rows.some((r) => `${r.workspaceId}/${r.name}` === of);
         case 'agent.unmount': case 'agent.delete': return now.rows !== undefined && row === undefined;
         case 'agent.start': case 'agent.start-fix': case 'queue.send-all': return session?.running === true;
-        case 'agent.stop': return session !== undefined && session?.running !== true;
+        // Its row says it first; one that is off the list runs no more.
+        case 'agent.stop': return row !== undefined ? row.state === 'stopped' && !onlyItsTurn(row) : now.rows !== undefined ? true : session !== undefined && session?.running !== true;
         case 'agent.stop-turn': return session !== undefined && !turnStopOffered(session);
         case 'agent.resume-limit': return row !== undefined && (row.limit == null || row.limit.state === 'open');
         case 'agent.account-retry': return row !== undefined && row.accountPaused == null;
@@ -83,8 +87,8 @@ export function pressOver(action: HostActionName, of: string, before: HostSays |
         return was !== undefined && is !== undefined && was.provider !== is.provider;
     }
     // The link that was asked for is in the list it was asked from.
-    if (action === 'access.new-link') {
-        const was = before?.links, is = now.links;
+    if (action === 'access.new-link' || action === 'contacts.invite') {
+        const list = action === 'access.new-link' ? 'links' : 'invitations', was = before?.[list], is = now[list];
         return was?.of === of && is?.of === of && is.ids.some((id) => !was.ids.includes(id));
     }
     return outcome(action, of, now) === true && (before === null || outcome(action, of, before) !== true);

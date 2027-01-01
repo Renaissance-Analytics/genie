@@ -25,7 +25,7 @@ const OUT = resolve(process.argv[2] ?? 'ci-out/lock-this-machine');
 const failures = [];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const say = (t) => console.log(`[${new Date().toISOString().slice(11, 19)}] ${t}`);
-const check = (ok, name, detail = '') => { console.log(`### lock-this-machine ${name}=${ok ? 'PASS' : 'FAIL'}${detail === '' || detail === undefined ? '' : `  ${String(detail).slice(0, 480)}`}`); if (!ok) failures.push(name); return ok; };
+const check = (ok, name, detail = '') => { console.log(`### lock-this-machine ${name}=${ok ? 'PASS' : 'FAIL'}${detail === '' || detail === undefined ? '' : `  ${String(detail).slice(0, 480)}`}`); if (!ok) failures.push(name === 'the-row-ran-to-its-end' ? `${name} (${String(detail).split('\n')[0]})` : name); return ok; };
 mkdirSync(OUT, { recursive: true });
 
 let live = null;
@@ -212,6 +212,7 @@ try {
     check((await isIn(guest)) && !(await isIn(other)), '5h-35-s-later-it-is-still-so');
     await uncover(g.second, other);
     check(await until(async () => /This machine does not let you in any more\. Ask its owner for a share link\./.test(await text(other, 'body') ?? ''), 20_000) && !/is restarting/.test(await text(other, 'body') ?? ''), '5i-their-window-says-why', await text(other, 'body'));
+    await uncover(g.second, other); // a window of Windows' own can have come over it in those twenty seconds
     await shot(other, '07-the-one-cut-off');
 
     // ── LOCKED ──

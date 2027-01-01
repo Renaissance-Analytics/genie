@@ -447,6 +447,16 @@ try {
         await chatIn(width);
         const l = await page.evaluate(LINES, CHAT);
         check(`D4a-${width}`, l.status <= 50, 'the status line has two lines of words at most', l);
+        // Whatever the hour this runs at: a limit that is over on another day says the day as well.
+        const day = await page.evaluate((chat) => {
+            const line = document.querySelector(chat).querySelector('[data-chat-context]'), words = line.querySelector('[data-chat-account]').parentElement.firstChild, was = words.data;
+            words.data = 'Paused · rate limit · resumes Wed, Dec 30, 10:30 PM';
+            const range = document.createRange(); range.selectNodeContents(words);
+            const box = line.getBoundingClientRect(), said = range.getBoundingClientRect(), high = Math.round(box.height);
+            words.data = was;
+            return { was, high, whole: said.height > 0 && said.bottom <= box.bottom + 1 && said.right <= box.right + 1 };
+        }, CHAT);
+        check(`D4a-day-${width}`, /rate limit · resumes /.test(day.was ?? '') && day.high <= 50 && day.whole, 'also with the day in it, whole', day);
         check(`D4b-${width}`, l.row <= 90 && l.words >= l.chat / 2 && l.inside, 'the words of the row have more than half of its width, on four lines at most', l);
         check(`D4c-${width}`, l.button === 'Switch' && /^Switch to Riverside Print Works, /.test(l.aloud ?? '') && /Riverside/.test(l.title ?? ''), 'its button is short, and named whole on hover and aloud', l);
         for (const look of ['light', 'dark']) { await theme(look); await shot(`D4-chat-ran-out-${width}-${look}`); }

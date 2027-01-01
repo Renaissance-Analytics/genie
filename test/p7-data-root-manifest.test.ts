@@ -79,7 +79,7 @@ describe('the two lists', () => {
             'runtime/attention.json', 'runtime/attention-history.json', 'runtime/attention-archive.jsonl', 'runtime/knowledge.db', 'runtime/settings.json', 'runtime/chat-drafts.json', 'runtime/chat-drafts/d1',
             'runtime/flows.json', 'runtime/processes.json', 'runtime/app-inbox.json', 'workstation.json', 'runtime/gen-ca/ca.key', 'data-root.json',
             // Ruled 2026-11-23: what the person stopped is state; a rebuilt machine must not start it.
-            'runtime/engine-run-state.json', 'runtime/site-run-state.json'];
+            'runtime/engine-run-state.json', 'runtime/site-run-state.json', 'stopped-by-person.json'];
         const machine = ['runtime/host.json', 'runtime/host.token', 'runtime/host.sock', 'mcp-endpoint.json', 'app-inbox-endpoint.json', 'runtime/children.json', 'runtime/ptys.json',
             'runtime/caddy-bin/abc/caddy', 'runtime/caddy/Caddyfile', 'genie2-toolchain/playwright/sets.json', 'runtime/prism-supervisor/x', 'runtime/host-proxy.json', 'cache/tmp/1-2/x',
             // The host's own copy of its runtime and bundle (P6): made from the install, never restored from another machine.
@@ -93,7 +93,7 @@ describe('the two lists', () => {
         const travels = (p: string): boolean | undefined => classifyDataPath(p)?.travels;
         const stays = ['accounts/claude/acct-1/.credentials.json', 'accounts/claude/acct-1/.genie-follow.json', 'accounts/claude/acct-1/plugins/installed_plugins.json', 'runtime/gen-ca/ca.key', 'runtime/services.json', 'browser/ws-1/main/Cookies', 'secrets/ab.secret', 'credentials/tynn.json', 'github.json',
             'agent-credentials/agents.json', 'agent-sync/changes.json', 'agent-mounts/unfinished.json', 'agent-archive/waiting.json', 'runtime/device-hosts.json', 'runtime/remote-devices.json', 'runtime/mail-inboxes.json', 'runtime/workspace-trust.json'];
-        const goes = ['runtime/agents.json', 'runtime/sessions/0123abcd.jsonl', 'runtime/inbox/mail.json', 'runtime/flows.json', 'runtime/knowledge.db'];
+        const goes = ['runtime/agents.json', 'runtime/sessions/0123abcd.jsonl', 'runtime/inbox/mail.json', 'runtime/flows.json', 'runtime/knowledge.db', 'stopped-by-person.json'];
         expect(stays.filter((p) => travels(p) !== false)).toEqual([]);
         expect(goes.filter((p) => travels(p) !== true)).toEqual([]);
     });

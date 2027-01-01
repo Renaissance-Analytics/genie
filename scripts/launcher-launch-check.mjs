@@ -39,7 +39,7 @@ import { existsSync, readFileSync, readdirSync, readlinkSync, rmSync, writeFileS
 import { join } from 'node:path';
 import { newHostSince } from './host-record.mjs';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { WIN, OS, SYNC_MS, run, step, check, sleep, until, alive, executableOf, commandLine, processesNamed, parents, descends, shot, pressKey, wireCall, testMachineOrRefuse, leftClickLinuxTrayIcon, moveCursor, parsePpm, edgePixels, padEdgePixels, pngOf, quietDesktop, notifierNow, badFramesCause } from './launcher-row-lib.mjs';
+import { WIN, OS, SYNC_MS, run, step, check, personKey, sleep, until, alive, executableOf, commandLine, processesNamed, parents, descends, shot, pressKey, wireCall, testMachineOrRefuse, leftClickLinuxTrayIcon, moveCursor, parsePpm, edgePixels, padEdgePixels, pngOf, quietDesktop, notifierNow, badFramesCause } from './launcher-row-lib.mjs';
 
 const arg = (name) => { const i = process.argv.indexOf(`--${name}`); return i > 0 ? process.argv[i + 1] : undefined; };
 const code = arg('code');
@@ -184,6 +184,23 @@ async function openSurface(method, surface) {
     return until(async () => { const p = await wireCall(runtime, 'launcher.uiProbe', [{ surface }]); return p.ok && p.value?.open && p.value?.shown ? p.value : null; }, 20_000, 500);
 }
 const openPanel = () => openSurface('launcher.trayPanel', 'panel');
+/**
+ * A WINDOW OF THE LAUNCHER WORKED BY KEYBOARD ALONE (Tynn #1777): `key` is pressed, as the person's keyboard sends it to the
+ * window in front, until the window's own page says the focus is on `id`; every action passed on the way is named.
+ */
+async function keysTo(surface, id, key = 'Tab', most = 14) {
+    const passed = [];
+    for (let i = 0; i < most; i++) {
+        personKey(key);
+        await sleep(400);
+        const at = await wireCall(runtime, 'launcher.uiProbe', [{ surface }]);
+        const on = at.ok && at.value?.focused?.surface === surface ? at.value.focused.id : null;
+        passed.push(on);
+        if (on === id) break;
+    }
+    check(passed.at(-1) === id, `by keyboard: ${key} reaches "${id}" in the ${surface}`, passed.join(' > '));
+    return passed;
+}
 /**
  * THE PANEL IS ON SCREEN AND IN FRONT, BY THE WINDOW SYSTEM'S OWN WORD (not the page's, not the launcher's): Hyprland's
  * client list and active window on Linux; user32 on Windows (FindWindow "Genie tray": visible, topmost, the launcher's,
@@ -683,6 +700,28 @@ launcherWindows(launcherPid);
 padOnScreen('step 7');
 await sleep(1_500);
 photograph(`launch-pad-${OS}.png`);
+// BY KEYBOARD ALONE (Tynn #1777): Tab to the pad's Updates and Enter opens them; there Tab to Check now and Space asks; back
+// to the window's own Close, and Enter closes it. No pointer, and no handler called from outside.
+const padKeys = await keysTo('pad', 'updates');
+for (const id of ['openGenie', 'openBrowser', 'stopHost']) check(padKeys.includes(id), `by keyboard: Tab passes the pad's "${id}" on its way`);
+photograph(`launch-keys-pad-${OS}.png`);
+personKey('Enter');
+const updatesOpen = async () => { const p = await wireCall(runtime, 'launcher.uiProbe', [{ surface: 'updates' }]); return p.ok && p.value?.open === true; };
+check(Boolean(await until(updatesOpen, 20_000, 500)), 'by keyboard: Enter on Updates opened the Updates window');
+await sleep(2_500);
+const uiLog = () => { try { return readFileSync(join(data, 'logs', 'genie-launcher-ui.log'), 'utf8').split('the check failed').length; } catch { return 1; } };
+const checkedAt = async () => { const v = await wireCall(runtime, 'launcher.updates'); return `${v.ok ? v.value?.checkedAt : v.reason} ${uiLog()}`; };
+const checkedWas = await checkedAt();
+await keysTo('updates', 'check');
+photograph(`launch-keys-updates-${OS}.png`);
+personKey('Space');
+const checkedNow = await until(async () => { const now = await checkedAt(); return now !== checkedWas ? now : null; }, 60_000, 500);
+check(Boolean(checkedNow), 'by keyboard: Space on Check now looked for updates', `before ${checkedWas}, after ${checkedNow}`);
+await keysTo('updates', 'close', 'Back');
+personKey('Enter');
+check(Boolean(await until(async () => !(await updatesOpen()), 10_000, 300)), 'by keyboard: Enter on Close closed the Updates window');
+await wireCall(runtime, 'launcher.openPad');
+await sleep(800);
 // The pad's Genie "Open": a client window, attached, on screen.
 const padGenie = await wireCall(runtime, 'launcher.uiProbe', [{ surface: 'pad', click: 'openGenie' }]);
 check(padGenie.ok && padGenie.value?.clicked === true, 'the launch pad\'s Genie "Open" was clicked');
@@ -742,6 +781,13 @@ check(Boolean(await until(() => (logonOf() !== logonWas ? true : null), 10_000, 
 check(Boolean(await until(async () => ((await toggleOn()) === String(!logonWas) ? true : null), 10_000, 500)), 'the panel stayed open and shows the new setting');
 await wireCall(runtime, 'launcher.uiProbe', [{ surface: 'panel', click: 'logon' }]);
 check(Boolean(await until(() => (logonOf() === logonWas ? true : null), 10_000, 300)), '"Start when I sign in" turned it back', `now ${logonOf()}`);
+// The same by keyboard alone (Tynn #1777): Tab to it, Space turns it over, Space again turns it back.
+await keysTo('panel', 'logon', 'Tab', 16);
+photograph(`launch-keys-panel-${OS}.png`);
+personKey('Space');
+check(Boolean(await until(() => (logonOf() !== logonWas ? true : null), 10_000, 300)), 'by keyboard: Space turned "Start when I sign in" over', `now ${logonOf()}`);
+personKey('Space');
+check(Boolean(await until(() => (logonOf() === logonWas ? true : null), 10_000, 300)), 'by keyboard: Space turned it back', `now ${logonOf()}`);
 // "Stop this computer's host" asks first, as the menu's did; Cancel leaves the host running.
 await wireCall(runtime, 'launcher.uiProbe', [{ surface: 'panel', click: 'stopHost' }]);
 const asked7 = await until(async () => { const p = await wireCall(runtime, 'launcher.uiProbe', [{ surface: 'panel' }]); return p.ok && (p.value?.asking ?? []).length ? p.value.asking : null; }, 15_000, 500);

@@ -376,8 +376,9 @@ try {
     check(await pressStart(), '1f-start-pressed-without-the-cli');
     const without = await agentUntil((s) => s.card !== null, 60_000);
     check(!without.running && /^Claude Code is not installed on this computer/.test(without.card ?? ''), '1g-the-agent-says-it-is-not-installed', JSON.stringify(without));
-    // The notice stays 8 s, so it is there now if it is said at all.
-    check(without.toasts.length === 1 && without.toasts[0].includes(`Broken: ${without.card}`), '1i-the-notice-gives-the-same-reason', JSON.stringify(without.toasts));
+    // The page draws the card and the notice one after the other, so a look between the two finds the card alone.
+    const cardAt = Date.now(), noticed = await agentUntil((s) => s.toasts.length > 0, 5_000);
+    check(noticed.toasts.length === 1 && noticed.toasts[0].includes(`Broken: ${without.card}`), '1i-the-notice-gives-the-same-reason', `${Date.now() - cardAt} ms after the card ${JSON.stringify(noticed.toasts)}`);
     check(without.fix === 'Install Claude Code', '1h-and-offers-to-install-it', without.fix ?? 'no button');
     await shot('3-agent-without-the-cli');
 
@@ -464,15 +465,37 @@ try {
         check(off, '4d-one-in-npms-folder-and-on-no-path-is-found', JSON.stringify(await says('claude-code')));
     }
 
-    // 5. THERE, AND NO ANSWER (a minute is waited for it)
-    program(broken, 'codex', `setTimeout(() => {}, 600_000);`);
+    // 5. THERE, AND NO ANSWER (more than a minute is waited for it). The check of step 4 has to be over first, or that one meets it.
     await goTo('#genie://settings/toolchain');
     const idle = `Boolean(document.querySelector('[data-action="toolchain-check-updates"]:not([disabled])'))`;
-    check(await waitFor(cdp, idle, 60_000) && await click(cdp, '[data-action="toolchain-check-updates"]'), '5a-check-for-updates-clicked');
+    const over4 = await waitFor(cdp, idle, 60_000);
+    const askedPids = join(root, 'silent-codex.txt');
+    program(broken, 'codex', `if (process.argv[2] === '--version') require('node:fs').appendFileSync(${JSON.stringify(askedPids)}, process.pid + ' '); setTimeout(() => {}, 600_000);`);
+    check(over4 && await click(cdp, '[data-action="toolchain-check-updates"]'), '5a-check-for-updates-clicked');
+    // It holds nobody up (Tynn #1769): the check is over with the others, and its own card goes on alone.
+    const pressed5 = Date.now();
+    const began5 = await waitFor(cdp, `document.querySelector('[data-action="toolchain-check-stop"]') !== null`, 5_000, 50);
+    const over5 = await waitFor(cdp, idle, 60_000), took5 = Date.now() - pressed5, alone = await says('codex');
+    check(began5 && over5 && /Still checking/.test(alone.card ?? ''), '5g-the-check-is-over-and-its-card-goes-on-alone', JSON.stringify({ took: took5, card: alone.card }));
+    await part(cdp, '[data-tool-card="codex"]', '20-card-still-checking');
+    // Pressed again and again it is asked anew, and the run before is ended: they do not pile up.
+    const pressAgain = async () => await click(cdp, '[data-action="toolchain-check-updates"]') && await waitFor(cdp, `document.querySelector('[data-action="toolchain-check-stop"]') !== null`, 5_000, 50) && await waitFor(cdp, idle, 60_000);
+    const runsOfIt = () => { const all = readOr(askedPids).split(' ').filter(Boolean).map(Number); return { started: all.length, alive: all.filter((pid) => { try { process.kill(pid, 0); return true; } catch { return false; } }).length }; };
+    let pressed = 1;
+    while (pressed < 5 && await pressAgain()) pressed += 1;
+    const five = runsOfIt();
+    check(pressed === 5 && five.started >= 5 && five.alive <= 1, '5i-five-presses-leave-one-run-of-it', JSON.stringify({ pressed, ...five }));
+    // Left alone, the row's own question ends after 20 s and the longer one of its health begins: a press ends that one too.
+    let later = five;
+    for (const end = Date.now() + 60_000; later.started === five.started && Date.now() < end; later = runsOfIt()) await sleep(500);
+    const again = await pressAgain(), six = runsOfIt();
+    check(later.started > five.started && again && six.started > later.started && six.alive <= 1, '5j-nor-does-the-health-check-of-it-stay', JSON.stringify({ later, six }));
+    await cdp.evaluate(() => { window.__stop1769 = 0; new MutationObserver(() => { if (document.querySelector('[data-action="toolchain-check-stop"]')) window.__stop1769 += 1; }).observe(document.body, { subtree: true, childList: true, attributes: true }); return true; });
     const silent = await waitFor(cdp, `document.querySelector('[data-tool-card="codex"]')?.textContent.includes('did not answer in time') === true`, 180_000, 500);
     const quiet = await says('codex');
     check(silent && quiet.cardButton === 'Check again' && !/Not installed|does not run/i.test(quiet.card ?? ''), '5b-its-card-says-it-did-not-answer', JSON.stringify(quiet));
     check(/Codex did not answer/.test(quiet.list ?? '') && quiet.listButton === 'Check again', '5c-so-does-the-list');
+    check(await cdp.evaluate(() => window.__stop1769) === 0 && await waitFor(cdp, idle, 100), '5h-and-its-answer-brings-no-stop-back');
     await cdp.evaluate(() => { document.querySelector('[data-tool-card="codex"]')?.scrollIntoView({ block: 'center' }); return true; });
     await sleep(400);
     await shot('9-did-not-answer');
