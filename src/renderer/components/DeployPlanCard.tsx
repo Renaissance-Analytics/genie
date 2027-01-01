@@ -2,7 +2,7 @@ import { Button, Icon, Input, Switch } from '@particle-academy/react-fancy';
 import type { ReactNode } from 'react';
 import type { DeckItem } from '../../core/deck.js';
 import { CLOUD_NAMES, DEPLOY_APPROVE, DEPLOY_APPROVE_MANAGE, DEPLOY_REJECT, type DeployPlanView, type DeployStepView } from '../../core/deploy-view.js';
-import { toldParts } from '../../core/deploy-words.js';
+import { quote, toldParts } from '../../core/deploy-words.js';
 import { personLine } from '../../core/person-text.js';
 import { heldAs } from '../../core/sent-answers.js';
 import { useApprovalHold } from '../approval-hold.js';
