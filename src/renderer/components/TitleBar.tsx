@@ -188,7 +188,9 @@ const AWAY = 'pointer-events-none invisible absolute left-0 top-0';
 
 /** The right end in its own words, or with less of them (core/title-fit.ts `TIGHTER`): the first that has room. Its names are cut before. */
 function tighten(end: HTMLElement): void {
-    const over = (el: Element): boolean => el.scrollWidth > el.clientWidth + 1;
+    // What has no room spills to the left where a row is counted from its right end, and `scrollWidth` says nothing of that.
+    const before = (el: Element): boolean => el.firstElementChild !== null && el.firstElementChild.getBoundingClientRect().left < el.getBoundingClientRect().left + (Number.parseFloat(getComputedStyle(el).paddingLeft) || 0) - 1;
+    const over = (el: Element): boolean => el.scrollWidth > el.clientWidth + 1 || before(el);
     for (let n = 0; n <= TIGHTER.length; n += 1) {
         end.setAttribute('data-tight', TIGHTER.slice(0, n).join(' '));
         if (![end, ...end.querySelectorAll('[data-title-fits]')].some(over)) return;
@@ -519,7 +521,7 @@ export function TitleBar(props: TitleBarProps) {
             {workspace?.color ? <span aria-hidden="true" data-title-edge="" style={wsStyle(workspace.color)} className="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 bg-[var(--ws)]" /> : null}
             {fit.second === 'end' ? <TitleBreak /> : null}
             {/* The right end: the machine and what goes on there. It never breaks (Tynn #1643): its names are cut, then it has fewer words. */}
-            <div data-title-end="" className={`ml-auto flex min-w-0 items-center gap-x-3 ${fit.second ? 'min-h-[30px]' : ''}`} style={{ maxWidth: fit.second === 'place' ? `calc(100% - ${fit.place + TITLE_GAP + 1}px)` : '100%' }}>
+            <div data-title-end="" className={`ml-auto flex min-w-0 items-center justify-end gap-x-3 ${fit.second ? 'min-h-[30px]' : ''}`} style={{ maxWidth: fit.second === 'place' ? `calc(100% - ${fit.place + TITLE_GAP + 1}px)` : '100%' }}>
 
             {/*
               * THE UPDATE (the owner: "in the header, not buried in the deck page"). The button opens the update window — what is
@@ -585,7 +587,8 @@ export function TitleBar(props: TitleBarProps) {
                     data-workstation-health={workstation.healthy ? 'healthy' : 'unhealthy'}
                     title={workstation.name}
                     data-title-fits=""
-                    className="flex min-w-0 shrink-[3] items-center gap-1.5 font-mono text-[11px] text-[var(--fg-3)]"
+                    // Beside another machine's name its dot is the first to go: the buttons there need the room.
+                    className={`flex min-w-0 shrink-[3] items-center gap-1.5 font-mono text-[11px] text-[var(--fg-3)] ${remote ? LESS.small : ''}`}
                 >
                     <span
                         aria-hidden="true"
@@ -607,9 +610,9 @@ export function TitleBar(props: TitleBarProps) {
                 <div
                     data-remote-badge
                     data-title-fits=""
-                    className="flex min-w-0 items-center gap-x-2 max-sm:gap-x-1.5 rounded-md bg-[var(--warning)]/15 px-2 py-0.5 font-mono text-[11px] text-[var(--warning)]"
+                    className="flex min-w-0 items-center justify-end gap-x-2 max-sm:gap-x-1.5 rounded-md bg-[var(--warning)]/15 px-2 py-0.5 font-mono text-[11px] text-[var(--warning)]"
                 >
-                    <span title={remoteBadge(remote.host)} className="min-w-12 truncate font-semibold">{remoteBadge(remote.host)}</span>
+                    <span title={remoteBadge(remote.host)} className="min-w-12 truncate font-semibold [[data-tight~=small]_&]:min-w-5">{remoteBadge(remote.host)}</span>
                     {/* Left of the buttons: it may be longer or go, and only the name beside it notices. */}
                     {fixed === null ? <span data-remote-says="" title={says} className={`max-w-48 shrink-0 truncate text-[var(--fg-3)] ${LESS.words}`}>{says}</span> : null}
                     {remote.update ? (
