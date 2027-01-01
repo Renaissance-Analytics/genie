@@ -62,7 +62,7 @@ function serve(api: HostApi) {
         const inbox: WireMessage[] = [];
         pair.client.onMessage((t) => { const r = parseMessage(t); if (r.ok) inbox.push(r.message); });
         closers.push(() => pair.client.close());
-        accept({ ...pair.server, remoteAddress: 'relay:x', preAuth: { label: 'pat', isOwner: true, workspaceId: null, readonly: false } });
+        accept({ ...pair.server, remoteAddress: 'relay:x', preAuth: { label: 'pat', isOwner: true, station: 'ws_laptop', workspaceId: null, readonly: false } });
         pair.client.send(JSON.stringify({ kind: 'hello', auth: { kind: 'relay' } }));
         await vi.waitFor(() => expect(inbox.some((m) => m.kind === 'welcome')).toBe(true));
         return inbox;

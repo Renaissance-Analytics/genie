@@ -48,7 +48,7 @@ describe('a connected phone is told at once', () => {
     });
     afterEach(async () => { await host.close(); });
     const phone = async () => {
-        const line = inMemoryPair(), preAuth: PreAuth = { label: 'Pixel 7', isOwner: true, workspaceId: null, readonly: false };
+        const line = inMemoryPair(), preAuth: PreAuth = { label: 'Pixel 7', isOwner: true, station: 'ws_laptop', workspaceId: null, readonly: false };
         for (const cb of doors) cb({ ...line.server, preAuth });
         const p = connectRemote(line.client, { kind: 'relay' }, 'Pixel 7', { profile: 'mobile' });
         await p.ready; await settled(); await settled();
@@ -147,7 +147,7 @@ describe('the phone’s chat', () => {
     });
 });
 
-const own = (status: string) => ({ workstation: { id: 'ws_own', name: 'Studio PC', is_local: true, status, role: 'pilot' }, manage_url: VIEW.url });
+const own = (status: string) => ({ workstation: { id: 'ws_own', name: 'Studio PC', is_local: true, status }, manage_url: VIEW.url });
 async function lockOf(status: string | Error = 'active') {
     const is = { status: status as string | Error, reachable: true, asked: 0, now: 1_000_000 };
     const timers: Array<{ ms: number; fn: () => void }> = [];
@@ -286,7 +286,7 @@ describe('coming back to a locked Genie', () => {
         expect([mayAskLock(true, locked), mayAskLock(false, remote({ asksLock: true })), mayAskLock(false, null), mayAskLock(false, { ...locked, machineLock: { ...VIEW, signedOut: true } })]).toEqual([false, false, false, false]);
     });
     it('Who has access reads its list again too, so it does not go on saying locked', async () => {
-        const machine = { state: 'read', tynnUrl: VIEW.url, machine: { name: 'Studio PC', cloud: false, held: 'locked', role: null, authenticator: null, people: [], links: [] } };
+        const machine = { state: 'read', tynnUrl: VIEW.url, machine: { name: 'Studio PC', cloud: false, held: 'locked', people: [], links: [] } };
         const read = vi.fn(async () => machine as never);
         await render(<WhoHasAccess api={{ read } as never} signedInAs="me@example.com" onSignIn={() => {}} workspaces={[]} />);
         expect(at('[data-access-held="locked"]')).not.toBeNull();
