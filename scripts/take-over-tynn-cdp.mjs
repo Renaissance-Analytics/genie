@@ -275,10 +275,18 @@ if (typeof real === 'function') { tls.getCACertificates = (kind) => (kind === 's
     await cdp.evaluate((id, path) => window.genieTest.features.act({ kind: 'workspace.trust', workspaceId: id, workspacePath: path }).then(() => true), 'orbitapi', workspace);
     const open = async (id) => {
         await cdp.evaluate((hash) => { window.location.hash = hash; return true; }, `#genie://agent/${id}`);
-        if (!await until(20_000, () => cdp.evaluate('document.querySelector(\'[data-action="take-over"]\') !== null'))) throw new Error('no Take over button');
+        if (!await until(20_000, () => cdp.evaluate('document.querySelector(\'[data-surface="agent"] [data-action="agent-more"]\') !== null'))) throw new Error('no menu on the agent’s page');
         await sleep(800);
     };
-    const now = () => cdp.evaluate(() => ({ notice: document.querySelector('[data-take-over-notice]')?.getAttribute('data-take-over-notice') ?? null, words: document.querySelector('[data-take-over-notice]')?.textContent ?? null, busy: document.querySelector('[data-action="take-over"]')?.getAttribute('aria-busy') === 'true' }));
+    /** Take over stands in the agent's menu (Tynn #1664). */
+    const takeOver = async () => {
+        // A press on it while it works does nothing, and leaves the menu open.
+        if (!await cdp.evaluate('document.querySelector("[data-menu-item=take-over]") !== null')) await cdp.click('[data-surface="agent"] [data-action="agent-more"]');
+        if (!await until(5_000, () => cdp.evaluate('document.querySelector(\'[data-menu-item="take-over"]\') !== null'))) throw new Error('no Take over in the menu');
+        await sleep(300);
+        await cdp.click('[role="menuitem"]:has([data-menu-item="take-over"])');
+    };
+    const now = () => cdp.evaluate(() => ({ notice: document.querySelector('[data-take-over-notice]')?.getAttribute('data-take-over-notice') ?? null, words: document.querySelector('[data-take-over-notice]')?.textContent ?? null, busy: document.querySelector('[data-surface="agent"] [data-action="agent-more"]')?.getAttribute('aria-busy') === 'true' }));
 
     if (APART) {
         const side = PAGE !== null ? `Genie could not check Tynn’s version (status ${PAGE})` : APART === 'update-genie' ? 'this Genie is too old for Tynn' : 'Tynn is too old for this Genie';
@@ -294,7 +302,7 @@ if (typeof real === 'function') { tls.getCACertificates = (kind) => (kind === 's
         check('4b. at 1280 wide the empty page’s Edit button is whole', row?.whole, row);
         await cdp.shot('1-the-agents-page');
         const pressed = Date.now();
-        await cdp.click('[data-action="take-over"]');
+        await takeOver();
         const opened = await until(45_000, async () => (await takeOverTargets())[0] ?? null), ms = Date.now() - pressed;
         check('4c. the window opens without waiting for an answer nobody was asked for', opened !== null && ms < 10_000, { ms });
         const said = await Cdp.connect(opened.webSocketDebuggerUrl);
@@ -326,12 +334,12 @@ if (typeof real === 'function') { tls.getCACertificates = (kind) => (kind === 's
     await open(ATLAS);
     await cdp.evaluate(() => {
         window.takeOverSeen = { clicked: null, said: null };
-        document.addEventListener('click', () => { window.takeOverSeen.clicked ??= performance.now(); }, { capture: true, once: true });
+        document.addEventListener('click', (e) => { if (e.target.closest('[role="menuitem"]')) window.takeOverSeen.clicked ??= performance.now(); }, { capture: true });
         new MutationObserver(() => { if (document.querySelector('[data-take-over-notice="opening"]')) window.takeOverSeen.said ??= performance.now(); }).observe(document.body, { childList: true, subtree: true });
         return true;
     });
     const began = Date.now();
-    await cdp.click('[data-action="take-over"]');
+    await takeOver();
     await sleep(700);
     const first = await now();
     check('1a. the click shows at once that it works: the button and the strip', first.notice === 'opening' && first.busy, first);
@@ -339,7 +347,7 @@ if (typeof real === 'function') { tls.getCACertificates = (kind) => (kind === 's
     check('1b. within 200 ms of the click', seen.said !== null && seen.said - seen.clicked < 200, { ms: seen.said === null ? null : Math.round(seen.said - seen.clicked) });
     check('1c. Tynn was asked and has not answered', await until(5_000, () => tynn.asked > 0), { asked: tynn.asked });
     await cdp.shot('1-the-wait');
-    await cdp.click('[data-action="take-over"]');
+    await takeOver();
     await sleep(700);
     const second = await now();
     check('1d. the second click still shows it working', second.notice === 'opening' && second.busy, second);
@@ -356,7 +364,7 @@ if (typeof real === 'function') { tls.getCACertificates = (kind) => (kind === 's
     await tui.shot('3-the-window-without-tynn');
     check('1h. one window, for both clicks', (await takeOverTargets()).length === 1);
     check('1i. the strip is gone once it is open', (await now()).notice === null);
-    await cdp.click('[data-action="take-over"]');
+    await takeOver();
     await sleep(3000);
     check('1k. pressed again while its window is open: still that one window, and one Claude Code', (await takeOverTargets()).length === 1 && started().length === 1, { windows: (await takeOverTargets()).length, runs: started().length });
     tui.close();
@@ -367,7 +375,7 @@ if (typeof real === 'function') { tls.getCACertificates = (kind) => (kind === 's
     tynn.slow = false;
     for (const go of tynn.waiting.splice(0)) { try { go(); } catch { /* the asker has gone */ } }
     await open(BEACON);
-    await cdp.click('[data-action="take-over"]');
+    await takeOver();
     const withKey = await until(30_000, () => started()[1] ?? null);
     const minted = tynn.minted.find((m) => m.agent === BEACON)?.token;
     const given = withKey?.servers?.tynn;
@@ -397,7 +405,7 @@ if (typeof real === 'function') { tls.getCACertificates = (kind) => (kind === 's
     say('2b. Tynn is slow again');
     tynn.slow = true;
     const again = Date.now();
-    await cdp.click('[data-action="take-over"]');
+    await takeOver();
     const quick = await until(45_000, async () => (await takeOverTargets())[0] ?? null), after = Date.now() - again;
     check('2h. the window opens within five seconds', quick !== null && after < 5_000, { ms: after });
     const kept = await until(15_000, () => started()[2] ?? null);
@@ -415,7 +423,7 @@ if (typeof real === 'function') { tls.getCACertificates = (kind) => (kind === 's
 
     say('3. no private folder can be written');
     for (const place of PLACES) writable(place, false);
-    await cdp.click('[data-action="take-over"]');
+    await takeOver();
     const refused = await until(20_000, async () => { const n = await now(); return n.notice === 'refused' ? n : null; });
     check('3a. it does not open, and says which folder and why', refused !== null && PLACES.every((place) => refused.words.includes(place)) && /EACCES|EPERM|permission denied|not permitted/i.test(refused.words), refused);
     check('3b. nothing was started and no window is open', started().length === 3 && (await takeOverTargets()).length === 0);

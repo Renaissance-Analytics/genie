@@ -38,7 +38,7 @@ describe('the list of the walk', () => {
         for (const file of ['scripts/ci/linux.sh', 'scripts/ci/windows.ps1']) expect(readFileSync(file, 'utf8')).toContain('node scripts/lived-in-pages-cdp.mjs');
     });
     it('takes its widths from the window itself, and says which it could not', () => {
-        const walk = readFileSync('scripts/lived-in-pages-cdp.mjs', 'utf8');
+        const walk = readFileSync('scripts/lived-in-pages-cdp.mjs', 'utf8') + readFileSync('scripts/lived-in/open.mjs', 'utf8');
         expect(walk).not.toContain('setDeviceMetricsOverride');
         expect(walk).toMatch(/sizer[(][{].*, screen [}][)]/);
         // The screen is that large before Genie starts: a window that is up while it changes keeps to the small one for a while.

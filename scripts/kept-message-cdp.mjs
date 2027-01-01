@@ -76,6 +76,8 @@ try {
         if (!at) throw new Error(`${selector} could not be pressed`);
         for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', { type, ...at, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: type === 'mouseMoved' ? 0 : 1 });
     };
+    /** Restart stands in the agent's menu while it runs (Tynn #1664). */
+    const restart = async () => { await press('[data-surface="agent"] [data-action="agent-more"]'); await sleep(300); await press('[role="menuitem"]:has([data-menu-item="restart"])'); };
     const CHAT = '[data-chat="pinned"]', BOX = `${CHAT} [data-chat-composer]`;
     const say = async (text) => { await press(`${BOX} textarea, ${BOX} [contenteditable="true"]`); await cdp.send('Input.insertText', { text }); await press(`${BOX} [data-react-fancy-prompt-input-send]`); };
     const messages = (who) => inPage((sel) => [...document.querySelectorAll(sel)].map((e) => e.innerText), `${CHAT} [data-chat-message][data-who="${who}"]`);
@@ -98,7 +100,7 @@ try {
     await shot('01-sent-while-it-works');
 
     step('2', 'Restart');
-    await press('[data-action="restart"]');
+    await restart();
     // The new run may begin that command again: it is not held up by it.
     await until(() => (holds('first-flag') ? null : true), 30_000, 100);
     letGo('first-flag');
@@ -122,7 +124,7 @@ try {
     check(await until(() => (read('greenfinch') === 1 && holds('third-flag') ? true : null), 120_000) === true, '3b. CONTROL: it has read the message, and is in the second', `read ${read('greenfinch')}, in the second ${holds('third-flag')}`);
     check(inTurn('greenfinch') === 1 && asLine('greenfinch') === 0, '3b. CONTROL: that one is in the file as read inside the turn', `as a line ${asLine('greenfinch')}, inside a turn ${inTurn('greenfinch')}`);
     check(asLine('hornbeam') === 1 && inTurn('hornbeam') === 0, "3b. CONTROL: the one the turn began with is there as the person's line", `as a line ${asLine('hornbeam')}, inside a turn ${inTurn('hornbeam')}`);
-    await press('[data-action="restart"]');
+    await restart();
     await until(() => (holds('third-flag') ? null : true), 30_000, 100);
     letGo('third-flag');
     await until(() => (read('that turn was cut') + read('from where you left off') > 0 ? true : null), 120_000);

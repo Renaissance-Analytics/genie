@@ -248,8 +248,7 @@ const BAR_PROBE = (surface) => `
             return tops.sort((a, b) => a - b).filter((t, i, all) => i === 0 || t - all[i - 1] > 4).length;
         };
         const selected = bar?.querySelector('[data-workspace-tab][aria-selected="true"], [data-agent-name][aria-selected="true"]') ?? null;
-        const chip = bar?.querySelector('[data-provider-chip]') ?? null;
-        const pill = bar?.querySelector('[data-pill]') ?? null;
+        const row = surface?.querySelector('[data-agent-row]') ?? null, pill = row?.querySelector('[data-pill]') ?? null;
         const box = bar ? bar.getBoundingClientRect() : null;
         const pinned = document.querySelector('[data-chat="pinned"]');
         return JSON.stringify({
@@ -259,7 +258,7 @@ const BAR_PROBE = (surface) => `
             // A built-in tab is an icon named by aria-label since Tynn #945; an agent's or a designed tab says its name.
             selected: (selected?.getAttribute('aria-label') ?? selected?.textContent ?? '').trim(),
             selectedWidth: selected ? Math.round(selected.getBoundingClientRect().width) : null,
-            // Drawn whole in the strip, which scrolls.
+            // Drawn whole in the strip.
             selectedWhole: (() => { const s = selected?.getBoundingClientRect(), t = bar?.querySelector('[data-bar-tabs]')?.getBoundingClientRect(); return Boolean(s && t) && s.left >= t.left - 1 && s.right <= t.right + 1; })(),
             selectedLines: lines(selected),
             title: selected?.getAttribute('title') ?? null,
@@ -268,8 +267,8 @@ const BAR_PROBE = (surface) => `
             trailing: bar ? [...bar.querySelectorAll('[data-bar-trailing] [data-action]')].map((b) => b.getAttribute('data-action')).sort().join(',') : '',
             chips: bar ? bar.querySelectorAll('[data-repo-chip]').length : 0,
             crumbs: surface ? surface.querySelectorAll('[data-crumb], [data-react-fancy-breadcrumbs], [data-header-path]').length : -1,
-            subviews: Boolean(bar?.querySelector('[data-agent-subviews] [data-tab]')),
-            logo: Boolean(chip?.querySelector('[data-provider-logo]')),
+            subviews: Boolean(row?.querySelector('[data-agent-subviews] [data-tab]')),
+            row: row ? Math.round(row.getBoundingClientRect().height) : null,
             pill: lines(pill),
             // An action shows its icon, never words: no line of text in any.
             buttons: bar ? [...bar.querySelectorAll('[data-bar-actions] button[data-action]')].map((b) => b.getAttribute('data-action') + ':' + lines(b)) : [],
@@ -303,7 +302,7 @@ for (const width of WIDTHS) {
 /*
  * THE AGENT'S BAR IS THE SAME BAR, WITH THE CHAT PINNED (the owner's checklist, 2026-10-14: at 1024px with the chat pinned
  * the agent header wrapped). Measured on a real agent page with the chat in the dock: its bar is its workspace's strip,
- * as tall as the workspace's at the same width; its tab and pill are one line; its actions are icons; it holds its views.
+ * as tall as the workspace's at the same width; its tab and pill are one line; its actions are icons; its views are in the row under it.
  */
 say('landing on a workspace agent, chat pinned');
 await evaluate(`window.location.hash = '#genie://dashboard'; true`);
@@ -326,18 +325,16 @@ for (const width of pinnedWidths) {
     await new Promise((r) => setTimeout(r, 250));
     const r = JSON.parse(await evaluate(BAR_PROBE('agent')));
     const at = `${width}px, chat pinned`;
-    check(r.bar && r.pinned && r.subviews && r.logo && r.crumbs === 0, `${at} — an agent page with the chat in the dock: ONE bar, its views and logo chip in it, no crumbs`, `bar ${r.bar}, pinned ${r.pinned} (${r.chatWidth}px), views ${r.subviews}, logo ${r.logo}, crumbs ${r.crumbs}`);
-    // From 1280px the page beside the pinned chat holds the whole bar on one line; at 1024px (~296px of page) the agent's
-    // right end wraps onto a line of its own, by design (TopBar.tsx), so only "it does not spill" is asked there.
-    if (width >= 1280) check(r.height === workspaceHeights.get(width), `${at} — the agent bar is as tall as the workspace bar`, `agent ${r.height}px, workspace ${workspaceHeights.get(width)}px; bar ${r.barWidth}, tabs ${r.strip}, right end ${r.end}`);
+    check(r.bar && r.pinned && r.subviews && r.row === 28 && r.actions <= 2 && r.crumbs === 0, `${at} — an agent page with the chat in the dock: ONE bar with two controls at most, its views in the thin row under it, no crumbs`, `bar ${r.bar}, pinned ${r.pinned} (${r.chatWidth}px), views ${r.subviews}, row ${r.row}px, actions ${r.actions}, crumbs ${r.crumbs}`);
+    check(r.height === workspaceHeights.get(width), `${at} — the agent bar is as tall as the workspace bar`, `agent ${r.height}px, workspace ${workspaceHeights.get(width)}px; bar ${r.barWidth}, tabs ${r.strip}, right end ${r.end}`);
     check(r.selectedLines === 1 && r.pill <= 1 && r.buttons.every((b) => /:0$/.test(b)), `${at} — its tab is ONE line, its pill at most one; its actions are icons`, `tab ${r.selectedLines}, pill ${r.pill}, actions ${r.buttons.join(' ')}`);
     check(r.selectedWidth >= 24 && r.selectedWhole, `${at} — its tab keeps its name, in view`, `${r.selectedWidth}px`);
     check(r.wide !== null && r.wide <= 1, `${at} — the agent bar does not spill past its column`, `${r.wide}px wider than its box`);
 }
 
 /*
- * AT 1280px WITH THE CHAT, BOTH KINDS OF BAR: an agent never started, which has Start in it, and one that runs, which keeps the
- * place for "Stop this turn" and has Restart. Each on one line, and drawn for a person to look at.
+ * AT 1280px WITH THE CHAT, BOTH KINDS OF PAGE: an agent never started, with Start in the row under the bar, and one that runs. Its own
+ * chat beside it has the turn's Stop, so the bar has none. Each bar on one line, and drawn for a person to look at.
  */
 say('the two bars at 1280px, chat pinned');
 const running = await evaluate(`(async () => { const s = await window.genieTest.snapshot(); return s.agents.find((a) => a.provider === 'codex' && a.state !== 'idle' && a.state !== 'broken')?.id ?? null; })()`);
@@ -346,8 +343,8 @@ for (const [kind, id] of [['never started', seededAgent], ['running', running]])
     await callFunction(send, (hash) => { window.location.hash = hash; return true; }, [`#genie://agent/${id}?tab=stream&chat=${id}`]);
     await new Promise((r) => setTimeout(r, 1200));
     const r = JSON.parse(await evaluate(BAR_PROBE('agent')));
-    const has = JSON.parse(await evaluate(`JSON.stringify({ start: Boolean(document.querySelector('[data-top-bar] [data-action="start"]')), stop: Boolean(document.querySelector('[data-top-bar] :is([data-stop-slot], [data-action="stop-turn"])')), says: document.querySelector('[data-top-bar] [data-pill]')?.getAttribute('data-pill') ?? null })`));
-    check(id !== null && r.id === id && has.start === (kind === 'never started') && has.stop === (kind === 'running') && r.height === workspaceHeights.get(1280), `1280px, chat pinned — the bar of an agent ${kind} is one line, with ${kind === 'running' ? 'the place for Stop' : 'Start'} in it`,
+    const has = JSON.parse(await evaluate(`JSON.stringify({ start: Boolean(document.querySelector('[data-top-bar] [data-action="start"]')), stop: Boolean(document.querySelector('[data-top-bar] [data-action="stop-turn"]')), says: document.querySelector('[data-agent-row] [data-pill]')?.getAttribute('data-pill') ?? null })`));
+    check(id !== null && r.id === id && has.start === (kind === 'never started') && !has.stop && r.height === workspaceHeights.get(1280), `1280px, chat pinned — the bar of an agent ${kind} is one line, with no second Stop${kind === 'running' ? '' : ', and Start in it'}`,
         `${r.height}px; ${JSON.stringify(has)}; bar ${r.barWidth}, tabs ${r.strip}, right end ${r.end}`);
     const drawn = await send('Page.captureScreenshot', { format: 'png' });
     if (drawn.result?.data) writeFileSync(`${existsSync('ci-out') ? 'ci-out/' : ''}layout-1280-${kind.replace(' ', '-')}.png`, Buffer.from(drawn.result.data, 'base64'));

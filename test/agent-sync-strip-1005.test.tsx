@@ -130,6 +130,9 @@ describe('the door of a window', () => {
         const src = (path: string) => readFileSync(join(__dirname, '..', 'src', 'renderer', path), 'utf8');
         expect(src('Shell.tsx')).toContain('tynnSync={agentDetail.tynnSync}');
         expect(src('App.tsx').match(/settleSyncDoor\(remote\.state/g)).toHaveLength(2);
-        for (const page of ['components/AgentView.tsx', 'components/MobileShell.tsx']) { expect(src(page)).toContain('<TynnSyncMark'); expect(src(page)).toContain('<TynnSyncStrip'); }
+        for (const page of ['components/AgentView.tsx', 'components/MobileShell.tsx']) expect(src(page)).toContain('<TynnSyncStrip');
+        // The phone has the mark in its head; the agent's page says it in its ⋯ menu, with a dot on the button (Tynn #1664).
+        expect(src('components/MobileShell.tsx')).toContain('<TynnSyncMark');
+        expect(src('components/AgentView.tsx')).toContain('<TynnSyncLine');
     });
 });

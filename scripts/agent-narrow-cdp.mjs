@@ -144,9 +144,9 @@ try {
     const bar = () => page.evaluate(() => {
         const top = document.querySelector('[data-surface="agent"] [data-top-bar]'), strip = top.querySelector('[data-bar-tabs]').getBoundingClientRect();
         const tab = top.querySelector('[data-workspace-tab^="agent:"][aria-selected="true"]'), t = tab.getBoundingClientRect();
-        const seen = [...top.querySelectorAll('[data-bar-trailing] :is([data-action], [data-tab], [data-pill], [data-provider-chip], [data-agent-runs-on])')].filter((el) => { const b = el.getBoundingClientRect(); return b.width > 2 && b.height > 2; });
-        const name = (el) => ['data-action', 'data-tab', 'data-pill', 'data-provider-chip', 'data-agent-runs-on'].map((a) => el.getAttribute(a) && `${a.slice(5)}:${el.getAttribute(a)}`).find(Boolean);
-        const boxes = seen.map((el) => ({ name: name(el), b: el.getBoundingClientRect(), words: el.matches('[data-agent-runs-on], [data-pill]') }));
+        const seen = [...document.querySelectorAll('[data-surface="agent"] :is([data-bar-trailing], [data-agent-row]) :is([data-action], [data-tab], [data-pill])')].filter((el) => { const b = el.getBoundingClientRect(); return b.width > 2 && b.height > 2; });
+        const name = (el) => ['data-action', 'data-tab', 'data-pill'].map((a) => el.getAttribute(a) && `${a.slice(5)}:${el.getAttribute(a)}`).find(Boolean);
+        const boxes = seen.map((el) => ({ name: name(el), b: el.getBoundingClientRect(), words: el.matches('[data-pill]') }));
         const touching = [];
         for (let i = 0; i < boxes.length; i += 1) for (let k = i + 1; k < boxes.length; k += 1) {
             const [one, two] = [boxes[i], boxes[k]], gap = one.words || two.words ? 2 : 0;
@@ -156,7 +156,7 @@ try {
         const list = top.querySelector('[role="tablist"]');
         return {
             name: tab.innerText.trim(), nameSeen: t.left >= strip.left - 1 && t.right <= strip.right + 1, scrollbar: list.offsetHeight - list.clientHeight > 2 || top.querySelector('[data-bar-tabs]').offsetHeight - top.querySelector('[data-bar-tabs]').clientHeight > 2,
-            controls: [...top.querySelectorAll('[data-bar-trailing] :is([data-action], [data-tab])')].map(name), touching, outside: boxes.filter((x) => x.b.right > page.right + 1 || x.b.left < page.left - 1).map((x) => x.name),
+            controls: [...document.querySelectorAll('[data-surface="agent"] :is([data-bar-trailing], [data-agent-row]) :is([data-action], [data-tab])')].map(name), touching, outside: boxes.filter((x) => x.b.right > page.right + 1 || x.b.left < page.left - 1).map((x) => x.name),
         };
     });
     /** The filters: each is wholly in view, and none is cut by a scrollbar. */
@@ -217,7 +217,7 @@ try {
         check(`${width}-the-time`, now.every((r) => /^\d?\d\D\d\d$/.test(r.time ?? '') && /\d\d\D\d\d\D\d\d/.test(r.hover ?? '')), 'hours and minutes, the whole time on hover', now.map((r) => [r.time, r.hover]));
         check(`${width}-the-name`, top.nameSeen && top.name === 'atlas' && !top.scrollbar, 'the agent’s name is in view in the bar, with no scrollbar over it', { name: top.name, seen: top.nameSeen, scrollbar: top.scrollbar });
         check(`${width}-nothing-touches`, top.touching.length === 0 && top.outside.length === 0, 'nothing in the bar touches, covers or leaves it', { touching: top.touching, outside: top.outside });
-        check(`${width}-no-control-lost`, wide.controls.every((c) => top.controls.includes(c)), 'every control of 1920 is in the bar', top.controls);
+        check(`${width}-no-control-lost`, wide.controls.every((c) => top.controls.includes(c)), 'every control of 1920 is in the bar and the row under it', top.controls);
         check(`${width}-every-filter`, filters.length >= 6 && filters.every((f) => f.seen), 'every filter is in view', filters);
         const edited = now.find((r) => r.kind === 'Edit');
         check(`${width}-the-edited-file`, edited?.whole.replaceAll('\\', '/') === EDITED && edited.file === NAME.length && edited.lines === 1 && edited.path?.replaceAll('\\', '/').endsWith(`/workspace/${EDITED}`), 'its path from the workspace, its whole name in view on one line, the whole path on hover', edited && { says: edited.whole, lines: edited.lines, name: `${edited.file}/${NAME.length}`, hover: edited.path });

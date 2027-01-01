@@ -57,7 +57,7 @@ $Rows = @(
     'unit-build', 'unit',
     'build', 'seed', 'no-pty', 'smoke', 'layout', 'app-stopped',
     'local-door-break', 'local-door', 'host-late-ready', 'files-watch', 'chat-drafts', 'gapp-open', 'artboard', 'ui-lag', 'plan-popover', 'dashboard-table', 'dashboard-still', 'pinned', 'deck-card', 'toolchain-remove', 'toolchain-cli-found', 'toolchain-offers', 'dashboard-notices', 'compliance-journey', 'compliance-page', 'chat-long-lines', 'chat-end', 'chat-mail', 'chat-activity', 'ftq-survives-restart',
-    'trust-step', 'site-open-in-your-browser', 'accounts-popover', 'claude-accounts', 'codex-accounts', 'signed-out-says-so', 'account-cards-stay', 'usage-on-switch', 'limit-hold', 'account-switch-truth', 'title-bar-calm', 'panel-notices', 'sound-picker', 'sound-cues', 'esc-unsend', 'question-maximize', 'question-window-fills', 'file-at-line', 'kept-files', 'repo-files-foot', 'lived-in-pages', 'question-note-images', 'question-draft-kept', 'spawn-host', 'safe-mode', 'hang', 'renderer-crash', 'rebuilt-machine', 'cli-drain', 'move-workspace',
+    'trust-step', 'site-open-in-your-browser', 'accounts-popover', 'claude-accounts', 'codex-accounts', 'signed-out-says-so', 'account-cards-stay', 'usage-on-switch', 'limit-hold', 'account-switch-truth', 'title-bar-calm', 'panel-notices', 'sound-picker', 'sound-cues', 'esc-unsend', 'question-maximize', 'question-window-fills', 'file-at-line', 'kept-files', 'repo-files-foot', 'lived-in-pages', 'calm-bar', 'question-note-images', 'question-draft-kept', 'spawn-host', 'safe-mode', 'hang', 'renderer-crash', 'rebuilt-machine', 'cli-drain', 'move-workspace',
     'finished-call', 'agent-narrow', 'narrow-window', 'narrow-words', 'notices-narrow', 'notices-letters', 'approval-buttons', 'approval-request', 'dashboard-badge', 'own-errors', 'claude-tools', 'council-change', 'take-over-tynn', 'computer-load',
     'package', 'sign-plan', 'packed-tree', 'update-metadata', 'package-fuse', 'packaged-launcher',
     'package-tracks', 'sign-plan-client', 'sign-plan-browser', 'sign-plan-host', 'sign-plan-launcher',
@@ -540,6 +540,8 @@ function Row-file-at-line { Need-Build; Need-TestMachine; Run 'file-at-line-cdp'
 function Row-kept-files { Need-Build; Need-TestMachine; Run 'kept-files-cdp' { node scripts/kept-files-cdp.mjs } }
 function Row-repo-files-foot { Need-Build; Need-TestMachine; Run 'repo-files-foot-cdp' { node scripts/repo-files-foot-cdp.mjs } }
 function Row-lived-in-pages { Need-Build; Need-TestMachine; Run 'lived-in-pages' { node scripts/ci/counted-row.mjs lived-in-pages node scripts/lived-in-pages-cdp.mjs (Join-Path $Out 'lived-in-pages') } }
+# An agent's page has a calm bar, and what needs the person stands in the row under it (Tynn #1664).
+function Row-calm-bar { Need-Build; Need-TestMachine; Run 'calm-bar' { node scripts/ci/counted-row.mjs calm-bar node scripts/calm-bar-cdp.mjs (Join-Path $Out 'calm-bar') } }
 # Tynn #1105: an image pasted or dropped into a question's note reaches the asking agent's mail as an attachment.
 function Row-question-note-images { Need-Build; Need-TestMachine; Run 'question-note-images-cdp' { node scripts/question-note-images-cdp.mjs } }
 # Tynn #1250: an agent updates or withdraws its question while the person types in it, in its window and on the Dashboard.
@@ -924,6 +926,7 @@ function Ceiling([string]$name) {
         { $_ -in 'plan-popover', 'ftq-survives-restart', 'question-window-fills', 'file-at-line', 'question-note-images', 'question-draft-kept', 'site-open-in-your-browser' } { return 480 }
         'kept-files' { return 600 }
         'lived-in-pages' { return 1680 }
+        'calm-bar' { return 2040 }
         'repo-files-foot' { return 660 }
         'dashboard-table' { return 720 }
         'dashboard-still' { return 720 }

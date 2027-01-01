@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { clockAmPm, shortDateTime } from '../src/core/clock-words.js';
-import { limitWords } from '../src/core/limit-words.js';
+import { limitShort, limitWords } from '../src/core/limit-words.js';
 
 /**
  * A WEEK IS NOT TWO MINUTES (Tynn #1089). A held agent's line said "rate limit · resumes 7:15 PM" for a weekly limit that
@@ -34,4 +34,14 @@ describe('the Agent view\'s pill says the day too', () => {
         const session = { running: true, turnState: 'idle', startedAt: 1, pendingApproval: null, failure: null, contextUsed: null, contextSize: null, lastDelivery: null, collaborators: null, commsAgeSeconds: null, plan: null, limit: paused(at) } as never;
         expect(statePill(session, () => NOW).word).toBe(`Paused · rate limit · resumes ${shortDateTime(at)}`);
     });
+});
+
+describe('the same in a few words, for the chat’s header (Tynn #1664)', () => {
+    it.each([
+        ['six days away: the day', paused(new Date(2026, 11, 3, 19, 15).getTime()), 'Paused until Dec 3'],
+        ['later today: the time', paused(new Date(2026, 10, 27, 21, 0).getTime()), 'Paused until 9:00 PM'],
+        ['a retry tomorrow: the day', { state: 'retrying' as const, nextTryAtMs: new Date(2026, 10, 28, 1, 0).getTime(), attempt: 1, message: null }, 'Next try Nov 28'],
+        ['one that needs the person', { state: 'needs-person' as const, message: 'out of usage credits' }, 'Paused · needs you'],
+        ['CONTROL: an open one says nothing', { state: 'open' as const }, null],
+    ])('%s', (_what, limit, words) => { expect(limitShort(limit, NOW)).toBe(words); });
 });

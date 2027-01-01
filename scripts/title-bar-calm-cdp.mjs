@@ -348,6 +348,7 @@ try {
         return page.evaluate((menu) => { const y = (s) => { const r = document.querySelector(s)?.getBoundingClientRect(); return r ? [r.left, r.top].map(Math.round).join() : null; }; return { bar: document.querySelector('[data-title-bar]').getBoundingClientRect().height, body: y('[data-surface="agent"] [data-view-body]'), views: y('[data-surface="agent"] [data-agent-subviews]'), more: y(menu) }; }, MENU);
     };
     const chatWas = {}, pageWas = {}, ran = runsOf(atlas).length, others = runsOf(vega).length;
+    pageWas[1920] = await pageIn(1920);
     for (const width of [1440, 480]) { pageWas[width] = await pageIn(width); await chatIn(width); chatWas[width] = await page.evaluate(TOP, CHAT); }
     await size(1440);
     await switchTo(MAIN);
@@ -367,24 +368,20 @@ try {
         check(`E1-${width}`, seen?.words === `atlas switches to Main ${HOLDS}Move now` && seen.whole && seen.clear && seen.reached, 'the panel says whole what holds it, with Move now where a click reaches it and over none of the words', seen);
     });
     await panel(false);
-    for (const width of [1440, 480]) {
+    // At every width: the bar has no words and no button for it (Tynn #1664).
+    for (const width of [1920, 1440, 480]) {
         const at = await pageIn(width);
         check(`E2a-${width}`, JSON.stringify(at) === JSON.stringify(pageWas[width]), 'the title bar, the agent view, its views and its menu button are where they were', { was: pageWas[width], now: at });
         for (const l of ['light', 'dark']) { await theme(l); await shot(`10-held-page-${width}-${l}`); }
         await theme('light');
-        await click(MENU); await until('its menu', () => there('[data-menu-move-held]'), 10_000); await sleep(400);
-        const seen = await page.evaluate(REACH, '[data-menu-account]', '[data-menu-move-held]');
+        await click(MENU); await until('its menu', () => there('[data-menu-item="move-held"]'), 10_000); await sleep(400);
+        const seen = await page.evaluate(REACH, '[data-menu-account]', '[data-menu-item="move-held"]');
         check(`E2b-${width}`, seen?.words === `Switching to Main ${HOLDS}` && seen.whole && seen.reached, 'its menu says whole what holds it, with Move now under it', seen);
         for (const l of ['light', 'dark']) { await theme(l); await shot(`11-held-menu-${width}-${l}`); }
         await theme('light');
         for (const type of ['keyDown', 'keyUp']) await page.send('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
-        await until('its menu closed', async () => !(await there('[data-menu-move-held]')), 10_000);
+        await until('its menu closed', async () => !(await there('[data-menu-item="move-held"]')), 10_000);
     }
-    // A bar with room for them has the words and the button itself.
-    await pageIn(1920);
-    const wide = await page.evaluate(REACH, '[data-surface="agent"] [data-account-line]', '[data-action="move-held"]');
-    check('E2c', wide?.words === `Switching to Main ${HOLDS}Move now` && wide.whole && wide.reached, 'in a wide window the bar itself says it, with Move now beside it', wide);
-    await shot('12-held-page-1920-light');
     await chatPictures('13-held-chat', (width, t) => {
         const was = chatWas[width];
         check(`E3a-${width}`, t?.second === null && t.says.at(-1) === `· switching to Main ${HOLDS}` && (t.why ?? '').includes(HOLDS), 'the chat says it in its status line, with no second line, and whole in the tooltip', t);
@@ -446,17 +443,17 @@ try {
     for (const width of [1440, 1000, 480]) {
         await chatIn(width);
         const l = await page.evaluate(LINES, CHAT);
-        check(`D4a-${width}`, l.status <= 50, 'the status line has two lines of words at most', l);
-        // Whatever the hour this runs at: a limit that is over on another day says the day as well.
+        check(`D4a-${width}`, l.status <= 40, 'the status line is one line', l);
+        // Whatever the hour this runs at: a limit that is over on another day says that day, still on one line; the rest is in its tooltip.
         const day = await page.evaluate((chat) => {
-            const line = document.querySelector(chat).querySelector('[data-chat-context]'), words = line.querySelector('[data-chat-account]').parentElement.firstChild, was = words.data;
-            words.data = 'Paused · rate limit · resumes Wed, Dec 30, 10:30 PM';
+            const line = document.querySelector(chat).querySelector('[data-chat-context]'), of = line.querySelector('[data-chat-doing]'), words = of.firstChild, was = words.data;
+            words.data = 'Paused until Dec 30';
             const range = document.createRange(); range.selectNodeContents(words);
             const box = line.getBoundingClientRect(), said = range.getBoundingClientRect(), high = Math.round(box.height);
             words.data = was;
-            return { was, high, whole: said.height > 0 && said.bottom <= box.bottom + 1 && said.right <= box.right + 1 };
+            return { was, title: of.title, high, whole: said.height > 0 && said.bottom <= box.bottom + 1 && said.right <= box.right + 1 };
         }, CHAT);
-        check(`D4a-day-${width}`, /rate limit · resumes /.test(day.was ?? '') && day.high <= 50 && day.whole, 'also with the day in it, whole', day);
+        check(`D4a-day-${width}`, /^Paused until /.test(day.was ?? '') && /rate limit · resumes /.test(day.title ?? '') && day.high <= 40 && day.whole, 'also with the day in it, whole', day);
         check(`D4b-${width}`, l.row <= 90 && l.words >= l.chat / 2 && l.inside, 'the words of the row have more than half of its width, on four lines at most', l);
         check(`D4c-${width}`, l.button === 'Switch' && /^Switch to Riverside Print Works, /.test(l.aloud ?? '') && /Riverside/.test(l.title ?? ''), 'its button is short, and named whole on hover and aloud', l);
         for (const look of ['light', 'dark']) { await theme(look); await shot(`D4-chat-ran-out-${width}-${look}`); }

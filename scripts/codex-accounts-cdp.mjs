@@ -268,9 +268,10 @@ try {
     check('C6b', await press(`${POP} [data-action="switch-offer-switch"]`) && await maybe('Studio active', () => inPane('active', studio.id), 20_000) && activeNow() === studio.id, 'its Switch makes Studio the active account');
     await closePopover();
 
-    // C7: Take Over.
+    // C7: Take Over, from the agent's menu.
+    const TAKE_OVER = '[role="menuitem"]:has([data-menu-item="take-over"])';
     await page.call((id) => { window.location.hash = `#genie://agent/${id}?tab=stream`; return true; }, wren.id);
-    check('C7a', Boolean(await maybe('Take over', () => press('[data-surface="agent"] [data-action="take-over"]'), 30_000)), 'Take over takes a click');
+    check('C7a', Boolean(await maybe('Take over', async () => (await page.call((s) => document.querySelector(s) !== null, TAKE_OVER)) ? press(TAKE_OVER) : (await press('[data-surface="agent"] [data-action="agent-more"]'), await sleep(400), false), 30_000)), 'Take over takes a click');
     // Codex itself, with exactly the five settings of a Take Over (Tynn #1230).
     const ran = await maybe('Codex in a terminal', async () => calls().find((c) => Array.isArray(c.args) && (c.args.length === 0 || c.args[0] === '-c')) ?? null, 60_000);
     const given = (ran?.args ?? []).map((a) => a.replace(/(127[.]0[.]0[.]1:)[0-9]+/, '$1PORT').replace(/takeover_[0-9a-f-]{36}$/, 'takeover_ID'));

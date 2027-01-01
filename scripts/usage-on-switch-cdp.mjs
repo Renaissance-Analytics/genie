@@ -266,12 +266,12 @@ try {
     check('U7d', (staysChat ?? '').includes(`stays on Main: ${WHY}`), 'the chat line says it stays, and why', staysChat);
     await shot('07-stays-header-and-chat');
 
-    // U9 (Tynn #1131): in a narrow window the header's account line stays on screen. Its words truncate (all of them in its
-    // tooltip) and its buttons wrap whole onto the next line: nothing ends past the agent page's right edge. The page code
+    // U9 (Tynn #1131): in a narrow window what an account asks stays on screen. It stands in the row over the work (Tynn #1664): its
+    // words give way, all of them in the tooltip, and its button is whole: nothing ends past the agent page's right edge. The page code
     // runs as a fixed function with its values as arguments (scripts/cdp-call.mjs).
     const measureBar = (runsOn) => {
         const box = (s) => { const e = document.querySelector(s); if (!e) return null; const b = e.getBoundingClientRect(); return { left: Math.round(b.left), right: Math.round(b.right), top: Math.round(b.top), width: Math.round(b.width) }; };
-        return { page: box('[data-surface="agent"]'), words: box(`[data-agent-runs-on="${runsOn}"]`), restart: box('[data-surface="agent"] [data-action="move-now"]'), more: box('[data-surface="agent"] [data-action="agent-more"]') };
+        return { page: box('[data-surface="agent"]'), words: document.querySelector(`[data-agent-runs-on="${runsOn}"]`) ? box('[data-agent-row] [data-row-says]') : null, restart: box('[data-surface="agent"] [data-action="move-now"]'), more: box('[data-surface="agent"] [data-action="agent-more"]') };
     };
     for (const width of [1000, 760]) {
         await page.send('Emulation.setDeviceMetricsOverride', { width, height: 760, deviceScaleFactor: 1, mobile: false });

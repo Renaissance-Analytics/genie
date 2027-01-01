@@ -60,7 +60,7 @@ describe('chatThreadFrom — the transcript', () => {
         expect(at(session({ plan: { step: 4, of: 7, doing: 'Passkey enrolment endpoint' } }))).toEqual({ text: 'Working · Plan 4/7 · Passkey enrolment endpoint', tone: 'ok' });
         expect(at(session())).toEqual({ text: 'Working', tone: 'ok' });
         expect(at(session({ pendingApproval: { id: 'p', question: 'Allow php artisan migrate --force?', options: [] } as never }))).toEqual({ text: 'Parked · waiting on you', tone: 'warn' });
-        expect(at(session({ failure: { reason: 'ACP stream closed at 14:31', fixes: [] } }))).toEqual({ text: 'Broken · ACP stream closed at 14:31', tone: 'bad' });
+        expect(at(session({ failure: { reason: 'ACP stream closed at 14:31', fixes: [] } }))).toEqual({ text: 'Broken · ACP stream closed at 14:31', short: 'Broken', tone: 'bad' });
         expect(at(session({ running: false, turnState: 'idle' }))).toEqual({ text: 'Idle', tone: 'muted' });
         expect(at(session(), 'observed')).toEqual({ text: 'Observed · aider runs in a terminal', tone: 'muted' });
         // Not started: said as such — not "Idle", which would claim a session exists.

@@ -2,35 +2,42 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { hiddenTabs, worstState } from '../src/core/hidden-tabs.js';
+import { hiddenTabs, stateWords, worstState } from '../src/core/hidden-tabs.js';
 import { WorkspaceTabs } from '../src/renderer/components/WorkspaceTabs.js';
 
 /**
- * TABS THAT DO NOT FIT ARE SAID, AND REACHED BY A CLICK (Tynn #1306). The strip scrolls, and nothing showed that there is more: at
- * 1440 px a workspace's Settings was out of view, and with more agents several of them. The drawn strip is measured in the real
- * app (scripts/narrow-words-cdp.mjs tabs).
+ * TABS THAT DO NOT FIT ARE SAID, AND REACHED BY A CLICK (Tynn #1306), AND NONE IS CUT (Tynn #1664): a tab stands whole in the strip, or by
+ * name in the list at its end. The drawn strip is measured in the real app (scripts/calm-bar-cdp.mjs).
  */
-describe('which tabs are out of view', () => {
-    const tabs = (...widths: number[]) => { let at = 100; return widths.map((w, i) => ({ value: `t${i}`, left: at, right: (at += w) })); };
+describe('which tabs are not drawn', () => {
+    const tabs = (...widths: number[]) => widths.map((width, i) => ({ value: `t${i}`, width }));
 
-    it('none while they fit the strip’s place, with the button’s place counted in: it never hides a tab it is not needed for', () => {
-        expect(hiddenTabs({ left: 100, right: 300 }, { left: 100, right: 300 }, tabs(100, 100))).toEqual([]);
-        // The button is still drawn and takes 40 px of it: without it all fit, so it goes.
-        expect(hiddenTabs({ left: 100, right: 300 }, { left: 100, right: 260 }, tabs(100, 100))).toEqual([]);
+    it('none while they fit, with nothing kept for a button that is not there', () => {
+        expect(hiddenTabs(200, 40, tabs(100, 100), 't0')).toEqual([]);
+        expect(hiddenTabs(200, 40, tabs(100.4, 100.4), 't0')).toEqual([]);
     });
 
-    it('those cut at either end, also one of which only a part is seen', () => {
-        expect(hiddenTabs({ left: 100, right: 300 }, { left: 100, right: 260 }, tabs(100, 100, 100))).toEqual(['t1', 't2']);
-        const scrolled = tabs(100, 100, 100).map((t) => ({ ...t, left: t.left - 100, right: t.right - 100 }));
-        expect(hiddenTabs({ left: 100, right: 300 }, { left: 100, right: 260 }, scrolled)).toEqual(['t0', 't2']);
+    it('taken from the end, so the first keep their place, and room is kept for the button', () => {
+        expect(hiddenTabs(300, 40, tabs(100, 100, 100, 100), 't0')).toEqual(['t2', 't3']);
     });
 
-    it('a hair over the edge is in view', () => {
-        expect(hiddenTabs({ left: 100, right: 300 }, { left: 100, right: 300.4 }, tabs(100.5, 100.5, 100))).toEqual(['t2']);
+    it('never the one that is on screen: another one from the end goes for it', () => {
+        expect(hiddenTabs(300, 40, tabs(100, 100, 100, 100), 't3')).toEqual(['t1', 't2']);
+        // Wider than the strip, it is still the one that is drawn.
+        expect(hiddenTabs(80, 40, tabs(100, 100), 't1')).toEqual(['t0']);
     });
 
-    it('nothing measured hides nothing', () => {
-        expect(hiddenTabs({ left: 0, right: 0 }, { left: 0, right: 0 }, [])).toEqual([]);
+    it('none after the first that has no room, though a smaller one would fit: their order holds', () => {
+        expect(hiddenTabs(200, 40, tabs(50, 150, 30), 't0')).toEqual(['t1', 't2']);
+    });
+
+    it('a view that is no tab of the strip takes no room', () => {
+        expect(hiddenTabs(200, 40, tabs(100, 100, 100), 'elsewhere')).toEqual(['t1', 't2']);
+        expect(hiddenTabs(0, 40, [], null)).toEqual([]);
+    });
+
+    it('a state is said in words', () => {
+        expect(['waiting', 'working', 'broken', 'idle', 'stopped'].map(stateWords)).toEqual(['waits for you', 'works', 'broken', 'idle', 'not running']);
     });
 
     it('what most needs the person among them: broken, then waiting, then working', () => {
@@ -42,60 +49,100 @@ describe('which tabs are out of view', () => {
 });
 
 describe('the strip', () => {
-    const box = Element.prototype.getBoundingClientRect, scroll = Element.prototype.scrollIntoView;
-    let host: HTMLDivElement, root: Root, went: string[], shown: Array<string | null>, room: number;
+    const box = Element.prototype.getBoundingClientRect;
+    let host: HTMLDivElement, root: Root, went: string[], room: number;
     const AGENTS = ['release-manager', 'docs-writer', 'api-reviewer', 'test-runner'].map((name, i) => ({ id: `a${i}`, name, state: i === 2 ? 'waiting' : 'idle' }));
     beforeEach(() => {
-        went = []; shown = []; room = 300;
+        went = []; room = 358;
         host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host);
-        // Every tab is 100 px wide; the strip has `room`, 40 of it the button's once it is drawn.
+        // Every tab is 100 px wide, and the button takes 58 of the strip.
         Element.prototype.getBoundingClientRect = function (this: Element) {
-            const at = (left: number, width: number) => ({ left, right: left + width, width, top: 0, bottom: 31, height: 31, x: left, y: 0, toJSON: () => null }) as DOMRect;
-            if (this.matches('[data-bar-tabs]')) return at(0, room);
-            if (this.matches('[role="tablist"]')) return at(0, host.querySelector('[data-action="more-tabs"]') ? room - 40 : room);
-            const i = [...host.querySelectorAll('[data-workspace-tab]')].indexOf(this);
-            return i < 0 ? at(0, 0) : at(i * 100, 100);
+            const width = this.matches('[data-bar-tabs]') ? room : this.matches('[data-workspace-tab]') ? 100 : 0;
+            return { left: 0, right: width, width, top: 0, bottom: 31, height: 31, x: 0, y: 0, toJSON: () => null } as DOMRect;
         };
-        Element.prototype.scrollIntoView = function (this: Element) { shown.push(this.getAttribute('data-workspace-tab')); };
     });
-    afterEach(() => { act(() => root.unmount()); host.remove(); Element.prototype.getBoundingClientRect = box; Element.prototype.scrollIntoView = scroll; });
-    const draw = () => act(() => root.render(<WorkspaceTabs designed={{ tabs: [] }} agents={AGENTS} current={{ kind: 'agent', id: 'a0' }} canDesign hasSettings onView={(v) => went.push(v)} onAdd={() => went.push('add')} onOpenAgent={(id) => went.push(`agent:${id}`)} />));
+    afterEach(() => { act(() => root.unmount()); host.remove(); Element.prototype.getBoundingClientRect = box; });
+    const draw = (on = 'a0') => act(() => root.render(<WorkspaceTabs designed={{ tabs: [] }} agents={AGENTS} current={{ kind: 'agent', id: on }} canDesign hasSettings onView={(v) => went.push(v)} onAdd={() => went.push('add')} onOpenAgent={(id) => went.push(`agent:${id}`)} />));
     const button = () => host.querySelector<HTMLButtonElement>('[data-action="more-tabs"]');
     const open = () => act(() => { button()!.click(); });
     const listed = () => [...document.querySelectorAll<HTMLElement>('[data-hidden-tab]')];
+    const inTheStrip = () => [...host.querySelectorAll('[data-workspace-tab]:not([data-not-drawn])')].map((el) => el.getAttribute('data-workspace-tab'));
+
+    it('another tab starts with its bar in view; a change that is none moves nothing', () => {
+        const before = Element.prototype.scrollIntoView, shown: Element[] = [];
+        Element.prototype.scrollIntoView = function (this: Element) { shown.push(this); };
+        try {
+            draw(); shown.length = 0;
+            draw(); expect(shown, 'CONTROL').toHaveLength(0);
+            draw('a1');
+            expect(shown).toEqual([host.querySelector('[data-workspace-tabs]')]);
+        } finally { Element.prototype.scrollIntoView = before; }
+    });
 
     it('with room for all there is no button', () => {
         room = 2_000;
         draw();
-        expect(host.querySelectorAll('[data-workspace-tab]').length).toBe(10);
+        expect(inTheStrip()).toHaveLength(10);
         expect(button()).toBeNull();
     });
 
-    it('says how many there are, and that one of them waits', () => {
+    it('draws the first tabs and the one on screen, and every other one is in the list', () => {
         draw();
-        // home and files are in view; artboard, four agents, compliance, + and Settings are not.
-        expect(button()?.getAttribute('aria-label')).toBe('8 more tabs, one is waiting');
-        expect(button()?.textContent).toContain('8');
+        expect(inTheStrip()).toEqual(['home', 'files', 'agent:a0']);
+        open();
+        expect(listed().map((el) => el.getAttribute('data-hidden-tab'))).toEqual(['artboard', 'agent:a1', 'agent:a2', 'agent:a3', 'compliance', 'add', 'settings']);
+    });
+
+    it('one picked from the list takes its place in the strip', () => {
+        draw(); draw('a3');
+        expect(inTheStrip()).toEqual(['home', 'files', 'agent:a3']);
+    });
+
+    it('says how many there are, and what its dot means', () => {
+        draw();
+        expect(button()?.getAttribute('aria-label')).toBe('7 more tabs. The dot: one of them waits for you');
+        expect(button()?.textContent).toBe('+7');
         expect(button()?.querySelector('[data-hidden-state="waiting"]')).not.toBeNull();
     });
 
-    it('lists each by its name, an agent with its state, in the strip’s order', () => {
+    it('lists each by its name, an agent with what its dot means', () => {
         draw(); open();
-        expect(listed().map((el) => el.getAttribute('data-hidden-tab'))).toEqual(['artboard', 'agent:a0', 'agent:a1', 'agent:a2', 'agent:a3', 'compliance', 'add', 'settings']);
-        expect(listed().map((el) => el.textContent)).toEqual(['ArtBoard', 'release-manageridle', 'docs-writeridle', 'api-reviewerwaiting', 'test-runneridle', 'Compliance', 'New tab', 'Settings']);
+        expect(listed().map((el) => el.textContent)).toEqual(['ArtBoard', 'docs-writeridle', 'api-reviewerwaits for you', 'test-runneridle', 'Compliance', 'New tab', 'Settings']);
+        expect(host.querySelector('[data-workspace-tab="agent:a2"]')!.getAttribute('title')).toBe('api-reviewer · waits for you');
     });
 
-    it('a click opens it, and brings it into view', () => {
-        for (const [value, to] of [['settings', 'settings'], ['agent:a3', 'agent:a3'], ['add', 'add']] as const) {
-            draw(); open(); shown = [];
+    it('a click opens it', () => {
+        for (const value of ['settings', 'agent:a3', 'add']) {
+            draw(); open();
             act(() => { listed().find((el) => el.getAttribute('data-hidden-tab') === value)!.click(); });
-            expect(went.at(-1)).toBe(to);
-            expect(shown).toContain(value);
+            expect(went.at(-1)).toBe(value);
         }
     });
 
-    it('the tab on screen is brought into view whole, not by its end', () => {
+    it('the arrow keys take the focus along to a tab that was not drawn', () => {
         draw();
-        expect(shown).toEqual(['agent:a0']);
+        const from = host.querySelector<HTMLElement>('[data-workspace-tab="agent:a0"]')!;
+        from.focus();
+        act(() => { from.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })); });
+        expect(went).toEqual(['agent:a1']);
+        host.querySelector<HTMLElement>('[data-workspace-tab="home"]')!.focus();
+        draw('a1');
+        expect(document.activeElement?.getAttribute('data-workspace-tab')).toBe('agent:a1');
+    });
+
+    it('and to a tab that is made anew with the page of its agent; a click before it takes no focus along', () => {
+        const anew = (key: string, press: 'keydown' | 'pointerdown') => {
+            draw();
+            const from = host.querySelector<HTMLElement>('[data-workspace-tab="agent:a0"]')!;
+            from.focus();
+            act(() => { from.dispatchEvent(press === 'keydown' ? new KeyboardEvent(press, { key, bubbles: true }) : new Event(press, { bubbles: true })); });
+            act(() => root.render(null));
+            expect(document.activeElement).toBe(document.body);
+            draw('a1');
+            return document.activeElement?.getAttribute('data-workspace-tab') ?? null;
+        };
+        expect(anew('ArrowRight', 'keydown')).toBe('agent:a1');
+        act(() => root.render(null));
+        expect(anew('', 'pointerdown')).toBeNull();
     });
 });

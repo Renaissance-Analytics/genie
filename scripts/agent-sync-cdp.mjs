@@ -244,18 +244,18 @@ const page = () => ev((agent) => { window.location.hash = `#genie://agent/${agen
 const set = async (method, value) => { const r = await ev((m, a, v) => (window.genieTest ?? window.genie).agents[m](a, v), method, id(), value); if (!r?.ok) say(`NOTE ${method}: ${JSON.stringify(r)}`); return r?.ok === true; };
 /** What the page shows: the mark's state and words, each line, what stays here, and the buttons. */
 const shown = () => ev(() => {
-    const words = (el) => el.innerText.replace(/\s+/g, ' ').trim(), mark = document.querySelector('[data-tynn-sync]'), strip = document.querySelector('[data-tynn-sync-strip]');
-    return { state: mark?.getAttribute('data-tynn-sync') ?? null, mark: mark ? words(mark) : null, lines: [...document.querySelectorAll('[data-sync-line]')].map(words), stays: [...document.querySelectorAll('[data-sync-stays]')].map(words), buttons: strip ? [...strip.querySelectorAll('button')].map(words) : [] };
+    const words = (el) => el.innerText.replace(/\s+/g, ' ').trim(), mark = document.querySelector('[data-surface="agent"] [data-tynn-state], [data-tynn-sync]'), strip = document.querySelector('[data-tynn-sync-strip]');
+    return { state: mark?.getAttribute('data-tynn-state') ?? mark?.getAttribute('data-tynn-sync') ?? null, mark: mark?.title ?? null, warns: mark ? mark.querySelector('[data-tynn-warns]') !== null : null, lines: [...document.querySelectorAll('[data-sync-line]')].map(words), stays: [...document.querySelectorAll('[data-sync-stays]')].map(words), buttons: strip ? [...strip.querySelectorAll('button')].map(words) : [] };
 });
 const stands = (state, ms = 30_000) => waitFor(`the mark to say ${state}`, async () => { const s = await shown(); return s.state === state ? s : null; }, ms);
 const press = (what, key) => ev((w, k) => { const b = document.querySelector(k ? `[data-sync-line="${k}"] [data-action="${w}"]` : `[data-action="${w}"]`); if (!b || b.disabled) return false; b.click(); return true; }, what, key ?? null);
-const cutOff = () => ev(() => [...document.querySelectorAll('[data-tynn-sync], [data-tynn-sync-strip], [data-tynn-sync-strip] *')].filter((el) => el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).display !== 'inline').length);
+const cutOff = () => ev(() => [...document.querySelectorAll('[data-tynn-sync-strip], [data-tynn-sync-strip] *')].filter((el) => el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).display !== 'inline').length);
 const size = (width) => cdp.send('Emulation.setDeviceMetricsOverride', { width, height: HEIGHT, deviceScaleFactor: 1, mobile: false });
-/** The bar with the agent's name, its views and the mark: is the whole name in sight, and does nothing lie over anything else? */
+/** The bar with the agent's name and its menu, which has the mark: is the whole name in sight, and does nothing lie over anything else? */
 const bar = () => ev(() => {
     const top = document.querySelector('[data-surface="agent"] [data-top-bar]') ?? document.querySelector('[data-top-bar]');
     const strip = top.querySelector('[data-bar-tabs]').getBoundingClientRect(), tab = top.querySelector('[data-bar-tabs] [aria-selected="true"]');
-    const t = tab.getBoundingClientRect(), m = top.querySelector('[data-tynn-sync]').getBoundingClientRect();
+    const t = tab.getBoundingClientRect(), m = top.querySelector('[data-tynn-state]').getBoundingClientRect();
     return { name: tab.innerText.trim(), nameSeen: t.left >= strip.left - 1 && t.right <= strip.right + 1, markSeen: m.left >= 0 && m.right <= innerWidth && m.width > 0, over: strip.right > m.left + 1 && strip.bottom > m.top + 1, height: Math.round(top.getBoundingClientRect().height) };
 });
 const barIsWell = (b) => /atlas/.test(b.name) && b.nameSeen && b.markSeen && !b.over;
@@ -314,8 +314,13 @@ try {
     await ev(async (agent) => { await (window.genieTest ?? window.genie).prompt(agent, 'Say hello.'); return true; }, id());
     await page();
     const synced = await stands('synced', 60_000);
-    check(synced?.mark === '' && synced.lines.length === 0 && remote()?.name === 'atlas', 'A3-synced-is-an-icon-alone', synced ?? await shown());
+    check(synced?.mark === 'Everything for this agent' && synced.warns === false && synced.lines.length === 0 && remote()?.name === 'atlas', 'A3-synced-asks-for-nothing', synced ?? await shown());
     await shot('1-synced');
+    await ev(() => { document.querySelector('[data-surface="agent"] [data-action="agent-more"]').click(); return true; });
+    const inMenu = await waitFor('the menu', () => ev(() => document.querySelector('[data-menu-head] [data-tynn-sync-line]')?.textContent ?? null), 10_000);
+    check(inMenu === 'Tynn has this agent’s settings.', 'A3b-its-menu-says-it-whole', inMenu);
+    await shot('1b-synced-the-menu');
+    await ev(() => { document.querySelector('[data-surface="agent"] [data-action="agent-more"]').click(); return true; });
     await ev((agent) => (window.genieTest ?? window.genie).stopAgent(agent).then(() => true), id());
     await sleep(2000);
 
@@ -388,6 +393,12 @@ try {
     await set('setMode', 'automated');
     check(await quiet('not-allowed'), 'D1-may-not-change-is-said', await shown());
     await shot('7-may-not-change');
+    // The dot at the menu has its words: on hover, for a screen reader, and first in the menu, with what to do.
+    const said = await ev(() => { const b = document.querySelector('[data-surface="agent"] [data-action="agent-more"]'); b.click(); return { title: b.title, label: b.getAttribute('aria-label'), dot: b.querySelector('[data-tynn-warns]') !== null }; });
+    const first = await waitFor('the menu', () => ev(() => { const el = document.querySelector('[data-menu-head]')?.firstElementChild; return el ? { is: el.getAttribute('data-tynn-sync-line'), words: el.textContent } : null; }), 10_000);
+    check(said.dot && [said.title, said.label, first?.words ?? ''].every((words) => /Sign in to Tynn with an account that may change them/.test(words)) && first.is === 'not-allowed', 'D1b-the-dot-has-its-words-and-what-to-do', { said, first });
+    await shot('7b-may-not-change-the-menu');
+    await ev(() => { document.querySelector('[data-surface="agent"] [data-action="agent-more"]').click(); return true; });
     tynn.state.maintainer = true;
     await set('setAutoApprove', false);
     check(await quiet('synced') && remote().config.mode === 'automated', 'D2-and-goes-once-it-may', remote().config);

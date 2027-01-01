@@ -312,10 +312,10 @@ describe('the Start button', () => {
             agentDetail={detail} agentResolved selectedRowId={null} chatThread={null} pinned={null} onNavigate={() => {}} onOpenAgent={() => {}} onAddAgent={() => {}} onAddWorkspace={() => {}} onStartAgent={() => {}}
             onOpenPalette={() => {}} onSelectRow={() => {}} onSend={() => {}} onCloseChat={() => {}} answeringApproval={null} onAnswerApproval={() => {}} onAnswerDeckItem={() => {}} />);
     const phone = (now: boolean) => renderToStaticMarkup(<MobileAgent detail={detail} coming={row(now).coming} sending={false} onBack={() => {}} onSend={() => {}} onStart={() => {}} onResumeLimit={() => {}} needs={[]} answering={null} onAnswer={() => {}} />);
-    it('is not there while the start is under way, and its place is kept; one that only waits its turn has it', () => {
+    it('is not there while the start is under way, and the pulse has its place; one that only waits its turn has it', () => {
         expect(page(false)).toContain('data-action="start"');
         expect(page(true)).not.toContain('data-action="start"');
-        expect(page(true)).toContain('data-start-slot');
+        expect(page(true)).toContain('data-agent-pulse');
         expect(phone(false)).toContain('data-action="start-agent"');
         expect(phone(true)).not.toContain('data-action="start-agent"');
     });

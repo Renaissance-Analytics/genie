@@ -125,8 +125,8 @@ describe('the header', () => {
         const html = render();
 
         expect(html).toContain('kai');
-        expect(html).toContain('claude');
-        expect(html).toContain('repos/genie2');
+        // Its program and its folder are in the tooltip of its name; the program stands in its menu too (Tynn #1664).
+        expect(html).toMatch(/data-agent-name=""[^>]*title="Claude Code[^"]*repos[/]genie2"|title="Claude Code[^"]*repos[/]genie2"[^>]*data-agent-name=""/);
         // The board's words: the pill speaks in turns while one runs, with a clock.
         expect(html).toMatch(/data-pill="Turn \d+ · running"/);
         expect(html).toContain('0:14');
@@ -269,10 +269,8 @@ describe('found by looking at the running Agent view', () => {
          */
         const html = render();
 
-        expect(html).toContain('data-action="chat"');
-        // It navigates to the route that opens the flyout on THIS agent, so the conversation
-        // is linkable and a pinned chat's subject is in the URL rather than in a component.
-        expect(html).toContain('chat=kai');
+        // The agent's menu has it, and says so before it is opened (Tynn #1664). Where a press of it goes: test/calm-bar-1664.test.tsx.
+        expect(/<button[^>]*data-action="agent-more"[^>]*>/.exec(html)?.[0]).toContain('aria-label="kai: chat, ');
     });
 });
 

@@ -53,7 +53,7 @@ describe('the Dashboard row', () => {
 describe('the chat', () => {
     it('the context line says Paused with the wording; a parked question still wins (CONTROL)', () => {
         const detail = (over: Partial<LiveSession>) => ({ agent: { fidelity: 'declared', provider: 'claude' }, session: { running: true, turnState: 'idle', pendingApproval: null, failure: null, plan: null, ...over }, rows: [] }) as never;
-        expect(chatContext(detail({ limit: paused }))).toEqual({ text: `Paused · ${limitWords(paused)}`, tone: 'warn', title: `Resumes ${full(NOW + 180_000)}` });
+        expect(chatContext(detail({ limit: paused }))).toEqual({ text: `Paused · ${limitWords(paused)}`, brief: `Paused until ${hhmm(NOW + 180_000)}`, tone: 'warn', title: `Resumes ${full(NOW + 180_000)}` });
         expect(chatContext(detail({ limit: paused, pendingApproval: { question: 'Run?' } as never })).text).toBe('Parked · waiting on you');
     });
 

@@ -27,7 +27,6 @@ import { Dashboard } from '../src/renderer/components/Dashboard.js';
 import { MobileAgent, MobileAgentList } from '../src/renderer/components/MobileShell.js';
 import { Shell } from '../src/renderer/Shell.js';
 import { EMPTY_SNAPSHOT, type AgentDetail } from '../src/renderer/bridge.js';
-import { agentStatusStyle } from '../src/renderer/agent-status-color.js';
 import { AgentWindows, connectRemote } from '../src/renderer/remote-bridge.js';
 import { allowEveryPairing } from './support/allow-every-pairing.js';
 
@@ -228,28 +227,26 @@ describe('the agent’s own page says what its row says', () => {
             <Shell route="genie://agent/atlas?tab=stream" snapshot={{ ...EMPTY_SNAPSHOT, agents: os ? [] : [r], osAgent: os ? r : null, workspaces: [{ id: 'docs', path: '/w', agentsKnown: true }] }} servable={['dashboard', 'agent']}
                 agentDetail={detail(over)} agentResolved selectedRowId={null} chatThread={null} pinned={null} onNavigate={() => {}} onOpenAgent={() => {}} onAddAgent={() => {}} onAddWorkspace={() => {}}
                 onOpenPalette={() => {}} onSelectRow={() => {}} onSend={() => {}} onCloseChat={() => {}} answeringApproval={null} onAnswerApproval={() => {}} onAnswerDeckItem={() => {}} />);
-        const bar = box.querySelector('[data-bar-status]')!;
-        return { box, pill: bar.querySelector('[data-pill]')!, dot: bar.querySelector('[data-fidelity]')!.outerHTML };
+        const line = box.querySelector('[data-agent-row]')!, pill = line.querySelector('[data-pill]')!;
+        return { box, pill, tone: line.querySelector('[data-row-says]')?.getAttribute('data-row-says') ?? null };
     };
-    const colour = (state: 'starting' | 'broken' | 'idle') => Object.values(agentStatusStyle(state))[0] as string;
 
-    it('starting: the header’s word, its dot’s colour, and the hold’s words with the spinner a held start has', () => {
+    it('starting: the header’s word, in no alarm, and the hold’s words with the spinner a held start has', () => {
         for (const os of [false, true]) {
-            const { box, pill, dot } = page(starting('atlas'), {}, os);
+            const { box, pill, tone } = page(starting('atlas'), {}, os);
             expect(pill.getAttribute('data-pill')).toBe(statusOf(starting('atlas')).word);
             expect(pill.getAttribute('title')).toBe(HELD);
             expect(pill.className).not.toMatch(/--danger|--warning/);
-            expect(dot).toContain(`--agent-status:${colour('starting')}`);
+            expect(tone).not.toBe('bad');
             expect(box.querySelector('[data-start-held]')?.textContent).toContain(HELD);
             expect(box.querySelector('[data-start-refusal]')).toBeNull();
         }
     });
     it('could not start: the header says so, with why, in red; the reason stands in the page once', () => {
-        const { box, pill, dot } = page(failed('atlas'), { refusal: WHY });
+        const { box, pill, tone } = page(failed('atlas'), { refusal: WHY });
         expect(pill.getAttribute('data-pill')).toBe('Could not start');
         expect(pill.getAttribute('title')).toBe(WHY);
-        expect(pill.className).toContain('--danger');
-        expect(dot).toContain(`--agent-status:${colour('broken')}`);
+        expect(tone).toBe('bad');
         expect(box.querySelector('[data-start-refusal]')?.textContent).toContain(WHY);
         expect(box.querySelector('[data-start-held]')).toBeNull();
     });
@@ -259,7 +256,7 @@ describe('the agent’s own page says what its row says', () => {
     it('CONTROL: nothing to say, or running already though the row lags: its own words, no spinner', () => {
         const quit = page(row('atlas'));
         expect(quit.pill.getAttribute('data-pill')).toBe('Not started');
-        expect(quit.dot).toContain(`--agent-status:${colour('idle')}`);
+        expect(quit.tone).not.toBe('bad');
         const running = page(starting('atlas'), { session: up });
         expect(running.pill.getAttribute('data-pill')).toBe('Idle');
         expect(running.box.querySelector('[data-start-held]')).toBeNull();
@@ -294,7 +291,7 @@ describe('its chat’s status line, and its dot in the activity list, say the sa
 
     it('the chat: starting with the hold’s words, or could not start with why', () => {
         expect(line(starting('atlas'))).toEqual({ text: `Starting · ${HELD}`, tone: 'muted', title: HELD });
-        expect(line(failed('atlas'))).toEqual({ text: `Could not start · ${WHY}`, tone: 'bad', title: WHY });
+        expect(line(failed('atlas'))).toEqual({ text: `Could not start · ${WHY}`, short: 'Could not start', tone: 'bad', title: WHY });
         expect(line(starting('atlas'), { ...up, running: false } as LiveSession)?.text).toMatch(/^Starting · /);
         // CONTROL: nothing to say, and one that runs though its row lags.
         expect(line(row('atlas'))).toEqual({ text: 'Not started', tone: 'muted' });

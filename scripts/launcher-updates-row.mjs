@@ -1114,7 +1114,7 @@ async function agentPageNow(session, ag) {
     const frame = await callFunction((method, params) => session.cdp.send(method, params, 15_000), (id) => {
         const tab = [...document.querySelectorAll('[data-workspace-tab]')].find((t) => t.dataset.workspaceTab === `agent:${id}`);
         const chat = [...document.querySelectorAll('[data-chat-subject]')].find((c) => c.dataset.chatSubject === id);
-        const bar = document.querySelector('[data-bar-status]');
+        const bar = document.querySelector('[data-agent-row]');
         const pill = bar?.querySelector('[data-pill]') ?? null;
         if (!pill || tab?.getAttribute('aria-selected') !== 'true' || !chat) return null;
         return { chat: chat.querySelector('[data-chat-context]')?.textContent ?? null, word: pill.getAttribute('data-pill'), title: pill.getAttribute('title'), held: document.querySelector('[data-start-held]')?.textContent ?? null, refused: document.querySelector('[data-start-refusal]')?.textContent ?? null };
