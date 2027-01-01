@@ -7,7 +7,7 @@ import { RelayHostService } from '../src/main/relay-host-service.js';
 import type { RelaySocket } from '../src/main/relay-wire.js';
 import { relayHostPorts, startRelayHost, WorkstationRemovedError, type RelayHostStatus } from '../src/main/tynn-network.js';
 import { generateHostKeypair, workstationKeyStore } from '../src/main/workstation-identity.js';
-import { readWorkstationRoleOutcome } from '../src/main/workstation-role-reader.js';
+import { readOwnWorkstation, type OwnWorkstation } from '../src/main/own-workstation-reader.js';
 import { WorkstationService } from '../src/main/workstation-service.js';
 import { fakeKeychain } from './helpers/tynn-storage.js';
 
@@ -32,7 +32,7 @@ afterEach(async () => { await rm(dir, { recursive: true, force: true, maxRetries
 
 /** genie-host's registration against a Tynn that answers as told. `ticket`: what a call signed with this machine's key is answered. */
 function rig(tynn: { me?: Said; ticket?: Said; register?: Said } = {}) {
-    const said = { me: { status: 200, body: { workstation: null, removed: false, role: null } } as Said, ticket: { status: 200, body: { ticket: 't', relay_endpoint: 'wss://relay.example' } } as Said,
+    const said = { me: { status: 200, body: { workstation: null, removed: false } } as Said, ticket: { status: 200, body: { ticket: 't', relay_endpoint: 'wss://relay.example' } } as Said,
         register: { status: 201, body: { workstation: { id: 'ws_new' }, enrollment: { workstation_id: 'ws_new', secret: 's3cret' } } } as Said, ...tynn };
     const asked: string[] = [], bodies: Record<string, unknown>[] = [], keychain = fakeKeychain(), store = workstationKeyStore(file, keychain);
     const request = async (path: string, init: { method: string; body?: unknown }) => {
@@ -52,7 +52,7 @@ const registered = (asked: readonly string[]) => asked.filter((a) => a === 'POST
 
 describe('this machine\'s record at Tynn', () => {
     it('Tynn says this sign-in\'s machine is removed: kept, and not registered; the next start does not ask', async () => {
-        const r = rig({ me: { status: 200, body: { workstation: { id: 'ws_old' }, removed: true, role: 'drone' } } });
+        const r = rig({ me: { status: 200, body: { workstation: { id: 'ws_old' }, removed: true } } });
         await r.known();
         expect(await r.service().ensure({ host: HOST })).toMatchObject({ ok: false, removed: true });
         expect(registered(r.asked)).toBe(0);
@@ -206,7 +206,7 @@ describe('the calls this machine signs', () => {
 });
 
 describe('genie-host', () => {
-    function relay(over: { removed?: boolean; role?: unknown; enabled?: boolean } = {}) {
+    function relay(over: { removed?: boolean; own?: Partial<OwnWorkstation>; enabled?: boolean } = {}) {
         const s = { removed: over.removed ?? false, scheduled: 0 }, calls: string[] = [];
         const service = new RelayHostService({
             account: () => ({ host: () => HOST, status: () => ({ signedIn: true }), request: async () => res({ status: 200, body: {} }) as never }),
@@ -216,19 +216,12 @@ describe('genie-host', () => {
                 markRemoved: async (host, id) => { calls.push(`mark ${host} ${id}`); s.removed = true; },
                 addAgain: async () => { calls.push('add'); s.removed = false; return { ok: true, status: 'enrolled', workstationId: 'ws_old' }; },
             },
-            enabled: () => over.enabled ?? true, readRole: async () => (over.role ?? 'pilot') as never,
+            enabled: () => over.enabled ?? true, readOwn: async () => ({ answered: true, words: 'this workstation', ...over.own }),
             start: () => { calls.push('start'); return { status: () => ({ state: 'connecting' }), stop: () => { calls.push('stop'); }, revalidate: async () => {}, judge: () => {} }; },
             onChange: () => {}, schedule: () => { s.scheduled += 1; return () => {}; },
         });
         return { service, calls, s };
     }
-    it('narrowed at Tynn: known at once, though Tynn cannot be asked what it is', async () => {
-        const r = relay({ role: 'pilot' });
-        await r.service.readRole();
-        expect(r.service.said()).toBe('pilot');
-        r.service.nowRestricted();
-        expect([r.service.said(), r.service.role()]).toEqual(['drone', 'drone']);
-    });
     it('removed: said so, its link to Tynn ends, and nothing tries to register it by itself', async () => {
         const r = relay();
         await r.service.register();
@@ -249,13 +242,13 @@ describe('genie-host', () => {
         expect(r.service.status().workstation).toMatchObject({ registered: true, workstationId: 'ws_old' });
         expect(r.calls.at(-1)).toBe('start');
     });
-    it('Tynn says it when the role is read', async () => {
-        const said = async (body: unknown) => (await readWorkstationRoleOutcome(async () => res({ status: 200, body }) as never)).removed;
-        expect([await said({ workstation: { id: 'ws_old' }, removed: true, role: 'drone' }), await said({ workstation: { id: 'ws_old' }, removed: false, role: 'drone' }), await said({ role: 'drone' })]).toEqual([{ workstationId: 'ws_old' }, undefined, undefined]);
-        const r = relay({ role: { role: 'drone', removed: { workstationId: 'ws_old' } } });
+    it('Tynn says it when it is asked about this sign-in', async () => {
+        const said = async (body: unknown) => (await readOwnWorkstation(async () => res({ status: 200, body }) as never)).removed;
+        expect([await said({ workstation: { id: 'ws_old' }, removed: true }), await said({ workstation: { id: 'ws_old' }, removed: false }), await said({})]).toEqual([{ workstationId: 'ws_old' }, undefined, undefined]);
+        const r = relay({ own: { removed: { workstationId: 'ws_old' } } });
         await r.service.register();
         await vi.waitFor(() => expect(r.service.status().workstation).toMatchObject({ removed: true }));
-        const other = relay({ role: { role: 'drone', removed: { workstationId: 'ws_other' } } });
+        const other = relay({ own: { removed: { workstationId: 'ws_other' } } });
         await other.service.register(); await new Promise((d) => setTimeout(d, 5));
         expect(other.service.status().workstation).toMatchObject({ registered: true });
     });

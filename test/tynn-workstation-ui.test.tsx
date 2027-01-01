@@ -51,38 +51,27 @@ describe('the Tynn row', () => {
 });
 
 /**
- * A DRONE'S DISCOVERY (genie#1278 W5). What this machine is comes from Tynn (`role`, set by main from
- * `GET /api/v1/workstations/me`). On a drone the tailnet's device count is not drawn; the title bar's host picker is
- * given to every machine since Tynn #423 (every client a pilot; host-picker-role.test.tsx). Since Tynn #640 that picker is the one way to another machine: Settings →
- * Remote access draws "Drive another machine" for nobody (test/remote-settings-own-only.test.tsx). Hiding is not the boundary — Tynn refuses a drone's list and grants, and the relay refuses a member without a grant —
- * but a drone offers nothing it would only be refused.
+ * EVERY MACHINE SAYS THE SAME (Tynn #1117). Another machine is reached with the title bar's host picker (host-picker.test.tsx);
+ * Settings → Remote access draws "Drive another machine" for nobody (test/remote-settings-own-only.test.tsx).
  */
-describe('Tynn\'s restricted role hides browsing and discovery (unchanged by Tynn #893)', () => {
+describe('what Remote access says of the tailnet, on every machine alike (Tynn #1117)', () => {
     const connect = { state: null, remembered: [], onConnect: () => {}, onDisconnect: () => {} };
     const tailscale = { installed: true, running: true, state: 'running', self: { hostname: 'box', dnsName: 'box.tail.ts.net', ip: null, online: true, os: 'linux' }, peers: [{ hostname: 'other', ip: '100.64.0.2', online: true, os: 'linux', dnsName: 'other.tail.ts.net' }] } as unknown as NonNullable<RemoteSection['tailscale']>;
-    const draw = (role: 'pilot' | 'drone' | null) => renderToStaticMarkup(
-        <RemoteAccess remote={{ ...base, tailscale, tynnWorkstation: { registered: true, host: 'https://tynn.example.com', workstationId: 'ws_1', role } }} workspaces={[]} onAction={() => {}} connect={connect} />,
+    const draw = () => renderToStaticMarkup(
+        <RemoteAccess remote={{ ...base, tailscale, tynnWorkstation: { registered: true, host: 'https://tynn.example.com', workstationId: 'ws_1' } }} workspaces={[]} onAction={() => {}} connect={connect} />,
     );
 
-    it('restricted: no "Drive another machine", no tailnet device count, and no role word on the page (Tynn #893)', () => {
-        const html = draw('drone');
-        expect(html).not.toContain('Drive another machine');
-        expect(html).not.toContain('data-form="connect-remote"');
-        expect(html).not.toMatch(/devices? on your tailnet/);
-        expect(html).not.toContain('data-workstation-role');
-        expect(html).not.toMatch(/\b(pilot|drone)\b/i);
-    });
-
-    it('primary (CONTROL): the tailnet device count is drawn; driving another machine is the host picker’s, not this page’s', () => {
-        const html = draw('pilot');
+    it('the tailnet device count is drawn, and no role; driving another machine is the host picker’s, not this page’s', () => {
+        const html = draw();
         expect(html).not.toContain('Drive another machine');
         expect(html).not.toContain('data-form="connect-remote"');
         expect(html).toMatch(/1 device on your tailnet/);
         expect(html).not.toContain('data-workstation-role');
+        expect(html).not.toMatch(/\b(pilot|drone)\b/i);
     });
 
-    it('not on the Tynn network (signed out): nothing of Tynn to restrict; tailnet pairing stays as it was', () => {
-        const html = renderToStaticMarkup(<RemoteAccess remote={{ ...base, tailscale, tynnWorkstation: { registered: false, reason: 'sign in to Tynn to register this machine', role: null } }} workspaces={[]} onAction={() => {}} connect={connect} />);
+    it('not on the Tynn network (signed out): tailnet pairing stays as it was', () => {
+        const html = renderToStaticMarkup(<RemoteAccess remote={{ ...base, tailscale, tynnWorkstation: { registered: false, reason: 'sign in to Tynn to register this machine' } }} workspaces={[]} onAction={() => {}} connect={connect} />);
         expect(html).toMatch(/1 device on your tailnet/);
         expect(html).not.toContain('Drive another machine');
     });

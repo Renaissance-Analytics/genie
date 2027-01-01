@@ -90,7 +90,7 @@ afterEach(async () => {
 });
 
 const OWN_WINDOW: PreAuth = { kind: 'local', label: 'this Genie window', isOwner: true, workspaceId: null, readonly: false, window: 'main' };
-const OWN_DEVICE: PreAuth = { kind: 'relay', label: 'the owner’s phone', isOwner: true, workspaceId: null, readonly: false };
+const OWN_DEVICE: PreAuth = { kind: 'relay', label: 'the owner’s phone', isOwner: true, station: 'ws_laptop', workspaceId: null, readonly: false };
 const SHARE_WORKSPACE: PreAuth = { kind: 'relay', label: 'wren', isOwner: false, workspaceId: 'work', readonly: false };
 const SHARE_HOST: PreAuth = { kind: 'relay', label: 'wren', isOwner: false, workspaceId: null, readonly: false };
 
