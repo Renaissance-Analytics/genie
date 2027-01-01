@@ -334,7 +334,7 @@ function DeleteConfirm({ detail, op, onAction, onClose }: { detail: BoardDetail;
     return (
         <div data-tynn-delete-confirm="" role="alertdialog" aria-label="Delete this proposed Slice"
             className="flex flex-col gap-2 rounded-md border border-[color-mix(in_srgb,var(--danger,#ef4444)_45%,transparent)] bg-[color-mix(in_srgb,var(--danger,#ef4444)_8%,transparent)] p-2 text-[12px] text-[var(--fg-1)]">
-            <p>Delete <span className="font-medium">{detail.title}</span>? It goes to the Archive on tynn.ai, where it can be restored. A Slice with any history is cancelled instead.</p>
+            <p>Delete <span className="font-medium">{detail.title}</span>? It goes to the Archive on tynn.ai, where it can be restored. A Slice with history can&apos;t be deleted; cancel it instead.</p>
             <div className="flex items-center gap-1.5">
                 <WordButton icon="trash-2" label="Yes, delete this Slice" word="Delete" tone="danger" disabled={busy}
                     onClick={() => onAction({ action: 'slice.delete', ids: { sliceId: detail.id } })} data={{ 'data-tynn-delete-yes': '' }} />
