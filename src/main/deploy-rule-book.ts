@@ -4,7 +4,7 @@ import { renameOverSync } from '../core/atomic-rename.js';
 import { ASK_ALWAYS, readOwnRules, rulesFrom, type DeployRules, type OwnRules } from '../core/deploy-rules.js';
 import type { Approver } from './deploy-approval.js';
 import type { DeployAudit } from './deploy-audit.js';
-import { repositoryKey } from './deploy-branch.js';
+import { repositoryKey } from '../core/repo-address.js';
 
 /**
  * WHERE THE PERSON'S DEPLOYMENT RULES ARE KEPT (Tynn #874). For a workspace, for one of its repositories, for one of its services.

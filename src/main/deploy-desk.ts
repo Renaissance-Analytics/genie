@@ -3,7 +3,7 @@ import { CAPABILITY_WORDS, accountWarnings } from '../core/deploy-account.js';
 import { branchProblem, folderProblem, lineProblem, variableProblem } from '../core/deploy-words.js';
 import type { CloudAccount, CloudAccountBook } from './deploy-accounts.js';
 import type { AuditActor } from './deploy-audit.js';
-import { repositoryAt } from './deploy-branch.js';
+import { repositoryAt } from '../core/repo-address.js';
 import { handleOf } from './deploy-connect.js';
 import type { CloudProvider, ResourceKind } from './deploy-plan.js';
 import { NAME_TAKEN } from './deploy-provider.js';

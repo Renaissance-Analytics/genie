@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { renameOverSync } from '../core/atomic-rename.js';
 import { KEY_SHAPES, MOST_KEYS, type KeyAt, type KeysRead, type NotRead } from '../core/deploy-keys.js';
-import { repositoryAt } from './deploy-branch.js';
+import { repositoryAt } from '../core/repo-address.js';
 import { GitDidNotAnswer, withinGitLimit } from './git-ports.js';
 
 /**

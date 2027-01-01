@@ -2,7 +2,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { asReached, newestCommitAt, repositoryAt, type GitAsk } from '../src/main/deploy-branch.js';
+import { repositoryAt } from '../src/core/repo-address.js';
+import { asReached, newestCommitAt, type GitAsk } from '../src/main/deploy-branch.js';
 import type { ApplyPorts, ProviderAdapter, ProviderSession, ProviderStep, Reply } from '../src/main/deploy-provider.js';
 import { ProviderSessions } from '../src/main/deploy-session.js';
 

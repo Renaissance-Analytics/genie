@@ -1,6 +1,6 @@
 import { lstat } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
-import { repositoryAt, repositoryKey } from './deploy-branch.js';
+import { repositoryAt } from '../core/repo-address.js';
 import { gitRead, submodulesIn } from './envelope-fs.js';
 
 /**
@@ -51,6 +51,3 @@ export async function workspaceRepos(folder: string, git: ReadGit = gitRead): Pr
     const around = inside.some((m) => m.url.startsWith('.')) ? await remote() : null;
     return { ok: true, repos: await Promise.all(inside.map(async (m) => ({ name: basename(m.path), url: submoduleAddress(m.url, around), branch: await branch(join(folder, ...m.path.split('/'))) }))) };
 }
-
-/** The workspace's repository at this address, however the address is spelled. */
-export const repoAt = (repos: readonly WorkspaceRepo[], url: string): WorkspaceRepo | null => { const key = repositoryKey(url); return repos.find((r) => r.url !== null && key !== null && repositoryKey(r.url) === key) ?? null; };

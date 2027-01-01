@@ -3,7 +3,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { repoAt, submoduleAddress, workspaceRepos, type WorkspaceRepo } from '../src/main/workspace-repos.js';
+import { repoAt } from '../src/core/repo-address.js';
+import { submoduleAddress, workspaceRepos, type WorkspaceRepo } from '../src/main/workspace-repos.js';
 
 /** WHICH REPOSITORIES AN AGENT MAY BRING (Tynn #875): Genie reads them with the person's git sign-in. The folders are real, and so is git. */
 const dirs: string[] = [];

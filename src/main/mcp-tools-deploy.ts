@@ -2,6 +2,7 @@ import type { JsonObject, McpToolResult } from '@particle-academy/prism-mcp';
 import { DEEDS, type DeployRules } from '../core/deploy-rules.js';
 import { sumMoney } from '../core/deploy-estimate.js';
 import { CLOUD_NAMES, deployPlanView } from '../core/deploy-view.js';
+import { repoAt } from '../core/repo-address.js';
 import { secretIn } from '../core/secret-scan.js';
 import { builtinToolDefinition, declareBuiltinTool, type BuiltinTool } from './builtin-tool.js';
 import { redactSecrets, withoutKeyBlocks, type AuditActor, type DeployAudit } from './deploy-audit.js';
@@ -10,7 +11,7 @@ import type { Want } from './deploy-provider.js';
 import type { Looked, Proposed } from './deploy-runner.js';
 import type { KeptTarget } from './deploy-targets.js';
 import { callerFrom } from './mcp-callers.js';
-import { repoAt, type ReposRead } from './workspace-repos.js';
+import type { ReposRead } from './workspace-repos.js';
 import { MIRRORED_TERMINAL_ID, type Caller, type Registration } from './mcp-tools.js';
 
 /**

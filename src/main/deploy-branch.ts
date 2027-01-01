@@ -1,5 +1,6 @@
 import { mkdir } from 'node:fs/promises';
 import { dirname } from 'node:path';
+import { repositoryAt, repositoryKey } from '../core/repo-address.js';
 import type { Reply } from './deploy-provider.js';
 import { GitDidNotAnswer, withinGitLimit } from './git-ports.js';
 
@@ -21,23 +22,6 @@ const withGit: GitAsk = (args, options) => withinGitLimit((limit) => new Promise
 const no = (why: 'refused' | 'unreachable', reason: string): Reply<{ readonly commit: string }> => ({ ok: false, why, reason });
 const COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
-/** `git@host:team/web.git` and `ssh://git@host/team/web.git`: the usual remote of a person who signs in with a key. No password can stand in it. */
-const BY_KEY = /^(?:[a-z][a-z0-9_-]*@[a-z0-9][a-z0-9.-]*:(?![/:])|ssh:[/][/][a-z][a-z0-9_-]*@[a-z0-9][a-z0-9.-]*(?::[0-9]+)?[/])[^:@\s]+$/i;
-/** The address as it may stand in a plan: without a sign-in, for a plan is shown and written down. Null: Genie does not read such an address. */
-export function repositoryAt(address: string): string | null {
-    if (BY_KEY.test(address)) return address;
-    let url: URL;
-    try { url = new URL(address); } catch { return null; }
-    if (url.protocol !== 'https:') return null;
-    url.username = ''; url.password = ''; url.search = ''; url.hash = '';
-    return url.href;
-}
-
-/** Host and path, however it is reached: one for all the addresses of one repository. Null: Genie does not read such an address. */
-export function repositoryKey(address: string): string | null {
-    const at = repositoryAt(address), m = at === null ? null : /^(?:https:[/][/]|ssh:[/][/][^@]+@|[^@/]+@)([^/:]+)(?::[0-9]+(?=[/]))?[/:](.+?)(?:[.]git)?[/]?$/.exec(at);
-    return m ? `${m[1]}/${m[2]}`.toLowerCase() : null;
-}
 /** A provider names a repository by https, and the person may reach the same one only with a key: it is asked at the person's own address. */
 export function asReached(address: string, own: string | null | undefined): string {
     const mine = own ? repositoryAt(own) : null;
