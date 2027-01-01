@@ -51,6 +51,42 @@ function deck(steps: ProviderStep[] = STEPS, over: Partial<DeployItem> = {}, dep
 const view = (item: DeckItem, over: Partial<Parameters<typeof DeployPlanCardView>[0]> = {}) => <DeployPlanCardView item={item} plan={item.deploy!} onAnswer={() => {}} typed={{}} onType={() => {}} off={false} looking={false} {...over} />;
 const button = (html: string, option: string): string => new RegExp(`<button[^>]*data-approval-option="${option}"[^>]*>`).exec(html)?.[0] ?? '';
 
+describe('what looks like a key (Tynn #876)', () => {
+    const withKeys = (keys: DeployItem['plan']['keys']): DeckItem => {
+        const target = { id: 'tgt-1', accountId: 'acc-1', provider: 'digitalocean', deployedBefore: true, adopted: false, managed: true } as const, steps = [step('deploy', { kind: 'app', name: 'web' }, costs('0'))];
+        return deck(steps, { plan: makePlan({ target, steps, live: null, bill: { notKnown: false, monthly: [], once: [] }, keys }) }).item();
+    };
+    it('stands beside the buttons with file, line and kind; also for a window that draws no card', () => {
+        const item = withKeys({ looked: true, found: [{ file: 'config/live.yml', line: 3, what: 'a DigitalOcean token', mark: 'the-mark', own: false }] }), html = renderToStaticMarkup(view(item)), line = 'config/live.yml, line 3: looks like a DigitalOcean token';
+        expect(html).toContain('data-deploy-keys="found"');
+        expect(markupText(html)).toContain(line);
+        expect(item.lines?.map((l) => l.text)).toContain(line);
+        expect(JSON.stringify(item)).not.toContain('the-mark');
+    });
+    it('that Genie could not look is said, and is no key', () => {
+        const html = renderToStaticMarkup(view(withKeys({ looked: false, reason: 'the repository could not be read.' })));
+        expect([html.includes('data-deploy-keys="not-looked"'), markupText(html).includes('could not look for keys'), html.includes('Approve only if')]).toEqual([true, true, false]);
+    });
+    it('in a notice they scroll with the plan and stand before its steps, so many keys never push the answers out', () => {
+        const html = renderToStaticMarkup(view(withKeys({ looked: true, found: [{ file: 'config/live.yml', line: 3, what: 'a DigitalOcean token', mark: 'the-mark', own: false }] }), { bounded: true })), at = (part: string) => html.indexOf(part);
+        expect(at('overflow-y-auto') < at('data-deploy-keys') && at('data-deploy-keys') < at('data-deploy-step') && at('data-deploy-step') < at('data-deploy-answer')).toBe(true);
+    });
+    it('all of many are on the card, in a part that scrolls by itself outside a notice too, before the answers', () => {
+        const found = Array.from({ length: 40 }, (_, i) => ({ file: `src/f${i}.ts`, line: i + 1, what: 'an AWS key', mark: String(i), own: false })), html = renderToStaticMarkup(view(withKeys({ looked: true, found })));
+        expect(markupText(html)).toContain('40 places look like a key');
+        expect(markupText(html)).toContain('src/f39.ts, line 40: looks like an AWS key');
+        expect(html).toMatch(/data-deploy-key-list=""[^>]*tabindex="0"[^>]*overflow-y-auto|overflow-y-auto[^>]*data-deploy-key-list=""/);
+    });
+    it('what was not looked through is said without a word about keys in use', () => {
+        const html = renderToStaticMarkup(view(withKeys({ looked: true, found: [], unread: [{ file: 'libs/shared', what: 'a submodule', mark: 'm' }] })));
+        expect([markupText(html).includes('Not looked through: libs/shared, a submodule'), html.includes('Approve only if none of these is in use')]).toEqual([true, false]);
+        // It is no danger that was found: it has the colour of what Genie could not do.
+        const at = html.indexOf('data-deploy-keys='), box = html.slice(at, html.indexOf('>', at));
+        expect([box.includes('data-deploy-keys="not-all"'), box.includes('--warning'), box.includes('--danger')]).toEqual([true, true, false]);
+    });
+    it('CONTROL: nothing found, nothing said', () => { expect(renderToStaticMarkup(view(withKeys(undefined)))).not.toContain('data-deploy-keys'); });
+});
+
 describe('what the person sees', () => {
     const { item } = deck();
     it.each<[string, (item: DeckItem) => string]>([

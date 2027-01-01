@@ -131,6 +131,7 @@ import { dndHeader, dndToggleAction } from '../core/dnd-header.js';
 import { onlyLook, onlyLookWords, type OnlyLook } from '../core/only-look.js';
 import { OnlyLookLine, OnlyLookProvider, useOnlyLook } from './only-look.js';
 import { useWeighBy, WeighContext } from './request-weights.js';
+import { KeptAnswer } from './components/KeptAnswer.js';
 import { insteadOfButton } from './start-fix.js';
 import { toolsAtWork } from './toolchain-view.js';
 import type { StartFailure } from '../core/claude-start-failure.js';
@@ -242,6 +243,8 @@ export interface ShellProps {
     marketplace?: MarketplaceApi | undefined;
     /** Who has access to THIS machine (Tynn #1292); absent while the window shows another one. */
     access?: import('../core/who-has-access.js').WhoHasAccessApi | undefined;
+    /** Whom THIS machine is in contact with (Tynn #1555); absent while the window shows another one. */
+    contacts?: import('../core/contacts-page.js').ContactsBridge | undefined;
     /** The host's GApp book, for a local window's store (GApps v2 V7). */
     gapps?: GAppsApi | undefined;
     pickGappFolder?: (() => Promise<string | null>) | undefined;
@@ -577,6 +580,7 @@ function ShellBody({
     features = EMPTY_FEATURES,
     marketplace,
     access,
+    contacts,
     gapps,
     pickGappFolder,
     onFeature = () => {},
@@ -900,6 +904,30 @@ function ShellBody({
     const panelHost = useContext(PanelHostContext);
     const agentArtboardWaiting = useArtboardWaiting(agentWorkspace?.id ?? null, panelHost.artboard, panelHost.files);
     const canServe = servable.includes(parsed.surface);
+    // No workspace at all: the first steps. Whoever is signed in to Tynn has the Contacts tab beside them already (Tynn #1555).
+    const starting = snapshot.workspaces !== null && snapshot.workspaces.length === 0 && !snapshot.hibernatedWorkspaces?.length;
+    const ownContacts = contacts && !readOnly && !scoped && (!starting || features.integrations?.tynnSignedIn === true)
+        ? { api: contacts, agentOpen: chatThread?.agentId ?? null, onSignIn: () => onNavigate('genie://settings/tynn') } : undefined;
+    const firstSteps = !starting ? null : (
+        <Onboarding
+            state={{
+                workspaces: snapshot.workspaces?.length ?? 0,
+                agents: snapshot.agents.length,
+                // Providers come from the toolchain scan when one has run; until then NOT a line. One that could not be checked is not missing.
+                providers: features.toolchain ? features.toolchain.tools.filter((t) => (t.tool === 'claude-code' || t.tool === 'codex') && isHere(t)).map((t) => t.tool) : null,
+                // Signed in to GitHub as the GitHub sign-in read it (main/github-account.ts); `null` until read.
+                githubConnected: features.integrations ? features.integrations.github.status === 'signed-in' : null,
+                // Signed in to Tynn when the integrations section says so; `null` until it has been read.
+                // Not called optional beside the bar that says Tynn ended it.
+                tynnSignedIn: tynnEnded.shown ? null : features.integrations?.tynnSignedIn ?? null,
+            }}
+            onAddWorkspace={onAddWorkspace}
+            onAddWorkspaceFromGit={onAddWorkspaceFromGit}
+            onAddWorkspaceFromTynn={onAddWorkspaceFromTynn}
+            onAddAgent={() => { const w = snapshot.workspaces?.[0]; if (w) onAddAgent?.(w.id); }}
+            onNavigate={onNavigate}
+        />
+    );
     /** The AgentInbox flyout rides the route (`inbox=`, core/route.ts): open on the threads (`''`), a thread, a message; or closed. */
     const inboxOpen = parsed.inbox !== undefined && parsed.inbox !== null;
     const openInbox = (value: string | null): void => onNavigate(formatRoute({ ...parsed, inbox: value }));
@@ -1103,7 +1131,9 @@ function ShellBody({
             ) : null}
 
             {/* THE DOCK'S NOTICE (§4.4): a second pin replaces the first VISIBLY; a refusal says why and offers pop-out. */}
-            {dockNotice ? (
+            {dockNotice?.kind === 'kept' ? (
+                <KeptAnswer key={dockNotice.agentId} agentId={dockNotice.agentId} name={dockNotice.name} onStart={!readOnly && onStartAgent ? () => onStartAgent(dockNotice.agentId) : undefined} onClose={() => onDismissDockNotice?.()} />
+            ) : dockNotice ? (
                 <div data-dock-notice={dockNotice.kind} className="flex h-8 shrink-0 items-center gap-3 border-b border-[var(--border-1)] bg-[var(--bg-1)] px-4 text-[12px] text-[var(--fg-2)]">
                     <Icon name={dockNotice.kind === 'refused' ? 'circle-alert' : dockNotice.kind === 'held' ? 'loader' : 'arrow-right-left'} size="xs" className={dockNotice.kind === 'refused' ? 'text-[var(--warning)]' : dockNotice.kind === 'held' ? 'animate-spin text-[var(--fg-3)]' : 'text-[var(--fg-3)]'} />
                     <span className="min-w-0 flex-1 truncate">
@@ -1221,7 +1251,9 @@ function ShellBody({
                 <PageFootContext.Provider value={foot}>
                 <OnPageContext.Provider value={tell}>
                 <KeptTabs keep={(id) => snapshot.workspaces === null || workspaceFor(id) !== null} draw={complianceOf}>
-                <main className="min-w-0 flex-1 overflow-auto">
+                {/* On the Dashboard the scroll bar's room is kept when there is none: a tab with few rows is as wide as one with many, so
+                    choosing a tab, or a row that comes or goes, moves nothing under the mouse (Tynn #1555). */}
+                <main className={`min-w-0 flex-1 overflow-auto ${parsed.surface === 'dashboard' ? '[scrollbar-gutter:stable]' : ''}`}>
                     {/* THE LIST ITSELF COULD NOT BE READ (Tynn #1260): said, in place of loading for good; over a list that stands still, one line. */}
                     {listProblem ? (snapshot.workspaces === null ? (
                         <div data-surface="agents-unread" className="flex h-full flex-col items-center justify-center">
@@ -1234,26 +1266,7 @@ function ShellBody({
                      * state a person cannot recover from without knowing a shortcut, and it is
                      * indistinguishable from a load that failed.
                      */}
-                    {canServe && parsed.surface === 'dashboard' && snapshot.workspaces !== null && snapshot.workspaces.length === 0 && !snapshot.hibernatedWorkspaces?.length ? (
-                        <Onboarding
-                            state={{
-                                workspaces: snapshot.workspaces.length,
-                                agents: snapshot.agents.length,
-                                // Providers come from the toolchain scan when one has run; until then NOT a line. One that could not be checked is not missing.
-                                providers: features.toolchain ? features.toolchain.tools.filter((t) => (t.tool === 'claude-code' || t.tool === 'codex') && isHere(t)).map((t) => t.tool) : null,
-                                // Signed in to GitHub as the GitHub sign-in read it (main/github-account.ts); `null` until read.
-                                githubConnected: features.integrations ? features.integrations.github.status === 'signed-in' : null,
-                                // Signed in to Tynn when the integrations section says so; `null` until it has been read.
-                                // Not called optional beside the bar that says Tynn ended it.
-                                tynnSignedIn: tynnEnded.shown ? null : features.integrations?.tynnSignedIn ?? null,
-                            }}
-                            onAddWorkspace={onAddWorkspace}
-                            onAddWorkspaceFromGit={onAddWorkspaceFromGit}
-                            onAddWorkspaceFromTynn={onAddWorkspaceFromTynn}
-                            onAddAgent={() => { const w = snapshot.workspaces?.[0]; if (w) onAddAgent?.(w.id); }}
-                            onNavigate={onNavigate}
-                        />
-                    ) : null}
+                    {canServe && parsed.surface === 'dashboard' && starting && !ownContacts ? firstSteps : null}
                     {addPreview && !scoped ? <AddWorkspacePreview preview={addPreview} busy={addBusy === true || Boolean(tynnPlanning)} onRetry={onRetryAdd} onConfirm={(p) => onConfirmAdd?.(p)} onConfirmGit={(u, p) => onConfirmAddGit?.(u, p)} onConfirmTynn={(p, id) => onConfirmAddTynn?.(p, id)} onCancel={() => onCancelAdd?.()} /> : null}
                     {addFromGit && !addPreview && !scoped ? <AddFromGitForm busy={addBusy === true} onPreview={(u) => onPreviewFromGit?.(u)} onCancel={() => onCancelAddGit?.()} repos={gitRepos} onReloadRepos={onReloadGitRepos} onGithub={onGitGithub} /> : null}
                     {tynnPick !== undefined && !addPreview && !scoped ? <TynnProjectPicker state={tynnPick} planning={tynnPlanning} onPick={(id) => onPickTynnProject?.(id)} onOpen={(workspaceId) => { onCancelTynnPick?.(); onNavigate(`genie://workspace/${workspaceId}`); }} onCancel={() => onCancelTynnPick?.()} /> : null}
@@ -1262,7 +1275,7 @@ function ShellBody({
                      * steps); the Dashboard's own invitation would stack a second one under it — measured on the
                      * board audit. The skeleton (`workspaces === null`) still belongs to the Dashboard.
                      */}
-                    {canServe && parsed.surface === 'dashboard' && ((snapshot.workspaces === null && !listProblem) || (snapshot.workspaces?.length ?? 0) > 0 || !!snapshot.hibernatedWorkspaces?.length) ? (
+                    {canServe && parsed.surface === 'dashboard' && ((snapshot.workspaces === null && !listProblem) || (starting && ownContacts !== undefined) || (snapshot.workspaces?.length ?? 0) > 0 || !!snapshot.hibernatedWorkspaces?.length) ? (
                         <ErrorBoundary surface="Dashboard">
                         <Dashboard
                             pulsing={pulsingWorkspaces}
@@ -1300,9 +1313,13 @@ function ShellBody({
                             onLocateFolder={onLocateFolder}
                             // The board's fix buttons act (`fixRoute`): two verbs Genie performs, else the agent's page.
                             onFix={readOnly ? undefined : (fix) => (fix.kind === 'restart' ? onRestartAgent?.(fix.agentId) : onTakeOver?.(fix.agentId))}
+                            onStopAgent={readOnly ? undefined : onStopAgent}
+                            onStartAgent={readOnly ? undefined : onStartAgent}
                             onOpenAgentPage={onOpenAgent}
                             takingOver={new Set(takeOvers.filter((t) => t.refused === null).map((t) => t.agentId))}
                             onChat={() => onNavigate(formatRoute({ ...parsed, chat: 'genie' }))}
+                            contacts={ownContacts}
+                            firstRun={starting ? firstSteps : undefined}
                             // WHAT WAITS ON YOU (Tynn #730): the Deck merged into this board - badges on each agent's row, items under it.
                             waiting={{
                                 items: withLeft ?? NO_DECK_ITEMS,
@@ -1467,7 +1484,7 @@ function ShellBody({
                             />
                             </AgentTabsProvider>
                             </ErrorBoundary>
-                            {agentProblem || agentDetail.rowsPending === true ? <AgentReadLine key={`${parsed.agentId}:${agentProblem ? 'problem' : 'reading'}`} name={agentDetail.agent.name} problem={agentProblem} /> : null}
+                            {agentProblem || agentDetail.rowsPending === true || agentDetail.rowsKept === true ? <AgentReadLine key={`${parsed.agentId}:${agentProblem ? 'problem' : 'reading'}`} name={agentDetail.agent.name} problem={agentProblem} /> : null}
                         </div>
                     ) : null}
 

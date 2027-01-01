@@ -317,17 +317,24 @@ function checkStateOf(status: ToolStatus): CheckRows[string] {
     return { state: 'failed', reason: COULD_NOT_LOOK };
 }
 
+/** One tool of a check. `null`: it takes longer than the check waits for one of them, and its row comes by itself (Tynn #1769). */
+const askTool = (tc: ToolchainPort, tool: string): Promise<ToolStatus | null> => (tc.checkTool ? tc.checkTool(tool) : tc.probeTool!(tool));
+/** Its row until then: what was known of it, and that it is still being checked. */
+const stillAsked = (statuses: readonly ToolStatus[], tool: string): ToolStatus[] => statuses.map((t) => (t.tool === tool ? { ...t, checking: true as const } : t));
+
 /**
  * WHAT WAS NOT THERE IS LOOKED FOR AGAIN, one at a time: it may have been installed since the last scan. The check used to leave
  * these out, so a Claude Code installed meanwhile stayed "not installed" however often it was pressed. One that is still not
- * there, or cannot be asked, keeps the status it had. `only`: that tool alone; `found` is told of each one that is there now.
+ * there, or cannot be asked, keeps the status it had. `only`: that tool alone; `found` is told of each one that is there now; `anew`:
+ * also one whose row is still being checked.
  */
-async function lookForMissing(statuses: readonly ToolStatus[], tc: ToolchainPort, ask: { readonly only?: string | undefined; readonly stopped?: () => boolean; readonly found?: (status: ToolStatus) => void } = {}): Promise<ToolStatus[]> {
+async function lookForMissing(statuses: readonly ToolStatus[], tc: ToolchainPort, ask: { readonly only?: string | undefined; readonly anew?: boolean; readonly stopped?: () => boolean; readonly found?: (status: ToolStatus) => void } = {}): Promise<ToolStatus[]> {
     let now = [...statuses];
-    for (const { tool } of statuses.filter((t) => t.installed === null && !t.checking && (ask.only === undefined || t.tool === ask.only))) {
+    for (const { tool } of statuses.filter((t) => t.installed === null && (ask.anew === true || !t.checking) && (ask.only === undefined || t.tool === ask.only))) {
         if (!tc.probeTool || ask.stopped?.()) break;
-        const fresh = await tc.probeTool(tool).catch(() => null);
-        if (fresh === null) continue;
+        const fresh = await askTool(tc, tool).catch(() => undefined);
+        if (fresh === undefined) continue;
+        if (fresh === null) { now = stillAsked(now, tool); continue; }
         now = now.map((t) => (t.tool === tool ? fresh : t));
         if (fresh.installed !== null) ask.found?.(fresh);
     }
@@ -435,9 +442,12 @@ export async function applyToolchainCoreFeatureAction(services: ToolchainFeature
                     rows[tool] = { state: 'checking' };
                     publish(true);
                     try {
-                        const fresh = await tc.probeTool(tool);
-                        statuses = statuses.map((t) => (t.tool === tool ? fresh : t));
-                        noteCheck(rows, fresh);
+                        const fresh = await askTool(tc, tool);
+                        // Its own card says that it is still being checked; the check goes on without it.
+                        if (fresh === null) { statuses = stillAsked(statuses, tool); delete rows[tool]; } else {
+                            statuses = statuses.map((t) => (t.tool === tool ? fresh : t));
+                            noteCheck(rows, fresh);
+                        }
                     } catch (error) {
                         rows[tool] = { state: 'failed', reason: error instanceof Error ? error.message : String(error) };
                     }
@@ -445,7 +455,7 @@ export async function applyToolchainCoreFeatureAction(services: ToolchainFeature
                 }
                 if (!stopped) {
                     statuses = await lookForMissing(statuses, tc, {
-                        only: action.tool, stopped: () => checkControl.stop,
+                        only: action.tool, anew: true, stopped: () => checkControl.stop,
                         found: (status) => { noteCheck(rows, status); publish(true); },
                     });
                     stopped = checkControl.stop;

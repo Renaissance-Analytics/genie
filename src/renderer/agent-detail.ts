@@ -1,3 +1,7 @@
+import { messageLines } from '../core/chat-window.js';
+import { CHAT_FILL_LINES } from '../core/older-chat.js';
+import type { StreamEvent } from '../core/stream-event.js';
+
 /**
  * Which id to subscribe an agent's live detail by: the RESOLVED detail's own id. Main pushes on
  * `genie:agent-changed:<id>`, and a route may name an agent by name (`chat=moic`); subscribing by that name heard
@@ -40,12 +44,53 @@ export function detailBytes(detail: { readonly rows?: readonly unknown[] }): num
     return bytes;
 }
 
+/** The most of a chat that is kept once the page has no room for all of it, in bytes of JSON; and how many chats are kept so. */
+const SHORT_BYTES = 256 * 1024, SHORT_CHATS = 100;
+/** The newest rows of a short copy as they are but for their long parts; before them only what the chat draws. */
+const SHORT_WHOLE_ROWS = 200;
+type SeenRow = { readonly id: string; readonly at: number | null; readonly event: StreamEvent };
+/** Whether the chat can draw something of it, or reads from it what became of a message (core/chat-view.ts). */
+const read = (e: StreamEvent): boolean => (e.kind === 'notice' ? e.chat === true || e.carried !== undefined || e.helper !== undefined || e.tools !== undefined : e.kind !== 'tool' && e.kind !== 'usage' && e.kind !== 'plan' && e.kind !== 'unknown');
+/** A call without what it was given and what it answered: the chat reads its name and its state. */
+const short = (row: SeenRow): SeenRow => {
+    const e = row.event;
+    if (e.kind === 'tool') { const { output: _output, ...call } = e; return { ...row, event: { ...call, rawInput: null } }; }
+    if (e.kind === 'notice' && !read(e)) return { ...row, event: { ...e, message: e.message.slice(0, 200) } };
+    if ((e.kind === 'message' || e.kind === 'think') && e.text.length > SHORT_BYTES / 8) return { ...row, event: { ...e, text: `${e.text.slice(0, SHORT_BYTES / 8)}…` } };
+    return row;
+};
+/**
+ * THE NEWEST MESSAGES OF A CHAT THE PAGE HAS NO ROOM FOR (Tynn #1748). A session that runs for days has more rows than the page may keep, and
+ * dropped whole its chat was empty at each return until all of it had come again. The messages here are the ones the whole chat ends with. Of
+ * the calls and notes between two of them the last is kept, which is what keeps two thoughts apart. `rowsKept` says that it is not all.
+ */
+function shortened<D extends { readonly agent: { readonly id: string } }>(detail: D): D {
+    const rows = (detail as { readonly rows?: readonly SeenRow[] }).rows ?? [];
+    const kept: SeenRow[] = [];
+    let bytes = 0, lines = 0, i = rows.length - 1, between = false, cut = false;
+    for (; i >= 0 && lines < CHAT_FILL_LINES; i -= 1) {
+        const row = rows[i]!, e = row.event as StreamEvent | undefined;
+        const drawn = e === undefined || read(e);
+        if (!drawn && rows.length - i > SHORT_WHOLE_ROWS && between) { cut = true; continue; }
+        const next = e === undefined ? row : short(row), size = rowBytes(next);
+        if (kept.length > 0 && bytes + size > SHORT_BYTES) break;
+        if (next !== row) cut = true;
+        between = !drawn;
+        bytes += size;
+        kept.push(next);
+        if (e !== undefined && (e.kind === 'message' || e.kind === 'think')) lines += messageLines(e);
+    }
+    return i < 0 && !cut ? detail : { ...detail, rows: kept.reverse(), rowsKept: true };
+}
+
 export class AgentDetailCache<D extends { readonly agent: { readonly id: string } }> {
     readonly #limit: number;
     readonly #maxBytes: number;
     readonly #byKey = new Map<string, D>();
     /** Each detail's size, measured once (a detail is never changed in place: a new one replaces it). */
     readonly #sizes = new WeakMap<D, number>();
+    /** What is left of a detail there was no room for ({@link shortened}), by the same keys. */
+    readonly #short = new Map<string, D>();
     /** The detail shown last: never evicted, whatever it weighs. */
     #current: D | null = null;
 
@@ -57,7 +102,12 @@ export class AgentDetailCache<D extends { readonly agent: { readonly id: string 
     /** The state a switch to `key` opens with: its last detail (resolved), or nothing (not resolved). */
     show(key: string): { detail: D | null; resolved: boolean } {
         const detail = this.#byKey.get(key);
-        if (detail === undefined) return { detail: null, resolved: false };
+        if (detail === undefined) {
+            const left = this.#short.get(key);
+            if (left === undefined) return { detail: null, resolved: false };
+            this.#keepShort(key, left);
+            return { detail: left, resolved: true };
+        }
         this.#touch(key, detail);
         return { detail, resolved: true };
     }
@@ -67,11 +117,15 @@ export class AgentDetailCache<D extends { readonly agent: { readonly id: string 
         if (detail === null) return;
         this.#touch(key, detail);
         if (detail.agent.id !== key) this.#touch(detail.agent.id, detail);
-        // Least recently shown first, by count and by bytes; never the one shown last.
+        // Least recently shown first, by count and by bytes; never the one shown last. Its newest messages stay (Tynn #1748).
+        const cut = new Map<D, D>();
         while (this.#byKey.size > this.#limit || this.bytes() > this.#maxBytes) {
             const oldest = [...this.#byKey.entries()].find(([, d]) => d !== this.#current);
             if (oldest === undefined) break;
             this.#byKey.delete(oldest[0]);
+            const left = cut.get(oldest[1]) ?? shortened(oldest[1]);
+            cut.set(oldest[1], left);
+            this.#keepShort(oldest[0], left);
         }
     }
 
@@ -88,10 +142,10 @@ export class AgentDetailCache<D extends { readonly agent: { readonly id: string 
             this.remember(key, detail);
             return detail;
         }
-        const kept = this.#byKey.get(key) ?? this.#byKey.get(detail.agent.id);
+        const kept = this.#byKey.get(key) ?? this.#byKey.get(detail.agent.id) ?? this.#short.get(key) ?? this.#short.get(detail.agent.id);
         if (kept === undefined || kept.agent.id !== detail.agent.id) return detail;
         this.#current = kept;
-        return { ...detail, rows: (kept as unknown as { rows: unknown }).rows, rowsPending: false };
+        return { ...detail, rows: (kept as unknown as { rows: unknown }).rows, rowsPending: false, ...((kept as { rowsKept?: boolean }).rowsKept === true ? { rowsKept: true } : {}) };
     }
 
     /** The rows held, in bytes: each detail once, however many keys it is kept under. */
@@ -109,8 +163,15 @@ export class AgentDetailCache<D extends { readonly agent: { readonly id: string 
 
     size(): number { return this.#byKey.size; }
 
+    #keepShort(key: string, left: D): void {
+        this.#short.delete(key);
+        this.#short.set(key, left);
+        if (this.#short.size > SHORT_CHATS) this.#short.delete(this.#short.keys().next().value!);
+    }
+
     #touch(key: string, detail: D): void {
         this.#current = detail;
+        this.#short.delete(key);
         this.#byKey.delete(key);
         this.#byKey.set(key, detail);
     }

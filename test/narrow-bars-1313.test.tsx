@@ -17,6 +17,6 @@ describe('in a narrow place', () => {
     it('the files window’s Dock it back stays on one line; the workspace’s path gives way', () => {
         const html = renderToStaticMarkup(<FilesPanel workspace={{ id: 'tynn', name: 'tynn', path: '/w/tynn' }} tree={[]} state={{ files: [], activity: [], unreported: [], changed: null }} tabs={[]} open={null} pinned={false} popped onSelect={() => {}} onCloseTab={() => {}} onPin={() => {}} onClose={() => {}} />);
         expect(classes(html, 'bring-back-files')).toEqual(expect.arrayContaining(['shrink-0', 'whitespace-nowrap']));
-        expect(html).toMatch(/<span class="[^"]*truncate[^"]*">tynn · \/w\/tynn<\/span>/);
+        expect(html).toMatch(/<span data-files-of=""[^>]*class="[^"]*truncate[^"]*">tynn · \/w\/tynn<\/span>/);
     });
 });
