@@ -2,11 +2,12 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { parseBoard, type BoardActionInput, type BoardScope, type TynnBoardHost } from '../src/core/tynn-board.js';
+import { parseBoard, parseDetail, type BoardActionInput, type BoardScope, type TynnBoardHost } from '../src/core/tynn-board.js';
 import { parseHome, type TynnPageQuery } from '../src/core/tynn-pages.js';
 import { runTynnBoardAction } from '../src/main/tynn-board-client.js';
 import { TynnBoardTab } from '../src/renderer/components/TynnBoardPanel.js';
 import { TynnHomePanel } from '../src/renderer/components/TynnHomePanel.js';
+import { TynnHomeTab } from '../src/renderer/components/TynnTab.js';
 import { boardJson, card, repoBoardJson } from './tynn-board-fixture.js';
 
 /**
@@ -21,22 +22,24 @@ afterEach(close);
 
 const REPOS = [{ id: 'repo1', name: 'riverside/storefront' }, { id: 'repo2', name: 'riverside/price-import-for-every-supplier' }];
 const RELEASES = [
+    { id: 'older', number: '0.2.0', title: 'A page with the address', status: 'released', kind: 'roadmap' as const },
     { id: 'old', number: '0.3.0', title: 'The first shop', status: 'released', kind: 'roadmap' as const },
     { id: 'r1', number: '0.4.0', title: 'Returning customers', status: 'active', kind: 'roadmap' as const },
     { id: 'r2', number: '0.5.0', title: 'Order history on a phone', status: 'accepted', kind: 'roadmap' as const },
     { id: 'r9', number: '0.4.1', title: 'The wrong total', status: 'review', kind: 'hotfix' as const },
     { id: 'idea', number: '0.9.0', title: 'Somebody had an idea', status: 'draft', kind: 'roadmap' as const },
 ];
-const LABEL = { old: 'v0.3.0 — The first shop', r1: 'v0.4.0 — Returning customers', r2: 'v0.5.0 — Order history on a phone', r9: 'v0.4.1 — The wrong total' };
+const LABEL = { older: 'v0.2.0 — A page with the address', old: 'v0.3.0 — The first shop', r1: 'v0.4.0 — Returning customers', r2: 'v0.5.0 — Order history on a phone', r9: 'Hotfix v0.4.1 — The wrong total' };
 const CARDS = [card('a', 'ready'), card('b', 'running')];
 
-interface World { refused?: string; scopes: BoardScope[]; asked: BoardActionInput[]; host: TynnBoardHost; releases: typeof RELEASES; hold: Array<() => void> | null; gone: string | null }
+interface World { refused?: string; scopes: BoardScope[]; asked: BoardActionInput[]; host: TynnBoardHost; releases: typeof RELEASES; hold: Array<() => void> | null; gone: string | null; broken: string | null }
 function world(over: { repositories?: unknown } = {}): World {
-    const w: World = { scopes: [], asked: [], releases: RELEASES, hold: null, gone: null, host: undefined as never };
+    const w: World = { scopes: [], asked: [], releases: RELEASES, hold: null, gone: null, broken: null, host: undefined as never };
     w.host = {
         read: async (_ws, scope) => {
             w.scopes.push(scope);
             if (w.hold) await new Promise<void>((go) => w.hold!.push(go));
+            if (w.broken !== null) return { ok: false, state: 'error', reason: w.broken };
             if (scope.repo !== undefined && scope.repo === w.gone) return { ok: false, state: 'signed-out', reason: 'Tynn did not show this board.' };
             const repo = REPOS.find((r) => r.id === scope.repo);
             return { ok: true, view: parseBoard(repo ? repoBoardJson(CARDS, { repository_id: repo.id, repository: { ...repo, rules_url: null } }) : boardJson(CARDS), scope)! };
@@ -52,6 +55,7 @@ function world(over: { repositories?: unknown } = {}): World {
 }
 const settle = () => act(async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); });
 const open = async (w: World) => { act(() => root.render(<TynnBoardTab workspaceId="ws1" host={w.host} />)); await settle(); };
+const openBoard = open;
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector<T>(sel)!;
 const repos = () => [...document.querySelectorAll<HTMLElement>('[data-tynn-repo-pick]')];
 const pickRepo = async (id: string) => { act(() => $(`[data-tynn-repo-pick="${id}"]`).click()); await settle(); };
@@ -117,9 +121,9 @@ describe('the release', () => {
         expect(offered()).toEqual(['All releases', LABEL.r9, LABEL.r1, LABEL.r2]);
     });
 
-    it('"Include shipped" adds the shipped ones at once', async () => {
+    it('"Include shipped" adds the shipped ones at once, the newest first', async () => {
         await open(world()); await include(); await enter();
-        expect(offered()).toEqual(['All releases', LABEL.r9, LABEL.r1, LABEL.r2, LABEL.old]);
+        expect(offered()).toEqual(['All releases', LABEL.r9, LABEL.r1, LABEL.r2, LABEL.old, LABEL.older]);
     });
 
     it('typing part of a number or of a title narrows the list, and a search with no hit says so', async () => {
@@ -130,16 +134,14 @@ describe('the release', () => {
         expect($('[role="listbox"]').textContent).toBe('No release matches.');
     });
 
-    it('a press chooses it: the board is read for it, the field names it, and one press shows every release again', async () => {
+    it('a press chooses it: the board is read for it, the field names it, and "All releases" undoes it', async () => {
         const w = world(); await open(w);
         await pickRelease(LABEL.r2);
         expect(last(w)).toEqual({ release: 'r2' });
         expect(field().value).toBe(LABEL.r2);
-        act(() => $('[data-tynn-release-clear]').click()); await settle();
+        await pickRelease('All releases');
         expect(last(w)).toEqual({});
         expect(field().value).toBe('All releases');
-        await pickRelease(LABEL.r2); await pickRelease('All releases');
-        expect(last(w)).toEqual({});
     });
 
     it('the keyboard alone searches, chooses and closes', async () => {
@@ -217,6 +219,99 @@ describe('both', () => {
     });
 });
 
+describe('what is removed, or cannot be read, while the board is open', () => {
+    const said = () => $('[data-tynn-gone]')?.textContent ?? null;
+    const again = async () => { act(() => $('[data-tynn-board-again]').click()); await settle(); };
+    const keptNow = () => JSON.parse(window.localStorage.getItem('genie.tynn.board:ws1')!) as unknown;
+
+    it('a failed read keeps the pickers, says why, forgets nothing and can be tried again', async () => {
+        const w = world(); await open(w); await pickRepo('repo2'); await pickRelease(LABEL.r1);
+        w.broken = 'Tynn did not answer.';
+        act(() => $('[data-tynn-refresh]').click()); await settle();
+        expect($('[data-tynn-board-state="error"]').textContent).toBe('Tynn did not answer.');
+        expect([chosenRepo(), field().value]).toEqual([['repo2'], LABEL.r1]);
+        w.broken = null;
+        await again();
+        expect(last(w)).toEqual({ repo: 'repo2', release: 'r1' });
+        expect([$('[data-tynn-card="a"]') !== null, chosenRepo(), keptNow()]).toEqual([true, ['repo2'], { repo: 'repo2', release: 'r1', shipped: false }]);
+    });
+
+    it('one failed read right at the opening does not erase the kept repository either', async () => {
+        await open(world()); await pickRepo('repo2'); close(); fresh();
+        const w = world(), read = w.host.read; let first = true;
+        w.host = { ...w.host, read: async (ws, scope) => { if (first) { first = false; w.scopes.push(scope); return { ok: false, state: 'error', reason: 'Tynn did not answer.' }; } return read(ws, scope); } };
+        await open(w);
+        expect([chosenRepo(), keptNow()]).toEqual([['repo2'], { repo: 'repo2', shipped: false }]);
+    });
+
+    it('a repository that is gone gives way to all of them, and that is said until another board is chosen', async () => {
+        const w = world(); await open(w); await pickRepo('repo2');
+        w.gone = 'repo2';
+        act(() => $('[data-tynn-refresh]').click()); await settle();
+        expect([last(w), chosenRepo(), $('[data-tynn-card="a"]') !== null]).toEqual([{}, ['all'], true]);
+        expect(said()).toBe('That repository is no longer in this project. The board shows all repositories.');
+        await pickRepo('repo1');
+        expect(said()).toBeNull();
+    });
+
+    it('a release that is gone gives way to all of them, and that is said', async () => {
+        const w = world(); await open(w); await pickRelease(LABEL.r2);
+        w.releases = RELEASES.filter((r) => r.id !== 'r2');
+        act(() => $('[data-tynn-refresh]').click()); await settle();
+        expect([last(w), field().value]).toEqual([{}, 'All releases']);
+        expect(said()).toBe('That release is no longer in this project. The board shows all releases.');
+    });
+
+    it('a board error with no repository chosen can be tried again too', async () => {
+        const w = world(); w.broken = 'Tynn did not answer.'; await open(w);
+        expect(chosenRepo()).toEqual(['all']);
+        w.broken = null; await again();
+        expect($('[data-tynn-card="a"]')).not.toBeNull();
+    });
+});
+
+describe('the bar stands still', () => {
+    it('"All" is pressed at once, before Tynn has answered', async () => {
+        const w = world(); await open(w); await pickRepo('repo1');
+        w.hold = [];
+        act(() => $('[data-tynn-repo-pick="all"]').click());
+        expect(chosenRepo()).toEqual(['all']);
+        const held = w.hold; w.hold = null; held.forEach((go) => go()); await settle();
+    });
+
+    it('choosing a release puts nothing into the bar: Edit is there before, and can be pressed once there is one to edit', async () => {
+        await open(world());
+        const controls = () => [...document.querySelectorAll('[data-tynn-bar] button, [data-tynn-bar] input')].map((el) => [...el.attributes].map((a) => a.name).filter((n) => n.startsWith('data-tynn')).join() || el.tagName);
+        const before = controls(), edit = () => $<HTMLButtonElement>('[data-tynn-release-edit]');
+        expect(edit().disabled).toBe(true);
+        await pickRelease(LABEL.r1);
+        expect(controls()).toEqual(before);
+        expect(edit().disabled).toBe(false);
+    });
+});
+
+describe('the focus and an opened Slice', () => {
+    const withDetail = (w: World) => { const read = w.host.read; w.host = { ...w.host, read: async (ws, scope) => { const r = await read(ws, scope); return r.ok && scope.focus ? { ...r, detail: parseDetail(sliceJson('a')) } : r; } }; return w; };
+    const opens = () => $<HTMLButtonElement>('[data-tynn-open="a"]');
+    it('goes back to its card when it is closed', async () => {
+        await open(withDetail(world()));
+        act(() => { opens().focus(); opens().click(); }); await settle();
+        const close = $<HTMLButtonElement>('[data-tynn-detail-close]');
+        act(() => { close.focus(); close.click(); }); await settle();
+        expect($('[data-tynn-detail]')).toBeNull();
+        expect(document.activeElement).toBe(opens());
+    });
+    it('goes into it where it covers the board, and stays where the person is beside it', async () => {
+        await open(withDetail(world()));
+        act(() => { opens().focus(); opens().click(); }); await settle();
+        expect(document.activeElement).toBe(opens());
+        act(() => $('[data-tynn-detail-close]').click()); await settle();
+        $('[data-tynn-board="pull"]').style.visibility = 'hidden';
+        act(() => { opens().focus(); opens().click(); }); await settle();
+        expect(document.activeElement).toBe($('[data-tynn-detail]'));
+    });
+});
+
 describe('where the lists come from', () => {
     const ports = (answers: Record<string, unknown>, calls: string[]) => ({
         signedIn: () => true, projectFor: () => 'p1',
@@ -230,19 +325,28 @@ describe('where the lists come from', () => {
 });
 
 describe('the Home has the same picker', () => {
+    // Tynn does not say on its Home which release is a hotfix.
+    const HOME_R9 = 'v0.4.1 — The wrong total';
     const home = (release: string) => parseHome({ project_id: 'p1', section: 'dashboard', details: null, dashboard: {
         range: 30, metrics: {}, taskBreakdown: {}, sliceStates: {}, sparkline: [], charts: {}, releaseComparison: [], attention: [], recentActivity: [],
-        availableReleases: [RELEASES[2], RELEASES[1], RELEASES[0]],
+        availableReleases: [...RELEASES].reverse(),
         release: { ...RELEASES.find((r) => r.id === release)!, completed_tasks: 1, total_tasks: 2, completed_slices: 0, total_slices: 1, burndown: {}, window: {}, forecast: { tone: 'on_track', label: 'On track', remaining_tasks: 1 } },
     } })!;
     it('searched, without shipped ones until asked, and choosing one asks for it; "All releases" is not offered there', async () => {
         const asked: TynnPageQuery[] = [];
-        act(() => root.render(<TynnHomePanel state={{ state: 'ready', view: home('r1') }} onQuery={(q) => asked.push(q)} onSave={() => undefined} />));
+        const open = async () => { act(() => root.render(<TynnHomeTab workspaceId="ws1" host={{ ...world().host, page: async (_ws, _page, q) => { asked.push(q as TynnPageQuery); return { ok: true, page: 'home', view: home('r1') }; } }} />)); await settle(); };
+        await open();
         expect(field().value).toBe(LABEL.r1);
-        await enter(); expect(offered()).toEqual([LABEL.r1, LABEL.r2]);
+        await enter(); expect(offered()).toEqual([LABEL.r1, HOME_R9, LABEL.r2]);
         act(() => field().blur());
         await include(); await pickRelease(LABEL.old);
-        expect(asked).toEqual([{ section: 'dashboard', range: '30', release: 'old' }]);
+        expect(asked.at(-1)).toEqual({ section: 'dashboard', range: '30', release: 'old' });
+        // Kept with the board's: it is the same wish.
+        close(); fresh(); await open(); await enter();
+        expect(offered().slice(-2)).toEqual([LABEL.old, LABEL.older]);
+        act(() => field().blur());
+        close(); fresh(); await openBoard(world()); await enter();
+        expect(offered()).toContain(LABEL.old);
     });
     it('names a shipped release the page is about', () => {
         act(() => root.render(<TynnHomePanel state={{ state: 'ready', view: home('old') }} onQuery={() => undefined} onSave={() => undefined} />));

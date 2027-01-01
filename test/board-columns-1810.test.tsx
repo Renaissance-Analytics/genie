@@ -30,6 +30,13 @@ describe('each column scrolls by itself', () => {
         expect(classes(host.querySelector('[data-tynn-lanes]'))).toEqual(expect.arrayContaining(['overflow-y-hidden', 'overflow-x-auto']));
     });
 
+    it('Accepted says that it goes back 14 days, and so does its empty column: a shipped release is not without Slices', () => {
+        draw({ state: 'ready', view: view() }, { release: 'old' });
+        expect(host.querySelector('[data-tynn-accepted-window]')?.textContent).toBe('last 14 days');
+        expect(host.querySelector('[data-tynn-column="accepted"] [data-tynn-empty]')?.textContent).toBe('No Slice was accepted in the last 14 days');
+        expect(host.querySelectorAll('[data-tynn-accepted-window]')).toHaveLength(1);
+    });
+
     it('a column is a stop for the keyboard, named with its count', () => {
         draw({ state: 'ready', view: view() });
         expect([cards('proposed')?.tabIndex, cards('proposed')?.getAttribute('aria-label')]).toEqual([0, 'Proposed: 30']);

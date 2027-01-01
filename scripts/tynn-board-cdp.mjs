@@ -9,6 +9,8 @@
  *   S1 the wheel over Proposed moves its cards alone: no other column, no header, not the row     S2 its last card is seen whole
  *   S3 the keyboard scrolls a column, and a card that gets the focus comes into view               S4 a column keeps its place when a Slice is opened and closed beside it, and when the board is read again
  *   S5 sideways the row still goes from column to column                                           P1 a repository and a release are chosen, together, and undone
+ *   P4 nothing in the bar and no column moves when a release is chosen                                P5 a release shipped long ago says why its board is empty
+ *   F1 at 480 the keyboard goes into the opened Slice, and at both widths back to its card when it is closed
  *   P2 the release picker is searched, leaves shipped ones out and includes them when asked         P3 both are there after another page of the tab, and after Genie's window is loaded anew
  */
 import { copyFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -149,6 +151,11 @@ try {
         return { ok: b.top >= l.top - 1 && b.bottom <= Math.min(l.bottom, innerHeight) + 1 && Boolean(hit && el.contains(hit)), card: [Math.round(b.top), Math.round(b.bottom)], list: [Math.round(l.top), Math.round(l.bottom)] };
     }, id);
     const bar = () => page(() => ({ repo: [...document.querySelectorAll('[data-tynn-repo-pick][aria-pressed="true"]')].map((b) => b.textContent.trim()).join(), release: document.querySelector('[data-release-picker] input')?.value ?? null, cards: document.querySelectorAll('[data-tynn-card]').length }));
+    /** Where everything in the bar, and each column, stands. */
+    const places = () => page(() => Object.fromEntries([...document.querySelectorAll('[data-tynn-bar] button, [data-tynn-bar] input, [data-tynn-lanes], [data-tynn-lanes] > [data-tynn-column]')].map((el, i) => {
+        const r = el.getBoundingClientRect(), name = el.hasAttribute('data-tynn-pull-next') ? 'next' : el.hasAttribute('data-tynn-lanes') ? 'columns' : el.getAttribute('data-tynn-column') ?? el.getAttribute('aria-label') ?? el.textContent.trim().slice(0, 24);
+        return [`${i} ${name}`, [r.left, r.top, r.width].map(Math.round).join()];
+    })));
     const options = () => page(() => [...document.querySelectorAll('[role="listbox"] [role="option"]')].map((o) => o.textContent.trim()));
     const openBoard = async () => {
         await page((to) => { window.location.hash = to; return true; }, `#genie://workspace/${SHOP}?view=tynn`);
@@ -185,9 +192,12 @@ try {
         const opened = await topCard(PROPOSED), panel = await page(() => { const p = document.querySelector('[data-tynn-detail]').getBoundingClientRect(), t = document.querySelector('[data-tynn-tab]').getBoundingClientRect(); return { inside: p.left >= t.left - 1 && p.right <= t.right + 1, wide: Math.round(p.width) }; });
         await both(`${at}-slice-open`);
         check(panel.inside && panel.wide >= 300, `S6-${at}-the-open-Slice-is-whole`, panel);
+        const inside = await page(() => document.activeElement !== null && document.activeElement.closest('[data-tynn-detail]') !== null);
         await press('[data-tynn-detail] [data-tynn-detail-close]');
         await until(async () => !(await has('[data-tynn-detail]')), 10_000, 100);
         await sleep(400);
+        const returned = await page(() => document.activeElement?.getAttribute('data-tynn-open') ?? document.activeElement?.tagName);
+        check((wide || inside) && returned === seen, `F1-${at}-the-focus-goes-to-the-Slice-and-back`, { inside, returned, seen });
         const closed = await topCard(PROPOSED), reads = read.length;
         await press('[data-tynn-refresh]');
         await until(() => read.length > reads, 10_000, 100);
@@ -224,7 +234,7 @@ try {
         check(fits.length === 0, `P0-${at}-everything-in-the-bar-is-whole`, fits);
         await press('[data-release-picker] input');
         const plain = await options();
-        check(plain.length === 10 && plain[0] === 'All releases' && plain[1].startsWith('v2026.18.1') && !plain.some((o) => /2026[.][0-9]+ /.test(o)), `P2a-${at}-open-and-shipped-ones-are-left-out`, plain);
+        check(plain.length === 10 && plain[0] === 'All releases' && plain[1].startsWith('Hotfix v2026.18.1 — ') && !plain.some((o) => /^v2026[.]/.test(o)), `P2a-${at}-open-and-shipped-ones-are-left-out`, plain);
         await both(`${at}-release-list`);
         await press('[data-release-picker] input');
         await write('phone');
@@ -242,10 +252,35 @@ try {
         await press('[data-include-shipped] label, [data-include-shipped] [role="checkbox"]');
         await press('[data-release-picker] input');
         const all = await options();
-        check(all.length === 28, `P2e-${at}-include-shipped-adds-them`, `${all.length}: ${all.slice(-3).join(' | ')}`);
+        check(all.length === 28 && all[10].startsWith('v2026.18 ') && all[27].startsWith('v2026.1 '), `P2e-${at}-include-shipped-adds-them-the-newest-first`, `${all.length}: ${all.slice(9).join(' | ')}`);
         await both(`${at}-release-list-with-shipped`);
-        await press('[role="listbox"] [role="option"]', 'v2027.2 — Order history on a phone');
-        await press('[data-tynn-repo-pick="repo-2"]');
+        // A release shipped long ago: Tynn has nothing of it on the board any more, and the board says why.
+        await press('[role="listbox"] [role="option"]', all[10]);
+        await until(() => read.at(-1) === 'all out-18', 10_000, 100);
+        await sleep(400);
+        const long = await page(() => ({ cards: document.querySelectorAll('[data-tynn-card]').length, head: document.querySelector('[data-tynn-column="accepted"] h3')?.innerText.split(/[^!-~]+/).join(' '), empty: document.querySelector('[data-tynn-empty="accepted"]')?.textContent ?? null }));
+        check(read.at(-1) === 'all out-18' && long.cards === 0 && /last 14 days/.test(long.head) && long.empty === 'No Slice was accepted in the last 14 days', `P5-${at}-a-shipped-release-says-why-it-is-empty`, long);
+        await page(() => { const r = document.querySelector('[data-tynn-lanes]'); r.scrollLeft = r.scrollWidth; return true; });
+        await both(`${at}-shipped-release`);
+        await page(() => { document.querySelector('[data-tynn-lanes]').scrollLeft = 0; return true; });
+        const pick = async (words, asked) => { await press('[data-release-picker] input'); await press('[role="listbox"] [role="option"]', words); await until(() => read.at(-1) === asked, 10_000, 100); };
+        const settled = async () => {
+            await sleep(400);
+            if (await has('[data-tynn-proposed-toggle][aria-expanded="false"]')) await press('[data-tynn-proposed-toggle]');
+            await page(() => { document.activeElement?.blur(); return true; });
+            await sleep(400);
+            return places();
+        };
+        await pick('All releases', 'all every');
+        for (const repo of ['all', 'repo-2']) {
+            await press(`[data-tynn-repo-pick="${repo}"]`);
+            await until(() => read.at(-1) === `${repo} every`, 10_000, 100);
+            const stood = await settled();
+            await pick('v2027.2 — Order history on a phone', `${repo} plan-2`);
+            const stand = await settled(), moved = Object.keys({ ...stood, ...stand }).filter((k) => stood[k] !== stand[k]), tall = await page(() => Math.round(document.querySelector('[data-tynn-bar]').getBoundingClientRect().height));
+            check(Object.keys(stood).length > 15 && moved.length === 0, `P4-${at}-${repo}-nothing-moves-when-a-release-is-chosen`, { bar: tall, moved: moved.map((k) => [k, stood[k], stand[k]]), of: Object.keys(stood).length });
+            if (repo === 'all') await pick('All releases', 'all every');
+        }
         const wanted = CARDS.filter((c) => c.repo === 'repo-2' && c.release.id === 'plan-2' && c.state !== 'proposed').length;
         await until(async () => read.at(-1) === 'repo-2 plan-2' && (await has('[data-tynn-lanes]')), 10_000, 100);
         await sleep(500);
@@ -265,10 +300,10 @@ try {
         await until(async () => (await bar()).release === chosen.release, 10_000, 100);
         const anew = await bar();
         check([back, anew].every((b) => b.repo === chosen.repo && b.release === chosen.release), `P3-${at}-there-again-after-another-page-and-a-new-window`, { back, anew });
-        await press('[data-tynn-release-clear]');
+        await pick('All releases', 'repo-2 every');
         await press('[data-tynn-repo-pick="all"]');
         await until(() => read.at(-1) === 'all every', 10_000, 100);
-        check(read.at(-1) === 'all every' && (await bar()).release === 'All releases', `P1b-${at}-each-undone-in-one-press`, { read: read.at(-1), ...(await bar()) });
+        check(read.at(-1) === 'all every' && (await bar()).release === 'All releases', `P1b-${at}-each-undone`, { read: read.at(-1), ...(await bar()) });
         await press('[data-include-shipped] label, [data-include-shipped] [role="checkbox"]');
         // The Home of the tab has the same picker.
         await press('[data-tynn-section="home"]');
