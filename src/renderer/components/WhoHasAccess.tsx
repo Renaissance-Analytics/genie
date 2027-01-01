@@ -1,6 +1,6 @@
 import { Avatar, Button, Card, Icon, Input, Modal, Skeleton, Toast, useToast } from '@particle-academy/react-fancy';
 import { useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
-import { linkEnds, linkTitle, nameOfPerson, personWords, reachWords, type AccessAnswer, type AccessReading, type LinkWithAccess, type PersonWithAccess, type Reach, type WhoHasAccessApi } from '../../core/who-has-access.js';
+import { linkEnds, linkTitle, nameOfPerson, personWords, reachWords, severalWords, waitingWords, type AccessAnswer, type AccessReading, type LinkWithAccess, type PersonWithAccess, type Reach, type WhoHasAccessApi } from '../../core/who-has-access.js';
 import { momentDay } from '../day.js';
 import { HostButton } from './HostButton.js';
 import { LockAskLine } from './LockAskLine.js';
@@ -83,7 +83,7 @@ function Page({ api, workspaces, signedInAs, onSignIn, pairedDevices, now = Date
     useLinksSaid(!making && reading !== null && isShown(reading) ? linksShown(reading) : null);
     const name = machine?.name ?? 'this machine';
     // It is unlocked, and people are let in, on Tynn's page: whoever comes back from there sees the list as it is now (Tynn #1355).
-    const held = machine?.held === 'locked', waiting = machine?.people.filter((p) => p.notLetIn).length ?? 0, looksAgain = held || waiting > 0;
+    const held = machine?.held === 'locked', waiting = machine ? waitingWords(machine.people) : null, looksAgain = held || waiting !== null;
     useEffect(() => {
         if (!looksAgain) return;
         const onFocus = (): void => { void read(); };
@@ -130,17 +130,17 @@ function Page({ api, workspaces, signedInAs, onSignIn, pairedDevices, now = Date
             {machine ? (
                 <section data-access-people="" className={SECTION}>
                     <h3 className="pb-2 text-sm font-semibold">People</h3>
-                    {waiting > 0 && shown ? (
+                    {waiting !== null && shown ? (
                         <div data-access-waiting="" className="flex flex-wrap items-center gap-x-3 gap-y-1.5 pb-2.5 text-xs text-[var(--fg-2)]">
                             <span className="flex min-w-0 flex-[1_1_14rem] items-start gap-1.5"><Icon name="circle-alert" size="xs" className="mt-px shrink-0 text-[var(--warning)]" />
-                                <span data-access-waiting-words="">{waiting === 1 ? '1 person on this list is not let in yet.' : `${waiting} people on this list are not let in yet.`} They cannot connect until you let them in.</span></span>
-                            <Button size="xs" variant="ghost" className="border border-[var(--border-2)]" icon="external-link" href={shown.tynnUrl} target="_blank" rel="noreferrer" data-action="let-in-on-tynn">Let in on {hostOf(shown.tynnUrl)}</Button>
+                                <span data-access-waiting-words="">{waiting.words}</span></span>
+                            <Button size="xs" variant="ghost" className="border border-[var(--border-2)]" icon="external-link" href={shown.tynnUrl} target="_blank" rel="noreferrer" data-action="let-in-on-tynn">{waiting.canLetIn ? 'Let in on' : 'See on'} {hostOf(shown.tynnUrl)}</Button>
                         </div>
                     ) : null}
                     {machine.people.length === 0 ? <p className={`${ROW} text-xs text-[var(--fg-3)]`}>Nobody but you.</p> : null}
                     <ul className="flex flex-col">
                         {machine.people.map((p) => (
-                            <AccessRow key={p.id} kind="person" id={p.id} mark={<Avatar size="sm" fallback={initials(nameOfPerson(p))} />} title={nameOfPerson(p)} text={personWords(p, momentDay(p.since, { now: new Date(now()) }))} reaches={p} nameOf={nameOf} off={offline} notLetIn={p.notLetIn}
+                            <AccessRow key={p.id} kind="person" id={p.id} mark={<Avatar size="sm" fallback={initials(nameOfPerson(p))} />} title={nameOfPerson(p)} text={personWords(p, momentDay(p.since, { now: new Date(now()) }))} reaches={p} nameOf={nameOf} off={offline} notLetIn={p.notLetIn} warning={p.several && shown ? severalWords(hostOf(shown.tynnUrl)) : null}
                                 take="Take away" action="access.take-away" loses={`${nameOfPerson(p)} is cut off at once, and can no longer open ${name}.`}
                                 run={() => settle(api.takeAway({ id: p.id, by: p.by }), `${nameOfPerson(p)} can no longer open ${name}`)} />
                         ))}
@@ -258,8 +258,8 @@ function Notice({ title, text, action }: { title: string; text: ReactNode; actio
 }
 
 /** One of them: who, what they reach, whether they only look, and taking it away with one confirmation, in the row itself. */
-function AccessRow({ kind, id, mark, title, text, reaches, nameOf, off, notLetIn = false, take, action, loses, run }: {
-    kind: 'person' | 'link'; id: string; mark: ReactNode; title: string; text: string; reaches: Reach & Pick<PersonWithAccess, 'onlyLooks'>; nameOf: (id: string) => string | null; off: boolean; notLetIn?: boolean;
+function AccessRow({ kind, id, mark, title, text, reaches, nameOf, off, notLetIn = false, warning = null, take, action, loses, run }: {
+    kind: 'person' | 'link'; id: string; mark: ReactNode; title: string; text: string; reaches: Reach & Pick<PersonWithAccess, 'onlyLooks'>; nameOf: (id: string) => string | null; off: boolean; notLetIn?: boolean; warning?: string | null;
     take: string; action: 'access.take-away' | 'access.end-link'; loses: string; run: () => Promise<AccessAnswer>;
 }) {
     const [asking, setAsking] = useState(false);
@@ -270,6 +270,7 @@ function AccessRow({ kind, id, mark, title, text, reaches, nameOf, off, notLetIn
             <div className="min-w-40 flex-1">
                 <p className="text-[13px] font-medium break-words">{title}{notLetIn ? <span data-access-not-let-in="" className="ml-2 whitespace-nowrap rounded-sm bg-[var(--warning)]/15 px-1.5 py-px text-[11px] text-[var(--warning-text)]">Not let in</span> : null}</p>
                 <p className="text-xs break-words text-[var(--fg-3)]">{text}</p>
+                {warning !== null ? <p data-access-several="" className="pt-0.5 text-xs text-[var(--warning-text)]">{warning}</p> : null}
             </div>
             <span data-access-reach="" className="w-28 text-xs break-words text-[var(--fg-2)]">{reachWords(reaches, nameOf)}</span>
             <span data-access-looks={looks ? 'yes' : 'no'} className={`flex w-28 items-center gap-1.5 text-xs ${looks ? 'text-[var(--fg-2)]' : 'font-medium'}`}><Icon name={looks ? 'eye' : 'hand'} size="xs" />{looks ? 'Only looks' : 'Full control'}</span>

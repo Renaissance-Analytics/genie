@@ -16,6 +16,8 @@ export interface PersonWithAccess extends Reach {
     readonly since: string | null;
     /** On the list, and not let in yet: their access does not count until the owner lets them in, on Tynn (Tynn #1117). */
     readonly notLetIn: boolean;
+    /** Their access names several workspaces, and Genie lets nobody in with that yet: letting them in would not help. */
+    readonly several: boolean;
 }
 
 export interface LinkWithAccess extends Reach {
@@ -78,7 +80,9 @@ function personOf(raw: unknown, by: PersonWithAccess['by']): PersonWithAccess | 
     if (!r || !id) return null;
     return { id, by, name: by === 'share' ? text(r.grantee_name) : null, email: text(by === 'share' ? r.grantee_email : r.email), onlyLooks: onlyLooks(r), since: text(r.created_at),
         // Said at all and not "no" is taken as held: nobody is said to come in who may not.
-        notLetIn: r.held !== undefined && r.held !== null && r.held !== false, ...reachOf(r) };
+        notLetIn: r.held !== undefined && r.held !== null && r.held !== false,
+        // Tynn counts the workspaces that are still on the machine.
+        several: typeof r.several_workspaces === 'boolean' ? r.several_workspaces : !reachOf(r).whole && reachOf(r).workspaceIds.length > 1, ...reachOf(r) };
 }
 
 /** A link that opens nothing any more is not in the list of who has access. */
@@ -123,6 +127,17 @@ export const nameOfPerson = (p: PersonWithAccess): string => p.name ?? p.email ?
 
 /** How many on a list are not let in yet, as the signs that lead to it say it. */
 export const notLetInWords = (count: number): string => `${count} not let in`;
+
+/** The line over a list on which somebody is not let in yet; null when nobody is. Who has access to several workspaces is told apart: they are not waiting for anybody. */
+export function waitingWords(people: readonly Pick<PersonWithAccess, 'notLetIn' | 'several'>[]): { readonly words: string; readonly canLetIn: boolean } | null {
+    const held = people.filter((p) => p.notLetIn).length, can = people.filter((p) => p.notLetIn && !p.several).length;
+    if (held === 0) return null;
+    const first = held === 1 ? '1 person on this list is not let in yet.' : `${held} people on this list are not let in yet.`;
+    return { canLetIn: can > 0, words: can === held ? `${first} They cannot connect until you let them in.` : can === 0 ? first : `${first} ${can} of them can connect once you let them in.` };
+}
+
+/** Under the name of somebody with access to several workspaces, as Tynn's own page says it. */
+export const severalWords = (tynn: string): string => `Access to several workspaces does not work yet, so this person cannot connect. Take it away, and give them one workspace on ${tynn} instead.`;
 
 /** The line under a person's name: only what Tynn knows. `since` is the day in words, which the window makes (renderer/day.ts). */
 export function personWords(p: PersonWithAccess, since: string): string {

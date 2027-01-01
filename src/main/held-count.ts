@@ -1,6 +1,7 @@
 /**
  * HOW MANY PEOPLE ON THIS MACHINE'S LIST ARE NOT LET IN YET (Tynn #1117), so that it is said without anybody opening the page:
- * the list is read once this machine is registered, and about once an hour after that. Opening the page reads it too.
+ * the list is read once this machine is registered, whenever Tynn says that it changed, and about once an hour after that, should
+ * that have been missed. Opening Settings or the page reads it too.
  */
 const AGAIN_MS = 55 * 60_000;
 
@@ -14,13 +15,13 @@ export interface HeldCountPorts {
     readonly now: () => number;
 }
 
-/** Look whether it is time to read, and read. Called as often as one likes. */
-export function heldCount(ports: HeldCountPorts): () => void {
+/** Look whether it is time to read, and read; `now`: it is. Called as often as one likes. */
+export function heldCount(ports: HeldCountPorts): (now?: true) => void {
     let last: { readonly id: string; readonly at: number } | null = null;
-    return () => {
+    return (now) => {
         const id = ports.workstationId();
         if (id === null || ports.cloud() !== false) return;
-        if (last?.id === id && ports.now() - last.at < AGAIN_MS) return;
+        if (now !== true && last?.id === id && ports.now() - last.at < AGAIN_MS) return;
         const mine = last = { id, at: ports.now() };
         // Not answered: asked again the next time somebody looks.
         void ports.read().catch(() => false).then((read) => { if (!read && last === mine) last = null; });

@@ -93,7 +93,7 @@ describe('how many are not let in yet, read without anybody opening the page', (
     const rig = (over: { id?: string | null; cloud?: boolean | null } = {}) => {
         const s = { id: over.id === undefined ? 'ws_me' : over.id, cloud: over.cloud === undefined ? false : over.cloud, now: 1_000_000, reads: 0, answer: true as boolean | Error };
         const look = heldCount({ workstationId: () => s.id, cloud: () => s.cloud, now: () => s.now, read: async () => { s.reads += 1; if (s.answer instanceof Error) throw s.answer; return s.answer; } });
-        return { s, look: async () => { look(); await turns(2); } };
+        return { s, look: async (now?: true) => { look(now); await turns(2); } };
     };
 
     it('once when this machine is registered, and about an hour later again, however often one looks', async () => {
@@ -104,6 +104,25 @@ describe('how many are not let in yet, read without anybody opening the page', (
         expect(s.reads).toBe(1);
         s.now += 60_000; await look();
         expect(s.reads).toBe(2);
+    });
+
+    it('at once when Tynn says that who has access changed, and then about an hour later again', async () => {
+        const { s, look } = rig();
+        await look(); await look(true);
+        expect(s.reads).toBe(2);
+        s.now += 54 * 60_000; await look();
+        expect(s.reads).toBe(2);
+        s.now += 60_000; await look();
+        expect(s.reads).toBe(3);
+        for (const over of [{ id: null }, { cloud: true }]) { const r = rig(over); await r.look(true); expect(r.s.reads).toBe(0); }
+    });
+
+    it('genie-host hears that on this workstation’s own channel, and looks again when it is back on it', () => {
+        const host = readFileSync(new URL('../src/main/genie-host.ts', import.meta.url), 'utf8');
+        expect(host).toMatch(/onAccess: \(\) => \{ lookWhoIsHeld\(true\); \}/);
+        const contacts = readFileSync(new URL('../src/main/host-contacts.ts', import.meta.url), 'utf8');
+        expect(contacts).toMatch(/channel\.on\('workstation\.access\.changed', \(\) => \{ ports\.onAccess\?\.\(\); \}\)/);
+        expect(contacts).toMatch(/channel\.onLive\(\(\) => \{ void this\.book\.refresh\(\); ports\.onAccess\?\.\(\); \}\)/);
     });
 
     it('not before it is registered, not for a cloud machine, and not while that is not known', async () => {

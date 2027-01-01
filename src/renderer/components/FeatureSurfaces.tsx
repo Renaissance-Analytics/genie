@@ -2525,6 +2525,11 @@ export function SettingsSurface({ data, onAction, onNavigate, section, workspace
     const ownWorkstation = data.remote?.tynnWorkstation, waiting = access && ownWorkstation?.registered ? ownWorkstation.notLetIn ?? 0 : 0;
     // Who has access is this machine's own (Tynn #1292): a window that shows another machine has no such page.
     const active: SectionId = section === 'access' && !access ? 'remote' : section ?? 'general';
+    // How many wait is asked for again when Settings is opened (Tynn #1117), the page that lists them asks by itself.
+    const askAccess = useRef(access);
+    askAccess.current = access;
+    const asksHere = access !== undefined && active !== 'access';
+    useEffect(() => { if (asksHere) void askAccess.current?.read().catch(() => {}); }, [asksHere]);
     // SEARCH across every page (§6.9). Transient view state: a query is not a place, so it is not in the route.
     const [q, setQ] = useState(query ?? '');
     const results = q.trim() ? searchSettings(q.trim()).filter((def) => sectionOf(def.key) !== null && hasEffect(def.key, cloud)) : null;
