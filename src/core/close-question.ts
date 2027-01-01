@@ -136,7 +136,9 @@ export class CloseQuestion {
                 // Once more round: what was typed while the question was there goes too.
                 if (answer === null) { asks = false; continue; }
                 if (answer === 'close') { for (const l of lost) given.add(keyOf(l)); continue; }
-                const failed = (await Promise.all(lost.map((l) => this.#save(l, Math.min(times.saveMs, left()))))).filter((f) => f !== null);
+                const saved = await Promise.all(lost.map((l) => this.#save(l, Math.min(times.saveMs, left())))), failed = saved.filter((f) => f !== null);
+                // That edit is in its file, whenever its window says so to the shelf. What is typed after it is another.
+                lost.forEach((l, i) => { if (saved[i] === null) given.add(keyOf(l)); });
                 if (out.signal.aborted) return false;
                 if (hurried) { for (const f of failed) { asks = false; refused.add(f.path); this.#ports.log(`closing: ${f.path} was not saved: ${f.why}`); } continue; }
                 if (failed.length > 0) { this.#ports.notSaved(notSavedWords(failed)); return false; }

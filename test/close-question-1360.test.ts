@@ -310,7 +310,7 @@ describe('nothing waits for ever', () => {
         };
 
         it('answered at once: what was typed is asked about too, and the whole of it has one end', async () => {
-            const o = await typing('close', 1_000, 'nobody');
+            const o = await typing('close', 3_000, 'nobody');
             await pass(end - 1_000);
             expect(names(o.g)).toEqual(['.env', 'key.pem'].map((n) => `${n} is not saved. If you close without saving, your edits are lost.`));
             expect(o.may).toBe(true);

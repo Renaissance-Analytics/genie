@@ -9,7 +9,7 @@ import { APPEARS_MS, CloseQuestion, WHEN_AN_UPDATE_CLOSES, WHEN_THE_PERSON_CLOSE
 import { resolveDeckAnswer } from '../src/core/deck-resolve.js';
 import { EMPTY_NOTICES, noticeReducer, noticeView } from '../src/core/genie-notices.js';
 import { MainErrorBook, SHOW_LEFT_OVER_OPTION, dismissMainError } from '../src/core/main-errors.js';
-import { UnsavedShelf, type LostEdit, type UnsavedPlace } from '../src/core/unsaved-shelf.js';
+import { UnsavedShelf, type LostEdit, type UnsavedEdit, type UnsavedPlace } from '../src/core/unsaved-shelf.js';
 import { LostEdits } from '../src/main/lost-edits.js';
 import { openUnsavedFiles } from '../src/main/unsaved-file-store.js';
 import { registerUnsavedFiles } from '../src/main/unsaved-files-ipc.js';
