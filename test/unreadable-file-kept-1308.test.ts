@@ -521,6 +521,8 @@ const SWALLOWS: Readonly<Record<string, readonly [times: number, why: typeof LOO
     'main.ts': [1, OWN],
     'official-panels-host.ts': [2, LOOKED],
     'php-versions.ts': [1, OWN],
+    // A process's command (/proc): one that ended between two reads has none (Tynn #1780).
+    'process-list.ts': [1, LOOKED],
     'provider-health.ts': [1, LOOKED],
     'proxy-memory.ts': [1, OWN],
     'python-environments.ts': [1, LOOKED],

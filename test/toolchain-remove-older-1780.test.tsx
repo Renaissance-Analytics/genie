@@ -150,7 +150,7 @@ describe('on the disk', () => {
     let home: string;
     beforeEach(() => { home = mkdtempSync(join(tmpdir(), 'genie-1780-')); });
     afterEach(async () => { await toolchainTrash.idle(); rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
-    const native = (more: Partial<PatchReplacePorts> = {}) => nativeFeatureToolchain({ home, providerHealth: new ProviderHealthBook(async () => { throw new Error('nothing is probed here'); }), busy: () => {}, download: async () => { throw new Error('nothing is fetched here'); }, activity: async () => ({ sessions: [], processes: [], engines: [] }), patches: { sites: () => [], moveSite: async () => ({ ok: true as const }), inUse: async () => [], environments: async () => [], ...more } });
+    const native = (more: Partial<PatchReplacePorts> = {}) => nativeFeatureToolchain({ home, providerHealth: new ProviderHealthBook(async () => { throw new Error('nothing is probed here'); }), busy: () => {}, download: async () => { throw new Error('nothing is fetched here'); }, activity: async () => ({ sessions: [], processes: [], engines: [] }), patches: { sites: () => [], moveSite: async () => ({ ok: true as const }), inUse: async () => [], environments: async () => ({ made: [], unread: [] }), ...more } });
     const PATCHES: Readonly<Record<string, { readonly newer: string; readonly other: string }>> = { php: { newer: '8.4.29', other: '8.5.13' }, node: { newer: '24.23.0', other: '22.23.2' }, python: { newer: '3.14.10', other: '3.13.1' } };
 
     it.each(LAYOUTS.filter((l) => l.lang in PATCHES))('$name: the older one is offered with its size and goes; the newer and the other line stay', async (layout) => {
