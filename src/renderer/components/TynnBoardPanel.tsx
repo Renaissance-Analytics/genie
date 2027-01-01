@@ -375,7 +375,7 @@ function CardView({ card, scope, readOnly, onScope, onAction, claim, refusal = n
                 </div>
             ) : null}
             {card.blockedReason !== null ? <p data-tynn-blocked-reason="" className="flex items-start gap-1 text-[11px] text-[var(--warning)]"><Icon name="ban" size="xs" className="mt-0.5 shrink-0" /> <span>{card.blockedReason}</span></p> : null}
-            {asking !== null ? (
+            {asking !== null && !readOnly ? (
                 <ReasonForm step={asking} on={card.id} onClose={() => setAsking(null)} onSend={(reason, form) => { setAsking(null); onAction(sentFrom(form, { action: asking.actionId, ids: idsOf(card), body: { reason } })); }} />
             ) : !readOnly ? (
                 <div className="flex flex-wrap items-center justify-end gap-0.5">
