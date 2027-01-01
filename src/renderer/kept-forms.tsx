@@ -199,9 +199,10 @@ export function useKeptOvers<T extends Held>(form: KeptForm, now: Readonly<Recor
 export const useKeptOver = (form: KeptForm, name: string, now: string): KeptOver => useKeptOvers(form, { [name]: now })(name);
 
 /** The newer value, beside the field it is about. */
-export function NewerValue({ over }: { over: KeptOver<string> | KeptOver<Held> }) {
+/** `words`: how the page says such a value, where it is not its own text. */
+export function NewerValue({ over, words }: { over: KeptOver<string> | KeptOver<Held>; words?: (value: Held) => string }) {
     if (over.newer === null) return null;
-    const newer = typeof over.newer === 'string' ? over.newer : over.newer.join(', ');
+    const newer = words ? words(over.newer) : typeof over.newer === 'string' ? over.newer : over.newer.join(', ');
     return (
         <div role="status" data-form-newer="" className="flex flex-wrap items-center gap-2 text-xs text-[var(--fg-2)]">
             <span className="min-w-0 break-words">{newer === '' ? 'It was emptied elsewhere while you typed.' : `Changed elsewhere while you typed: ${newer}`}</span>

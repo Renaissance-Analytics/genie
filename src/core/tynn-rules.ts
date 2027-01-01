@@ -10,6 +10,7 @@
  * offered comes from Tynn's catalogue — Genie invents none (a permission is allow or deny, as tynn.ai's own Rules page
  * and pm-rules/1's definition have it). A repository preset is applied on tynn.ai (no route): the tab links to it.
  */
+import { isSigner, BY_ROLE, NOBODY_NAMED, SIGNOFF, signerWords, type ReleaseSigners } from './release-signers.js';
 import type { BoardMethod } from './tynn-board.js';
 
 type Row = Record<string, unknown>;
@@ -76,6 +77,8 @@ export interface RuleKeyDef {
     readonly type: string;
     readonly values: readonly string[];
     readonly note: string | null;
+    /** It takes agents too, by name or by role (Tynn #1820), and Tynn said who can be named. */
+    readonly agents?: boolean;
 }
 export interface CatalogueKey extends RuleKeyDef { readonly scopes: readonly string[]; readonly overridable: boolean; readonly enforced: boolean }
 export interface RulesCatalogue {
@@ -99,6 +102,8 @@ export interface RuleOverride {
     readonly key: string;
     readonly reason: string | null;
     readonly source: string | null;
+    /** Its own answer for that one repository; null = the agent's own value counts there. */
+    readonly value: RuleValue;
     readonly selectedBy: string | null;
     readonly createdAt: string | null;
     readonly revokedAt: string | null;
@@ -133,6 +138,8 @@ export interface RulesOwnerView {
     readonly overrides: readonly RuleOverride[];
     readonly effective: readonly EffectiveRules[];
     readonly catalogue: RulesCatalogue;
+    /** Who can be named to sign a release; null from a Tynn that does not say, where that rule is as it was (Tynn #1820). */
+    readonly signers: ReleaseSigners | null;
     /** tynn.ai's Rules page (a preset is applied there); only an https URL. */
     readonly rulesUrl: string | null;
     readonly proposals: readonly RuleProposal[];
@@ -159,14 +166,25 @@ function ruleset(raw: unknown): Ruleset | null {
     };
 }
 
-function catalogue(raw: unknown): RulesCatalogue {
+/** rules.v1 `release_signers`, where the rule takes agents; else null. */
+function releaseSigners(json: Row): ReleaseSigners | null {
+    const takes = isRow(json.catalogue) && rows(json.catalogue.keys).some((k) => k.key === SIGNOFF && k.agents === true);
+    const raw = json.release_signers;
+    if (!takes || !isRow(raw) || !Array.isArray(raw.people) || !Array.isArray(raw.agents)) return null;
+    return {
+        people: rows(raw.people).flatMap((p) => { const id = str(p.id), name = str(p.name); return id === null || name === null ? [] : [{ id, name, you: p.you === true }]; }),
+        agents: rows(raw.agents).flatMap((a) => { const id = str(a.id), name = str(a.name); return id === null || name === null ? [] : [{ id, name, manager: a.manager === true, active: a.active === true, no: a.no === true }]; }),
+    };
+}
+
+function catalogue(raw: unknown, signers: ReleaseSigners | null): RulesCatalogue {
     const c = isRow(raw) ? raw : {};
     return {
         keys: rows(c.keys).flatMap((k) => {
             const key = str(k.key); const type = str(k.type);
             return key === null || type === null ? [] : [{
                 key, type, label: str(k.label) ?? key, values: strings(k.values), note: str(k.note),
-                scopes: strings(k.scopes), overridable: k.overridable === true, enforced: k.enforced !== false,
+                scopes: strings(k.scopes), overridable: k.overridable === true, enforced: k.enforced !== false, ...(key === SIGNOFF && signers ? { agents: true } : {}),
             }];
         }),
         tiers: strings(c.tiers),
@@ -227,7 +245,7 @@ export function parseRules(json: unknown, proposals: unknown): RulesOwnerView | 
     const overrides = rows(json.overrides).flatMap((o): RuleOverride[] => {
         const id = str(o.id); const agentId = str(o.agent_id); const repositoryId = str(o.repository_id); const key = str(o.key);
         if (id === null || agentId === null || repositoryId === null || key === null) return [];
-        return [{ id, agentId, repositoryId, key, reason: str(o.reason), source: str(o.source), selectedBy: str(o.selected_by), createdAt: str(o.created_at), revokedAt: str(o.revoked_at), revokedBy: str(o.revoked_by) }];
+        return [{ id, agentId, repositoryId, key, reason: str(o.reason), source: str(o.source), value: ruleValue(o.value), selectedBy: str(o.selected_by), createdAt: str(o.created_at), revokedAt: str(o.revoked_at), revokedBy: str(o.revoked_by) }];
     });
     const effective = rows(json.effective).flatMap((e): EffectiveRules[] => {
         const agentId = str(e.agent_id); const repositoryId = str(e.repository_id);
@@ -239,6 +257,7 @@ export function parseRules(json: unknown, proposals: unknown): RulesOwnerView | 
         }
         return [{ agentId, repositoryId, rules: values }];
     });
+    const signers = releaseSigners(json);
     const read = typeof proposals === 'string' ? null : parseRuleProposals(proposals);
     return {
         access: 'owner',
@@ -248,7 +267,8 @@ export function parseRules(json: unknown, proposals: unknown): RulesOwnerView | 
         ownRepositories: all.filter((r) => own.has(r.id)),
         workspace: isRow(json.workspace) ? ruleset(json.workspace.ruleset) : null,
         agents, overrides, effective,
-        catalogue: catalogue(json.catalogue),
+        catalogue: catalogue(json.catalogue, signers),
+        signers,
         rulesUrl: https(json.rules_url),
         proposals: read ?? [],
         proposalsRefused: read !== null ? null : typeof proposals === 'string' ? proposals : 'Tynn answered with something that is not the pending proposals.',
@@ -262,7 +282,7 @@ export function parseRules(json: unknown, proposals: unknown): RulesOwnerView | 
  * an agent's permissions (allow or deny), and a repository's default approval level (the catalogue's levels).
  */
 export function editableKeys(c: RulesCatalogue, scope: 'repository' | 'agent'): RuleKeyDef[] {
-    const out: RuleKeyDef[] = c.keys.filter((k) => k.scopes.includes(scope)).map(({ key, label, type, values, note }) => ({ key, label, type, values, note }));
+    const out: RuleKeyDef[] = c.keys.filter((k) => k.scopes.includes(scope)).map(({ key, label, type, values, note, agents }) => ({ key, label, type, values, note, ...(agents ? { agents } : {}) }));
     if (scope === 'agent') for (const p of c.permissions) out.push({ key: p.key, label: `Allowed: ${p.label}`, type: 'enum', values: PERMISSION_VALUES, note: null });
     if (scope === 'repository' && c.approvalLevels.length > 0) out.push({ key: 'approvals.default', label: 'Approvals: default', type: 'enum', values: c.approvalLevels.map((l) => l.value), note: null });
     return out;
@@ -312,6 +332,13 @@ export function formatRuleValue(value: unknown): string {
     return String(value);
 }
 
+/** A rule's value as the page shows it: who signs is told by name, never by id (Tynn #1820). */
+export function ruleWords(v: RulesOwnerView, key: string, value: unknown): string {
+    if (v.catalogue.keys.find((k) => k.key === key)?.type !== 'signers') return formatRuleValue(value);
+    if (key === SIGNOFF && v.signers && (unset(value) || value === 'owner')) return 'You, the owner';
+    return signerWords(v.signers, value) ?? formatRuleValue(value);
+}
+
 /** The effective rules for an agent in a repository, each with its value and where it comes from, sorted by key. */
 export function effectiveRows(v: RulesOwnerView, agentId: string, repositoryId: string): (EffectiveValue & { id: string })[] {
     const entry = v.effective.find((e) => e.agentId === agentId && e.repositoryId === repositoryId);
@@ -337,6 +364,11 @@ function coerce(def: RuleKeyDef, raw: unknown): { value: RuleValue } | { error: 
         return { value: def.values.filter((s) => list.includes(s)) };
     }
     if (unset(raw)) return { value: null };
+    if (def.agents && raw === BY_ROLE) return { value: BY_ROLE };
+    if (def.agents && Array.isArray(raw)) {
+        const list = [...new Set(raw)];
+        return list.length === 0 ? { error: NOBODY_NAMED } : list.every(isSigner) ? { value: list } : { error: `${def.label}: choose from the people and agents of this project.` };
+    }
     const text = typeof raw === 'string' ? raw.trim() : raw;
     if (def.type === 'limit') {
         if (typeof text === 'number' && Number.isInteger(text) && text >= 0) return { value: text };

@@ -82,7 +82,7 @@ function Decision({ d }: { d: ReleaseDecisionView }) {
                 do), else who signed it and when, else "Not signed yet". Signing is tynn.ai's: a direct link to the page. */}
             <div className="flex flex-wrap items-center gap-2">
                 <p data-decision-signer="" data-decision-status={d.problem ? 'problem' : d.signed ? 'signed' : 'unsigned'} className={`flex min-w-0 flex-1 items-center gap-1 text-[11px] ${d.problem ? 'text-[var(--warning)]' : 'text-[var(--fg-3)]'}`}>
-                    <Icon name={d.signed && !d.problem ? 'check-check' : 'pencil'} size="xs" />
+                    <Icon name={d.signed && !d.problem ? (d.signedByAgent ? 'bot' : 'check-check') : 'pencil'} size="xs" />
                     {d.problem
                         ?? (d.signed ? `Signed by ${d.signedBy ?? 'the release signer'}${d.signedAt ? ` · ${momentDay(d.signedAt, { year: true })}` : ''}` : 'Not signed yet.')}
                 </p>

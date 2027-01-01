@@ -298,6 +298,8 @@ const tynn = {
         proposals: ['rq-1', 'rq-2'],
         staleOnce: true,
         sent: [],
+        /** Who can be named to sign a release (Tynn #1820); null = a Tynn that does not say. */
+        signers: null,
     },
     releases: [
         { id: 'rel-24', number: '2.4.0', title: 'Winter release', status: 'active', release_kind: 'roadmap', updated_at: isoIn(-1) },
@@ -438,7 +440,8 @@ function rulesBody() {
             'claim.mode': ev('claim.mode', r.repo.rules['claim.mode'] ?? 'off', 'repository', 'repository', r.repo.revision),
             'permissions.start': ev('permissions.start', r.agent.rules['permissions.start'] ?? 'deny', 'agent', 'agent', r.agent.revision),
         } }],
-        catalogue: RULES_CATALOGUE, rules_url: RULES_URL,
+        catalogue: r.signers ? { ...RULES_CATALOGUE, keys: RULES_CATALOGUE.keys.map((k) => (k.key === 'release.signoff' ? { ...k, agents: true } : k)) } : RULES_CATALOGUE, rules_url: RULES_URL,
+        ...(r.signers ? { release_signers: r.signers } : {}),
     };
 }
 // `proposalsLagOnce`: the one read of the proposals that Tynn answered before the ruleset moved, while the rules read
@@ -1158,6 +1161,37 @@ try {
         && rulesSent().every((x) => x.version === API_DATE),
         'F4-a-proposal-approved-and-one-rejected-with-its-reason-the-approved-change-lands', JSON.stringify({ sent: decidedSent, proposals: f4.proposals, repo: f4.repoValues }));
     await shot('14f-rules-proposals-decided');
+
+    // ── S. WHO SIGNS A RELEASE (Tynn #1820). First a Tynn that does not say who can be named, where somebody named people and an
+    //    agent on tynn.ai: said in words, never by id, and not offered. Then one that does: tynn.ai's three choices. ──
+    const SIGN = '[data-rules-form="repository:rp-1"]';
+    const again = async () => { await section('home'); await settled('Home'); await section('rules'); await waitFor('the rules', `Boolean(document.querySelector('[data-rules-repo="rp-1"] [data-rules-edit]'))`, 30_000); await spikePress('[data-rules-repo="rp-1"] [data-rules-edit]'); await waitFor('the form', `Boolean(document.querySelector('[data-rules-form="repository:rp-1"]'))`, 10_000); };
+    const reads = (sel) => ev((q) => (document.querySelector(q)?.innerText ?? '').split(String.fromCharCode(10)).join(' ').trim(), sel);
+    tynn.rules.repo.rules['release.signoff'] = ['7', '8', 'agent:ag-1'];
+    await again();
+    const older = { said: await reads(`${SIGN} [data-rule-signers]`), offered: await ev(`Boolean(document.querySelector('[data-signers-choice]'))`) };
+    check(older.said === '2 people and 1 agent named in Tynn. Change it in Tynn.' && !older.offered, 'S1-a-tynn-that-does-not-say-who-can-be-named-has-the-rule-in-words-and-untouched', JSON.stringify(older));
+    await shot('14g-rules-signers-older-tynn');
+    tynn.rules.signers = { people: [{ id: '7', name: 'Test Person', you: true }, { id: '8', name: 'Second Person', you: false }],
+        agents: [{ id: 'ag-1', name: 'builder', manager: false, active: true, no: false }, { id: 'ag-2', name: 'release desk', manager: true, active: true, no: false }, { id: 'ag-3', name: 'night shift', manager: false, active: false, no: false }] };
+    delete tynn.rules.repo.rules['release.signoff'];
+    await again();
+    await spikeFill(`${SIGN} [data-signers-choice]`, 'release_manager_agent'); await sleep(300);
+    const role = { now: await reads(`${SIGN} [data-signers-managers]`), gives: await reads(`${SIGN} [data-signer-gives]`) };
+    check(role.now.startsWith('Now: release desk.') && role.gives.startsWith('What this gives agents with this role'), 'S2-any-release-manager-says-who-that-is-now-and-what-it-gives', JSON.stringify(role));
+    await spikeFill(`${SIGN} [data-signers-choice]`, 'named'); await sleep(300);
+    await spikeFill(`${SIGN} [data-signer-add]`, 'agent:ag-3'); await sleep(300);
+    const stuck = { note: await reads(`${SIGN} [data-signer-note]`), stuck: await reads(`${SIGN} [data-signers-stuck]`) };
+    check(stuck.note.startsWith('night shift cannot sign now') && stuck.stuck.startsWith('Nobody on this list could sign now'), 'S3-it-warns-before-save-when-nobody-is-left', JSON.stringify(stuck));
+    await spikeFill(`${SIGN} [data-signer-add]`, '8'); await sleep(300);
+    await spikeFill(`${SIGN} [data-signer-add]`, 'agent:ag-2'); await sleep(300);
+    const names = await ev(`[...document.querySelectorAll('[data-signer]')].map((el) => el.innerText.trim()).join(',')`);
+    const signersUnseen = await partSeen('14h-rules-signers', `${SIGN} [data-rule-input="release.signoff"]`, [`${SIGN} [data-signer="agent"]`, `${SIGN} [data-signer-add]`]);
+    check(names === 'night shift,Second Person,release desk' && signersUnseen.length === 0, 'S4-people-and-agents-by-name-in-sight-wide-and-at-480', JSON.stringify({ names, signersUnseen }));
+    await spikePress(`${SIGN} button[type="submit"]`);
+    await waitFor('the saved signers', `(document.querySelector('[data-rules-repo="rp-1"] [data-rule-value="release.signoff"]')?.innerText ?? '').includes('release desk')`, 30_000);
+    const signSent = rulesSent().filter((x) => x.method === 'PUT').at(-1), nowSaid = await reads('[data-rules-repo="rp-1"] [data-rule-value="release.signoff"]');
+    check(JSON.stringify(signSent?.body?.rules) === JSON.stringify({ 'release.signoff': ['agent:ag-3', '8', 'agent:ag-2'] }) && nowSaid.endsWith('night shift, Second Person and release desk'), 'S5-saved-as-named-and-shown-by-name', JSON.stringify({ sent: signSent?.body ?? null, nowSaid }));
 
     await section('issues');
     await waitFor('the Issues queue', `Boolean(document.querySelector('[data-issue-card="i1"]'))`, 30_000);
