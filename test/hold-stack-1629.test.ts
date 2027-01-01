@@ -73,7 +73,35 @@ describe('what held the loop', () => {
     });
 });
 
+// As the host starts it: with no numbers of its own (Tynn #1729: a deliberate hold of 1.5 s in a real host left no name).
+const AS_THE_HOST = 'heldMs: undefined, tickMs: undefined';
+const of = (line: string): number => Number(/ ms=(\d+) /.exec(line)?.[1]);
+
+describe('what held the host, at the host\'s own numbers', () => {
+    it('a hold of 1.5 s is named, once', { timeout: 60_000 }, () => {
+        const lines = held('theLook(1_500);', { options: AS_THE_HOST });
+        expect(lines).toHaveLength(1);
+        expect(of(lines[0]!)).toBe(1_000);
+        expect(lines[0]).toMatch(/ top=secretWork program\.mjs:\d+ stack=secretWork program\.mjs:\d+ < theLook program\.mjs:\d+/);
+    });
+    it('a hold of 20 s is named after one second, after five, and then each time it has lasted twice as long', { timeout: 60_000 }, () => {
+        const lines = held('theLook(21_500);', { options: AS_THE_HOST });
+        expect(lines.map(of)).toEqual([1_000, 5_000, 10_000, 20_000]);
+        for (const line of lines) expect(line).toContain('theLook');
+    });
+    it('CONTROL: half a second is no hold', { timeout: 60_000 }, () => {
+        expect(held('theLook(500); await rest(1_000); theLook(500);', { options: AS_THE_HOST })).toEqual([]);
+    });
+});
+
 describe('what it may cost', () => {
+    it('many short holds do not use up the lines of a long one', { timeout: 60_000 }, () => {
+        const lines = held('for (let i = 0; i < 4; i += 1) { theLook(800); await rest(300); } (function theLongOne() { secretWork(2_000, "x"); })();', { options: 'firstMs: 400, heldMs: 1_500, most: 2' });
+        expect(lines).toHaveLength(3);
+        expect(lines[0]).toContain('theLook'); expect(lines[1]).toContain('theLook');
+        expect(lines[2]).toContain('theLongOne');
+        expect(of(lines[2]!)).toBe(1_500);
+    });
     it('writes so many lines an hour and no more, and says in the next how many it did not read', { timeout: 60_000 }, () => {
         const lines = held('for (let i = 0; i < 4; i += 1) { theLook(1_300); await rest(300); } await rest(5_000); theLook(1_300);', { options: 'most: 2, hourMs: 9_000' });
         expect(lines.filter((l) => l.includes(' top='))).toHaveLength(3);
