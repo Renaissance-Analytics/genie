@@ -594,7 +594,8 @@ row_composer-page() {
 }
 # Tynn #1239, #1241: nothing older than the version in use is offered, and Update only with a newer version.
 row_toolchain-cli-found() { need_build && need_display && on_display timeout 900 node scripts/toolchain-cli-found-cdp.mjs; }
-row_toolchain-offers() { need_build && need_display && on_display timeout 480 node scripts/toolchain-offers-cdp.mjs; }
+# Then with --still: nothing on the page moves at 1440, 1050 and 480, a check for updates included (Tynn #1530).
+row_toolchain-offers() { need_build && need_display && on_display timeout 480 node scripts/toolchain-offers-cdp.mjs && on_display timeout 900 node scripts/toolchain-offers-cdp.mjs --still; }
 # Tynn issue #770: the Genie row above the table, open; a notice leaves at its window's reset; Dismiss clears it.
 # Its Reach ACTION toast needs Genie's front door, so the pinned Caddy is fetched first (build/runtime/); the script puts it
 # beside Electron and makes :443 bindable, and takes it out again (Tynn #1068).
@@ -1106,7 +1107,7 @@ ceiling() {
         toolchain-remove) echo 1200 ;;
         toolchain-patch|composer-page) echo 2700 ;;
         toolchain-cli-found) echo 1020 ;;
-        toolchain-offers) echo 600 ;;
+        toolchain-offers) echo 1440 ;;
         dashboard-notices) echo 600 ;;
         connect-roles|compliance-write|council-notices|compliance-journey|approval-cards) echo 540 ;;
         tynn-approvals) echo 720 ;;
