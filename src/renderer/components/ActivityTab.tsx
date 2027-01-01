@@ -1,6 +1,6 @@
 import { Button, Icon, Input, Popover, Select } from '@particle-academy/react-fancy';
 import { useEffect, useState, type ReactNode } from 'react';
-import { ACTIVITY_KINDS, activityContext, activityGridTemplate, activityView, fitActivityColumns, type ActivityColumn, type ActivityEvent, type ActivityFilter, type ActivityKind, type ActivityNeeds, type Waiting } from '../../core/activity.js';
+import { ACTIVITY_KINDS, activityContext, activityGridTemplate, activityTabCounts, activityView, fitActivityColumns, type ActivityColumn, type ActivityEvent, type ActivityFilter, type ActivityKind, type ActivityNeeds, type Waiting } from '../../core/activity.js';
 import { shortDateTime } from '../../core/clock-words.js';
 import { colourState, shownState, type AgentRow } from '../../core/dashboard-view.js';
 import type { DeckItem } from '../../core/deck.js';
