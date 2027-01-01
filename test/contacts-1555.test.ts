@@ -316,10 +316,69 @@ describe('the contact store', () => {
         expect(heard.store.listed()).toEqual([]);
     }, REFUSED);
 
-    it('a cut Tynn answers with "not there" is told: there is nothing left for it to end', async () => {
-        const b = await book({ cut: async () => ({ status: 404, body: { message: 'This is no longer there.' } }) });
-        await b.store.refresh();
-        expect(await b.store.cut('r1')).toEqual({ ok: true, told: true });
+    describe('a cut Tynn answers with "not there"', () => {
+        /** As tynn.ai words every 404, whatever it is about. */
+        const gone = async (): Promise<TynnAnswer> => ({ status: 404, body: { message: 'Not Found' } });
+        const lists = (...rows: unknown[]): TynnAnswer => ({ status: 200, body: { relationships: rows } });
+        const CUT_ONLY_HERE = 'This is cut only until Genie is started again: it could not be saved on this computer, and Tynn could not take it just now. Cut it again in a while.';
+        /** The contact is listed; from the cut on, the list is answered with `then`. `saved`: whether the cut can be written down. */
+        async function cutting(then: TynnAnswer | (() => TynnAnswer | Promise<TynnAnswer>), saved: boolean) {
+            const home = await mkdtemp(join(tmpdir(), 'contacts-'));
+            homes.push(home);
+            const b = await book({ file: join(home, 'contacts.json'), cut: gone });
+            await b.store.refresh();
+            expect(b.store.contacts().map((c) => c.id), 'CONTROL').toEqual(['r1']);
+            if (!saved) await mkdir(join(b.file, 'in-the-way'), { recursive: true });
+            b.answers['GET '] = then;
+            return b;
+        }
+        const silent = () => { throw new Error('offline'); };
+
+        it('is told once the list no longer names it: there is nothing left for it to end', async () => {
+            const b = await cutting(lists(row({ id: 'r2' })), true);
+            expect(await b.store.cut('r1')).toEqual({ ok: true, told: true });
+            expect(b.store.contacts().map((c) => c.id)).toEqual(['r2']);
+            expect(JSON.parse(await readFile(b.file, 'utf8'))).toEqual({ cut: [] });
+        });
+        it('is told then also where it could not be written down', async () => {
+            const b = await cutting(lists(), false);
+            expect(await b.store.cut('r1')).toEqual({ ok: true, told: true });
+            expect([b.store.listed(), b.store.unsaved()]).toEqual([[], []]);
+        }, REFUSED);
+        for (const [why, then] of [
+            ['the list is "not there" either', gone], ['the list still names it', lists(row())], ['no list comes', silent],
+            ['the list cannot be given', { status: 503, body: null }], ['a row of the list has no id', lists({ contact: {} })],
+        ] as const) {
+            it(`is not told where ${why}: it stays over here, and Tynn is told again`, async () => {
+                const b = await cutting(then, true);
+                expect(await b.store.cut('r1')).toEqual({ ok: true, told: false });
+                expect([b.store.contacts(), b.store.mayWrite('r1', DESK, KEEPER)]).toEqual([[], false]);
+                expect(JSON.parse(await readFile(b.file, 'utf8'))).toEqual({ cut: ['r1'] });
+                const before = b.cuts.length;
+                b.answers['GET '] = lists(row());
+                await b.store.refresh();
+                expect(b.cuts.length, 'told again at the next read, once, and not without end').toBe(before + 1);
+                expect(b.store.contacts()).toEqual([]);
+            });
+            it(`nor where it could not be written down, and ${why}: that is said, and the contact can be cut again`, async () => {
+                const b = await cutting(then, false);
+                await expect(b.store.cut('r1')).rejects.toThrow(CUT_ONLY_HERE);
+                b.answers['GET '] = lists(row());
+                await b.store.refresh();
+                expect([b.store.contacts(), b.store.listed().map((c) => c.id), b.store.unsaved()]).toEqual([[], ['r1'], ['r1']]);
+            }, REFUSED);
+        }
+        it('asked while another read is out: the list that counts was asked for after Tynn answered the cut', async () => {
+            let land = (_: TynnAnswer) => {};
+            const b = await cutting(() => new Promise<TynnAnswer>((r) => { land = r; }), true);
+            const old = b.store.refresh();
+            const cut = b.store.cut('r1');
+            await new Promise((r) => setTimeout(r, 50));
+            b.answers['GET '] = lists();
+            land(lists(row()));
+            await old;
+            expect(await cut).toEqual({ ok: true, told: true });
+        });
     });
     it('a cut that was not written down, and that Tynn answered but did not take, does not say that Tynn did not answer', async () => {
         const home = await mkdtemp(join(tmpdir(), 'contacts-'));

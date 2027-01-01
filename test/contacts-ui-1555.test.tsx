@@ -299,6 +299,18 @@ describe('inviting somebody', () => {
         await press('[data-action="contacts-make-link"]');
         expect(words()).toContain('This workstation has 20 open invitations');
         expect(choice('Shop front').checked).toBe(true);
+        // Another time it is opened, nothing was asked yet.
+        await press('[data-action="contacts-invite-close"]'); await press('[data-action="contacts-invite"]');
+        expect(q('[data-action="contacts-make-link"]')).not.toBeNull();
+        expect(words()).not.toContain('This workstation has 20 open invitations');
+    });
+    it('opened again while the link is still being made: it is still at it, and why not is said there', async () => {
+        let answer!: (said: { ok: false; reason: string }) => void;
+        await start({ agentOpen: 'agent_1' }, { invite: () => new Promise((r) => { answer = r; }) });
+        await press('[data-action="contacts-make-link"]'); await press('[data-action="contacts-invite-close"]'); await press('[data-action="contacts-invite"]');
+        expect(q('[data-action="contacts-make-link"]')!.disabled).toBe(true);
+        await act(async () => { answer({ ok: false, reason: 'This workstation has 20 open invitations. Withdraw one first.' }); });
+        expect(words()).toContain('This workstation has 20 open invitations');
     });
 });
 
