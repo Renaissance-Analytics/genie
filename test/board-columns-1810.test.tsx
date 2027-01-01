@@ -33,7 +33,7 @@ describe('each column scrolls by itself', () => {
     it('Accepted says that it goes back 14 days, and so does its empty column: a shipped release is not without Slices', () => {
         draw({ state: 'ready', view: view() }, { release: 'old' });
         expect(host.querySelector('[data-tynn-accepted-window]')?.textContent).toBe('last 14 days');
-        expect(host.querySelector('[data-tynn-column="accepted"] [data-tynn-empty]')?.textContent).toBe('No Slice was accepted in the last 14 days');
+        expect(host.querySelector('[data-tynn-column="accepted"] [data-tynn-empty]')?.textContent).toBe('No Slice of this release was accepted in the last 14 days');
         expect(host.querySelectorAll('[data-tynn-accepted-window]')).toHaveLength(1);
     });
 

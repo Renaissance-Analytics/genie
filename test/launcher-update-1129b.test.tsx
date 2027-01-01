@@ -302,7 +302,7 @@ describe('3. a window newer than its host, and Tynn refusing the host (426)', ()
 
     it('a host from before beta.68 does not know the state: its page’s refusal, in Tynn’s words, becomes the notice', async () => {
         const said = 'This Genie is older than Tynn. Update Genie to keep using Tynn. Scripts: send a Tynn-Version header.';
-        const old = { page: async () => ({ ok: false as const, state: 'error' as const, reason: said }), board: async () => ({ ok: false as const, state: 'error' as const, reason: said }) };
+        const old = { page: async () => ({ ok: false as const, state: 'error' as const, reason: said }), act: async () => ({ ok: false as const, state: 'error' as const, reason: said }), board: async () => ({ ok: false as const, state: 'error' as const, reason: said }) };
         const v = view({ tooOld: null, hostOlder: { host: OLD, client: NEW } });
         await mount(<TynnTooOldContext.Provider value={v}><TynnTab workspaceId="w1" host={old as never} /></TynnTooOldContext.Provider>);
         expect(host.querySelector('h3')?.textContent).toBe('Update the Genie host to use Tynn');
