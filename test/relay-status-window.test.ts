@@ -11,7 +11,7 @@ import { startRelayHost, type RelayHostHandle, type RelayHostStatus } from '../s
  * changed again to correct it.
  *
  * Since Tynn #961 (2g-3c) the window keeps no replica of it and the engine link carries none of it: Settings reads genie-host's
- * relay host whole, from the features genie-host draws (features.snapshot), and its role from the host summary. What is left to
+ * relay host whole, from the features genie-host draws (features.snapshot). What is left to
  * hold is genie-host's own reading, which is what every window now shows.
  */
 
@@ -37,7 +37,7 @@ function rig(start: RelayHostServicePorts['start']) {
             legacyDone: async () => null,
         },
         enabled: () => true,
-        readRole: async () => 'drone',
+        readOwn: async () => ({ answered: true, words: 'this workstation' }),
         start,
         onChange: () => {},
     });
@@ -105,7 +105,7 @@ describe('genie-host numbers its relay host\'s views', () => {
             account: () => ({ host: () => TYNN, status: () => ({ signedIn: true }), request: async () => ({ ok: true, status: 200, json: async () => ({}) }) as never }),
             workstation: { identity: async () => ({ workstationId: 'ws_me', fingerprint: 'fp' }), ensure: async () => ({ ok: true, workstationId: 'ws_me' }) as never, legacyDone: async () => null },
             enabled: () => true,
-            readRole: async () => 'drone',
+            readOwn: async () => ({ answered: true, words: 'this workstation' }),
             start: (input) => { onStatus = input.onStatus; input.onStatus({ state: 'connecting' }); return { status: () => ({ state: 'connecting' }), stop: () => {}, revalidate: async () => {}, judge: () => {} }; },
             onChange: () => { events.push(service!.status()); },
         });

@@ -45,7 +45,7 @@ describe('the host summary carries the processes, the services and the sites, by
     });
 
     it('READER, fail closed: read as said; any of the three absent or not a list of names is the EMPTY summary, whatever else it says', () => {
-        const said = { terminals: [{ workspaceId: 'ws_a', pid: 1 }], armedFlows: ['nightly'], scheduledTasks: [], workstationRole: 'pilot', tynnAccountKey: 'k', keychainReady: true, githubBlocked: false, processes: ['vite'], services: ['postgres 17'], sites: ['shop.gen'], moves: ['orbit'] };
+        const said = { terminals: [{ workspaceId: 'ws_a', pid: 1 }], armedFlows: ['nightly'], scheduledTasks: [], tynnAccountKey: 'k', keychainReady: true, githubBlocked: false, processes: ['vite'], services: ['postgres 17'], sites: ['shop.gen'], moves: ['orbit'] };
         // CONTROL: a whole summary reads as it was said, so the refusals below are the reader's and not a broken fixture.
         expect(readHostSummary(said)).toEqual(said);
         for (const member of ['processes', 'services', 'sites'] as const) {

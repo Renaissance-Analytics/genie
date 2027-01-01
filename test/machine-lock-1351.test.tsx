@@ -24,7 +24,7 @@ import { connectRemote } from '../src/renderer/remote-bridge.js';
  * no answer from Tynn ever makes one. Tynn's answers have the shape of its ThisWorkstationController; the names are made up.
  */
 const HOST = 'https://tynn.example', MANAGE = `${HOST}/workstations/ws_own?tab=access`;
-const own = (machine: object = {}) => ({ workstation: { id: 'ws_own', name: 'Studio PC', is_local: true, status: 'active', role: 'pilot', ...machine }, manage_url: MANAGE });
+const own = (machine: object = {}) => ({ workstation: { id: 'ws_own', name: 'Studio PC', is_local: true, status: 'active', ...machine }, manage_url: MANAGE });
 const LOCKED = own({ status: 'locked' });
 const VIEW: MachineLockView = { tynn: 'tynn.example', url: MANAGE };
 type Said = { status: number; body?: unknown } | Error;
@@ -370,7 +370,7 @@ describe('a locked machine', () => {
         expect(host.remote.siteRefusal(c.server, 'shop.gen')).toMatch(/has not let this connection in/);
     });
     it('this computer\'s own window goes on, and what came through Tynn is Tynn\'s to end', async () => {
-        const mine = dial({ kind: 'local', label: 'window', isOwner: true, workspaceId: null, readonly: false }), relay = dial({ label: 'laptop', isOwner: true, workspaceId: null, readonly: false }), waiting = dial({ label: 'guest', isOwner: false, workspaceId: null, readonly: false });
+        const mine = dial({ kind: 'local', label: 'window', isOwner: true, workspaceId: null, readonly: false }), relay = dial({ label: 'laptop', isOwner: true, station: 'ws_laptop', workspaceId: null, readonly: false }), waiting = dial({ label: 'guest', isOwner: false, workspaceId: null, readonly: false });
         await mine.hello({ kind: 'local' }); await relay.hello({ kind: 'relay' });
         expect(await waiting.hello({ kind: 'relay' })).toMatchObject({ kind: 'pairing' });
         lock();
@@ -487,7 +487,7 @@ describe('Remote access on the machine itself', () => {
         expect(html).toContain('Unlock on tynn.example');
     });
     it('and nothing there says that it can be reached', () => {
-        const tynnWorkstation = { registered: true, host: HOST, workstationId: 'ws_own', role: null, relay: { state: 'reachable', relay: 'wss://relay.example' } } as unknown as NonNullable<RemoteSection['tynnWorkstation']>;
+        const tynnWorkstation = { registered: true, host: HOST, workstationId: 'ws_own', relay: { state: 'reachable', relay: 'wss://relay.example' } } as unknown as NonNullable<RemoteSection['tynnWorkstation']>;
         const open = page(remote({ tynnWorkstation })), locked = page(remote({ tynnWorkstation, machineLock: VIEW }));
         expect(open).toMatch(/Your other machines can reach studio through Tynn[\s\S]*Reachable through the Tynn relay/);
         expect(locked).not.toMatch(/can reach studio through Tynn|Reachable through/);

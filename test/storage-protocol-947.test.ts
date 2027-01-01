@@ -49,7 +49,7 @@ function client(t: ClientTransport) {
     };
 }
 
-const OWNER: PreAuth = { label: 'studio', isOwner: true, workspaceId: null, readonly: false };
+const OWNER: PreAuth = { label: 'studio', isOwner: true, station: 'ws_laptop', workspaceId: null, readonly: false };
 const GUEST: PreAuth = { label: 'wren', isOwner: false, workspaceId: 'tynn', readonly: false };
 const FULL: PreAuth = { label: 'pat-laptop', isOwner: false, workspaceId: null, readonly: false };
 const READS: PreAuth = { ...FULL, label: 'rory', readonly: true };
