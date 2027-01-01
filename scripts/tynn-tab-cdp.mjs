@@ -268,7 +268,8 @@ function boardBody(repositoryId) {
         claims: { mode: 'optional', policy: 'any', can_assign: true },
         repository: repositoryId === null ? null : { id: repositoryId, name: 'example/sample-app', rules_url: RULES_URL },
         wip: { count: 4, limit: null, per_agent: null, counts: ['running', 'awaiting_review', 'blocked'] },
-        next: null, pull_url: null,
+        // Tynn says whether this person may change the board (Tynn #1816).
+        next: null, pull_url: null, can_act: !tynn.onlyReads,
     };
 }
 
@@ -282,6 +283,7 @@ const featuresBody = () => ({
 });
 const tynn = {
     mode: 'match', seq: 0, log: [], triaged: false,
+    onlyReads: false,
     deleted: [], repository: { ...OLD_REPOSITORY },
     s45: { state: 'ready', revision: 1, transitions: [], runs: [], evidence: [], sent: {}, tasks: [{ id: 't-101', task_number: 101, title: 'List every shortcut', status: 'done', order: 1 }] },
     spike7: { decided: null, sent: null },
@@ -1114,6 +1116,16 @@ try {
     })())`) ?? '{}');
     check(fit.tab !== null && fit.form !== null && fit.form <= fit.tab + 1 && fit.del !== null && fit.del <= fit.tab + 1 && fit.delWidth > 0, 'A10b-the-open-issue-fits-the-tab-delete-in-sight', JSON.stringify(fit));
     await shot('4-issues');
+    // Deleting an issue asks first, in place, and says it is for good; Keep leaves it where it is (Tynn #1816).
+    const issueDelete = (sel) => ev((q) => { const el = document.querySelector(q); el?.scrollIntoView({ block: 'center' }); el?.click(); return Boolean(el); }, sel);
+    await issueDelete('[data-issue-action="delete"]');
+    const issueAsks = await waitFor('the issue delete question', `/for good/i.test(document.querySelector('[data-issue-delete-confirm]')?.innerText ?? '')`, 10_000);
+    await ev(`document.querySelector('[data-issue-delete-confirm]')?.scrollIntoView({ block: 'center' })`);
+    await shot('4e-issue-delete-asks');
+    const sentNone = !tynn.log.some((e) => e.method === 'DELETE');
+    await issueDelete('[data-issue-delete-keep]');
+    const issueKept = await waitFor('the question closed', `!document.querySelector('[data-issue-delete-confirm]') && Boolean(document.querySelector('[data-issue-form="i1"] [data-issue-action="delete"]'))`, 10_000);
+    check(Boolean(issueAsks) && sentNone && Boolean(issueKept), 'A10c-deleting-an-issue-asks-first-and-keep-keeps-it', JSON.stringify({ issueAsks: Boolean(issueAsks), sentNone, issueKept: Boolean(issueKept) }));
     // A button that can be pressed and one that cannot are told apart at a glance, in both looks (Tynn #1720): the confirm is
     // pale until its form is filled, and stands beside a Save that cannot be pressed because the title is empty.
     const typeInto = (sel, text) => ev((q, t) => {
@@ -1364,7 +1376,7 @@ try {
     check(laneChecks.length === 3 && laneChecks.every((c) => c.ok), 'C11-no-lane-is-cut-beside-the-open-slice-panel', JSON.stringify(laneChecks));
     const freshOpen = await openProposed('s-47');
     await press('[data-tynn-detail="s-47"] [data-tynn-slice-delete]');
-    const asks = await waitFor('the delete confirm', `/cannot be undone/i.test(document.querySelector('[data-tynn-detail="s-47"] [data-tynn-delete-confirm]')?.innerText ?? '')`, 10_000);
+    const asks = await waitFor('the delete confirm', `/Archive[^]*can be restored/i.test(document.querySelector('[data-tynn-detail="s-47"] [data-tynn-delete-confirm]')?.innerText ?? '')`, 10_000);
     await shot('12b-delete-confirm');
     await press('[data-tynn-detail="s-47"] [data-tynn-delete-confirm] [data-tynn-delete-yes]');
     const deletedGone = await waitFor('#47 gone', `!document.querySelector('[data-tynn-detail="s-47"]') && !document.querySelector('[data-tynn-open="s-47"]') && !document.querySelector('[data-tynn-detail-refused]')`, 15_000);
@@ -1376,6 +1388,23 @@ try {
     const lane = await ev(`[...document.querySelectorAll('[data-tynn-column="proposed"] [data-tynn-open]')].map((e) => e.getAttribute('data-tynn-open')).join(',')`);
     check(lane === 's-48', 'C10-the-proposed-lane-has-48-and-not-47-after-the-delete', `proposed: ${lane}`);
     await shot('12c-deleted');
+
+    // A person who may only read, on the whole project's board: the Slice is there to read, and nothing on the board or in
+    // the Slice changes anything (Tynn #1816). CONTROL: a moment before, the same Slice had its buttons.
+    const CHANGES = '[data-tynn-verb], [data-tynn-pull-next], [data-tynn-new], [data-tynn-new-release], [data-tynn-slice-edit], [data-tynn-slice-move], [data-tynn-slice-delete], [data-tynn-accept], [data-tynn-reject], [data-tynn-task-new], [data-tynn-task-edit], [data-tynn-task-verb]';
+    const changers = () => ev((q) => document.querySelectorAll(q).length, CHANGES);
+    await press('[data-tynn-open="s-45"]');
+    await waitFor('the Slice to read', `Boolean(document.querySelector('[data-tynn-detail="s-45"]'))`, 15_000);
+    const before = await changers();
+    tynn.onlyReads = true;
+    await press('[data-tynn-refresh]');
+    const onlyReads = await waitFor('Read only', `Boolean(document.querySelector('[data-tynn-read-only]')) && Boolean(document.querySelector('[data-tynn-detail="s-45"]'))`, 15_000);
+    const after = await changers();
+    check(before > 0 && Boolean(onlyReads) && after === 0, 'C12-a-person-who-may-only-read-sees-nothing-that-changes-something', `before ${before}, after ${after}`);
+    await shot('12d-read-only-slice');
+    tynn.onlyReads = false;
+    await press('[data-tynn-refresh]');
+    await waitFor('the board to change again', `!document.querySelector('[data-tynn-read-only]')`, 15_000);
 
     // ── R. A REPOSITORY'S FORM OFFERS ONLY WHAT DOES SOMETHING (Tynn #1366) ──
     const mouse = async (selector) => {
