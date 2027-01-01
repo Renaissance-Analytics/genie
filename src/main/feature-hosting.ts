@@ -5,6 +5,7 @@ import type { FeaturePorts, FeatureState } from './feature-ipc.js';
 import type { HostingApi } from './hosting-host.js';
 import type { HostedProcess } from './process-book.js';
 import { ROW_LOG_LINES } from '../core/output-tail.js';
+import { pageOnSite } from '../core/site-reach.js';
 import type { SitePin } from './php-versions.js';
 import { readySiteForYourBrowser, runReachSetup } from './site-reach-open.js';
 import {
@@ -216,7 +217,7 @@ export async function applyHostingFeatureAction(services: HostingFeatureServices
                 trustCertificate: () => services.trustCertificate(),
                 syncHosts: () => services.syncHosts(),
             }, host);
-            await ports.openExternal(url);
+            await ports.openExternal(pageOnSite(url, action.page));
             break;
         }
         case 'hosting.createSite': {

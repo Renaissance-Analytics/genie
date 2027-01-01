@@ -182,13 +182,13 @@ describe('the store sends the person to the Deck', () => {
         await press('install-from-folder');
     };
 
-    it('the install says it waits for the answer on the Deck; the store itself offers no Allow', async () => {
+    it('the install says it waits for the answer on the Dashboard; the store itself offers no Allow', async () => {
         let finish: (v: unknown) => void = () => undefined;
         api.install.mockReturnValueOnce(new Promise((ok) => { finish = ok; }));
         await start();
         expect(q('[data-gapp-review]')!.textContent).not.toMatch(/Allow/);
         await press('request-install');
-        expect(q('[data-gapp-progress]')!.textContent).toMatch(/Deck/);
+        expect(q('[data-gapp-progress]')!.textContent).toMatch(/on the Dashboard to install/);
         act(() => { finish({}); });
         await settle();
         expect(q('[data-gapp-success]')).not.toBeNull();

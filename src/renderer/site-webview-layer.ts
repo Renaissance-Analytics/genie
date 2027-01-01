@@ -26,6 +26,7 @@ interface LayerElement {
     reload?(): void;
     goBack?(): void;
     goForward?(): void;
+    getURL?(): string;
     canGoBack?(): boolean;
     canGoForward?(): boolean;
     addEventListener?(event: string, listener: () => void): void;
@@ -39,6 +40,8 @@ export interface SiteWebviewLayer {
     reload(panelKey: string): void;
     back(panelKey: string): void;
     forward(panelKey: string): void;
+    /** Where on the site the panel's page is now; null while it has none (Tynn #1763). */
+    pageOf(panelKey: string): string | null;
     /** What the panel's page can do, as it changes. Answers the leaving function. */
     onState(panelKey: string, listener: (state: SiteState) => void): () => void;
     retainIn(workspaceId: string, keep: ReadonlySet<string>): void;
@@ -73,7 +76,7 @@ export function siteWebviewLayer(options: { readonly doc: LayerDocument; readonl
     const refusedListeners = new Map<string, Set<(why: Refused | null) => void>>();
     const refused = (panelKey: string, why: Refused | null): void => { for (const listener of [...(refusedListeners.get(panelKey) ?? [])]) listener(why); };
     const poppedListeners = new Map<string, Set<(out: boolean) => void>>();
-    const pages = new Map<string, { back(): void; forward(): void }>();
+    const pages = new Map<string, { back(): void; forward(): void; at(): string | null }>();
     const safely = (fn: (() => void) | undefined): void => { try { fn?.(); } catch { /* Electron throws until the page's dom-ready */ } };
 
     const createView = (panelKey: string): PanelViewPort => {
@@ -89,6 +92,7 @@ export function siteWebviewLayer(options: { readonly doc: LayerDocument; readonl
         pages.set(panelKey, {
             back: () => safely(() => element?.goBack?.()),
             forward: () => safely(() => element?.goForward?.()),
+            at: () => { let url: string | null = null; safely(() => { url = element?.getURL?.() || null; }); return url; },
         });
         const none = { x: 0, y: 0, width: 0, height: 0 };
         let box: Required<Bounds> = { ...none, seen: none };
@@ -147,6 +151,7 @@ export function siteWebviewLayer(options: { readonly doc: LayerDocument; readonl
         reload(panelKey) { views.reload(panelKey); },
         back(panelKey) { pages.get(panelKey)?.back(); },
         forward(panelKey) { pages.get(panelKey)?.forward(); },
+        pageOf(panelKey) { return pages.get(panelKey)?.at() ?? null; },
         onState(panelKey, listener) {
             const set = listeners.get(panelKey) ?? new Set();
             listeners.set(panelKey, set);
