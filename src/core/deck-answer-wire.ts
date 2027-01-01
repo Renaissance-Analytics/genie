@@ -10,7 +10,8 @@ import type { DeckItem } from './deck.js';
  * the note quotes, the agent the note reaches, the options an answer must be one of. A client's copy of the item could
  * be stale, large or forged; none of that may decide what was approved.
  */
-export type DeckItemRef = Pick<DeckItem, 'id'> & { readonly revision?: number | undefined };
+/** `typed`: the names of what a deployment plan destroys, as the person typed them. The host compares them with its own plan (Tynn #874). */
+export type DeckItemRef = Pick<DeckItem, 'id'> & { readonly revision?: number | undefined; readonly typed?: readonly string[] | undefined };
 
 /** No longer on the host's Deck: answered, dismissed, withdrawn — or never one of its items (main/deck-answer.ts). */
 export const DECK_ITEM_GONE = 'This is no longer waiting here: it was answered, dismissed or withdrawn. Nothing was sent.';
@@ -40,8 +41,8 @@ export function deckAnswerNotes(action: { readonly note?: unknown; readonly note
 }
 
 /** The item as an answer names it: its id, and its revision when it has one. */
-export function deckItemRef(item: { readonly id: string; readonly revision?: number | undefined }): DeckItemRef {
-    return typeof item.revision === 'number' ? { id: item.id, revision: item.revision } : { id: item.id };
+export function deckItemRef(item: { readonly id: string; readonly revision?: number | undefined; readonly typed?: readonly string[] | undefined }): DeckItemRef {
+    return { id: item.id, ...(typeof item.revision === 'number' ? { revision: item.revision } : {}), ...(item.typed && item.typed.length > 0 ? { typed: [...item.typed] } : {}) };
 }
 
 type AnyAction = { readonly kind: string };
@@ -52,7 +53,7 @@ type AnyAction = { readonly kind: string };
  */
 export function deckActionForWire<A extends AnyAction>(action: A): A {
     if (action.kind !== 'deck.answer' && action.kind !== 'deck.answerForm') return action;
-    const a = action as unknown as { item: { id: string; revision?: number }; optionId?: string; note?: string; selections?: string[][]; notes?: string[]; images?: unknown };
+    const a = action as unknown as { item: { id: string; revision?: number; typed?: readonly string[] }; optionId?: string; note?: string; selections?: string[][]; notes?: string[]; images?: unknown };
     const refusal = deckNoteRefusal(deckAnswerNotes(a));
     if (refusal) throw new Error(refusal);
     if (action.kind === 'deck.answer') {
