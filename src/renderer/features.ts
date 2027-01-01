@@ -424,7 +424,7 @@ export interface FeatureData {
     /** What is kept beside the agents' chats on the machine Genie runs on, and the limit (Tynn #1526); absent/`null` = it cannot be read here. */
     readonly kept?: KeptView | null;
     /** What's New for the running version, once (Tynn #762); `null`/absent = nothing to show. */
-    readonly whatsNew?: { version: string; notes: string } | null;
+    readonly whatsNew?: import('../core/whats-new.js').WhatsNew | null;
     /** The running version (Tynn #763: the header shows it); absent/`null` = not known yet. */
     readonly version?: string | null;
     /** GENIE MAIL, the sidebar Inbox (Tynn #1135): Mailpit's unread count; `list`/`message`/`pictures` answer `mail.list`/`mail.read`/`mail.pictures`. Absent/`null` = no Genie Mail here. */
@@ -579,7 +579,8 @@ export type FeatureAction =
     | { kind: 'hangNotice.dismiss' }
     | { kind: 'rendererNotice.dismiss' }
     | { kind: 'hangNotice.stopAll' }
-    | { kind: 'whatsNew.close'; version: string }
+    /** `seen`: under the launcher, the build of each part that was shown (Tynn #1075). */
+    | { kind: 'whatsNew.close'; version: string; seen?: import('../core/whats-new.js').PartBuilds }
     | { kind: 'knowledge.search'; query: string }
     | { kind: 'knowledge.openAdd'; workspaceId?: string }
     | { kind: 'knowledge.cancelForm' }
