@@ -97,7 +97,7 @@ interface Session {
     grant: HostGrant;
     token: string;
     readonly messages: Set<(text: string) => void>;
-    readonly closes: Set<() => void>;
+    readonly closes: Set<(ended?: true) => void>;
     /** What RemoteHost was handed for it: who this session is there (Tynn #1261). */
     connection: ServerConnection | null;
     /** Its open site streams (relay-site.ts). */
@@ -165,7 +165,8 @@ export function relayHostLink(deps: RelayHostLinkDeps): RelayHostLink {
         }
     };
 
-    const forget = (sid: string) => {
+    /** `ended`: refused or taken back, not lost. */
+    const forget = (sid: string, ended?: true) => {
         const pending = pendingPop.get(sid);
         if (pending) clearTimeout(pending.timer);
         pendingPop.delete(sid);
@@ -181,13 +182,14 @@ export function relayHostLink(deps: RelayHostLinkDeps): RelayHostLink {
         if (session.again) clearTimeout(session.again);
         if (session.until) clearTimeout(session.until);
         session.sites.end();
-        for (const l of session.closes) l();
+        for (const l of session.closes) l(ended);
     };
 
     const reject = (sid: string, reason: string, code: 'grant' | 'e2e' = 'grant') => {
         deps.log?.(`relay member ${sid} ended: ${reason}`);
         sendControl({ kind: 'error', sid, code, reason });
-        forget(sid);
+        // Tynn having been silent says nothing of whether it may come in.
+        forget(sid, reason === TYNN_SILENT ? undefined : true);
     };
 
     /** The answer may have changed: every open stream is judged again, and one that is refused now ends, in words. */
@@ -230,7 +232,9 @@ export function relayHostLink(deps: RelayHostLinkDeps): RelayHostLink {
         const connection: ServerConnection = {
             remoteAddress: `relay:${grant.name ?? grant.sub}`,
             // Which person a guest is, for who their agents' mail is from (Tynn #1268): Tynn's account, as a hash.
-            preAuth: { ...who.principal, ...(who.principal.isOwner || who.principal.mail ? {} : { guest: guestOf(grant.sub) }) },
+            preAuth: { ...who.principal, ...(who.principal.isOwner || who.principal.mail ? {} : { guest: guestOf(grant.sub) }),
+                // An own device that is asked about: by what it proved, the same connection is known when it comes back (Tynn #1117).
+                ...(who.principal.isOwner && who.principal.station === undefined && grant.confirmationKeyThumbprint ? { key: grant.confirmationKeyThumbprint } : {}) },
             recheck: () => look(sid, session),
             maxFrameBytes: E2E_REST_TEXT_MAX_BYTES,
             // The relay's size cap (Tynn #579): a frame over it is a refusal or not sent, never a disconnect.

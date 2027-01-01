@@ -1742,7 +1742,7 @@ async function main(): Promise<void> {
     /** Mail with their agents (Tynn #1556), told of each change of the contacts; set below. */
     let contactMailNow: ContactMail | null = null;
     /** How many people on this machine's list are not let in yet (Tynn #1117); set once the list can be read, below. */
-    let lookWhoIsHeld: () => void = () => {};
+    let lookWhoIsHeld: (now?: true) => void = () => {};
     /** Said once remote access, this machine's lock and its shared sites stand, below: Tynn may answer before that (Tynn #1732). */
     let letsPeopleIn!: () => void;
     const relayHostService: RelayHostService = new RelayHostService({
@@ -1856,6 +1856,7 @@ async function main(): Promise<void> {
         schedule: tynnTimer,
         onChange: () => { featureChanged(); contactMailNow?.changed(); contactsPort.changed(); },
         onLost: () => { relayHostService.judge(); },
+        onAccess: () => { lookWhoIsHeld(true); },
         agents: () => hostRegistry.ownAgents(),
         log: say,
     }).then(async (contacts) => { hostContactsNow = contacts; stores.onEvent((event) => { if (event.store !== 'registry') return; contacts.agentsChanged(); contactMailNow?.agentsChanged(); }); await contacts.look(); return contacts; }).catch((error: unknown) => { say(`the contacts could not open: ${error instanceof Error ? error.message : String(error)}`); return null; });
@@ -2070,7 +2071,7 @@ async function main(): Promise<void> {
     machineLock.onChange((lock) => remoteAccessHost.remote.setMachineLock(lock));
     machineLock.start();
     void tynnOpening.then((account) => {
-        account.onChange(() => { void relayHostService.register().then(() => machineLock.start(), () => machineLock.start()); machineLock.look(); });
+        account.onChange(() => { void relayHostService.register().then(() => machineLock.start(), () => machineLock.start()); machineLock.look(); if (!account.status().signedIn) remoteAccessHost.remote.forgetLetIn(); });
         machineLock.start();
     }, () => {});
     // What a share link's guest may open, and is shown (Tynn #1261): this host's own registry and front door, nothing else.
@@ -2084,7 +2085,7 @@ async function main(): Promise<void> {
     const remoteWatch = remoteWatchFeed({ read: () => remoteWatchOf(remoteAccessHost.status()), onChange: (listener) => remoteAccessHost.onChange(listener) });
     // OFF BY DEFAULT (Tynn #820): the listener runs only while `remote_access` is on, applied at boot and on every change.
     let remoteAccessService: RemoteAccessService | null = null;
-    const remoteSwitch = remoteAccess({ listener: remoteListen, enabled: () => settings.snapshot().remote_access === true, onChange: () => { remoteAccessService?.pushStatus(); void relayHostService.apply(); remoteReport.check(); if (settings.snapshot().remote_access === true) machineLock.start(); } });
+    const remoteSwitch = remoteAccess({ listener: remoteListen, enabled: () => settings.snapshot().remote_access === true, onChange: () => { if (!remoteOn()) remoteAccessHost.remote.forgetLetIn(); remoteAccessService?.pushStatus(); void relayHostService.apply(); remoteReport.check(); if (settings.snapshot().remote_access === true) machineLock.start(); } });
     remoteAccessService = new RemoteAccessService(remoteAccessHost, {
         switch: { ...remoteSwitch, stop: () => remoteListen.stop() },
         send: (owner, event) => engineRef?.remoteAccessEvent(owner, event),

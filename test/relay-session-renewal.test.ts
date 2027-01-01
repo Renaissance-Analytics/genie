@@ -246,6 +246,44 @@ describe('a grant that is renewed for the owner (Tynn #1117)', () => {
     });
 });
 
+describe('what the host is told of a connection, for when it is lost for a moment (Tynn #1117)', () => {
+    const owner = (over: Record<string, unknown> = {}) => tynn.signs((pop) => ({ cnf: { jkt: thumbprint(pop) }, sub: 'user_1', src: 'owner', share_origin: undefined, scope: ['host:all'], ...over }));
+
+    it('the key an own device proved, of nobody else', async () => {
+        owner();
+        const { pop } = await guest();
+        expect(connections.at(-1)!.preAuth).toMatchObject({ isOwner: true, key: thumbprint(pop.publicJwk) });
+        owner({ src_ws: 'ws_laptop' });
+        await guest();
+        expect(connections.at(-1)!.preAuth).toMatchObject({ isOwner: true, station: 'ws_laptop' });
+        expect(connections.at(-1)!.preAuth).not.toHaveProperty('key');
+        tynn.signs((pop) => ({ cnf: { jkt: thumbprint(pop) } }));
+        await guest();
+        expect(connections.at(-1)!.preAuth).toMatchObject({ isOwner: false });
+        expect(connections.at(-1)!.preAuth).not.toHaveProperty('key');
+    });
+
+    it('lost when the device went, or Tynn gave no answer for too long; ended when its access was taken back', async () => {
+        const ends: Array<true | undefined> = [];
+        const comes = async () => { owner(); const g = await guest(); connections.at(-1)!.onClose((e) => { ends.push(e); }); return g; };
+        (await comes()).transport.close();
+        await settle();
+        expect(ends).toEqual([undefined]);
+        await comes();
+        silent = true;
+        await vi.advanceTimersByTimeAsync(15 * 60_000);
+        await settle();
+        expect(ends).toEqual([undefined, undefined]);
+        silent = false;
+        // The stand-in's one visit is over by then.
+        tynn = fakeTynn();
+        await comes();
+        tynn.revokeLink();
+        await link.revalidate();
+        expect(ends).toEqual([undefined, undefined, true]);
+    });
+});
+
 /**
  * A CONTACT'S MAIL SESSION LASTS WHILE NOTHING CHANGED (Tynn #1556). Whoever looks at a session again, or renews it, has to ask who
  * this machine's contacts are, as its admission does: a look that forgets to (`principalOf` without `knowsContact`) finds a stranger,

@@ -57,6 +57,9 @@ export function waitsForAllow(who: Pick<PreAuth, 'isOwner' | 'station' | 'mail'>
     return who.mail !== true && !(who.isOwner && typeof who.station === 'string' && who.station !== '');
 }
 
+/** How long after it was lost a connection that was let in may come back without another Allow (Tynn #1117): as long as its window dials again by itself. */
+export const COMES_BACK_MS = 5 * 60_000;
+
 /** What the RemoteHost needs of the confirm: ask, and withdraw the question if the device leaves. */
 export interface PairConfirm {
     ask(input: { label: string; from: string; replaces?: { id: string; label: string } | null; guest?: GuestReach; own?: true }): { id: string; expiresAt: number; answer: Promise<PairAnswer> };

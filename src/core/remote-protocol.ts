@@ -712,6 +712,11 @@ export interface PreAuth {
     readonly relationship?: string;
     /** WHICH PERSON a guest is (Tynn #1268): `guest-<hash>` of the account their grant names. Absent for the owner. */
     readonly guest?: string;
+    /**
+     * The key an own device that is no registered computer proved (the grant's `cnf.jkt`), by which a connection that was lost for a
+     * moment is known again (Tynn #1117). Made for the connection, so it says nothing of the device later. Absent for everyone else.
+     */
+    readonly key?: string;
     /** A guest who was given access, not one who holds a share link (Tynn #1117): what the card that asks about them says. */
     readonly given?: true;
     /** Only with `kind: 'local'`: which window the door admitted. Absent = not known to be this machine's own (Tynn #578). */
@@ -916,6 +921,8 @@ export interface ClientTransport {
 }
 
 export interface ServerConnection extends ClientTransport {
+    /** `ended`: its way in was taken back or refused, where nothing said means it was lost, or its own side left (Tynn #1117). */
+    onClose(listener: (ended?: true) => void): () => void;
     readonly remoteAddress: string;
     /** Set by the admitting transport. A local proof accepts only `local`; a relay proof accepts only `relay`. */
     readonly preAuth?: PreAuth;

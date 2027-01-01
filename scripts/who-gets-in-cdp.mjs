@@ -43,10 +43,12 @@ setTimeout(() => { check(false, 'the-18-min-cap'); void over(); }, 18 * 60_000).
 
 // ── TYNN ──
 const at = (days) => new Date(Date.now() + days * 86_400_000).toISOString();
-const share = (id, grantee_name, grantee_email, capability, workspaces, days, held = null) => ({ id, grantee_name, grantee_email, capability, all_workspaces: workspaces === null, workspace_ids: workspaces ?? [], created_at: at(-days), held });
+// As Tynn says it: the example its contract pins for the date Genie speaks.
+const THIS = JSON.parse(readFileSync(new URL('../contracts/tynn-rest/2026-12-31/shapes.json', import.meta.url), 'utf8')).bodies.this_workstation.example;
+const share = (id, grantee_name, grantee_email, capability, workspaces, days, held = false) => ({ ...THIS.shares[1], id, grantee_name, grantee_email, capability, all_workspaces: workspaces === null, workspace_ids: workspaces ?? [], created_at: at(-days), held });
 const tynn = { shares: [
-    share('sh_mara', 'Mara Lindqvist', 'mara@example.com', 'control', null, 104), share('sh_tobias', 'Tobias Renner', 'tobias@example.com', 'control', [SHOP], 83, { since: at(-9) }),
-    share('sh_ines', 'Ines Okafor', 'ines@example.com', 'readonly', [SHOP], 82, { since: at(-9) }), share('sh_kim', 'Kim Aalto', 'kim@example.com', 'control', [SHOP], 12),
+    share('sh_mara', 'Mara Lindqvist', 'mara@example.com', 'control', null, 104), share('sh_tobias', 'Tobias Renner', 'tobias@example.com', 'control', [SHOP], 83, true),
+    share('sh_ines', 'Ines Okafor', 'ines@example.com', 'readonly', [SHOP], 82, true), share('sh_kim', 'Kim Aalto', 'kim@example.com', 'control', [SHOP], 12),
 ] };
 const answers = (method, path, _body, side) => (side === 'host' && method === 'GET' && path === '/api/v1/this-workstation' ? [200, {
     workstation: { id: HOST_WORKSTATION, name: 'Studio PC', is_local: true, status: 'active' }, manage_url: `https://tynn.ai/workstations/${HOST_WORKSTATION}?tab=access`, shares: tynn.shares, accepted_invites: [], links: [],
@@ -112,6 +114,19 @@ async function ownComputer() {
     await uncover(g.viewer, there); await shot(there, '03-the-device-waits'); await uncover(g.host);
     check(await click(mine, ALLOW) && await until(() => isIn(there), 30_000), '2d-after-Allow-it-is-in');
     check(await there.evaluate(() => window.genieTestRemote?.state()?.isOwner ?? null) !== false, '2e-with-its-owners-rights');
+    // Its network is gone for a moment: it comes back by itself, and nobody is asked.
+    const joined = g.relay.asked.length;
+    g.relay.drop();
+    check(await until(async () => !(await isIn(there)), 20_000, 50), '2f-CONTROL-its-connection-was-lost');
+    asked = false;
+    check(await until(async () => { asked ||= await mine.evaluate((s) => document.querySelector(s) !== null, CARD); return isIn(there); }, 60_000), '2g-it-is-back-by-itself', `${g.relay.asked.length - joined} | ${await text(there, 'body')}`);
+    check(!asked && !(await mine.evaluate((s) => document.querySelector(s) !== null, CARD)), '2h-and-nobody-was-asked-again');
+    await leave(there);
+    // Closed by its person, it is another visit.
+    await uncover(g.viewer);
+    there = await g.dial();
+    await uncover(g.host);
+    check(await has(mine, CARD, 60_000) && !(await isIn(there)) && await click(mine, DENY), '2i-opened-again-it-asks');
     await leave(there);
 
     // ── A PERSON WHO WAS GIVEN ACCESS ──
@@ -190,10 +205,31 @@ async function ownComputer() {
 
     // Let in on tynn.ai: whoever comes back to this window sees it.
     await go(mine, 'genie://settings/access'); await has(mine, '[data-access-waiting]');
-    tynn.shares = tynn.shares.map((s) => ({ ...s, held: null }));
+    tynn.shares = tynn.shares.map((s) => ({ ...s, held: false }));
     await mine.evaluate(() => { window.dispatchEvent(new Event('focus')); return true; });
     check(await gone(mine, '[data-access-waiting]', 20_000) && await gone(mine, '[data-not-let-in]', 20_000), '6-let-in-there-every-sign-goes-when-the-window-is-looked-at-again');
     await shot(mine, '14-all-let-in');
+
+    // ── SOMEBODY WITH SEVERAL WORKSPACES ── cannot come in yet, let in or not: said as tynn.ai says it.
+    const SEVERAL = 'Access to several workspaces does not work yet, so this person cannot connect. Take it away, and give them one workspace on tynn.ai instead.';
+    const noor = { ...share('sh_noor', 'Noor Haddad', 'noor@example.com', 'control', [SHOP, 'sample'], 40, true), several_workspaces: true };
+    const list = async (shares) => { tynn.shares = shares; await go(mine, 'genie://dashboard'); await go(mine, 'genie://settings/access'); return has(mine, '[data-access-several]', 20_000); };
+    const allIn = tynn.shares;
+    check(await list([...allIn, noor]) && await text(mine, '[data-access-several]') === SEVERAL, '6b-several-workspaces-say-that-they-do-not-work-yet', await text(mine, '[data-access-several]'));
+    check(await text(mine, '[data-access-waiting-words]') === '1 person on this list is not let in yet.' && (await text(mine, '[data-access-waiting]') ?? '').includes('See on tynn.ai'), '6c-and-nobody-is-told-to-let-them-in', await text(mine, '[data-access-waiting]'));
+    await list([...allIn.map((s) => (s.id === 'sh_tobias' ? { ...s, held: true } : s)), noor]);
+    check(await until(async () => await text(mine, '[data-access-waiting-words]') === '2 people on this list are not let in yet. 1 of them can connect once you let them in.', 20_000), '6d-beside-one-who-can-be-let-in', await text(mine, '[data-access-waiting]'));
+    for (const [width, height] of [[1440, 900], [390, 844]]) {
+        await mine.size(width, height); await sleep(600);
+        for (const to of ['dark', 'light']) {
+            await theme(mine, to);
+            await mine.evaluate(() => { document.querySelector('[data-access-several]')?.scrollIntoView({ block: 'center' }); return true; });
+            await shot(mine, `15-several-workspaces-${width}-${to}`, width);
+            const over = await mine.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+            check(over <= 0, `6e-nothing-runs-out-${width}-${to}`, over);
+        }
+    }
+    await mine.size(1440, 900); await theme(mine, 'dark');
     await endAll('own');
 }
 
@@ -213,6 +249,7 @@ async function cloudWorkstation() {
     let owner = await g.dial();
     check(await until(() => isIn(owner), 60_000), '8b-the-owner-comes-in-without-a-question', await text(owner, 'body'));
     check(await has(owner, CARD, 20_000), '8c-and-sees-who-waits');
+    check(await until(async () => /^Waiting for .* to let you in/.test(await text(guest, WAITS) ?? ''), 20_000), '8c-and-the-guest-reads-that-somebody-can-answer', await text(guest, WAITS));
     const card = await text(owner, CARD) ?? '';
     check(/Let Second Person in\?/.test(card) && /wants to connect to .+, with the access you gave/.test(card) && !/this computer/.test(card), '8d-the-card-names-the-machine', card);
     await shot(owner, '21-the-owner-is-asked-dark');

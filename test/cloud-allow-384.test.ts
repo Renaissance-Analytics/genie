@@ -60,6 +60,23 @@ describe('a cloud workstation', () => {
         expect((await kim.taken()).some((m) => m.kind === 'welcome')).toBe(true);
     });
 
+    it('who waits hears it when an owner comes, and when the last one goes', async () => {
+        const kim = await come(KIM);
+        const pairing = { kind: 'pairing', host: 'aion', expiresAt: 1_000_000 + PAIR_CONFIRM_MS, guest: true };
+        const one = await come(OWNER);
+        expect(await kim.taken()).toEqual([pairing]);
+        // A second one changes nothing for them, nor does one of two going.
+        const two = await come({ ...OWNER, station: 'ws_desk' });
+        one.close(); await one.taken();
+        expect(await kim.taken()).toEqual([]);
+        d.clock.advance(30_000);
+        two.close(); await two.taken();
+        expect(await kim.taken()).toEqual([{ ...pairing, nobodyThere: true }]);
+        // One who cannot answer is nobody to wait for.
+        await come({ ...OWNER, readonly: true });
+        expect(await kim.taken()).toEqual([]);
+    });
+
     it('nobody came to answer: the words say so', async () => {
         const kim = await come(KIM);
         d.clock.advance(PAIR_CONFIRM_MS);

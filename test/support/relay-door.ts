@@ -74,9 +74,10 @@ export async function door(hostName = 'studio') {
     approvals.onChange(() => { emit?.('features', features()); });
     return {
         host, approvals, clock, devices, pins, acted,
-        connect: (pre?: PreAuth, close: () => void = () => {}): Wire => {
+        /** `onEnd`: handed what the host listens for the end with, to end the connection as the relay does. */
+        connect: (pre?: PreAuth, close: () => void = () => {}, onEnd?: (end: (ended?: true) => void) => void): Wire => {
             const pair = inMemoryPair();
-            for (const cb of connections) cb({ ...pair.server, remoteAddress: pre ? `relay:${pre.label}` : '100.101.7.9', ...(pre ? { preAuth: pre } : {}) });
+            for (const cb of connections) cb({ ...pair.server, onClose: (l) => { onEnd?.(l); return pair.server.onClose(l); }, remoteAddress: pre ? `relay:${pre.label}` : '100.101.7.9', ...(pre ? { preAuth: pre } : {}) });
             const w = wire(pair.client);
             return { ...w, close: () => { close(); w.close(); } };
         },

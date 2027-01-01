@@ -54,7 +54,7 @@ import { fitDetail, roomForRows } from '../core/window-fit.js';
 import { CAP_AGENT_WINDOW, CAP_ANSWER_PARTS, CAP_UNSUPPORTED_RESULT, SUPPORT_WINDOW_DAYS, negotiate, offerOf, remoteOffer, supports, type HostUpdateAnswer, type Negotiated, type ProtocolOffer } from '../core/protocol-version.js';
 import { CAP_ELEVATION_PROMPT, CAP_IDENTITY_PROMPT, type ELEVATION_EVENT } from '../core/elevation.js';
 import type { Device, DeviceStore } from './remote-devices.js';
-import { asksToComeIn, guestRefusal, pairRefusal, waitsForAllow, type PairConfirm, type PairRequest } from '../core/pair-confirm.js';
+import { COMES_BACK_MS, asksToComeIn, guestRefusal, pairRefusal, waitsForAllow, type PairConfirm, type PairRequest } from '../core/pair-confirm.js';
 import type { DriveMode } from '../core/connected-here.js';
 import { DEVICE_EXPIRY_DAYS } from '../core/device-expiry.js';
 import { UploadStaging, nextWindow, openWindow, widenWindow, type WatchOptions, type WindowState, type WireRow } from '../core/mobile-wire.js';
@@ -273,6 +273,8 @@ interface Connection {
     deviceId: string | null;
     /** The "Pair this device?" prompt this connection is waiting on (q_8c07b142); withdrawn if it hangs up. */
     pendingPair: string | null;
+    /** What somebody who waits to come in was last told (Tynn #1117), to tell them when it changes. */
+    waits: { readonly expiresAt: number; readonly nobodyThere: boolean } | null;
     /** `mobile`: a phone (genie#1346) — the snapshot and its watched agents only, no terminals. */
     profile: 'mobile' | null;
     /** Only the local frame door proves this; a hello alone never does. */
@@ -461,6 +463,8 @@ export class RemoteHost {
     #locked = false;
     /** A cloud machine (Tynn #1323): only ever reached from somewhere else, so a lock would leave nobody a way to change it. */
     #neverLocks = false;
+    /** The own devices let in by Allow, by the key each proved (Tynn #1117): `until` is null while it is connected. In memory only. */
+    readonly #letIn = new Map<string, { readonly readonly: boolean; until: number | null }>();
     /** A cloud workstation (Tynn #1567): reached through Tynn whatever the `remote_access` setting says. Known before anybody can ask. */
     #alwaysOn = false;
     /**
@@ -679,6 +683,7 @@ export class RemoteHost {
     }
 
     #changed(): void {
+        this.#tellWhoWaits();
         for (const l of this.#changeListeners) l();
     }
 
@@ -731,6 +736,7 @@ export class RemoteHost {
     setMachineLock(lock: MachineLockView | null): void {
         const before = this.#machineLock;
         this.#machineLock = lock;
+        if (lock !== null) this.forgetLetIn();
         if (lock !== null && before === null) {
             this.#pins.cancel();
             this.#endPin('used', false);
@@ -925,6 +931,44 @@ export class RemoteHost {
         return this.#alwaysOn && ![...this.#connections.values()].some((c) => this.#answersHere(c));
     }
 
+    /** Who waits to come in hears when somebody who could let them in comes, or the last one goes. */
+    #tellWhoWaits(): void {
+        const waiting = [...this.#connections.values()].filter((c) => c.pendingPair !== null && c.waits !== null);
+        if (waiting.length === 0) return;
+        const nobodyThere = this.#nobodyThere();
+        for (const c of waiting) if (c.waits!.nobodyThere !== nobodyThere) this.#sayWaits(c, c.waits!.expiresAt, nobodyThere);
+    }
+
+    #sayWaits(connection: Connection, expiresAt: number, nobodyThere: boolean): void {
+        connection.waits = { expiresAt, nobodyThere };
+        this.#send(connection, { kind: 'pairing', host: this.#hostName, expiresAt, guest: true, ...(nobodyThere ? { nobodyThere: true as const } : {}) });
+    }
+
+    /**
+     * THE SAME CONNECTION, BACK AFTER A MOMENT (Tynn #1117): an own device that Allow let in, proving the same key again while it
+     * is still here or soon after it was lost. A guest has no such key here (relay-host.ts), and is not one whatever they say.
+     */
+    #cameBack(pre: PreAuth): boolean {
+        const was = pre.isOwner && pre.key !== undefined ? this.#letIn.get(pre.key) : undefined;
+        if (!was || was.readonly !== pre.readonly || (was.until !== null && this.#now() > was.until)) return false;
+        was.until = null;
+        return true;
+    }
+
+    /** Nobody who was let in comes back without another Allow: this computer was locked, or is signed out of Tynn. */
+    forgetLetIn(): void {
+        this.#letIn.clear();
+    }
+
+    /** One that was let in went. Lost, it may come back for a moment; ended, it may not. */
+    #letInLeft(connection: Connection, ended: boolean): void {
+        const key = connection.socket.preAuth?.key, was = key === undefined ? undefined : this.#letIn.get(key);
+        if (key === undefined || !was || (connection.auth === null && !ended)) return;
+        for (const [k, w] of this.#letIn) if (w.until !== null && this.#now() > w.until) this.#letIn.delete(k);
+        if (ended) this.#letIn.delete(key);
+        else if (![...this.#connections.values()].some((c) => c !== connection && c.auth !== null && c.socket.preAuth?.key === key)) was.until = this.#now() + COMES_BACK_MS;
+    }
+
     /** Full control of this host (core/full-control.ts), as it stands NOW: a person put on View loses it at once. */
     #fullControl(connection: Connection): boolean {
         const auth = connection.auth;
@@ -1043,10 +1087,11 @@ export class RemoteHost {
     }
 
     #accept(socket: ServerConnection): void {
-        const connection: Connection = { id: `conn_${++this.#next}`, socket, auth: null, deviceId: null, pendingPair: null, profile: null, local: false, agentPush: null, watching: new Map(), parts: null, activityViews: new Set(), tynnWatches: new Map(), filesViews: null, blobs: null, uploads: null, uploadOpening: null, pages: null, content: null, batonWatch: false, deckOnly: false, stationLink: false, deckSent: null, summaryOnly: false, remoteOnly: false, settingsOnly: false, registryOnly: false, frontdoorOnly: false, companion: null, negotiated: null, outside: null };
+        const connection: Connection = { id: `conn_${++this.#next}`, socket, auth: null, deviceId: null, pendingPair: null, waits: null, profile: null, local: false, agentPush: null, watching: new Map(), parts: null, activityViews: new Set(), tynnWatches: new Map(), filesViews: null, blobs: null, uploads: null, uploadOpening: null, pages: null, content: null, batonWatch: false, deckOnly: false, stationLink: false, deckSent: null, summaryOnly: false, remoteOnly: false, settingsOnly: false, registryOnly: false, frontdoorOnly: false, companion: null, negotiated: null, outside: null };
         this.#connections.set(connection.id, connection);
         socket.onMessage((text) => { void this.#onFrame(connection, text); });
-        socket.onClose(() => {
+        socket.onClose((ended) => {
+            this.#letInLeft(connection, ended === true);
             const held = this.#baton.connectionLost(connection.id);
             this.#staging.dropOwner(connection.id);
             this.#drop(connection);
@@ -1094,6 +1139,7 @@ export class RemoteHost {
     #refuse(connection: Connection, reason: string, close: boolean, more: { readonly code: 'locked'; readonly unlockAt: string } | null = null): void {
         this.#send(connection, { kind: 'refused', reason, ...(more ?? {}) });
         if (close) {
+            this.#letInLeft(connection, true);
             this.#drop(connection);
             connection.socket.close();
         }
@@ -1219,17 +1265,19 @@ export class RemoteHost {
              * call is refused ("say hello first"), no event is sent, and the connection is not listed. Deny, no answer
              * within the prompt's life, or the guest hanging up ends it. The answer is given on this machine's own screen:
              * the request is stripped from what a remote connection sees, and answering it from one is refused; but where
-             * nobody sits, its connected owner answers (#answersHere). The Take Over window of somebody already let in is not
+             * nobody sits, its connected owner answers (#answersHere). An own device whose connection was lost for a moment goes on
+             * without being asked about again (#cameBack). The Take Over window of somebody already let in is not
              * asked about again (#ownWindow).
              */
-            if (waitsForAllow(pre) && !this.#ownWindow(message.companion, pre)) {
+            if (waitsForAllow(pre) && !this.#ownWindow(message.companion, pre) && !this.#cameBack(pre)) {
                 const asked = this.#confirm.ask({ label: pre.label, from: connection.socket.remoteAddress, ...(pre.isOwner ? { own: true as const } : { guest: { workspace: this.#workspaceName(pre.workspaceId), readonly: pre.readonly, ...(pre.given ? { given: true as const } : {}) } }) });
                 connection.pendingPair = asked.id;
-                this.#send(connection, { kind: 'pairing', host: this.#hostName, expiresAt: asked.expiresAt, guest: true, ...(this.#nobodyThere() ? { nobodyThere: true as const } : {}) });
+                this.#sayWaits(connection, asked.expiresAt, this.#nobodyThere());
                 const answer = await asked.answer.catch(() => 'deny' as const);
                 connection.pendingPair = null;
                 if (answer === 'gone' || !this.#connections.has(connection.id)) return;
                 if (answer !== 'allow') return this.#refuse(connection, guestRefusal(answer, this.#hostName, this.#nobodyThere()), true);
+                if (pre.isOwner && pre.key !== undefined) this.#letIn.set(pre.key, { readonly: pre.readonly, until: null });
             }
             connection.auth = { label: pre.label, isOwner: pre.isOwner, workspaceId: pre.workspaceId, readonly: pre.readonly };
         }
