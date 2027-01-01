@@ -4,18 +4,20 @@ import { genieCatalog, RELAY_HOST_ELEMENT } from '../src/main/genie-catalog.js';
 import { RelayHostService, type RelayHostServicePorts } from '../src/main/relay-host-service.js';
 import { startRelayHost, type RelayHostStatus } from '../src/main/tynn-network.js';
 import { TynnUnreached } from '../src/main/tynn-unreached.js';
+import type { OwnWorkstation } from '../src/main/own-workstation-reader.js';
 
 /*
- * THIS MACHINE ON THE TYNN RELAY, AS A HOST, IS GENIE-HOST'S (Tynn #410, host split P5d.3). Its registration with Tynn, the
- * role Tynn gives it and the relay link run with every window closed. A window reads them; it hands over Genie 1's record,
+ * THIS MACHINE ON THE TYNN RELAY, AS A HOST, IS GENIE-HOST'S (Tynn #410, host split P5d.3). Its registration with Tynn and the
+ * relay link run with every window closed. A window reads them; it hands over Genie 1's record,
  * which only a window can open, so Tynn can settle that once.
  */
 
 const TYNN = 'https://tynn.test';
+const ANSWERED: OwnWorkstation = { answered: true, words: 'this workstation' }, SILENT: OwnWorkstation = { answered: false, words: 'no answer (HTTP 503)' };
 const LEGACY = { workstationId: 'ws_genie1', privateKeyPem: 'PEM' };
 
-function rig(over: Partial<RelayHostServicePorts> = {}, state: { signedIn?: boolean; enabled?: boolean; role?: 'pilot' | 'drone' | null } = {}) {
-    const s = { signedIn: state.signedIn ?? true, enabled: state.enabled ?? true, role: state.role === undefined ? 'pilot' as const : state.role };
+function rig(over: Partial<RelayHostServicePorts> = {}, state: { signedIn?: boolean; enabled?: boolean; own?: OwnWorkstation } = {}) {
+    const s = { signedIn: state.signedIn ?? true, enabled: state.enabled ?? true, own: state.own ?? ANSWERED };
     const calls: string[] = [];
     const ensured: unknown[] = [];
     const starts: Array<{ host: string; workstationId: string; fingerprint: string; onStatus: (status: RelayHostStatus) => void }> = [];
@@ -29,7 +31,7 @@ function rig(over: Partial<RelayHostServicePorts> = {}, state: { signedIn?: bool
             legacyDone: async () => null,
         },
         enabled: () => s.enabled,
-        readRole: async () => s.role,
+        readOwn: async () => s.own,
         start: (input) => { starts.push(input); calls.push(`start ${input.workstationId}`); return handle; },
         onChange: () => { changes += 1; },
         ...over,
@@ -38,13 +40,14 @@ function rig(over: Partial<RelayHostServicePorts> = {}, state: { signedIn?: bool
 }
 
 describe('the relay host, in genie-host, with no window', () => {
-    it('signed in with remote access on: registers, reads its role, and starts the relay link on that identity', async () => {
+    it('signed in with remote access on: registers, asks Tynn what it is, and starts the relay link on that identity', async () => {
         const r = rig();
         await r.service.register();
         expect(r.ensured).toEqual([{ host: TYNN, legacy: null }]);
         expect(r.calls).toEqual(['start ws_me']);
         expect(r.starts[0]).toMatchObject({ host: TYNN, workstationId: 'ws_me', fingerprint: 'fp' });
-        expect(r.service.status()).toMatchObject({ workstation: { registered: true, host: TYNN, workstationId: 'ws_me', role: 'pilot' }, role: 'pilot' });
+        expect(r.service.status()).toMatchObject({ workstation: { registered: true, host: TYNN, workstationId: 'ws_me' } });
+        expect(r.service.answered()).toBe(true);
     });
 
     it('follows remote access: off, no link; on, the link; off again, stopped (control: starts once, however often applied)', async () => {
@@ -65,7 +68,7 @@ describe('the relay host, in genie-host, with no window', () => {
         const r = rig({ ready: new Promise<void>((resolve) => { stands = resolve; }) });
         await r.service.register();
         await r.service.apply();
-        expect(r.service.status()).toMatchObject({ workstation: { registered: true }, role: 'pilot', relay: { state: 'off' } });
+        expect(r.service.status()).toMatchObject({ workstation: { registered: true }, relay: { state: 'off' } });
         expect(r.calls).toEqual([]);
         stands();
         await vi.waitFor(() => expect(r.calls).toEqual(['start ws_me']));
@@ -73,10 +76,10 @@ describe('the relay host, in genie-host, with no window', () => {
         expect(r.calls).toEqual(['start ws_me']);
     });
 
-    it('asked meanwhile from every side (the sign-in changed, its role read, the switch, a revoke): one link, once it can', async () => {
+    it('asked meanwhile from every side (the sign-in changed, its workstation read, the switch, a revoke): one link, once it can', async () => {
         let stands!: () => void;
         const r = rig({ ready: new Promise<void>((resolve) => { stands = resolve; }) });
-        await Promise.all([r.service.register(), r.service.register(), r.service.readRole(), r.service.apply(), r.service.call('start', []), r.service.call('revalidate', [])]);
+        await Promise.all([r.service.register(), r.service.register(), r.service.readOwn(), r.service.apply(), r.service.call('start', []), r.service.call('revalidate', [])]);
         expect(r.calls).toEqual([]);
         stands();
         await Promise.all([r.service.register(), r.service.apply(), r.service.call('start', [])]);
@@ -119,15 +122,16 @@ describe('the relay host, in genie-host, with no window', () => {
 
     const workstationWith = (identity: RelayHostServicePorts['workstation']['identity']): Partial<RelayHostServicePorts> => ({ workstation: { identity, ensure: async () => ({ ok: true, workstationId: 'ws_me' }) as never, legacyDone: async () => null } });
 
-    it.each([['cannot be read', async (): Promise<null> => { throw new Error('the keychain is locked'); }, / \(the keychain is locked\)/], ['is not there', async (): Promise<null> => null, /^[^(]*$/]] as const)('this machine’s key %s: said so, not "off", and tried again by itself, later each time, until it is', async (_what, fails, why) => {
+    it.each([['cannot be read', async (): Promise<null> => { throw new Error('the keychain is locked'); }, / \(the keychain is locked\)/, /It tries again by itself\.$/], ['is not there', async (): Promise<null> => null, /^[^(]*$/, /Restart Genie, and it registers this machine again\.$/]] as const)('this machine’s key %s: said so, not "off", and tried again by itself, later each time, until it is', async (_what, fails, why, helps) => {
         const waits: number[] = [], due: Array<() => void> = [];
         let works = false;
         const r = rig({ ...workstationWith(async () => (works ? { workstationId: 'ws_me', fingerprint: 'fp' } : fails())), schedule: (ms, fn) => { waits.push(ms); due.push(fn); return () => {}; } });
         await r.service.register();
         expect(r.calls).toEqual([]);
         const said = r.service.status().relay;
-        expect(said).toMatchObject({ state: 'unavailable', reason: expect.stringMatching(/^Genie could not read this machine’s key/) });
+        expect(said).toMatchObject({ state: 'unavailable', reason: expect.stringMatching(/^Genie (could not read this machine’s key|has no key for this machine)/) });
         expect((said as { reason: string }).reason).toMatch(why);
+        expect((said as { reason: string }).reason).toMatch(helps);
         await r.service.apply();
         expect(waits, 'asked again meanwhile: one try waits').toHaveLength(1);
         due.shift()!();
@@ -141,12 +145,13 @@ describe('the relay host, in genie-host, with no window', () => {
 
     it('remote access is switched off while the next try waits: it starts nothing', async () => {
         const due: Array<() => void> = [];
-        let works = false;
-        const r = rig({ ...workstationWith(async () => (works ? { workstationId: 'ws_me', fingerprint: 'fp' } : null)), schedule: (_ms, fn) => { due.push(fn); return () => {}; } });
+        let works = false, calledOff = 0;
+        const r = rig({ ...workstationWith(async () => (works ? { workstationId: 'ws_me', fingerprint: 'fp' } : null)), schedule: (_ms, fn) => { due.push(fn); return () => { calledOff += 1; }; } });
         await r.service.register();
-        expect(due).toHaveLength(1);
+        expect([due.length, calledOff]).toEqual([1, 0]);
         r.s.enabled = false;
         await r.service.apply();
+        expect(calledOff, 'the try that waits is called off').toBe(1);
         works = true;
         due.shift()!();
         await new Promise((resolve) => setTimeout(resolve, 0));
@@ -181,14 +186,14 @@ describe('the relay host, in genie-host, with no window', () => {
         for (const before of ['const remoteAccessHost = await RemoteAccessHost.open(', 'remoteAccessHost.remote.setLockAsk(', 'remoteAccessHost.remote.setMachineLock(', 'remoteAccessHost.remote.setSharedSites(']) expect(at(before), before).toBeLessThan(stands);
     });
 
-    it('signed out: not registered, no link, no role; signed in with no answer from Tynn: a drone (fail closed)', async () => {
+    it('signed out: not registered, no link; signed in with no answer from Tynn: registered, and known not to be answered', async () => {
         const out = rig({}, { signedIn: false });
         await out.service.register();
-        expect(out.service.status()).toMatchObject({ workstation: { registered: false, reason: 'sign in to Tynn to register this machine' }, role: null });
+        expect(out.service.status()).toMatchObject({ workstation: { registered: false, reason: 'sign in to Tynn to register this machine' } });
         expect(out.calls).toEqual([]);
-        const silent = rig({}, { role: null });
+        const silent = rig({}, { own: SILENT });
         await silent.service.register();
-        expect(silent.service.status().role).toBe('drone');
+        expect([silent.service.status().workstation?.registered, silent.service.answered()]).toEqual([true, false]);
     });
 
     it('one registration at a time; a refused one is said and starts nothing', async () => {
@@ -255,7 +260,7 @@ describe('genie.relay-host in the catalog', () => {
         await r.service.register();
         await r.service.call('stop', []);
         expect(r.calls).toEqual(['start ws_me', 'stop']);
-        expect(await r.service.call('health', [])).toEqual({ registered: true, role: 'pilot', relay: 'off' });
+        expect(await r.service.call('health', [])).toEqual({ registered: true, relay: 'off' });
         await r.service.call('start', []);
         expect(r.calls).toEqual(['start ws_me', 'stop', 'start ws_me']);
     });
@@ -274,39 +279,38 @@ describe('with genie-host linked, the window runs no relay host (source guards)'
     });
 });
 
-/*
- * THE HOST PICKER WENT FROM A PILOT'S TITLE BAR (beta.61 as shipped, main 23354995). The title bar offered Connect unless
- * `features.remote.tynnWorkstation.role` said drone; since Tynn #423 it offers it whatever the role. That role is genie-host's workstation view, and
- * it was the FAIL-CLOSED role: `drone` until Tynn's first answer, and `drone` whenever the role read answered nothing or
- * failed. A Pilot whose read had not answered, or had failed once, lost its host picker. What the window SHOWS is what Tynn
- * said; connecting out from a machine Tynn has not called a pilot is still refused where it must be (main's device-open
- * gate and Tynn itself read the effective role).
- */
-describe('the role a window shows is Tynn\'s answer; failing closed stays where it must', () => {
-    it('Tynn said pilot: shown as a pilot, and it may connect out', async () => {
-        const r = rig({}, { role: 'pilot' });
-        await r.service.register();
-        expect(r.service.status().workstation?.role).toBe('pilot');
-    });
-
-    it('the role read answered nothing: the window shows no role (the picker stays), while connecting out still fails closed', async () => {
-        const r = rig({}, { role: null });
-        await r.service.register();
-        expect(r.service.status().workstation?.role ?? null).toBeNull();
-        expect(r.service.status().role).toBe('drone');
-    });
-
-    it('the role read failed: registered all the same, no role shown, connecting out fails closed', async () => {
-        const r = rig({ readRole: async () => { throw new Error('Tynn could not be reached'); } });
+describe('a question to Tynn that failed', () => {
+    it('leaves the machine registered, and is asked again', async () => {
+        const r = rig({ readOwn: async () => { throw new Error('Tynn could not be reached'); } });
         await expect(r.service.register()).resolves.toBeUndefined();
         expect(r.service.status().workstation).toMatchObject({ registered: true, workstationId: 'ws_me' });
-        expect(r.service.status().workstation?.role ?? null).toBeNull();
-        expect(r.service.status().role).toBe('drone');
+        expect(r.service.answered()).toBe(false);
+    });
+});
+
+describe('how many people are not let in yet (Tynn #1117)', () => {
+    it('is in what the windows are shown of this machine, and only while there are some', async () => {
+        const r = rig();
+        await r.service.register();
+        expect(r.service.status().workstation).not.toHaveProperty('notLetIn');
+        const before = r.changes();
+        r.service.notLetIn('ws_me', 2);
+        expect([r.service.status().workstation, r.changes() - before]).toMatchObject([{ notLetIn: 2 }, 1]);
+        // The same count tells nobody again.
+        r.service.notLetIn('ws_me', 2);
+        expect(r.changes() - before).toBe(1);
+        r.service.notLetIn('ws_me', 0);
+        expect(r.service.status().workstation).not.toHaveProperty('notLetIn');
     });
 
-    it('CONTROL: Tynn said drone: shown as a drone', async () => {
-        const r = rig({}, { role: 'drone' });
+    it('is not said of another machine, nor of one that is not registered', async () => {
+        const r = rig();
         await r.service.register();
-        expect(r.service.status().workstation?.role).toBe('drone');
+        r.service.notLetIn('ws_before', 3);
+        expect(r.service.status().workstation).not.toHaveProperty('notLetIn');
+        const out = rig({}, { signedIn: false });
+        await out.service.register();
+        out.service.notLetIn('ws_me', 3);
+        expect(out.service.status().workstation).not.toHaveProperty('notLetIn');
     });
 });

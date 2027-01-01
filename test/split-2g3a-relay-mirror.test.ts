@@ -6,9 +6,8 @@ import { EMPTY_HOST_SUMMARY, hostSummaryOf, readHostSummary } from '../src/core/
 
 /*
  * CLIENT/HOST SPLIT STEP 2g-3a (Tynn #898, story #954; part of #913; the coordinator's split, 2026-11-20). main read
- * genie-host's relay host through its engine replica for two synchronous answers: this machine's Pilot/Drone role (every
- * outward dial and WebSocket a window opens is refused for a drone) and the Tynn account a relay window was opened under.
- * Both now ride the summary genie-host already pushes main (summary.watch): `workstationRole` and `tynnAccountKey`. main's
+ * genie-host's relay host through its engine replica for a synchronous answer: the Tynn account a relay window was opened under. It
+ * rides the summary genie-host already pushes main (summary.watch): `tynnAccountKey`. main's
  * relay-host onChange, refresh and reads go; only the one-shot registration with Genie 1's identity stays until 2g-3b,
  * which hands that identity over with the legacy secrets. main's pushFeatures (its window's own facts) is no longer said
  * on an account change: genie-host's features follow its own accounts.
@@ -17,33 +16,33 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const src = (path: string) => readFileSync(resolve(root, path), 'utf8');
 const code = (text: string) => text.split(/\r?\n/).filter((l) => !/^\s*(\/\/|\/\*|\*)/.test(l)).join('\n');
 
-describe('the summary carries the role and the Tynn account', () => {
-    it('as genie-host reads them; with none said, a drone signed out (fail closed)', () => {
-        expect(hostSummaryOf([], [], [], { workstationRole: 'pilot', tynnAccountKey: 'https://tynn.ai#m@example.com' })).toMatchObject({ workstationRole: 'pilot', tynnAccountKey: 'https://tynn.ai#m@example.com' });
-        expect(EMPTY_HOST_SUMMARY).toMatchObject({ workstationRole: 'drone', tynnAccountKey: null });
+describe('the summary carries the Tynn account', () => {
+    it('as genie-host reads it; with none said, signed out', () => {
+        expect(hostSummaryOf([], [], [], { tynnAccountKey: 'https://tynn.ai#m@example.com' })).toMatchObject({ tynnAccountKey: 'https://tynn.ai#m@example.com' });
+        expect(EMPTY_HOST_SUMMARY).toMatchObject({ tynnAccountKey: null });
     });
 
-    it('read from the wire: Tynn’s role or none; anything else, or a host that says nothing, is a drone', () => {
+    it('read from the wire: an account or none; anything else, or a host that says nothing, is none', () => {
         const base = { terminals: [], armedFlows: [], scheduledTasks: [], processes: [], services: [], sites: [] };
-        expect(readHostSummary({ ...base, workstationRole: 'pilot', tynnAccountKey: 'k' })).toMatchObject({ workstationRole: 'pilot', tynnAccountKey: 'k' });
-        expect(readHostSummary({ ...base, workstationRole: null, tynnAccountKey: null })).toMatchObject({ workstationRole: null, tynnAccountKey: null });
-        expect(readHostSummary({ ...base, workstationRole: 'admin', tynnAccountKey: 7 })).toMatchObject({ workstationRole: 'drone', tynnAccountKey: null });
-        expect(readHostSummary(base)).toMatchObject({ workstationRole: 'drone', tynnAccountKey: null });
+        expect(readHostSummary({ ...base, tynnAccountKey: 'k' })).toMatchObject({ tynnAccountKey: 'k' });
+        expect(readHostSummary({ ...base, tynnAccountKey: null })).toMatchObject({ tynnAccountKey: null });
+        expect(readHostSummary({ ...base, tynnAccountKey: 7 })).toMatchObject({ tynnAccountKey: null });
+        expect(readHostSummary(base)).toMatchObject({ tynnAccountKey: null });
     });
 });
 
-describe('genie-host says them, as its relay host and its Tynn account change', () => {
+describe('genie-host says it, as its relay host and its Tynn account change', () => {
     const host = code(src('src/main/genie-host.ts'));
-    it('read from its relay host and its account; poked on each of their changes', () => {
+    it('read from its account; poked on each change of that and of its relay host', () => {
         // ...and, since Tynn #959 (2g-3b), whether its keychain can keep secrets and GitHub's block (split-2g3b-adopt-legacy.test.ts).
-        expect(host).toMatch(/read: \(\) => hostSummaryOf\(terminalHost\.list\(\), hostFlows\.list\(\), hostBook\.kept\(\), \{ workstationRole: relayHostService\.role\(\), tynnAccountKey: tynnAccountNow \? accountKeyOf\(tynnAccountNow\.status\(\)\) : null, keychainReady: /);
-        // The contacts look again too: this machine may be another workstation now, or none (Tynn #1555).
-        expect(host).toMatch(/onChange: \(\) => \{ featureChanged\(\); pokeSummary\(\); remoteReport\.check\(\); void hostContactsNow\?\.look\(\); \}/);
+        expect(host).toMatch(/read: \(\) => hostSummaryOf\(terminalHost\.list\(\), hostFlows\.list\(\), hostBook\.kept\(\), \{ tynnAccountKey: tynnAccountNow \? accountKeyOf\(tynnAccountNow\.status\(\)\) : null, keychainReady: /);
+        // The contacts look again too: this machine may be another workstation now, or none (Tynn #1555). So is who is not let in yet (Tynn #1117).
+        expect(host).toMatch(/onChange: \(\) => \{ featureChanged\(\); pokeSummary\(\); remoteReport\.check\(\); void hostContactsNow\?\.look\(\); lookWhoIsHeld\(\); \}/);
         expect(host).toMatch(/account\.onChange\(pokeSummary\)/);
     });
 });
 
-describe('main reads the role and the account from the summary', () => {
+describe('main reads the account from the summary', () => {
     const main = code(src('src/main/main.ts'));
     it('no dial is judged by the role (Tynn #423); a relay window’s account is the summary’s', () => {
         expect(main).not.toMatch(/workstationRoleNow/);

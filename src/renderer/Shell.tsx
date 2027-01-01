@@ -1226,16 +1226,20 @@ function ShellBody({
                     rateLimitAlert={rateLimitAlert(headerLimits(rateLimits ?? {}, accounts), limitsNow)}
                     // A paired device close to expiring: a yellow ! on Settings, naming it and the date (q_8c07b142).
                     settingsAlert={deviceExpiryAlert(features.remote?.devices ?? [], Date.now())}
+                    // People on this machine's own list who are not let in yet (Tynn #1117); its list is in its own window only.
+                    notLetIn={!remote && features.remote?.tynnWorkstation?.registered ? features.remote.tynnWorkstation.notLetIn ?? null : null}
                     // Genie Mail's unread count, on the Inbox row (Tynn #742).
                     unreadMail={features.mail?.unread ?? null}
                 />
                 </ErrorBoundary>
                 {/* A press beside the open sidebar closes it, over a hosted site too: a press inside one never reaches this window. */}
                 {over === 'sidebar' ? <Button data-narrow-cover="" variant="ghost" labelClassName="contents" type="button" tabIndex={-1} aria-hidden="true" onMouseDown={(e) => e.preventDefault()} onClick={closeFolded} className="absolute inset-y-0 left-12 z-20 h-auto cursor-default rounded-none p-0 hover:bg-transparent active:bg-transparent" style={{ width: `calc(100% - 3rem - ${narrow.parts.chatFolded ? CHAT_FOLDED : chatDockDrawn}px)` }} /> : null}
-                {/* "Pair this device?" — on every page, never focused (q_8c07b142). A remote window's snapshot carries none. */}
+                {/* "Pair this device?" — on every page, never focused (q_8c07b142). A remote window's snapshot carries none, but for the owner of a
+                    cloud workstation, where nobody sits (Tynn #1117). */}
                 <ErrorBoundary surface="Pair prompt">
                 <PairPrompt
                     requests={features.remote?.pairRequests ?? []}
+                    elsewhere={remote !== undefined && remote !== null}
                     onAnswer={(id, allow) => (featureAsk ? featureAsk({ kind: 'remote.answerPair', id, allow }) : Promise.resolve(onFeature({ kind: 'remote.answerPair', id, allow })))}
                 />
                 </ErrorBoundary>

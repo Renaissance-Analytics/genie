@@ -42,7 +42,7 @@ describe('acting on it', () => {
 
     it('an invite opens in the browser, and says what happens next', async () => {
         const d = deps();
-        const out = await dispatchConnectLink('https://tynn.ai/invites/accept/tok', TYNN, 'pilot', d);
+        const out = await dispatchConnectLink('https://tynn.ai/invites/accept/tok', TYNN, d);
         expect(d.openExternal).toHaveBeenCalledWith('https://tynn.ai/invites/accept/tok');
         expect(d.openWorkstation).not.toHaveBeenCalled();
         expect(out.ok).toBe(true);
@@ -51,19 +51,19 @@ describe('acting on it', () => {
 
     it('a workstation link opens the workstation', async () => {
         const d = deps();
-        const out = await dispatchConnectLink('genie://workstation/open?id=ws_1&name=studio', TYNN, null, d);
+        const out = await dispatchConnectLink('genie://workstation/open?id=ws_1&name=studio', TYNN, d);
         expect(d.openWorkstation).toHaveBeenCalledWith('ws_1', 'studio');
         expect(out).toEqual({ ok: true, note: 'Opening studio in its own window', opened: 'window' });
     });
 
     it('the browser refused: says so', async () => {
         const d = { ...deps(), openExternal: vi.fn(async () => false) };
-        expect((await dispatchConnectLink('https://tynn.ai/invites/accept/tok', TYNN, 'pilot', d)).ok).toBe(false);
+        expect((await dispatchConnectLink('https://tynn.ai/invites/accept/tok', TYNN, d)).ok).toBe(false);
     });
 
     it('a link it does not recognise opens nothing', async () => {
         const d = deps();
-        const out = await dispatchConnectLink('https://evil.example/invites/accept/x', TYNN, 'pilot', d);
+        const out = await dispatchConnectLink('https://evil.example/invites/accept/x', TYNN, d);
         expect(out.ok).toBe(false);
         expect(d.openExternal).not.toHaveBeenCalled();
         expect(d.openWorkstation).not.toHaveBeenCalled();
@@ -71,16 +71,16 @@ describe('acting on it', () => {
 
     it('signed out of Tynn: nothing opens, and it says to sign in', async () => {
         const d = deps();
-        const out = await dispatchConnectLink('https://tynn.ai/invites/accept/tok', null, null, d);
+        const out = await dispatchConnectLink('https://tynn.ai/invites/accept/tok', null, d);
         expect(out.ok).toBe(false);
         expect(out.note).toContain('Sign in to Tynn');
         expect(d.openExternal).not.toHaveBeenCalled();
     });
 
-    it('a drone opens a share link like any machine: Tynn decides the grant, not a local gate (Tynn #963)', async () => {
+    it('any machine opens a share link: Tynn decides the grant, not a local gate (Tynn #963)', async () => {
         const d = deps();
-        expect((await dispatchConnectLink('https://tynn.ai/invites/accept/tok', TYNN, 'drone', d)).ok).toBe(true);
-        expect((await dispatchConnectLink('genie://workstation/open?id=ws_1', TYNN, 'drone', d)).ok).toBe(true);
+        expect((await dispatchConnectLink('https://tynn.ai/invites/accept/tok', TYNN, d)).ok).toBe(true);
+        expect((await dispatchConnectLink('genie://workstation/open?id=ws_1', TYNN, d)).ok).toBe(true);
         expect(d.openExternal).toHaveBeenCalledWith('https://tynn.ai/invites/accept/tok');
         expect(d.openWorkstation).toHaveBeenCalledWith('ws_1', null);
     });
