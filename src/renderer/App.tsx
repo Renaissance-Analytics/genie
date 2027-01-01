@@ -520,8 +520,9 @@ function useRemote(): { client: RemoteClient | null; shownAt: string | null; sta
     useEffect(() => {
         if (!client) return;
         const off = client.onState(setState);
-        // What changed before this listener was on (the welcome's take, Tynn #529) is read now, not at the next change.
-        setState(client.state());
+        // What changed before this listener was on (the welcome's take, Tynn #529) is read now, not at the next change. Why this dial was
+        // refused is said here and not by the client: an answer that came before this stays (Tynn #1736).
+        setState((s) => { const now = client.state(); return !now.connected && now.lastRefusal === null && s?.lastRefusal ? { ...now, lastRefusal: s.lastRefusal } : now; });
         return off;
     }, [client]);
 
