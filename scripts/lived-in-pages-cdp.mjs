@@ -44,7 +44,7 @@ async function finish() {
 }
 
 try {
-    seedLivedIn(h);
+    const folders = seedLivedIn(h);
     const screen = screenFor(1920, 1080);
     app = launch(h, { port: PORT, inspect: INSPECT, label: 'lived-in' });
     const { cdp, inspector } = await attach({ port: PORT, inspect: INSPECT, label: 'lived-in' });
@@ -72,7 +72,7 @@ try {
     }
     async function there(selector, ms = 30_000) { if (!(await until(() => has(selector), ms, 150))) throw new Error(`${selector} did not come`); }
     const escape = async () => { for (const type of ['keyDown', 'keyUp']) await cdp.send('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }); };
-    const kit = { press, has, until: there, escape };
+    const kit = { press, has, until: there, escape, folders };
     /** What the page says stands still: its numbers may run. */
     async function still() {
         let was = null;
