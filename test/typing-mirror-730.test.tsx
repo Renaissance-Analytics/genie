@@ -154,7 +154,7 @@ describe('the composer reports every change', () => {
 
 // ---- The whole path: the Pilot's window → genie-host on the client → the client's window process, and back. ----
 
-const OWNER: PreAuth = { label: 'Work laptop', isOwner: true, workspaceId: null, readonly: false };
+const OWNER: PreAuth = { label: 'Work laptop', isOwner: true, station: 'ws_laptop', workspaceId: null, readonly: false };
 const GUEST_HERE: PreAuth = { label: 'Guest tablet', isOwner: false, workspaceId: 'ws_shop', readonly: false };
 const GUEST_ELSEWHERE: PreAuth = { label: 'Other tablet', isOwner: false, workspaceId: 'ws_other', readonly: false };
 const KAI = { id: 'agent_kai', workspaceId: 'ws_shop', provider: 'claude', name: 'kai' };

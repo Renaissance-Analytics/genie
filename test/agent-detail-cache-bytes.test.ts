@@ -5,7 +5,7 @@ import { AGENT_DETAIL_CACHE_MAX_BYTES, AgentDetailCache, detailBytes } from '../
  * THE AGENT-DETAIL CACHE IS BOUNDED BY BYTES, NOT ONLY BY COUNT (#386 review; the owner's page ended out of memory on
  * 2026-11-06). It kept 24 details, and each holds an agent's rows — up to the history read's 4 MiB — so 24 of them could
  * hold about 96 MiB of rows plus their objects. It now keeps at most {@link AGENT_DETAIL_CACHE_MAX_BYTES} of rows as well,
- * the least recently shown going first, and never the one being shown.
+ * the least recently shown going first, and never the one being shown. One that goes leaves its newest messages (Tynn #1748).
  */
 type Row = { at: number; event: { kind: 'message'; text: string } };
 type D = { agent: { id: string }; rows: Row[] };
@@ -18,7 +18,8 @@ describe('the agent-detail cache, by bytes', () => {
         for (let i = 0; i < 24; i++) cache.remember(`agent_${i}`, detail(`agent_${i}`, 4));
         expect(cache.bytes()).toBeLessThanOrEqual(AGENT_DETAIL_CACHE_MAX_BYTES);
         expect(cache.show('agent_23').resolved).toBe(true);
-        expect(cache.show('agent_0').resolved).toBe(false);
+        // The oldest is no longer whole: a short copy of its newest message is what is left (chat-keeps-rows-1748.test.tsx).
+        expect(detailBytes(cache.show('agent_0').detail!)).toBeLessThan(MIB / 2);
         // CONTROL: the count cap still holds, and what fits is kept.
         expect(cache.size()).toBeLessThanOrEqual(24);
         expect(cache.size()).toBeGreaterThan(5);
@@ -29,7 +30,7 @@ describe('the agent-detail cache, by bytes', () => {
         cache.remember('agent_a', detail('agent_a', 1));
         cache.remember('agent_big', detail('agent_big', 60));
         expect(cache.show('agent_big').resolved).toBe(true);
-        expect(cache.show('agent_a').resolved).toBe(false);
+        expect(detailBytes(cache.show('agent_a').detail!)).toBeLessThan(MIB / 2);
     });
 
     it('a detail kept under its name and its id counts once', () => {

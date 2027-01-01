@@ -20,6 +20,7 @@ import { councilsOwnAnswers, isCouncilsMethod } from './council-page.js';
 import { isPinsMethod, pinsOwnAnswers } from './pin-store.js';
 import { isModelServersMethod, modelServersOwnAnswers } from './model-servers-host.js';
 import { accessOwnAnswers, isAccessMethod } from './who-has-access.js';
+import { contactsOwnAnswers, isContactsMethod } from './contacts-page.js';
 import { LEAVING_CHOICES, type LeavingChoice } from '../core/agent-archive.js';
 import { acceptedWider, type WiderSettings } from '../core/shared-agent-settings.js';
 import { LOCAL_EVENTS, RESTRICTED_CALL_CONTEXT, TYPING_EVENT, type CallContext, type RemoteMethod } from '../core/remote-protocol.js';
@@ -33,7 +34,6 @@ import type { StartForWork as StartForWorkAnswer } from './start-on-demand.js';
 import { attachmentKind, type Attachment } from '../core/prompt-content.js';
 import type { BytesResult, FileOpResult, OpenResult } from './files-host.js';
 import type { TreeNode } from '../core/files-panel.js';
-import type { TynnRole } from '../core/tynn-role.js';
 import { decideConnectLink } from '../core/connect-link.js';
 import type { AppSourceKind } from '../core/app-inbox.js';
 import type { AppInboxCardState } from '../renderer/components/AppInboxCard.js';
@@ -82,7 +82,6 @@ export interface LocalOwnerDeps {
     tynnNetwork: {
         hasAccount(): boolean;
         signedIn(): boolean;
-        role(): TynnRole | null;
         workstations(): Promise<TynnWorkstationList>;
         /** The Tynn this host is signed in to (Tynn #896, 2b-4); absent or null = none known. */
         host?(): string | null;
@@ -444,6 +443,8 @@ export function buildHostApi(deps: HostApiDeps): HostApi {
         if (isModelServersMethod(method)) return modelServersOwnAnswers(() => null)[method]!(args, context);
         // So is who has access to this machine (Tynn #1292).
         if (isAccessMethod(method)) return accessOwnAnswers(() => null)[method]!(args, context);
+        // And whom it is in contact with (Tynn #1555).
+        if (isContactsMethod(method)) return contactsOwnAnswers(() => null)[method]!(args, context);
         if (isActivityLogMethod(method)) return answerActivityLog(deps.activityLog, method, args, context);
         if (isComplianceMethod(method)) return answerCompliance(deps.compliance, method, args, context);
         switch (method) {
@@ -485,14 +486,14 @@ export function buildHostApi(deps: HostApiDeps): HostApi {
             case 'tynnNetwork.workstations': {
                 const network = owner().tynnNetwork;
                 if (!network.hasAccount()) return { ok: false, reason: 'this Genie has no Tynn account' };
-                // Any role lists (Tynn #423): Tynn decides what this account may open.
+                // Every machine lists (Tynn #423): Tynn decides what this account may open.
                 return network.workstations();
             }
-            // A pasted share link, decided HERE with the host's Tynn and the role Tynn gave it; the window opens it (2b-4).
+            // A pasted share link, decided HERE with the host's Tynn; the window opens it (2b-4).
             case 'tynnNetwork.classifyLink': {
                 const network = owner().tynnNetwork;
                 const host = network.hasAccount() && network.signedIn() ? network.host?.() ?? null : null;
-                return decideConnectLink(str(args[0]), host, network.role());
+                return decideConnectLink(str(args[0]), host);
             }
             case 'tynnNetwork.shares.list': return owner().tynnNetwork.shares.list(typeof args[0] === 'string' ? args[0] : null);
             case 'tynnNetwork.shares.mint': {
@@ -512,7 +513,8 @@ export function buildHostApi(deps: HostApiDeps): HostApi {
             }
             case 'stopAgent': {
                 const r = agent(args[0]);
-                return { ok: r ? await deps.host.stop(r.id) : false };
+                if (!r) return { ok: false, reason: 'unknown agent' };
+                return await deps.host.stop(r.id) ? { ok: true } : { ok: false, reason: `${r.name} was not running.` };
             }
             case 'resumeLimit': {
                 const r = agent(args[0]);
@@ -1081,6 +1083,7 @@ export function buildHostApi(deps: HostApiDeps): HostApi {
             return live ?? terminalWorkspaces.get(terminalId) ?? null;
         },
         workspacePaths: () => Object.fromEntries((deps.snapshot().workspaces ?? []).map((w) => [w.id, w.path])),
+        workspaceName: (id) => deps.snapshot().workspaces?.find((w) => w.id === id)?.name ?? null,
         onEvent: (listener, options) => {
             let featuresRevision = 0;
             /*

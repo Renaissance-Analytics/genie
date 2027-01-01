@@ -371,7 +371,7 @@ describe('the installer: the launcher at Genie.exe, and the packages it installs
         expect(nsh).not.toMatch(/nsDialogs|licensePage|Page custom/);
         expect(nsh).toMatch(/\/PROFILE=/);
         // /S (and electron-updater's silent run): the launcher installs from the packages beside it, and refuses in words.
-        expect(nsh).toMatch(/\$\{if\} \$\{Silent\}[\s\S]*"\$INSTDIR\\Genie\.exe" install --profile \$GenieProfile --from "\$INSTDIR\\packages" --yes[\s\S]*RMDir \/r "\$INSTDIR\\packages"/);
+        expect(nsh).toMatch(/\$\{if\} \$\{Silent\}[\s\S]*"\$INSTDIR\\Genie\.exe" install\$GenieProfile --from "\$INSTDIR\\packages" --yes[\s\S]*RMDir \/r "\$INSTDIR\\packages"/);
         // Genie (doctor mode) beside Genie: a program of its own, a copy of the launcher, so Windows never calls a running
         // Genie the doctor (Tynn #1440). Where the copy could not be made there is no such shortcut, never one to Genie.exe.
         const copy = '"$INSTDIR\\Genie Doctor.exe"';
@@ -445,11 +445,17 @@ describe('the setup window: the owner\'s direction C, "Wish Orb", in the launche
         expect(html).not.toMatch(/(src|href)="https?:/);
     });
 
-    it('asks the owner\'s choice: Genie + this computer as a host (recommended, chosen) or Genie only', () => {
-        expect(html).toMatch(/class="opt on" data-profile="both"[\s\S]*Genie \+ this computer as a host[\s\S]*Recommended/);
-        expect(html).toMatch(/data-profile="client"[\s\S]*Genie only/);
+    it('offers no kind of install, and no installer names one (Tynn #1801)', () => {
+        expect(html).not.toMatch(/Genie only|Choose how|change it later|data-profile/);
+        expect(html).toContain('Your agents run on this computer, and you can reach them from your other devices.');
         expect(html).toContain('Installs for you only. No administrator rights needed.');
-        expect(html).toMatch(/send\(\{ kind: 'install', profile: profile \}\)/);
+        expect(html).toContain("send({ kind: 'install' })");
+        // Nor is the page asked: the launcher takes the profile this computer has.
+        expect(readFileSync('native/launcher/src/ui.rs', 'utf8')).not.toContain('msg["profile"]');
+        // The silent form keeps its option for the tests; the window for a wrong one names no choice.
+        const boxes = readFileSync('build/launcher-installer.nsh', 'utf8').match(/MessageBox .*/g)!;
+        expect(boxes.length).toBeGreaterThan(0);
+        expect(boxes.filter((b) => /\b(client|both)\b|Genie only/.test(b))).toEqual([]);
     });
 
     it('honours reduce motion (the mockup\'s own rule, in the bundled CSS)', () => {

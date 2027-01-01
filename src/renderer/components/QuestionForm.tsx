@@ -211,11 +211,12 @@ export function QuestionForm({ item, answering, onSubmit, onCancel, cancelLabel 
         void addImages(question, files);
     };
 
-    const remaining = unansweredCount(count, selections, notes);
+    const remaining = unansweredCount(count, selections, notes, images);
     const sending = answering === item.id;
     const who = item.agentName ?? 'The agent';
     // No longer asked, and not because this very form is sending its answer now.
     const leftOver = item.stale === 'no-longer-asked' && (!sending || telling);
+    const leftWords = (wrote: boolean): string => `${isRemoteQuestionId(item.id) ? 'This question is no longer asked, or its machine is not connected.' : 'This question is no longer asked: it was answered, dismissed or withdrawn.'} ${wrote ? 'What you wrote is still here.' : 'It stays until you close it.'}`;
     // Genie 1's toggle (core/deck-resolve.ts `toggleChoice`): a picked option clicked again clears.
     const pick = (i: number, label: string, multi: boolean) => {
         change({ selections: selections.map((s, j) => (j !== i ? s : toggleChoice(s, label, multi))), notes });
@@ -247,7 +248,9 @@ export function QuestionForm({ item, answering, onSubmit, onCancel, cancelLabel 
     return (
         <form ref={formRef} data-deck-form={item.id} data-question-version={read.revision ?? 0} onSubmit={submit} className={`flex min-w-0 ${fill ? 'w-full' : wide ? 'max-w-[160ch]' : 'max-w-[72ch]'} flex-col gap-4 font-sans text-[13px]`}>
             {leftOver ? (
-                <p role="status" data-question-left="" className={`${NOTICE} sticky top-0 z-[5]`}>{isRemoteQuestionId(item.id) ? 'This question is no longer asked, or its machine is not connected.' : 'This question is no longer asked: it was answered, dismissed or withdrawn.'} {draftWritten(draft) ? 'What you wrote is still here.' : 'It stays until you close it.'}</p>
+                // The two sentences lie on each other, one of them unseen (and not read out): the field under them stays where it is
+                // when one gives way to the other, also where one of them needs a line more.
+                <p role="status" data-question-left="" data-room={leftWords(!draftWritten(draft))} className={`${NOTICE} sticky top-0 z-[5] grid before:invisible before:[grid-area:1/1] before:content-[attr(data-room)]`}><span className="[grid-area:1/1]">{leftWords(draftWritten(draft))}</span></p>
             ) : null}
             {!leftOver && changed ? (
                 <div role="status" data-question-changed="" className={`${NOTICE} sticky top-0 z-[5] flex flex-wrap items-center gap-x-3 gap-y-1`}>
@@ -359,7 +362,10 @@ export function QuestionForm({ item, answering, onSubmit, onCancel, cancelLabel 
                     <Button size="xs" type="button" icon="copy" data-action="question-copy" disabled={!draftWritten(draft)} onClick={() => { void copyText(draftMessage(item, written.current)).then((ok) => { setCopied(ok ? 'copied' : 'failed'); setTimeout(() => setCopied('idle'), 2_000); }); }} className="rounded-lg border border-[var(--border-1)] px-3 py-1 text-[12px]">{copyWords(copied, 'Copy')}</Button>
                     {onLetGo ? <Button size="xs" type="button" icon="x" data-action="question-let-go" disabled={sending} onClick={onLetGo} title="Close this question and what you wrote in it" className="rounded-lg border border-[var(--border-1)] px-3 py-1 text-[12px] text-[var(--fg-2)] hover:bg-[var(--bg-2)]">Close</Button> : null}
                 </div>
-            ) : <div className="flex flex-wrap items-center gap-2">
+            ) : <>
+            {/* Beside the button that sends it: this answer does not start its agent (Tynn #1771). */}
+            {item.stoppedByYou === true ? <p role="status" data-question-stopped="" className="m-0 text-[12px] text-[var(--warning)]">{`You stopped ${item.agentName ?? 'this agent'}. It reads your answer when you start it.`}</p> : null}
+            <div className="flex flex-wrap items-center gap-2">
                 <Button size="xs" color="blue" type="submit" data-action="deck-submit" loading={sending} disabled={sending || off || remaining > 0} className="rounded-lg px-3 py-1 text-[12px] font-medium disabled:cursor-not-allowed disabled:opacity-60">{submitLabel}</Button>
                 {onCancel ? <Button size="xs" type="button" data-action="question-cancel" onClick={onCancel} {...(cancelKey ? { title: `${cancelLabel} (${cancelKey})`, 'aria-keyshortcuts': cancelKey === 'Esc' ? 'Escape' : cancelKey } : {})} className="rounded-lg border border-[var(--border-1)] px-3 py-1 text-[12px]">{cancelLabel}</Button> : null}
                 {onDismiss ? (
@@ -368,10 +374,10 @@ export function QuestionForm({ item, answering, onSubmit, onCancel, cancelLabel 
                 {late && !sending ? <span data-question-late="" role="status" className="text-[11px] text-[var(--fg-3)]">No answer yet</span> : null}
                 {remaining > 0 ? (
                     <span data-question-remaining={remaining} className="text-[11px] text-[var(--fg-3)]">
-                        {`${remaining} of ${count} still ${remaining === 1 ? 'needs' : 'need'} an option or a note`}
+                        {`${remaining} of ${count} still ${remaining === 1 ? 'needs' : 'need'} an option, a note or an image`}
                     </span>
                 ) : null}
-            </div>}
+            </div></>}
             {refusal ? <p role="alert" data-question-refusal="" className="rounded-md border border-[var(--danger)] px-2 py-1 text-[12px] text-[var(--danger)]">{refusal}</p> : null}
             </div>
         </form>

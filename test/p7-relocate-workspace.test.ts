@@ -407,7 +407,7 @@ describe('who may relocate: the host\'s owner only', () => {
     }
     const asked = (method: string) => calls.filter((x) => x.method === method).length;
 
-    const OWNER: PreAuth = { label: 'the owner', isOwner: true, workspaceId: null, readonly: false };
+    const OWNER: PreAuth = { label: 'the owner', isOwner: true, station: 'ws_laptop', workspaceId: null, readonly: false };
     const WORKSPACE_GUEST: PreAuth = { label: 'a guest', isOwner: false, workspaceId: 'tynn', readonly: false };
     const HOST_GUEST: PreAuth = { label: 'a guest', isOwner: false, workspaceId: null, readonly: false };
     const READONLY_GUEST: PreAuth = { label: 'a guest', isOwner: false, workspaceId: 'tynn', readonly: true };

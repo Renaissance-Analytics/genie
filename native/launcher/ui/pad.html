@@ -14,7 +14,7 @@
 html,body{height:100%;overflow:hidden;user-select:none}
 [hidden]{display:none!important}
 .win{width:100%;height:100%}
-.tb-ctl i{cursor:pointer}
+.tb-ctl button{cursor:pointer}
 .body{position:relative;z-index:3;box-sizing:border-box;width:100%;max-width:520px;margin:0 auto}
 .link,.btn{cursor:pointer}
 .btn[disabled]{opacity:.5;cursor:default;transform:none}
@@ -42,7 +42,7 @@ html,body{height:100%;overflow:hidden;user-select:none}
 </svg>
 <main class="board">
   <div class="win">
-    <div class="tb" id="tb"><svg class="tb-lamp"><use href="#lamp"/></svg><span>Genie</span><div class="tb-ctl"><i data-act="minimize">–</i><i data-act="close">×</i></div></div>
+    <div class="tb" id="tb"><svg class="tb-lamp"><use href="#lamp"/></svg><span>Genie</span><div class="tb-ctl"><button data-act="minimize" aria-label="Minimize">–</button><button data-act="close" aria-label="Close">×</button></div></div>
     <div class="body pad">
       <div class="pad-top">
         <div class="hero hero-sm" style="--p:100"><div class="glow"></div><div class="smoke"><i></i><i></i><i></i></div><div class="dust" data-n="10"></div><svg class="lamp"><use href="#lamp"/></svg></div>
@@ -85,8 +85,8 @@ html,body{height:100%;overflow:hidden;user-select:none}
       </div>
 
       <div class="foot split">
-        <a class="link" id="updates" data-id="updates"><span class="badge" id="updates-count"></span> <span id="updates-label"></span></a>
-        <a class="link" id="settings" data-id="openSettings"><svg class="i14"><use href="#i-gear"/></svg> Settings</a>
+        <button class="link" id="updates" data-id="updates"><span class="badge" id="updates-count"></span> <span id="updates-label"></span></button>
+        <button class="link" id="settings" data-id="openSettings"><svg class="i14"><use href="#i-gear"/></svg> Settings</button>
       </div>
     </div>
   </div>
@@ -165,6 +165,8 @@ html,body{height:100%;overflow:hidden;user-select:none}
   $('host-btn').addEventListener('click', function () { var id = $('host-btn').getAttribute('data-id'); if (id) say({ kind: 'pick', id: id }); });
   // A VM row's click (launcher.uiProbe {click}): the element's own handler, as the person's click runs it.
   window.genieReport = report;
+  // Which action has the focus, for a VM row that works the window by keyboard (launcher.uiProbe).
+  document.addEventListener('focusin', function (e) { var t = e.target; say({ kind: 'focus', id: t.getAttribute('data-id') || t.id || t.getAttribute('data-act') }); });
   window.genieClick = function (id) {
     var found = null;
     document.querySelectorAll('[data-id]').forEach(function (e) { if (e.getAttribute('data-id') === id) found = e; });

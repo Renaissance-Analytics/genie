@@ -15,6 +15,7 @@ import { Store } from '../src/main/store.js';
 import { chatThreadFrom } from '../src/core/chat-view.js';
 import { ThreadStore } from '../src/core/thread-store.js';
 import { startFixOf, startUnexplained } from '../src/core/claude-start-failure.js';
+import { openAgentThread } from '../src/core/thread-store.js';
 
 /**
  * TYNN #1541: THE PLUGINS OF THE PERSON'S claude.ai ACCOUNT. Claude Code fetches them into the account's own folder,
@@ -613,6 +614,155 @@ describe('an agent on such an account', () => {
             expect([runs.length, after(SYNCED_CUT), after('first')]).toEqual([2, 1, 0]);
         }, 60_000);
 
+        // STOP, THEN START, BEFORE THE OLD PROCESS IS GONE (Tynn #1542): the restart that is on its way starts it after all.
+        const stopThenStart = async () => {
+            expect(host.stop(record.id)).toBe(true);
+            await tick(50);
+            expect(host.start(record, ws, { why: 'start' })).toEqual({ ok: true });
+            void host.deliverOwed(record.id);
+        };
+        it('the person presses Stop and then Start before its old process is gone: it is started once, and gets its message once', async () => {
+            const u = await stillEnding();
+            await stopThenStart();
+            u.letItEnd();
+            await vi.waitFor(() => { expect(after('first')).toBe(1); }, slow);
+            await replied(1); await tick(300);
+            expect([runs.length, runs[1]!.resumed, after('first'), after(SYNCED_CUT)]).toEqual([2, THREAD, 1, 0]);
+        }, 60_000);
+
+        it('the same in the middle of its work: it is started once, and told once that its turn was cut', async () => {
+            const u = await stillEnding(false);
+            await stopThenStart();
+            u.letItEnd();
+            await vi.waitFor(() => { expect(after(SYNCED_CUT)).toBe(1); }, slow);
+            await replied(1); await tick(300);
+            expect([runs.length, after(SYNCED_CUT), after('first')]).toEqual([2, 1, 0]);
+        }, 60_000);
+
+        /** In this order, and how often each: what its new run was given. */
+        const given = () => { const all = JSON.stringify(runs.slice(1).flatMap((r) => r.prompts)); return [...all.matchAll(new RegExp(`first|second|${SYNCED_CUT.slice(0, 60)}`, 'g'))].map(([w]) => (w.startsWith('Genie') ? 'its turn was cut' : w)); };
+        it.each([['nobody pressed anything', false], ['the person presses Stop and then Start before its old process is gone', true]] as const)('in the middle of its work, with a second message it had not read, %s: that message goes to it again, and then it is told that its turn was cut, each once', async (_what, pressed) => {
+            const u = updating(true);
+            await begin('ask'); await give(0, 'first'); written('first'); await give(0, 'second');
+            ended(0, fetched('alpha'), 'alpha@synced', false);
+            await vi.waitFor(() => { expect(host.startedIds()).not.toContain(record.id); }, slow);
+            await tick(20);
+            if (pressed) await stopThenStart();
+            u.letItEnd();
+            await vi.waitFor(() => { expect(given()).toContain('its turn was cut'); }, slow);
+            await replied(1); await tick(500);
+            expect([runs.length, given()]).toEqual([2, ['second', 'its turn was cut']]);
+        }, 60_000);
+
+        it('the message that opened its turn had not been read, and the person presses Stop and then Start: that message goes to it again, once, and nothing is said of a cut', async () => {
+            const u = updating(true);
+            await begin('ask'); await give(0, 'first'); written('first'); await replied(0); await give(0, 'second');
+            ended(0, fetched('alpha'), 'alpha@synced', false);
+            await vi.waitFor(() => { expect(host.startedIds()).not.toContain(record.id); }, slow);
+            await tick(20);
+            await stopThenStart();
+            u.letItEnd();
+            await vi.waitFor(() => { expect(given()).toContain('second'); }, slow);
+            await replied(1); await tick(500);
+            expect([runs.length, given()]).toEqual([2, ['second']]);
+        }, 60_000);
+
+        it.each([['goes on', false], ['is called off', true]] as const)('the same, and an update begins after that Start that %s: it comes back after it, once, and is told once that its turn was cut', async (_how, off) => {
+            const u = await stillEnding(false);
+            await stopThenStart();
+            u.begins(); u.letItEnd(); await host.ended(record.id);
+            await tick(300); await u.back.written();
+            expect([runs.length, await u.store.readRunningAtQuit()]).toEqual([1, [record.id]]);
+            // Its rows are read from the disk again, and asking for them only begins that.
+            chat(); await tick(300);
+            expect([...told, chat()].filter((w) => w.includes('so Genie started this agent again')), 'nothing says that it was started again while it waits for the update').toEqual([]);
+            if (off) u.calledOff();
+            else {
+                host.stopAll(); await host.settled();
+                host = makeHost();
+                expect(host.start(record, ws, { why: 'boot-restore' })).toEqual({ ok: true });
+                await vi.waitFor(() => { expect(runs).toHaveLength(2); }, slow);
+                await host.deliverKept(record.id);
+            }
+            await vi.waitFor(() => { expect(after(SYNCED_CUT)).toBe(1); }, slow);
+            await replied(1); await tick(300);
+            expect([runs.length, after(SYNCED_CUT), after('GO ON'), after('first')]).toEqual([2, 1, 0, 0]);
+        }, 60_000);
+
+        it('the person presses Stop, Start and Stop again: it stays stopped', async () => {
+            const u = await stillEnding(false);
+            await stopThenStart();
+            expect(host.stop(record.id)).toBe(true);
+            u.letItEnd(); await tick(500);
+            expect([runs.length, host.startedIds()]).toEqual([1, []]);
+        }, 60_000);
+
+        it('the person stops it before its old process is gone: nothing says that it did not start', async () => {
+            const u = await stillEnding();
+            expect(host.stop(record.id)).toBe(true);
+            u.letItEnd(); await tick(500);
+            expect([runs.length, host.refusals.get(record.id) ?? null, chat().includes('was stopped before it started')]).toEqual([1, null, false]);
+        }, 60_000);
+
+        it.each([['goes on', false], ['is called off', true]] as const)('the same, and an update begins before its old process is gone that %s: it stays stopped', async (_how, off) => {
+            const u = await stillEnding(false);
+            expect(host.stop(record.id)).toBe(true);
+            u.begins(); u.letItEnd(); await host.ended(record.id);
+            if (off) u.calledOff();
+            await tick(400); await u.back.written();
+            expect([runs.length, await u.store.readRunningAtQuit(), host.startedIds()]).toEqual([1, [], []]);
+        }, 60_000);
+
+        it.each([['before it had begun', true], ['in the middle of its work', false]] as const)('%s, the person presses Stop, Start and then Restart: it is started once, and told once', async (_when, noToolRan) => {
+            const u = await stillEnding(noToolRan);
+            await stopThenStart();
+            host.stop(record.id, { again: true }); const again = host.againTry(record.id), gone = host.ended(record.id);
+            u.letItEnd(); await gone;
+            expect(again.wanted()).toBe(true);
+            expect(host.start(record, ws, { why: 'restart' })).toEqual({ ok: true });
+            await host.deliverOwed(record.id); again.over();
+            await vi.waitFor(() => { expect(after(noToolRan ? 'first' : SYNCED_CUT)).toBe(1); }, slow);
+            await replied(1); await tick(500);
+            expect([runs.length, after('first'), after(SYNCED_CUT)]).toEqual([2, noToolRan ? 1 : 0, noToolRan ? 0 : 1]);
+        }, 60_000);
+
+        it('in the middle of its work, Stop and then Start, and Genie ends: that its turn was cut is kept already, and not said once more', async () => {
+            const u = await stillEnding(false);
+            expect(host.probeAtStop(record.id)?.inTurn).toBe(true);
+            await stopThenStart();
+            expect(host.probeAtStop(record.id)?.inTurn).toBe(false);
+            u.letItEnd();
+            await vi.waitFor(() => { expect(after(SYNCED_CUT)).toBe(1); }, slow);
+        }, 60_000);
+
+        it('the same where that could not be written down, and an update begins that is called off: it is told all the same, once', async () => {
+            const u = await stillEnding(false);
+            const thread = Object.getPrototypeOf(openAgentThread({} as never, record.id)) as { record(rows: unknown): Promise<unknown> }, real = thread.record;
+            let failed = 0;
+            const spy = vi.spyOn(thread, 'record').mockImplementation(function (this: unknown, rows: unknown) {
+                if (failed === 0 && JSON.stringify(rows).includes(JSON.stringify(SYNCED_CUT))) { failed += 1; return Promise.reject(new Error('disk full')); }
+                return real.call(this, rows);
+            });
+            try {
+                await stopThenStart();
+                u.begins(); u.letItEnd(); await host.ended(record.id);
+                await vi.waitFor(() => { expect(failed).toBe(1); }, slow);
+                await tick(300);
+                expect(runs).toHaveLength(1);
+                u.calledOff();
+                await vi.waitFor(() => { expect(after(SYNCED_CUT) + after('GO ON')).toBe(1); }, slow);
+                await replied(1); await tick(300);
+                expect([runs.length, after(SYNCED_CUT) + after('GO ON')]).toEqual([2, 1]);
+            } finally { spy.mockRestore(); }
+        }, 60_000);
+
+        it.each(holds)('%s, its start waits for that, and Genie ends: nothing is started behind it', async (hold) => {
+            await heldBack(hold, true);
+            host.stopAll();
+            free(); await tick(400);
+            expect([runs.length, host.startedIds()]).toEqual([1, []]);
+        }, 60_000);
+
         it('the same, and Genie itself is started again before their own Start: it is still told, once', async () => {
             const u = await stillEnding(false);
             expect(host.stop(record.id)).toBe(true);
@@ -685,7 +835,7 @@ describe('an agent on such an account', () => {
             host.stop(record.id, { again: true }); const over = host.againTry(record.id), gone = host.ended(record.id);
             u.letItEnd(); await gone;
             expect(host.start(record, ws, { why: 'restart' })).toEqual({ ok: true });
-            await host.deliverOwed(record.id); over();
+            await host.deliverOwed(record.id); over.over();
             await vi.waitFor(() => { expect(after('first')).toBe(1); }, slow);
             await replied(1); await tick(300);
             expect([runs.length, after('first')]).toEqual([2, 1]);
@@ -696,7 +846,7 @@ describe('an agent on such an account', () => {
             host.stop(record.id, { again: true }); const over = host.againTry(record.id), gone = host.ended(record.id);
             u.begins(); u.letItEnd(); await gone;
             expect(host.start(record, ws, { why: 'restart' })).toEqual({ ok: true });
-            await host.deliverOwed(record.id); over();
+            await host.deliverOwed(record.id); over.over();
             await tick(200); await u.back.written();
             expect([runs.length, await u.store.readRunningAtQuit(), await u.store.readInterruptedAtQuit()]).toEqual([1, [record.id], []]);
             if (off) u.calledOff();

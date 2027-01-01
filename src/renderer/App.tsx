@@ -86,6 +86,7 @@ import { PAID_PER_USE, PAYMENT_UNKNOWN } from '../core/account-payment.js';
 import { accountsActionOf, confirmedAction, type AccountsAction, type AccountsActResult } from '../core/account-settings.js';
 import { AgentWindows, connectRemote, type RemoteClient, type RemoteState, type BrowseAbout } from './remote-bridge.js';
 import { redialer } from './remote-redial.js';
+import { HostReturning } from './components/HostReturning.js';
 import { lockedOutAfter, type LockedOut } from '../core/machine-lock.js';
 import { LockedOutPanel } from './components/LockedOutPanel.js';
 import { hostReconnect, type HostHold } from './host-reconnect.js';
@@ -171,7 +172,7 @@ import { applyOutcome, providerSwitchAfter, switchOutcome, type DeletePlan, type
 import type { ModelChoices } from '../core/provider-models.js';
 import type { Diagnosis } from '../core/workspace-model.js';
 import type { RepoEntry } from '../core/repo-registry.js';
-import { comingOf, folderNotFound, workspaceFault, type WorkspaceFault } from '../core/dashboard-view.js';
+import { comingOf, stoppedByYouIn, folderNotFound, workspaceFault, type WorkspaceFault } from '../core/dashboard-view.js';
 import { useFilesPopped } from './use-files-popped.js';
 import { useDockNotices } from './dock-notice.js';
 import { useFilesWaiting } from './use-files-waiting.js';
@@ -432,7 +433,7 @@ function ownWindowBridge(): GenieBridge | undefined {
  * DRIVING ANOTHER MACHINE (§6.8). One client at a time; its bridge replaces the local one while
  * connected; the token a PIN pairing mints is remembered per host in this device's own storage.
  */
-function useRemote(): { client: RemoteClient | null; shownAt: string | null; state: RemoteState | null; remembered: string[]; known: KnownHost[]; bound: string | null; boundEntered: string | null; connect: (input: { host: string; pin: string; label: string; entered?: string }) => Promise<boolean>; disconnect: () => void; reconnect: () => void; lockedOut: LockedOut | null; forget: (url: string) => void; upgrade: HostUpgradeStep | null; upgradeHost: () => void; hostUpdate: RemoteHostUpdate; tynnWorkstations: TynnWorkstationList | null; reloadTynnWorkstations: () => void; recheckTynnWorkstations: () => void; tynnRefresh: ConnectProgress; boundName: string | null; relayConnect: RelayConnect; takeControl: () => Promise<void>; clearRefusal: () => void; url: string | null; agentMail: AskAgentMail | undefined } {
+function useRemote(): { client: RemoteClient | null; shownAt: string | null; state: RemoteState | null; remembered: string[]; known: KnownHost[]; bound: string | null; boundEntered: string | null; connect: (input: { host: string; pin: string; label: string; entered?: string }) => Promise<boolean>; disconnect: () => void; reconnect: () => void; /** Why the connection ended that is being made again; `null` when none is. */ returning: string | null; lockedOut: LockedOut | null; forget: (url: string) => void; upgrade: HostUpgradeStep | null; upgradeHost: () => void; hostUpdate: RemoteHostUpdate; tynnWorkstations: TynnWorkstationList | null; reloadTynnWorkstations: () => void; recheckTynnWorkstations: () => void; tynnRefresh: ConnectProgress; boundName: string | null; relayConnect: RelayConnect; takeControl: () => Promise<void>; clearRefusal: () => void; url: string | null; agentMail: AskAgentMail | undefined } {
     const [client, setClient] = useState<RemoteClient | null>(null);
     // The address `client` was dialled at.
     const [clientAt, setClientAt] = useState<string | null>(null);
@@ -547,6 +548,8 @@ function useRemote(): { client: RemoteClient | null; shownAt: string | null; sta
     const tynnSilent = useRef(false);
     /** Why the machine or the relay ended the connection this window had (Tynn #1587); `null` when it said nothing. */
     const endedBecause = useRef<string | null>(null);
+    /** The last dial over the tailnet failed for something only the person can do, such as typing the PIN (Tynn #1763). */
+    const asksPerson = useRef(false);
     // `entered`: the address the person typed in the form. A window opened on a machine, or a link made again, has none.
     const connectWith = ({ host, pin, label, entered }: { host: string; pin: string; label: string; entered?: string }): Promise<boolean> => {
             const url = remoteUrl(host);
@@ -603,9 +606,12 @@ function useRemote(): { client: RemoteClient | null; shownAt: string | null; sta
                 });
             }
             if (!link || !net) { setState((s) => ({ ...(s ?? EMPTY_REMOTE), lastRefusal: 'other machines open from Genie on a desktop' })); return Promise.resolve(false); }
+            endedBecause.current = null;
+            asksPerson.current = false;
             return prepare().then(async () => {
                 const auth = deviceAuth(pin, label, pairedNow.current, url.url);
                 if (!auth) {
+                    asksPerson.current = true;
                     const lastRefusal = unmoved.current.includes(url.url)
                         ? 'This device is paired with that machine, and this machine’s keychain has not taken the pairing yet. Unlock it, then try again.'
                         : 'type the PIN shown on that machine — this device has not paired with it yet';
@@ -619,7 +625,7 @@ function useRemote(): { client: RemoteClient | null; shownAt: string | null; sta
                 const ticket = companionTicket.current;
                 const next = connectRemote(transport, auth, label || 'another screen', { ...(ticket ? { companion: ticket } : { drive: true }), ...browserLent(net, opened.channel, companionTicket.current !== null), elevationPrompt: true });
                 // Dropped after it was up: the host's words, when it has some.
-                transport.onClose(() => { const why = transport.closedBecause(); if (why) setState((s) => ({ ...(s ?? EMPTY_REMOTE), lastRefusal: why })); });
+                transport.onClose(() => { const why = transport.closedBecause(); endedBecause.current = why; if (why) setState((s) => ({ ...(s ?? EMPTY_REMOTE), lastRefusal: why })); });
                 setClient(next);
                 setClientAt(url.url);
                 setState(next.state());
@@ -630,7 +636,11 @@ function useRemote(): { client: RemoteClient | null; shownAt: string | null; sta
                     await readPaired();
                 }
                 // The host's own words beat the protocol's generic close.
-                else setState((s) => ({ ...(s ?? EMPTY_REMOTE), lastRefusal: transport.closedBecause() ?? r.reason }));
+                else {
+                    const reason = transport.closedBecause() ?? r.reason;
+                    asksPerson.current = /not paired/i.test(reason);
+                    setState((s) => ({ ...(s ?? EMPTY_REMOTE), lastRefusal: reason }));
+                }
                 // Locked there (Tynn #1351): this window tries again by itself, also when it was never up. A Take Over window has its ticket once.
                 if (!r.ok && next.state().lockedOut && bound !== null && ticket === null) redial.dropped();
                 return r.ok;
@@ -744,15 +754,24 @@ function useRemote(): { client: RemoteClient | null; shownAt: string | null; sta
     const leaving = useRef(false);
     const dialAgain = useRef<() => Promise<boolean>>(() => Promise.resolve(false));
     dialAgain.current = () => { const l = last.current ?? (bound ? { url: bound, label: '' } : null); return l ? connectTo(l.url, l.label) : Promise.resolve(false); };
-    const [redial] = useState(() => redialer({ dial: () => dialAgain.current(), schedule: (ms, fn) => { const t = setTimeout(fn, ms); return () => clearTimeout(t); }, delay: reconnectDelay }));
+    // Why a tailnet host's link ended that this window is dialling again; `null`: it is up, or the form is what helps (Tynn #1763).
+    const [returning, setReturning] = useState<string | null>(null);
+    const [redial] = useState(() => redialer({
+        dial: async () => (await dialAgain.current()) || (asksPerson.current ? 'needs-person' as const : false),
+        schedule: (ms, fn) => { const t = setTimeout(fn, ms); return () => clearTimeout(t); },
+        delay: reconnectDelay,
+        onLift: () => setReturning(null),
+    }));
     useEffect(() => () => redial.stop(), [redial]);
     const linkUp = useRef(false);
-    useEffect(() => {
-        if (state?.connected) { linkUp.current = true; leaving.current = false; return; }
+    // Before the page is drawn: the form for a host and a PIN is not seen for a moment first (Tynn #1763).
+    useLayoutEffect(() => {
+        if (state?.connected) { linkUp.current = true; leaving.current = false; setReturning(null); return; }
         if (!linkUp.current) return;
         linkUp.current = false;
         if (leaving.current || companionTicket.current !== null || (bound !== null && relayWorkstationOf(bound) !== null)) return;
         if (/not paired/i.test(state?.lastRefusal ?? '')) return;
+        setReturning(endedBecause.current ?? 'The connection dropped.');
         redial.dropped();
     }, [state?.connected]); // eslint-disable-line react-hooks/exhaustive-deps
     /*
@@ -823,6 +842,7 @@ function useRemote(): { client: RemoteClient | null; shownAt: string | null; sta
         // The link dropped (Genie 1's remote.reconnect): the same host again, with the token this device holds.
         // A Tynn workstation's Retry starts its reconnect over (Tynn #651): a skew found then keeps dialling until it is updated.
         reconnect: () => { void reconnectHost(); },
+        returning,
         lockedOut,
         upgrade,
         upgradeHost: startUpgrade,
@@ -857,6 +877,9 @@ interface RemoteHostUpdate {
     readonly start: () => void;
     readonly dismiss: () => void;
 }
+
+/** Every agent's row, Genie's own too: its Stop is over by its row, as the others' are (Tynn #1771). */
+function useRosterRows({ agents, osAgent }: Pick<GenieSnapshot, 'agents' | 'osAgent'>) { return useMemo(() => (osAgent ? [...agents, osAgent] : agents), [agents, osAgent]); }
 
 /** Where the chat's remembered tabs are kept between launches. */
 const THREADS_KEY = 'genie.chat.threads';
@@ -1064,6 +1087,9 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
     const deckItems = useWithLeftAnswers(snapshot.deckItems);
     const [inFlight, setInFlight] = useState<string | null>(null);
     const [note, setNote] = useState<string | null>(null);
+    // An answer to an agent the person stopped is kept (Tynn #1771): said here until it is put away, or the agent runs.
+    const [answerKept, setAnswerKept] = useState<{ agentId: string; name: string | null } | null>(null);
+    const stoppedByYou = (id: string): boolean => stoppedByYouIn(snapshot, id);
     const [hash, setHash] = useState(() => (typeof window === 'undefined' ? '' : window.location.hash));
     useEffect(() => {
         const onHash = () => setHash(window.location.hash);
@@ -1076,7 +1102,7 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
     const go = (next: Parameters<typeof mobileHash>[0]) => { window.location.hash = mobileHash(next); };
     const agentId = visibleAgentSubject(snapshot, view.kind === 'agent' ? view.agentId : null);
     const { detail, problem: detailProblem } = useAgentDetail(bridge, agentId);
-    useHostSays({ rows: snapshot.agents }, [detail]);
+    useHostSays({ rows: useRosterRows(snapshot) }, [detail]);
     // The messages from before the rows a phone is sent, a small page at a time (Tynn #1254).
     const older = usePhoneOlder(bridge ?? null, detail);
     // A tool row's whole output, from the host, as the desktop Stream asks for it — one function per agent, so rows keep theirs.
@@ -1106,6 +1132,11 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
     // What a phone that may only look says on every page (Tynn #1265).
     const look = onlyLook(remote.state);
     const lookWords = look === null ? null : onlyLookWords(look, host);
+    // The phone's Start is the one restart too (genie#1238).
+    const startIt = (id: string) => bridge.agents.restart(id, 'graceful');
+    const answerWaits = answerKept !== null && stoppedByYou(answerKept.agentId) ? {
+        ...answerKept, onClose: () => setAnswerKept(null), ...(look === null ? { onStart: () => startIt(answerKept.agentId) } : {}),
+    } : null;
     const answer = (item: DeckItem, optionId: string, answerNote?: string): unknown => {
         setNote(null);
         const route = deckAnswerRoute(item, optionId, answerNote ?? '');
@@ -1137,7 +1168,7 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
         setInFlight(item.id);
         const went = answerGoing(item.id);
         void answerDeckForm(bridge.features, item, selections, notes, images)
-            .then(() => went(true), (error: unknown) => { went(false); throw error; })
+            .then(() => { went(true); if (item.agentId !== null && stoppedByYou(item.agentId)) setAnswerKept({ agentId: item.agentId, name: item.agentName }); }, (error: unknown) => { went(false); throw error; })
             .catch((error: unknown) => setNote((error instanceof Error ? error.message : String(error)).replace(/^Error invoking remote method '[^']*': (?:Error: )?/, '')))
             .finally(() => setInFlight(null));
     };
@@ -1176,6 +1207,7 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
                 answering={inFlight}
                 onAnswer={answer}
                 sendRefusal={sendRefusal ?? note}
+                kept={answerWaits?.agentId === agentId ? answerWaits : null}
                 onBack={() => { window.history.back(); }}
                 onSend={(text, files) => {
                     setSending(true);
@@ -1193,8 +1225,7 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
                         }, (error: unknown): ChatSendOutcome => { const reason = (error as Error).message; setSendRefusal(reason); return { kind: 'failed', reason }; })
                         .finally(() => setSending(false));
                 }}
-                // The phone's Start is the one restart too (genie#1238).
-                onStart={() => bridge.agents.restart(agentId, 'graceful')}
+                onStart={() => startIt(agentId)}
                 onFixStart={(fix) => fixStart(agentId, fix, phoneStartFixes(bridge, host))}
                 onRenewTynnKey={renewKeyDoor(remote.state, bridge.agents.renewTynnKey, agentId)}
                 onSettleSync={settleSyncDoor(remote.state, bridge.agents.settleTynnSync, agentId)}
@@ -1233,6 +1264,7 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
             host={host}
             locked={remote.state?.locked ?? false}
             refusal={note ?? remote.refusal}
+            kept={answerWaits}
             reconnecting={reconnecting}
             keep={keep}
             items={deckItems}
@@ -1715,7 +1747,7 @@ function DesktopApp({ bridge }: AppProps) {
     // An older host lists none: an empty list for each answer of its own, never one for all, which would stay the first computer's.
     const accountsAtWork = useMemo(() => (accountsSnapshot ? accountsSnapshot.atWork ?? [] : undefined), [accountsSnapshot]);
     const featuresAtWork = useMemo(() => features.atWork ?? [], [features]);
-    useHostSays({ rows: snapshot.agents, workspaces: allWorkspaces, flows: snapshot.signals.flowsLive, offers: accountsSnapshot?.offers, accounts: knownAccounts, atWork: accountsAtWork, featuresAtWork, mcp: features.integrations ? features.integrations.mcp.problem ?? null : undefined }, [detail, chatDetail], shownAt);
+    useHostSays({ rows: useRosterRows(snapshot), workspaces: allWorkspaces, flows: snapshot.signals.flowsLive, offers: accountsSnapshot?.offers, accounts: knownAccounts, atWork: accountsAtWork, featuresAtWork, mcp: features.integrations ? features.integrations.mcp.problem ?? null : undefined }, [detail, chatDetail], shownAt);
 
     useLetGo((kind, { action, of }) => shownHost.act({ kind, action, of }).then(() => {}));
 
@@ -2671,8 +2703,8 @@ function DesktopApp({ bridge }: AppProps) {
         // Another window of Genie's browser, on the machine this window shows (Tynn #1078).
         ...(resolvedBridge?.browserWindow ? [{ id: 'new-browser-window', label: 'New browser window', run: () => { void resolvedBridge.browserWindow?.open(undefined, undefined, true); } }] : []),
         ...(look === null ? [{ id: 'add-workspace', label: 'Add a workspace…', run: () => previewAdd() }] : []),
-        // genie#1278 C1: paste a share link, or find my workstations — for the role Tynn gave this machine (the same in either Tynn role).
-        ...connectPaletteActions(features.remote?.tynnWorkstation?.role ?? null).map((a) => ({ id: a.id, label: a.label, run: () => setConnectDialog(a.id === OPEN_SHARE_LINK_ACTION.id ? 'link' : 'workstations') })),
+        // genie#1278 C1: paste a share link, or find my workstations .
+        ...connectPaletteActions().map((a) => ({ id: a.id, label: a.label, run: () => setConnectDialog(a.id === OPEN_SHARE_LINK_ACTION.id ? 'link' : 'workstations') })),
     ];
     const paletteItems: CommandItem[] = [
         ...(look === null ? promptPaletteItems(savedPrompts, promptPlatform) : []),
@@ -2723,6 +2755,11 @@ function DesktopApp({ bridge }: AppProps) {
                     <RelayConnecting name={remote.boundName} state={remote.relayConnect} onRetry={remote.reconnect} onMachines={() => setConnectDialog('workstations')} signIn={signInHere} />
                 ) : remote.lockedOut ? (
                     <LockedOutPanel lockedOut={remote.lockedOut} device="computer" />
+                ) : hostUpdateRunning(remote.hostUpdate.step) ? (
+                    // The update's own card above says where it stands.
+                    null
+                ) : remote.returning !== null ? (
+                    <HostReturning name={remote.hostUpdate.host ?? tailnetHost} reason={remote.returning} />
                 ) : (
                     <>
                         <h1 className="text-sm font-semibold">Connecting to {tailnetHost}…</h1>
@@ -2864,6 +2901,7 @@ function DesktopApp({ bridge }: AppProps) {
             features={features}
             marketplace={resolvedBridge?.marketplace}
             access={remote.state?.connected === true ? undefined : ownWindowBridge()?.access}
+            contacts={remote.state?.connected === true ? undefined : ownWindowBridge()?.contacts}
             gapps={resolvedBridge?.gapps}
             pickGappFolder={() => pickFolder('Choose the folder of the app package')}
             onBrowserBounds={(b) => { void (resolvedBridge?.features ?? NO_FEATURES).setBrowserBounds(b); }}
@@ -2906,7 +2944,11 @@ function DesktopApp({ bridge }: AppProps) {
                 // option) comes back as the reason and is said beside the Answer button, never only in the console.
                 setDeckFormRefusal(null);
                 const went = answerGoing(item.id);
-                return answerDeckForm(shownHost, item, selections, notes, images).then(() => { went(true); }).catch((error: unknown) => {
+                return answerDeckForm(shownHost, item, selections, notes, images).then(() => {
+                    went(true);
+                    // One the person stopped does not start for it (Tynn #1771): said, with Start beside it.
+                    if (item.agentId !== null && stoppedByYouIn(snapshot, item.agentId)) sayOnDock({ kind: 'kept', name: item.agentName, agentId: item.agentId });
+                }).catch((error: unknown) => {
                     went(false);
                     // Electron wraps a handler's throw as "Error invoking remote method '<channel>': Error: <reason>".
                     const reason = (error instanceof Error ? error.message : String(error)).replace(/^Error invoking remote method '[^']*': (?:Error: )?/, '');
@@ -3004,7 +3046,7 @@ function DesktopApp({ bridge }: AppProps) {
             // Live site panels — this machine's only (a remote bridge has none).
             sitePanels={resolvedBridge?.sitePanels}
             // Tynn #1103: a site panel's "Open in your browser" goes to this window's host, like a site row's.
-            onOpenSiteInYourBrowser={resolvedBridge?.sitePanels ? (host: string) => resolvedBridge.features.act(openYours(features.hosting?.sites ?? [], host)).then(
+            onOpenSiteInYourBrowser={resolvedBridge?.sitePanels ? (host: string, page?: string) => resolvedBridge.features.act({ ...openYours(features.hosting?.sites ?? [], host), ...(page !== undefined ? { page } : {}) }).then(
                 () => ({ ok: true as const }), (error: unknown) => ({ ok: false as const, error: refusalReason(error) })) : undefined}
             activity={resolvedBridge?.activity}
             compliance={resolvedBridge?.compliance}

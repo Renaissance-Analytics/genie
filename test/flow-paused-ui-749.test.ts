@@ -4,13 +4,12 @@ import { flowPillSignals } from '../src/core/flow-pill-signals.js';
 import { viewerStatuses } from '../src/core/flow-canvas.js';
 
 /** TYNN #749: a run paused at its agent's provider limit reads Paused with its resume time, never Failed or held. */
-const clock = (ms: number): string => new Date(ms).toISOString().slice(11, 16);
-const AT = Date.UTC(2026, 10, 15, 21, 30, 0);
+const AT = new Date(2026, 10, 15, 21, 30).getTime();
 
 describe('a run paused at a limit', () => {
     it('says Paused with the time it resumes, or says the time is not stated', () => {
-        expect(pausedWords(AT, clock)).toBe('Paused · limit, resumes 21:30');
-        expect(pausedWords(null, clock)).toBe('Paused · limit, resume time not stated');
+        expect(pausedWords(AT, AT - 3_600_000)).toBe('Paused · limit, resumes 9:30 PM');
+        expect(pausedWords(null, AT)).toBe('Paused · limit, resume time not stated');
     });
 
     it('the host reports it live with its pause, and the header pill is `paused`, not running', () => {

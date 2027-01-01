@@ -111,7 +111,7 @@ function Lane({ lane, root, onOpenAgent, onOpenDeckItem, onStartAgent }: { lane:
             {/* THE LEFT: who, what state and how long, the heartbeat, plan, now, and what it waits on you for. */}
             <div className="flex min-w-0 flex-col gap-2 border-r border-[var(--border-1)] px-3 py-2.5">
                 <div className="flex min-w-0 items-center gap-2">
-                    <FidelityDot fidelity={lane.fidelity} state={lane.state} />
+                    <FidelityDot fidelity={lane.fidelity} state={lane.dot ?? lane.state} />
                     <span className="truncate text-[13px] font-medium text-[var(--fg-1)]">{lane.name}</span>
                     <ProviderLogo provider={lane.provider} />
                     <span data-lane-state="" className={`ml-auto shrink-0 text-[11px] ${TONE[lane.tone]}`}>
