@@ -11,7 +11,7 @@
  * is asked to use it, in the chat and then in its Take Over window, where the words are typed into the terminal:
  *   1  in the chat: refused for the first, and the word is not in what it has; the second says the word
  *   2  in the Take Over window: the same
- *   3  the Skills page shows the switch, in what is seen of it at 1440 and 480
+ *   3  the Skills page shows the switch, in what is seen of it at 1440 and 480, and no row repeats its kind as its description (#1844)
  * What is read is Claude Code's own record of each conversation: whether the skill gave its word is in there, whatever the model says.
  * Exit 0 all proven, 1 not, 2 not a machine for it.
  */
@@ -173,12 +173,29 @@ try {
         await sleep(1_500);
         if (width === 1440) { const note = await on(cdp, () => document.querySelector('[data-skills-note]')?.textContent ?? null); check(/Take Over/.test(note ?? ''), '3. the Skills page says where the switch holds', note); }
         await shot(cdp, `3-skills-${width}`);
+        // What Claude Code says of its own commands (Tynn #1844): the kind is not repeated in place of a description.
+        // It may send no description at all, so `withWords` is said and not asked for; that words are kept is a unit test's (provider-commands).
+        const list = await on(cdp, () => {
+            const rows = [...document.querySelectorAll('[data-rail="extensions"] [data-command]')].map((li) => ({ name: li.dataset.command, about: li.querySelector('[data-command-about]')?.textContent?.trim() ?? null }));
+            document.querySelector('[data-command-group="commands"]')?.scrollIntoView({ block: 'start' });
+            return { rows: rows.length, without: rows.filter((r) => r.about === null).length, withWords: rows.filter((r) => r.about).length, repeated: rows.filter((r) => /^(command|skill)$/i.test(r.about ?? '')).map((r) => r.name) };
+        });
+        console.log(`  at ${width}: ${JSON.stringify(list)}`);
+        check(list.rows > 5 && list.repeated.length === 0, `3. at ${width}: no row has the word for its kind as its description`, JSON.stringify(list));
+        await shot(cdp, `3-commands-${width}`);
+        await on(cdp, () => { document.querySelector('[data-field="command-search"]')?.scrollIntoView({ block: 'center' }); return true; });
         // The skill itself, with its switch off.
         await press(cdp, '[data-field="command-search"]');
-        if (width === 1440) await cdp.send('Input.insertText', { text: 'release-word' });
+        await cdp.send('Input.insertText', { text: 'release-word' });
         const shown = await until(() => on(cdp, () => document.querySelector('[data-skill-switch="release-word"]')?.getAttribute('data-skill-state') ?? null), 10_000);
         check(shown === 'off', `3. at ${width}: its switch is off on the page`, shown);
         await shot(cdp, `3-skill-off-${width}`);
+        // The whole list again for the next width: the search is emptied by hand.
+        await press(cdp, '[data-field="command-search"]');
+        for (const [key, code, commands] of [['a', 65, ['selectAll']], ['Backspace', 8, ['deleteBackward']]]) {
+            await cdp.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key, windowsVirtualKeyCode: code, modifiers: key === 'a' ? 2 : 0, commands });
+            await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key, windowsVirtualKeyCode: code });
+        }
     }
     const pageText = await on(cdp, () => document.body.innerText);
     check(!pageText.includes(token), '4. the token is not on the page');

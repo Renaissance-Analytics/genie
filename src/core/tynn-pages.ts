@@ -329,7 +329,7 @@ export interface HomeDashboard {
     readonly sliceStates: Readonly<Record<string, number>>;
     readonly sparkline: readonly number[];
     readonly charts: { readonly velocity: ChartData; readonly agentActivity: ChartData };
-    /** The current roadmap only (#848): the active release, then any in review, then the upcoming ones in roadmap order. */
+    /** What the page itself knows of the releases: the picker offers them until it has the project's list, and when that cannot be read (Tynn #1815). */
     readonly releases: readonly HomeReleaseRef[];
     readonly release: HomeRelease | null;
     readonly comparison: ReadonlyArray<Readonly<Record<string, unknown>> & { readonly id: string; readonly status: string }>;
@@ -390,21 +390,11 @@ export function decodeEntities(s: string): string {
 }
 
 export interface HomeReleaseRef { readonly id: string; readonly number: string | null; readonly title: string; readonly status: string }
-/**
- * Tynn #848: the picker's releases are the current roadmap only. tynn.ai's ProjectHome answers `availableReleases` as
- * every active, in-review, accepted and released release, `order` descending (its web dashboard wants the released
- * ones too). Genie keeps the active release(s), then any in review, then the upcoming (`accepted`) ones in roadmap
- * order, which is that order reversed. Anything else (released, done, archived, draft, rejected) is never offered.
- */
-function roadmapReleases(served: unknown): HomeReleaseRef[] {
-    const all = rows(served).flatMap((v): HomeReleaseRef[] => {
-        const id = str(v.id);
-        return id === null ? [] : [{ id, number: str(v.number), title: decodeEntities(str(v.title) ?? ''), status: str(v.status) ?? '' }];
-    });
-    return [...all.filter((v) => v.status === 'active'), ...all.filter((v) => v.status === 'review'), ...all.filter((v) => v.status === 'accepted').reverse()];
-}
-/** The release the picker shows as chosen: the served one when it is on the roadmap, else none (never a different one). */
-export const pickedRelease = (d: HomeDashboard): string | null => (d.release !== null && d.releases.some((x) => x.id === d.release!.id) ? d.release.id : null);
+/** The Home's `availableReleases`, as they come. Which of them are offered, and in which order, is the picker's to say (release-picker.ts). */
+const homeReleases = (served: unknown): HomeReleaseRef[] => rows(served).flatMap((v): HomeReleaseRef[] => {
+    const id = str(v.id);
+    return id === null ? [] : [{ id, number: str(v.number), title: decodeEntities(str(v.title) ?? ''), status: str(v.status) ?? '' }];
+});
 
 /** The activity list arrives bare from the JSON door, or wrapped in `data` the way Inertia hands the web page a resource collection. */
 const listOf = (v: unknown): Row[] => rows(isRow(v) && Array.isArray(v.data) ? v.data : v);
@@ -417,7 +407,7 @@ function homeRelease(v: unknown): HomeRelease | null {
     const creep = isRow(v.creep) ? v.creep : null;
     const w = isRow(v.window) ? v.window : {};
     return {
-        id, number: str(v.number), title: str(v.title) ?? '',
+        id, number: str(v.number), title: decodeEntities(str(v.title) ?? ''),
         completedTasks: num(v.completed_tasks), totalTasks: num(v.total_tasks), completedSlices: num(v.completed_slices), totalSlices: num(v.total_slices),
         cycleTimeDays: nul(v.cycle_time_days), burndown: chart(v.burndown),
         creep: creep ? { atActivation: num(creep.at_activation), addedAfter: nul(creep.added_after) } : null,
@@ -437,7 +427,7 @@ function homeDashboard(d: Row): HomeDashboard {
         sliceStates: counts(d.sliceStates),
         sparkline: Array.isArray(d.sparkline) ? d.sparkline.map((n) => (typeof n === 'number' && Number.isFinite(n) ? n : 0)) : [],
         charts: { velocity: chart(charts.velocity), agentActivity: chart(charts.agentActivity) },
-        releases: roadmapReleases(d.availableReleases),
+        releases: homeReleases(d.availableReleases),
         release: homeRelease(d.release),
         comparison: rows(d.releaseComparison).flatMap((r) => { const id = str(r.id); return id === null ? [] : [{ ...r, id, status: str(r.status) ?? '' }]; }),
         attention: rows(d.attention).flatMap((a): HomeAttention[] => {

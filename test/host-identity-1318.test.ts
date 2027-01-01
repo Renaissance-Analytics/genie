@@ -62,12 +62,15 @@ describe('text built in as it lies (?raw)', () => {
         const pinned = readFileSync('.gitattributes', 'utf8').split(/\r?\n/).flatMap((line) => /^\/?(\S+) text eol=lf$/.exec(line)?.[1] ?? []);
         const raw = readdirSync('src', { recursive: true, encoding: 'utf8' }).filter((name) => /\.tsx?$/.test(name)).flatMap((name) => {
             const file = join('src', name), code = readFileSync(file, 'utf8');
-            const named = [...code.matchAll(/from '([^']+)\?raw'/g), ...code.matchAll(/import\.meta\.glob\('([^']+)', \{[^}]*\?raw/g)].map((m) => m[1]!);
+            // One file, one pattern, or a list of patterns (part-notes.ts, Tynn #1075).
+            const named = [...code.matchAll(/from '([^']+)\?raw'/g), ...code.matchAll(/import\.meta\.glob\((\[[^\]]+\]|'[^']+'), \{[^}]*\?raw/g)].map((m) => (/^[['"]/.test(m[1]!) ? [...m[1]!.matchAll(/'([^']+)'/g)].map((one) => one[1]!) : [m[1]!]));
             expect(named.length, `${file}: every ?raw in it is read here`).toBe((code.match(/\?raw/g) ?? []).length);
-            return named.map((path) => relative('.', join(dirname(file), path)).replaceAll('\\', '/'));
+            return named.flat().map((path) => relative('.', join(dirname(file), path)).replaceAll('\\', '/'));
         });
-        expect(raw).toEqual(expect.arrayContaining(['docs/releases/*.md', 'LICENSE']));
-        expect(raw.filter((path) => !pinned.includes(path))).toEqual([]);
+        expect(raw).toEqual(expect.arrayContaining(['docs/releases/*.md', 'docs/releases/client-v*.md', 'LICENSE']));
+        // A star of .gitattributes stands for any name in that folder, so a narrower pattern there is pinned too.
+        const covers = pinned.map((pin) => new RegExp(`^${pin.split('*').map((part) => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('[^/]*')}$`));
+        expect(raw.filter((path) => !covers.some((pin) => pin.test(path)))).toEqual([]);
     });
 });
 
