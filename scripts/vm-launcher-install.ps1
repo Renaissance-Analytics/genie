@@ -230,10 +230,10 @@ $coHome = Join-Path $env:LOCALAPPDATA 'GenieClientOnlyRowHome'
 $env:GENIE_CODE_ROOT = $coCode; $env:GENIE_HOME = $coHome
 try {
     $o = (& (Join-Path $Prog 'Genie.exe') install --profile client --from $Pkg --yes 2>&1 | Out-String)
-    $code = $LASTEXITCODE
+    $answered = $LASTEXITCODE
 } finally { Remove-Item Env:GENIE_CODE_ROOT, Env:GENIE_HOME -ErrorAction SilentlyContinue }
 Write-Output $o
-if ($code -ne 0) { Fail 'genie install --profile client refused' }
+if ($answered -ne 0) { Fail 'genie install --profile client refused' }
 if (-not (Test-Path (Join-Path $coCode "client\$build\.complete")) -or -not (Test-Path (Join-Path $coCode "browser\$build\.complete"))) { Fail 'the client-only install has no client or browser' }
 if (Test-Path (Join-Path $coCode 'host')) { Fail 'the client-only install has a host folder' }
 $co = Get-Content -Raw (Join-Path $coCode 'state.json') | ConvertFrom-Json
