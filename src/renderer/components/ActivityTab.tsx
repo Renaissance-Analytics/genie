@@ -4,7 +4,7 @@ import { ACTIVITY_KINDS, activityContext, activityGridTemplate, activityTabCount
 import { shortDateTime } from '../../core/clock-words.js';
 import { colourState, shownState, type AgentRow } from '../../core/dashboard-view.js';
 import type { DeckItem } from '../../core/deck.js';
-import { cueAge, type SoundCue } from '../../core/sound-cues.js';
+import { cueAge, cueSubject, type SoundCue } from '../../core/sound-cues.js';
 import { withoutGone } from '../../core/waiting.js';
 import { agentStatusStyle } from '../agent-status-color.js';
 import { rowHandled, useSoundCues, type CueHandled } from '../sound-cues-context.js';
@@ -107,7 +107,8 @@ export function ActivityTab({ rows = [], workspaces = [], waiting, now: pinned, 
     }, [tableEl]);
     // By everything on the list, not by what the filters leave: the columns stand still while somebody types.
     const acts = activityTabCounts(cues, still).needs > 0;
-    const fit = fitActivityColumns({ width: pinnedWidth ?? measured, actions: acts });
+    const longest = cues.reduce((most, c) => Math.max(most, cueSubject(c, names).length), 0);
+    const fit = fitActivityColumns({ width: pinnedWidth ?? measured, actions: acts, longest });
     const has = (c: ActivityColumn) => fit.columns.includes(c);
     const folds = fit.folded.length > 0;
     const handledLines = (cue: SoundCue): CueHandled[] => (cue.about ?? []).map((a) => handledOf?.(a.deckId) ?? null).filter((l): l is CueHandled => l !== null);
@@ -188,7 +189,7 @@ export function ActivityTab({ rows = [], workspaces = [], waiting, now: pinned, 
                 ) : null}
                 </span>
             </div>
-            <div ref={setTableEl} role="table" aria-label="Activity" data-activity-folded={fit.folded.join(' ')} style={{ gridTemplateColumns: activityGridTemplate(fit.columns, acts) }} className={`${GRID} min-h-0 flex-1 content-start overflow-auto [scrollbar-gutter:stable]`}>
+            <div ref={setTableEl} role="table" aria-label="Activity" data-activity-folded={fit.folded.join(' ')} style={{ gridTemplateColumns: activityGridTemplate(fit.columns, acts, longest) }} className={`${GRID} min-h-0 flex-1 content-start overflow-auto [scrollbar-gutter:stable]`}>
                 <div role="row" data-activity-columns="" className={`${SUBGRID} ${EDGE} h-7 items-center border-b border-[var(--border-1)] border-l-transparent text-[11px] font-semibold uppercase tracking-[.04em] text-[var(--fg-4)]`}>
                     {fit.columns.map((c) => <span key={c} role="columnheader" data-activity-col={c} aria-label={c === 'dot' ? 'New' : undefined} className={`truncate ${c === 'actions' ? 'text-right' : ''}`}>{COLUMN_LABEL[c]}</span>)}
                 </div>
@@ -213,10 +214,11 @@ export function ActivityTab({ rows = [], workspaces = [], waiting, now: pinned, 
                             {...(here ? {} : { onClick: () => onOpen?.(cue, item.ids) })}
                             className="w-6 justify-center px-0 text-[var(--fg-3)] opacity-60 group-hover:opacity-100 hover:text-[var(--fg-1)]" />
                     );
-                    const agentCell: ReactNode = <>
+                    const agentCell = (own: boolean): ReactNode => <>
                         {agent ? <span data-activity-state={shownState(agent)} style={agentStatusStyle(colourState(agent))} className="size-2 shrink-0 rounded-full bg-[var(--agent-status)]" /> : null}
                         {agent ? <ProviderLogo provider={agent.provider} /> : null}
-                        <NameWithEnd name={item.subject} className="font-medium" />
+                        {/* On a line of its own it is whole, over two if need be; in the column its end stays. */}
+                        {own ? <span data-activity-name="" title={item.subject} className="min-w-0 font-medium [overflow-wrap:anywhere]">{item.subject}</span> : <NameWithEnd name={item.subject} className="font-medium" />}
                     </>;
                     const workspaceCell: ReactNode = <>
                         {colorOf(item.workspaceId) ? <WorkspaceSwatch color={colorOf(item.workspaceId)!} /> : null}
@@ -236,16 +238,16 @@ export function ActivityTab({ rows = [], workspaces = [], waiting, now: pinned, 
                             className={`group ${SUBGRID} ${EDGE} ${folds ? 'min-h-[44px] py-1' : 'h-8'} items-center border-b border-[var(--border-1)] text-[13px] ${needs ? NEEDS_ROW[needs.tone] : 'border-l-transparent hover:bg-[var(--bg-1)]'} ${item.unseen ? '' : 'opacity-55'}`}>
                             <span role="cell" data-activity-col="dot" className="flex items-center">{item.unseen ? <span data-activity-unseen="" title="New" className="size-1.5 shrink-0 rounded-full bg-[var(--primary)]" /> : null}</span>
                             <span role="cell" data-activity-col="when" title={shortDateTime(cue.at)} className="truncate font-mono text-[11px] text-[var(--fg-3)]">{age}</span>
-                            {has('agent') ? <span role="cell" data-activity-col="agent" className="flex min-w-0 items-center gap-[7px]">{agentCell}</span> : null}
+                            {has('agent') ? <span role="cell" data-activity-col="agent" className="flex min-w-0 items-center gap-[7px]">{agentCell(false)}</span> : null}
                             {has('workspace') ? <span role="cell" data-activity-col="workspace" className="flex min-w-0 items-center gap-[7px] text-xs text-[var(--fg-2)]">{workspaceCell}</span> : null}
-                            <span role="cell" data-activity-col="what" className={`flex min-w-0 ${folds ? 'flex-col justify-center gap-0.5' : 'items-center'}`}>
+                            <span role="cell" data-activity-col="what" className={`flex min-w-0 ${folds ? 'flex-col justify-center gap-0.5' : 'items-center'} ${has('agent') || has('context') ? '' : needs ? '[grid-column:-3/-2] [grid-row:1]' : 'pr-16 [grid-column:-3/-1] [grid-row:1]'}`}>
                                 <span className="flex min-w-0 items-center gap-[7px]">
                                     <CueIcon cue={cue} size="sm" />
                                     <span data-activity-event="" className="truncate text-[var(--fg-1)]">{item.event}{cue.what ? <span className="text-[var(--fg-2)]">{` · ${cue.what}`}</span> : null}</span>
                                     {item.count > 1 ? <span data-activity-count={item.count} className="shrink-0 rounded bg-[var(--bg-3)] px-1 font-mono text-[10px] leading-[15px] text-[var(--fg-2)]">{item.count}</span> : null}
                                 </span>
                                 {/* Its name has a line of its own, so it is told from one that begins alike (Tynn #1134). */}
-                                {fit.folded.includes('agent') ? <span data-activity-agent-line="" className="flex min-w-0 items-center gap-1.5 text-[11.5px] leading-4 text-[var(--fg-2)]">{agentCell}</span> : null}
+                                {fit.folded.includes('agent') ? <span data-activity-agent-line="" className="flex min-w-0 items-center gap-1.5 text-[11.5px] leading-4 text-[var(--fg-2)]">{agentCell(true)}</span> : null}
                                 {folds ? (
                                     // THE SECOND LINE (Tynn #1141): what folded out of the columns, under the event text, with its badge.
                                     <span data-activity-secondary="" className="flex min-w-0 items-center gap-1.5 text-[11.5px] leading-4 text-[var(--fg-3)]">

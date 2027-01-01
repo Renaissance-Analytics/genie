@@ -302,9 +302,22 @@ const ACTIONS_PX = { withAction: 132, iconsOnly: 52 } as const;
 const GAP_PX = 12;
 const RIGHT_EDGE_PX = 20;
 
+/**
+ * THE ROOM A NAME NEEDS TO STAND THERE WHOLE (Tynn #1134), from the letters of the longest one on the list: in its column with its dot and
+ * logo, and on a line of its own under the event, in that line's smaller type. Genie's letters are about this wide; one a little wider
+ * is cut in its middle or goes on to a second line, never lost. One name beyond {@link LONGEST_NAME} letters takes no more room from
+ * the rest of the list.
+ */
+const NAME_MARKS_PX = 36;
+const LONGEST_NAME = 32;
+const nameRoomPx = (longest: number, letterPx: number): number => Math.ceil(Math.min(longest, LONGEST_NAME) * letterPx) + NAME_MARKS_PX;
+const nameColumnPx = (longest: number): number => Math.max(FLOOR_PX.agent, nameRoomPx(longest, 7.2));
+const nameLinePx = (longest: number): number => Math.max(FLOOR_PX.what, nameRoomPx(longest, 6.3));
+
 /** The narrowest these columns can be laid out: their floors, the gaps between, the row's right edge. */
-export function activityColumnsMinPx(columns: readonly ActivityColumn[], actions: boolean): number {
-    const tracks = columns.reduce((sum, c) => sum + (c === 'actions' ? (actions ? ACTIONS_PX.withAction : ACTIONS_PX.iconsOnly) : FLOOR_PX[c]), 0);
+export function activityColumnsMinPx(columns: readonly ActivityColumn[], actions: boolean, longest = 0): number {
+    const floor = (c: Exclude<ActivityColumn, 'actions'>): number => (c === 'agent' ? nameColumnPx(longest) : c === 'what' && !columns.includes('agent') ? nameLinePx(longest) : FLOOR_PX[c]);
+    const tracks = columns.reduce((sum, c) => sum + (c === 'actions' ? (actions ? ACTIONS_PX.withAction : ACTIONS_PX.iconsOnly) : floor(c)), 0);
     return tracks + GAP_PX * Math.max(0, columns.length - 1) + RIGHT_EDGE_PX;
 }
 
@@ -313,14 +326,16 @@ export function activityColumnsMinPx(columns: readonly ActivityColumn[], actions
  * 1280 px window the board is ~550 px; mockup A's seven columns at that width cut What happened and Context to a few
  * letters. Columns fold in {@link FOLD_ORDER} — into a second line under the event text, never dropped — until what is left
  * fits `width` (the table's measured width). `actions`: whether any row shown has its Answer/Review/Retry. `width: null`
- * (not measured: a server render, a test with no layout) keeps every column, as mockup A drew them.
+ * (not measured: a server render, a test with no layout) keeps every column, as mockup A drew them. `longest`: the letters of the
+ * longest name on the list; one that its column cannot hold gives the column up before the context does (Tynn #1134).
  */
-export function fitActivityColumns({ width, actions }: { width: number | null; actions: boolean }): { columns: readonly ActivityColumn[]; folded: readonly ActivityColumn[] } {
+export function fitActivityColumns({ width, actions, longest = 0 }: { width: number | null; actions: boolean; longest?: number }): { columns: readonly ActivityColumn[]; folded: readonly ActivityColumn[] } {
     if (width === null) return { columns: ACTIVITY_COLUMNS, folded: [] };
     let columns = [...ACTIVITY_COLUMNS];
     const folded: ActivityColumn[] = [];
-    for (const fold of FOLD_ORDER) {
-        if (activityColumnsMinPx(columns, actions) <= width) break;
+    const order: readonly ActivityColumn[] = nameColumnPx(longest) > FLOOR_PX.agent ? ['workspace', 'agent', 'context'] : FOLD_ORDER;
+    for (const fold of order) {
+        if (activityColumnsMinPx(columns, actions, longest) <= width) break;
         columns = columns.filter((c) => c !== fold);
         folded.push(fold);
     }
@@ -341,10 +356,10 @@ const TRACK: Readonly<Record<ActivityColumn, string>> = {
  * folds, its words are on the event's second line, so the event column takes Context's share as well (4 + 6): at ~552 px the
  * Agent column kept its 3 : 4 and the second line was cut to a word (the first #1141 picture at 1280).
  */
-export function activityGridTemplate(columns: readonly ActivityColumn[], actions = false): string {
+export function activityGridTemplate(columns: readonly ActivityColumn[], actions = false, longest = 0): string {
     // Without the agent's column it is the narrowest board there is (382 px in a 480 px window): the row stays inside it, beside an Answer.
-    const what = columns.includes('context') ? TRACK.what : columns.includes('agent') ? 'minmax(150px,10fr)' : 'minmax(120px,10fr)';
+    const what = columns.includes('context') ? (columns.includes('agent') ? TRACK.what : `minmax(${nameLinePx(longest)}px,5fr)`) : columns.includes('agent') ? 'minmax(150px,10fr)' : 'minmax(120px,10fr)';
     // Beside Genie's chat the workspace has folded: a name is cut there and the context has room over, so the two share alike (Tynn #1134).
     const beside = columns.includes('context') && !columns.includes('workspace');
-    return columns.map((c) => (c === 'what' ? what : beside && c === 'agent' ? 'minmax(124px,5fr)' : beside && c === 'context' ? 'minmax(100px,5fr)' : c === 'actions' && actions ? `minmax(${ACTIONS_PX.withAction + RIGHT_EDGE_PX}px,auto)` : TRACK[c])).join(' ');
+    return columns.map((c) => (c === 'what' ? what : c === 'agent' ? `minmax(${nameColumnPx(longest)}px,${beside ? 5 : 3}fr)` : beside && c === 'context' ? 'minmax(100px,5fr)' : c === 'actions' && actions ? `minmax(${ACTIONS_PX.withAction + RIGHT_EDGE_PX}px,auto)` : TRACK[c])).join(' ');
 }
