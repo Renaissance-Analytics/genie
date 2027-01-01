@@ -143,7 +143,8 @@ function useUpdateState(updates: GenieBridge['updates']): UpdateState | null {
     const [state, setState] = useState<UpdateState | null>(null);
     useEffect(() => {
         let live = true;
-        void updates.state().then((s) => { if (live) setState(s); });
+        // A connection that closes meanwhile: nothing has been said, and the next one is asked again (Tynn #1736).
+        void updates.state().then((s) => { if (live) setState(s); }).catch((error: unknown) => console.warn('[genie] the state of Genie’s update could not be read:', error));
         const off = updates.subscribe((s) => { if (live) setState(s); });
         return () => { live = false; off(); };
     }, [updates]);
