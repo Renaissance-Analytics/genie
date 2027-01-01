@@ -118,7 +118,7 @@ try {
         const chat = document.querySelector(${JSON.stringify(CHAT)}), f = document.querySelector(${JSON.stringify(FIELD)});
         const text = f ? (f.tagName === 'TEXTAREA' ? f.value : f.textContent) : null;
         const chips = [...(document.querySelector(${JSON.stringify(BOX)})?.querySelectorAll('[data-react-fancy-prompt-input-attachment]') ?? [])].map((c) => c.textContent.trim());
-        const held = [...(chat?.querySelectorAll('[data-chat-held]') ?? [])].map((h) => ({ text: h.querySelector('[data-chat-user-text]')?.textContent ?? '', hint: h.querySelector('[data-unsend-hint]')?.textContent ?? null, files: [...h.querySelectorAll('[data-chat-held-file]')].map((x) => x.textContent) }));
+        const held = [...(chat?.querySelectorAll('[data-chat-held]') ?? [])].map((h) => ({ text: h.querySelector('[data-chat-user-text]')?.textContent ?? '', hint: h.querySelector('[data-unsend-hint]')?.textContent ?? null, files: [...h.querySelectorAll('[data-chat-attachment-file]')].map((x) => x.textContent) }));
         const thread = [...(chat?.querySelectorAll('[data-chat-message]') ?? [])].map((m) => m.textContent);
         return { busy: chat?.getAttribute('data-chat-busy') ?? null, text, chips, held, threadHasMark: thread.some((t) => t.includes(${JSON.stringify(MARK)})), fieldFocused: document.activeElement === f, agentSurface: document.querySelector('[data-surface="agent"]')?.getAttribute('data-agent') ?? null, dashboard: Boolean(document.querySelector('[data-surface="dashboard"]')) };
     })()`);

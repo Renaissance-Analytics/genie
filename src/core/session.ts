@@ -2266,13 +2266,13 @@ export class AgentSession {
      * Genie's ahead of it, and shown as a small row. `false` = not now (a turn running, work held, still starting): the
      * caller sends it the ordinary way.
      */
-    promptCommand(text: string, by: string | null): boolean {
+    promptCommand(text: string, by: string | null, sendId?: string): boolean {
         if (!this.#driver || !this.running) return false;
         if (this.#inTurn || this.#held || this.#starting || this.#afterTurn.length > 0 || this.#needsNewDriver) return false;
         if (by === 'you') this.resumeAfterStop();
         // It waits for the host's yes as a command, not as a message with Genie's words ahead of it.
-        if (this.#options.mayTakeWork?.() === false) this.#queuePrompt(text, by, null, { alone: true });
-        else this.#send(text, by, null, true, {}, true);
+        if (this.#options.mayTakeWork?.() === false) this.#queuePrompt(text, by, null, { alone: true, sendId });
+        else this.#send(text, by, null, true, { sendId }, true);
         return true;
     }
 
@@ -2291,7 +2291,7 @@ export class AgentSession {
      * when a turn is running or the agent cannot take one; a refusal from the provider (`CommandUnsupported`) arrives
      * later, said in the chat with its reason, and no turn is left running.
      */
-    runCommand(name: string, text: string, by: string | null): string | null {
+    runCommand(name: string, text: string, by: string | null, sendId?: string): string | null {
         const driver = this.#driver;
         if (!driver?.runCommand) return `/${name} was not run: this agent runs no commands.`;
         if (!this.running || this.#starting || this.#held || this.#inTurn || this.#approval !== null || this.#needsNewDriver || this.#options.mayTakeWork?.() === false) {
@@ -2310,7 +2310,7 @@ export class AgentSession {
         this.#inTurn = true;
         this.#limitThisTurn = false;
         // The small row that it ran (not your message) comes once the provider ACCEPTED it; a refusal is only said (Tynn #702).
-        void accepted.then(() => { void this.#emitRow(commandRow(text)); }, () => {});
+        void accepted.then(() => { void this.#emitRow(commandRow(text, sendId)); }, () => {});
         this.#turnState = 'working';
         this.#stopCooling();
         this.#changed();
@@ -2496,7 +2496,7 @@ export class AgentSession {
         // What Genie put ahead of it is shown as Genie's, not as part of the person's words.
         // Instruction text is never drawn: one line says it was sent (Tynn #615).
         if (held !== null) void this.#emitRow(heldShownAs !== null ? { kind: 'notice', level: 'info', message: heldShownAs } : promptRow(held, 'genie', null, {}));
-        if (record && command) void this.#emitRow(commandRow(text));
+        if (record && command) void this.#emitRow(commandRow(text, context.sendId));
         else if (record) { const kept = this.#keptImages(sent); void this.#emitRow(promptRow(text, by, sent, context, kept.refs, id), kept.files); }
         // A provider that DOES echo it is not recorded twice (see `#handle`) — the carry-over and held text above it included.
         this.#echo = `${above}${handed}`;
@@ -3955,6 +3955,8 @@ function commandRefusalWords(error: unknown): string {
 /** What a prompt's ledger row carries beyond its text: a Genie notice's mail (beta.33 item 18). */
 export interface PromptContext {
     readonly mail?: readonly NoticeMail[] | undefined;
+    /** The id the person's window gave it (Tynn #1718): in its row, so that window knows the row. */
+    readonly sendId?: string | undefined;
     /**
      * Its sender tells it again on its own if it does not go (the inbox push, from its book): held and left undelivered,
      * it is discarded, never kept as a draft the next Restart owes (`#leaveQueuedAsDrafts`). Never written to the row.
@@ -3993,9 +3995,9 @@ function replayOf(update: Record<string, unknown>): { summary: string | null } |
 }
 
 /** The small row that a provider command ran (Tynn #702): a notice, not a message of yours. */
-function commandRow(text: string): GenieRow {
+function commandRow(text: string, sendId?: string): GenieRow {
     const ran = /^[/]([a-z0-9:_-]+)/i.exec(text.trim())?.[1];
-    return { kind: 'notice', level: 'info', message: `Ran ${text.trim()}`, ...(ran === undefined ? {} : { ran }) };
+    return { kind: 'notice', level: 'info', message: `Ran ${text.trim()}`, ...(ran === undefined ? {} : { ran }), ...(sendId === undefined ? {} : { sendId }) };
 }
 
 /** What a row says of a message that is in no other row, so that it can be sent again. */
@@ -4004,7 +4006,7 @@ const toSendAgain = (p: HandedPrompt): Pick<Extract<GenieRow, { kind: 'prompt_de
 
 function promptRow(text: string, by: string | null, sent: { attachments: readonly string[] } | null, context: PromptContext, kept: readonly AttachmentRef[] = [], id?: string): GenieRow {
     const attachments = sent && sent.attachments.length > 0 ? { attachments: sent.attachments, ...(kept.length > 0 ? { attachmentRefs: kept } : {}) } : {};
-    const mail = context.mail && context.mail.length > 0 ? { mail: context.mail } : {}, own = id === undefined ? {} : { promptId: id };
+    const mail = context.mail && context.mail.length > 0 ? { mail: context.mail } : {}, own = { ...(id === undefined ? {} : { promptId: id }), ...(context.sendId === undefined ? {} : { sendId: context.sendId }) };
     return by === null || by === 'you'
         ? { kind: 'message', speaker: 'you', peerName: null, text, ...attachments, ...own }
         : { kind: 'message', speaker: 'peer', peerName: by, text, ...attachments, ...mail, ...own, ...(context.foldedAs === undefined ? {} : { foldedAs: context.foldedAs }), ...(context.behind === undefined ? {} : { behind: context.behind }) };
