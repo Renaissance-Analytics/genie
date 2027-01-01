@@ -465,7 +465,7 @@ export class DeployRunner {
             // A provider may answer a create with what was there already.
             if (mine !== null && written && !before.includes(JSON.stringify(mine.id))) own.push(mine.id);
             if (end.state === 'done') {
-                if (step.kind === 'destroy') this.#isGone(item.targetId, step.resource.providerId);
+                this.#stepEnded(item.targetId, step);
                 if (!written && at + 1 < steps.length) return stopsAt(NO_RECORD);
                 continue;
             }
@@ -473,7 +473,7 @@ export class DeployRunner {
             if (end.state === 'unknown' && done.ok) return this.#end(id, 'unknown', end.reason);
             return stopsAt(end.reason, end.state);
         }
-        if (steps.some((s) => s.kind === 'deploy' || s.kind === 'rollback' || (s.kind === 'create' && isService(s.resource.kind)))) this.#ports.targets.update(item.targetId, { deployedBefore: true });
+        this.#allEnded(item.targetId, steps);
         this.#end(id, 'done', null);
     }
 
@@ -515,7 +515,7 @@ export class DeployRunner {
     /** What was begun and lost from sight can be asked about: when the provider says how it ended, nobody has to look. */
     async #lookAgain({ workspaceId, targetId }: Pick<DeployAsk, 'workspaceId' | 'targetId'>): Promise<void> {
         if (!this.#load()) return;
-        const { accounts, sessions, targets } = this.#ports;
+        const { accounts, sessions } = this.#ports;
         for (const item of this.#items.filter((i) => i.workspaceId === workspaceId && i.targetId === targetId && i.state === 'unknown' && !i.looked)) {
             const at = item.steps.findIndex((s) => s.state === 'unknown'), there = item.plan.steps[at], account = accounts.forWorkspace(workspaceId).find((a) => a.id === item.plan.target.accountId), adapter = this.#ports.adapter(item.plan.target.provider);
             if (there === undefined || !item.steps[at]!.begun || !account || account.status === 'sign-in-again' || !adapter) continue;
@@ -525,14 +525,21 @@ export class DeployRunner {
             const step = asked.item.plan.steps[at]!;
             const reply = await sessions.call(adapter, handleOf(accounts, account), (s) => adapter.follow(s, step, item.steps[at]!.made), this.#stop.signal);
             if (!reply.ok || reply.followed.state === 'working') continue;
-            const reason = reply.followed.state === 'failed' ? String(redactSecrets(reply.followed.reason, [])) : null, all = reason === null && at + 1 === item.steps.length, made = item.steps.flatMap((s) => (s.made === null ? [] : [s.made.name]));
+            // The values of it are forgotten by now, so nobody could take them out of the provider's words.
+            const reason = reply.followed.state === 'failed' ? 'It failed at the provider.' : null, all = reason === null && at + 1 === item.steps.length, made = item.steps.flatMap((s) => (s.made === null ? [] : [s.made.name]));
             await this.#record(item, { kind: 'genie' }, `${at + 1} of ${item.steps.length}: looked again`, reason === null ? 'done' : `failed: ${reason}`);
-            if (all && (step.kind === 'deploy' || step.kind === 'rollback')) targets.update(targetId, { deployedBefore: true });
+            if (reason === null) this.#stepEnded(targetId, step);
+            if (all) this.#allEnded(targetId, item.plan.steps);
             this.#step(item.id, at, { state: reason === null ? 'done' : 'failed', reason });
             this.#set(item.id, { state: all ? 'done' : 'failed', said: all ? null : [reason ?? 'The steps after it were not begun.', ...(made.length === 0 ? [] : [`What it made is still there: ${quoted(made)}.`])].join(' ') });
         }
     }
 
+    /** What holds for the place once a step has ended well, and once all have: the same whether Genie saw it at once or looked again later. */
+    #stepEnded(targetId: string, step: ProviderStep): void { if (step.kind === 'destroy') this.#isGone(targetId, step.resource.providerId); }
+    #allEnded(targetId: string, steps: readonly ProviderStep[]): void {
+        if (steps.some((s) => s.kind === 'deploy' || s.kind === 'rollback' || (s.kind === 'create' && isService(s.resource.kind)))) this.#ports.targets.update(targetId, { deployedBefore: true });
+    }
     #isNow(targetId: string, made: ProviderRef): void {
         if (isService(made.kind) && this.#ports.targets.get(targetId)?.service === null) this.#ports.targets.update(targetId, { service: made });
     }
