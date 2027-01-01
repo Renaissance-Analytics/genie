@@ -1,6 +1,6 @@
 import { useCallback, useContext, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { ApprovalHoldContext } from './approval-hold.js';
-import { heldIn } from './alert-held.js';
+import { heldIn, holdAlert } from './alert-held.js';
 import type { CardRead } from './card-read.js';
 
 /** What of a card stands in view, measured from its top. */
@@ -62,6 +62,7 @@ export function useReadDown(card: RefObject<HTMLElement | null>, up: boolean): C
             return { at, foot, footTop: footed?.top ?? at.bottom, high, need, c, edge: c.top + over, urgent, alert, over, reads: end ? need : Math.min(need, TEXT_AT_LEAST) };
         };
         const look = (): void => {
+            holdAlert(column);
             let now = read();
             // The column may be as high as that takes, and the answers stay at its edge where there is so much room (ToastColumn.tsx).
             const page = column.parentElement?.getBoundingClientRect().height ?? 0, room = page > 0 ? Math.max(page - KEPT_FREE, page / 2) : Infinity;
