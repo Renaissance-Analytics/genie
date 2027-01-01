@@ -417,7 +417,11 @@ function Row-unit {
     }
     if ($code -ne 0) { node scripts/ci/proc-sampler-summary.mjs $samples $results }
     node scripts/ci/slow-tests.mjs $results (Join-Path $Out 'slow-tests.tsv')
+    # A file that could not start is in no count (Tynn #1840): named here, last, and the row fails.
+    node scripts/ci/unrun-tests.mjs $results
+    $unrun = $LASTEXITCODE
     if ($code -ne 0) { throw "npm test failed (exit $code)" }
+    if ($unrun -ne 0) { throw 'not every test file ran, or that is not known: see the lines that begin with UNRUN' }
 }
 
 function Row-build { Need-Build }

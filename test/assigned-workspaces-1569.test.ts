@@ -5,6 +5,7 @@ import { join, relative } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ASSIGNED_RECHECK_MS, besideAddress, BUSY_RETRY_MS, CLONE_RETRY_MS, fitMessage, gitAccess, githubOwnerIn, MESSAGE_MAX, type AssignedWorkspaces } from '../src/main/assigned-workspaces.js';
 import { openAssignedWorkspaces, startAssignedWorkspaces } from '../src/main/assigned-workspaces-host.js';
+import { markedChildRunning } from './helpers/marked-children.js';
 import { gitCheckoutSubmodules, gitCloneAlone, gitRun, gitSubmodulesIn, GIT_STALL, type GitAuth } from '../src/main/git-ports.js';
 
 /**
@@ -790,7 +791,8 @@ describe('with git itself', () => {
         };
         /** Something arrives every 300 ms, for more than twice as long as a connection may stand still. */
         const SLOWLY = 'let n = 0; const t = setInterval(() => { appendFileSync(join(writes, "arriving"), "x".repeat(1000)); if (++n > 24) { clearInterval(t); console.error("the end of it"); process.exit(1); } }, 300);';
-        const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+        /** That very ssh: on Windows its number soon belongs to another program, so the number alone says nothing. `null`: the machine could not be read. */
+        const sshRuns = async () => { const mark = join(dir, 'pid'); return markedChildRunning(Number(await readFile(mark, 'utf8')), mark); };
 
         it('is ended with all it started, in words, and does not hold up the next', async () => {
             const from = Date.now();
@@ -798,9 +800,7 @@ describe('with git itself', () => {
             expect(error!.message).toMatch(/nothing arrived for .*so Genie ended it/);
             expect(Date.now() - from).toBeGreaterThanOrEqual(3_000);
             expect(Date.now() - from).toBeLessThan(25_000);
-            const pid = Number(await readFile(join(dir, 'pid'), 'utf8'));
-            for (let i = 0; i < 50 && alive(pid); i++) await new Promise((done) => setTimeout(done, 100));
-            expect(alive(pid)).toBe(false);
+            await expect.poll(sshRuns, { timeout: 15_000, interval: 250 }).toBe(false);
             await rm(join(dir, 'still'), { recursive: true, force: true, maxRetries: 5 });
         }, 60_000);
 
@@ -847,9 +847,7 @@ describe('with git itself', () => {
             const error = await gitCheckoutSubmodules(mid, await ssh('setInterval(() => {}, 1000);')).then(() => null, (e: Error) => e);
             expect(error!.message).toMatch(/nothing arrived for .*so Genie ended it/);
             expect(Date.now() - from).toBeLessThan(25_000);
-            const pid = Number(await readFile(join(dir, 'pid'), 'utf8'));
-            for (let i = 0; i < 50 && alive(pid); i++) await new Promise((done) => setTimeout(done, 100));
-            expect(alive(pid)).toBe(false);
+            await expect.poll(sshRuns, { timeout: 15_000, interval: 250 }).toBe(false);
         }, 120_000);
     });
 });

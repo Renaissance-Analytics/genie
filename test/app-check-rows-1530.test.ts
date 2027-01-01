@@ -20,7 +20,7 @@ const NOT_YET = 'not looked at yet: whether it is a row is decided in a Slice of
 const LEFT_OUT: Readonly<Record<string, string>> = {
     'composer-page-cdp': OUTSIDE, 'toolchain-patch-cdp': OUTSIDE, 'php-live-shots-cdp': OUTSIDE, 'published-host-update-row': OUTSIDE,
     'github-live-cdp': 'it needs a person who signs in to GitHub',
-    'bring-back-cdp': MODEL, 'goes-on-cdp': MODEL, 'switch-keeps-helpers-cdp': MODEL, 'kept-message-cdp': MODEL, 'update-hold-cdp': MODEL, 'real-claude-cdp': MODEL, 'real-compliance-cdp': MODEL,
+    'bring-back-cdp': MODEL, 'goes-on-cdp': MODEL, 'switch-keeps-helpers-cdp': MODEL, 'kept-message-cdp': MODEL, 'update-hold-cdp': MODEL, 'real-claude-cdp': MODEL, 'real-compliance-cdp': MODEL, 'skill-off-real-cdp': MODEL,
     'comms-arcs-proof': PICTURES, 'one-bar-proof': PICTURES, 'mcp-shots-cdp': PICTURES, 'real-buttons-shots-cdp': PICTURES, 'toolchain-shots-cdp': PICTURES, 'ui-shots-cdp': PICTURES,
     'files-content-cdp': PICTURES, 'memory-soak-cdp': PICTURES,
     'upgrade-acceptance-cdp': OLD_UPGRADE, 'upgrade-acceptance-mint-cdp': OLD_UPGRADE, 'upgrade-from-v1-cdp': OLD_UPGRADE, 'upgrade-v1-github-acceptance-cdp': OLD_UPGRADE,

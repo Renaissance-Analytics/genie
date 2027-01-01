@@ -7,7 +7,7 @@ import { control } from './helpers/control-markup.js';
 /** THE AGENT FILES CARD WHILE GENIE WRITES NOTHING (Tynn #1231): one sentence with the reason, never "current". */
 const draw = (held: FilesHold, page: string | null = null) => {
     const report: AgentFilesReport = { workspacePath: '/w/orbit', at: Date.now(), source: 'you', changed: [], failed: [], held };
-    return renderToStaticMarkup(<AgentFilesCard workspaceId="orbit" report={report} results={[]} problem={null} onSync={() => {}} held={page} />);
+    return renderToStaticMarkup(<AgentFilesCard workspaceId="orbit" report={report} results={[]} problem={null} onSync={() => {}} held={page} trust={null} />);
 };
 const said = (html: string) => /<p data-agent-files-held=""[^>]*>([^<]*)</.exec(html)?.[1] ?? '';
 const off = (html: string) => control(html, 'data-action="ws-sync-agent-files"')!.open.includes(' disabled=""');
