@@ -216,6 +216,8 @@ export interface AskedRecord {
     readonly notes: readonly string[];
     /** The overall note; '' when none. */
     readonly note: string;
+    /** How many images went with each question (Tynn #1763), where any did; the images themselves are in the agent's mail. */
+    readonly images?: readonly number[];
     /** As in {@link Answer}. */
     readonly by?: 'guest';
 }
@@ -505,10 +507,11 @@ export class AttentionStore {
     }
 
     /** Keep a decided question (written by the caller's flush). */
-    #keep(q: PendingQuestion, outcome: AskedRecord['outcome'], selections: readonly (readonly string[])[], notes: readonly string[], note: string, by?: 'guest'): void {
+    #keep(q: PendingQuestion, outcome: AskedRecord['outcome'], selections: readonly (readonly string[])[], notes: readonly string[], note: string, by?: 'guest', images: ReadonlyArray<{ readonly question: number }> = []): void {
         const record: AskedRecord = {
             id: q.id, agentId: q.agentId, agentName: q.agentName, askedAt: q.askedAt, at: this.#now(), outcome,
             questions: q.questions, selections, notes: q.questions.map((_, i) => notes[i] ?? ''), note, ...(by ? { by } : {}),
+            ...(images.length > 0 ? { images: q.questions.map((_, i) => images.filter((x) => x.question === i).length) } : {}),
         };
         const kept = [...(this.#data.asked ?? []).filter((r) => r.id !== q.id), record];
         this.#data.asked = kept.length > ASKED_KEPT ? kept.slice(kept.length - ASKED_KEPT) : kept;
@@ -534,7 +537,7 @@ export class AttentionStore {
         this.#canTell('Your answer was not sent. The question stays, with what you wrote.');
         this.#data.questions = this.#data.questions.filter((x) => x.id !== questionId);
         // How it left is known the moment it leaves the queue — before the write — so nothing can look in between.
-        this.#keep(q, 'answered', answer.selections, answer.notes ?? [], answer.note.trim(), answer.by);
+        this.#keep(q, 'answered', answer.selections, answer.notes ?? [], answer.note.trim(), answer.by, answer.images);
         // The images' bytes stay out of what leaves: every window hears this (agent-stores-host.ts), and a flow needs none.
         const { images: _bytes, ...told } = answer;
         void _bytes;
@@ -554,10 +557,11 @@ export class AttentionStore {
         const lines = q.questions.map((question, i) => {
             const chosen = answer.selections[i] ?? [];
             const own = (answer.notes?.[i] ?? '').trim();
-            const picked = chosen.length > 0 ? chosen.join(', ') : own ? '(no option chosen)' : '(no option chosen, no note)';
+            const images = files.filter((f) => f.question === i).map((f) => f.name);
+            // An image alone is an answer (Tynn #1763), and the agent is told to look at it for one.
+            const picked = chosen.length > 0 ? chosen.join(', ') : own ? '(no option chosen)' : images.length > 0 ? `(no option chosen: the answer is the ${images.length === 1 ? 'image' : `${images.length} images`})` : '(no option chosen, no note)';
             // A chosen option that IS a visual (Tynn #835): which ArtBoard post, at which version, so the agent knows what was picked.
             const visuals = question.options.filter((o) => o.visual && chosen.includes(o.label)).map((o) => `\n  ${chosenVisualLine(o.visual!)}`).join('');
-            const images = files.filter((f) => f.question === i).map((f) => f.name);
             return `- **${question.header}** — ${question.question}\n  → ${picked}${visuals}${own ? `\n  Note: ${own}` : ''}${images.length > 0 ? `\n  Images: ${images.join(', ')}` : ''}`;
         });
         const overall = answer.note.trim();

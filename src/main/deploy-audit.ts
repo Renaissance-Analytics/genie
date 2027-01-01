@@ -12,7 +12,7 @@ import { canonicalJson, sha256Hex } from './deploy-plan.js';
  * SECRETS ARE TAKEN OUT BEFORE A LINE IS WRITTEN: those Genie knows, and those whose shape or name says so. `redactSecrets` removes:
  * - every token Genie holds for a cloud account, wherever it appears (`knownSecrets`), whatever its shape;
  * - the value behind a name that says it is secret, in any text: in an address, JSON or a header line, whatever the value looks like;
- * - known key formats: DigitalOcean `dop_v1_`, Vercel `vcp_`, AWS access key ids, `Bearer …`;
+ * - known key formats: DigitalOcean `dop_v1_`, `doo_v1_`, `dor_v1_`, Vercel `vcp_`, AWS access key ids, `Bearer …`;
  * - the value of any secret-named field (token, secret, password, api key, authorization, value);
  * - the values of env vars (the names stay: "set DB_PASSWORD" is the record, its value is not).
  */
@@ -37,7 +37,7 @@ export const REDACTED = '[redacted]';
 const GENESIS = '0'.repeat(64);
 
 const KEY_FORMATS: readonly RegExp[] = [
-    /dop_v1_[A-Za-z0-9]{16,}/g,
+    /do[opr]_v1_[A-Za-z0-9]{16,}/g,
     /\bvcp_[A-Za-z0-9]{16,}/g,
     /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/g,
     /\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi,

@@ -44,12 +44,12 @@ describe('H3: "Connect to my workstations" drops a link-only workstation once it
 describe('H4: an org or team admin’s grant is a guest on the host, never the owner', () => {
     const grant = (over: Partial<HostGrant>): HostGrant => ({
         jti: 'j1', sub: 'user_admin', name: 'Admin', source: 'share', capability: 'control', scopes: ['host:all'],
-        expiresAt: Date.now() + 60_000, audRole: 'pilot', sourceWorkstationId: null, shareOrigin: 'member', ...over,
+        expiresAt: Date.now() + 60_000, sourceWorkstationId: null, shareOrigin: 'member', ...over,
     });
 
     it('the grant Tynn now gives an admin (an explicit share, src = share) reads as isOwner:false, whole host or one workspace', () => {
-        expect(principalOf(grant({}))).toEqual({ ok: true, principal: { label: 'Admin', isOwner: false, workspaceId: null, readonly: false } });
-        expect(principalOf(grant({ scopes: ['workspace:w1'] }))).toEqual({ ok: true, principal: { label: 'Admin', isOwner: false, workspaceId: 'w1', readonly: false } });
+        expect(principalOf(grant({}))).toEqual({ ok: true, principal: { label: 'Admin', isOwner: false, workspaceId: null, readonly: false, given: true } });
+        expect(principalOf(grant({ scopes: ['workspace:w1'] }))).toEqual({ ok: true, principal: { label: 'Admin', isOwner: false, workspaceId: 'w1', readonly: false, given: true } });
     });
 
     it('no source but exactly "owner" is the owner: grant, invite, member, admin, empty or missing are guests', () => {

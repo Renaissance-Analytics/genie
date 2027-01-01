@@ -11,10 +11,10 @@ import { HOST_DIRECTORY_EMPTY, hostDirectory, type HostDirectoryInput } from '..
 const none: HostDirectoryInput = { profile: 'client', local: { kind: 'none' }, paired: [], launcher: false };
 
 describe('a client with no host', () => {
-    it('says the empty state in the spec\'s words, and offers to add a host', () => {
+    it('says what there is, and promises no host that nobody can add yet (Tynn #1777)', () => {
         const view = hostDirectory(none);
         expect(view.empty).toBe(HOST_DIRECTORY_EMPTY);
-        expect(HOST_DIRECTORY_EMPTY).toBe('No host on this computer. Pick a host, or add one.');
+        expect(HOST_DIRECTORY_EMPTY).toBe('No host on this computer, and none paired with it.');
         expect(view.hosts).toEqual([]);
         expect(view.add).toMatchObject({ label: 'Add a host' });
     });

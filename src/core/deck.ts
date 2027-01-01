@@ -103,6 +103,8 @@ export interface DeckItem {
      * Deck, greyed and said, with one-click Dismiss and "Dismiss all stale".
      */
     stale?: StaleReason | undefined;
+    /** The person stopped its agent (Tynn #1771): the answer is kept, and read when the person starts the agent. Absent = not so. */
+    stoppedByYou?: true | undefined;
     /** Why this was asked although its agent is Autonomous (Tynn #439), in words. Absent = nothing to explain. */
     why?: string | undefined;
     /**

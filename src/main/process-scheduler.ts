@@ -27,7 +27,7 @@ import type { ProcessStatus, ProcessSupervisor } from './process-supervisor.js';
 export type RunNowResult = 'started' | 'ok' | 'failed' | 'skipped' | 'held';
 
 /** What a nudge came to (Tynn #860): delivered, or why not. */
-export type NudgeOutcome = { readonly ok: true } | { readonly ok: false; readonly reason: string };
+export type NudgeOutcome = { readonly ok: true } | { readonly ok: false; readonly reason: string; /** Nothing went wrong: it is kept, and goes when the agent is started (Tynn #1771). */ readonly kept?: true };
 
 export interface ProcessSchedulerDeps {
     readonly book: Pick<ProcessBook, 'scheduledTasks' | 'recordScheduledRun' | 'onChange'>;
@@ -193,8 +193,8 @@ export class ProcessScheduler implements HeldClock {
                 const ended = this.#deps.now();
                 await this.#record(p.id, outcome.ok
                     ? { at, endedAt: ended, status: 'ok', sent: prompt }
-                    : { at, endedAt: ended, status: 'failed', reason: outcome.reason, sent: prompt });
-                return outcome.ok ? 'ok' : 'failed';
+                    : { at, endedAt: ended, status: outcome.kept ? 'skipped' : 'failed', reason: outcome.reason, sent: prompt });
+                return outcome.ok ? 'ok' : outcome.kept ? 'held' : 'failed';
             } finally {
                 this.#inFlight.delete(p.id);
                 finishNudge();

@@ -46,6 +46,7 @@ export interface LocalOwnerBridge {
 }
 import type { LiveSession } from '../core/roster.js';
 import type { WhoHasAccessApi } from '../core/who-has-access.js';
+import type { ContactsBridge } from '../core/contacts-page.js';
 import type { MarketplaceApi } from '../core/marketplace.js';
 import type { GAppsApi } from '../core/gapps.js';
 import type { TakeOverProbe } from '../core/observed.js';
@@ -137,7 +138,7 @@ export interface GenieSnapshot {
  * history down the wire to redraw one line.
  */
 export interface AgentDetail {
-    agent: { id: string; name: string; workspaceId?: string | undefined; provider: string; fidelity: Fidelity; cwd: string; raisesApprovals?: boolean | null | undefined; dailyBudgetUsd?: number | null; /** Its app wake cap in force (Tynn #1053): turns an hour an app's mail may give it, or no limit. */ appWakeCap?: number | 'unlimited'; mode?: 'automated' | 'manual'; accessScope?: 'none' | 'self' | 'specific' | 'all'; /** Chosen agents who may message it (Tynn #526). */ accessAgents?: readonly string[]; /** Autonomous (Tynn #801). */ autoApprove?: boolean; manageTabs?: boolean; /** May drive pages (browser rebuild step 7). */ drivePages?: boolean; /** Its MCP servers (Tynn #628): switched off, and ever reported. */ mcpOff?: readonly string[]; mcpSeen?: readonly string[]; /** On for it over its workspace's default; and that default. */ mcpOn?: readonly string[]; workspaceMcpOff?: readonly string[]; /** What it does not use of Codex's own files (Tynn #1246). */ codexNotUsed?: readonly import('../core/codex-not-used.js').CodexNotUsed[]; /** Its skills switched off (Tynn #1114). */ skillsOff?: readonly string[]; issueWatch?: IssueWatchPrefs; permissions?: AgentPermissions; /** The model CHOSEN for it; `null` = the provider's default. The one IN USE is `session.model`. */ model?: string | null; /** The persona file, workspace-relative (`.agents/<name>/AGENT.md`); `null` when the record names none. */ instructions?: string | null };
+    agent: { id: string; name: string; workspaceId?: string | undefined; provider: string; fidelity: Fidelity; cwd: string; raisesApprovals?: boolean | null | undefined; dailyBudgetUsd?: number | null; /** Its app wake cap in force (Tynn #1053): turns an hour an app's mail may give it, or no limit. */ appWakeCap?: number | 'unlimited'; mode?: 'automated' | 'manual'; accessScope?: 'none' | 'self' | 'specific' | 'all'; /** Chosen agents who may message it (Tynn #526). */ accessAgents?: readonly string[]; /** Autonomous (Tynn #801). */ autoApprove?: boolean; manageTabs?: boolean; /** May drive pages (browser rebuild step 7). */ drivePages?: boolean; /** Its MCP servers (Tynn #628): switched off, and ever reported. */ mcpOff?: readonly string[]; mcpSeen?: readonly string[]; /** On for it over its workspace's default; and that default. */ mcpOn?: readonly string[]; workspaceMcpOff?: readonly string[]; /** The MCP servers of its workspace's apps it is given (Tynn #1033). Absent = the host cannot. */ appMcp?: readonly { readonly name: string; readonly address: string }[]; /** What it does not use of Codex's own files (Tynn #1246). */ codexNotUsed?: readonly import('../core/codex-not-used.js').CodexNotUsed[]; /** Its skills switched off (Tynn #1114). */ skillsOff?: readonly string[]; issueWatch?: IssueWatchPrefs; permissions?: AgentPermissions; /** The model CHOSEN for it; `null` = the provider's default. The one IN USE is `session.model`. */ model?: string | null; /** The persona file, workspace-relative (`.agents/<name>/AGENT.md`); `null` when the record names none. */ instructions?: string | null };
     /** `null` when the agent is registered but not running. Not an error. */
     session: LiveSession | null;
     rows: readonly TimedEvent[];
@@ -146,6 +147,8 @@ export interface AgentDetail {
      * the rows it last showed for this agent, or draws loading — never its mail rows alone. Absent = whole (an older host).
      */
     rowsPending?: boolean | undefined;
+    /** Said by this page alone (Tynn #1748): `rows` are the newest of a chat it had no room for (renderer/agent-detail.ts); the rest is on its way. */
+    rowsKept?: boolean | undefined;
     /** How many of the ledger's rows are before `rows`: a phone is sent a window on it (Tynn #1260). Absent = not said. */
     rowsBefore?: number | undefined;
     /** The agent's recent AgentInbox mail with other agents (its chat shows each as a system row); absent = not read. */
@@ -223,6 +226,8 @@ export interface GenieBridge {
     pins?: PinsBridge;
     /** Who has access to this machine (Tynn #1292): this machine's own window only. */
     access?: WhoHasAccessApi;
+    /** Whom this machine is in contact with (Tynn #1555): its own window only. */
+    contacts?: ContactsBridge;
     /** The host's activity history (Tynn #1139). */
     activityLog?: ActivityLogBridge;
     /** What applies in a workspace, its answers and its open questions (Tynn #518): the host's, on every machine. */
@@ -595,6 +600,10 @@ export interface GenieBridge {
         setDrivePages(agentId: string, on: boolean): Promise<{ ok: true } | { ok: false; reason: string }>;
         /** One MCP server on or off for this agent (Tynn #628); it applies at the agent's next session start. */
         setMcpServer(agentId: string, name: string, on: boolean): Promise<{ ok: true } | { ok: false; reason: string }>;
+        /** One app's MCP server given to this agent or taken away (Tynn #1033); it applies at its next session start. */
+        setAppMcp(agentId: string, change: import('../core/app-mcp.js').AppMcpChange): Promise<{ ok: true } | { ok: false; reason: string }>;
+        /** What the apps of its workspace serve now. */
+        appMcp(agentId: string): Promise<import('../core/app-mcp.js').AppMcpView | { ok: false; reason: string }>;
         /** One skill on or off for this agent (Tynn #1114): kept on its record, applied at its next session start. */
         setSkill(agentId: string, name: string, on: boolean): Promise<{ ok: true } | { ok: false; reason: string }>;
         /** A new Tynn key for an agent whose key on the host no longer works (Tynn #1289); `revokeUnused`: the button that says it revokes the unused one first. Optional: an older host has none. */
@@ -928,7 +937,7 @@ export function pageBridge(preload: PreloadBridge): GenieBridge {
     const local = localSession(typeof window === 'undefined' ? undefined : window.genieLocalProtocol);
     const views = new AgentDetailViews<Omit<AgentDetail, 'rows'>, TimedEvent>(local.agentWire);
     const bridge: GenieBridge = { ...preload, workspaces: { ...preload.workspaces, ...local.workspaces }, agents: local.agents, localProtocol: local.control,
-        updates: local.updates, tynnRecheck: local.tynnRecheck, activity: local.activity, activityLog: local.activityLog, councils: local.councils, pins: local.pins, compliance: local.compliance, access: local.access, onHeadroom: local.onHeadroom, accountRetry: local.accountRetry,
+        updates: local.updates, tynnRecheck: local.tynnRecheck, activity: local.activity, activityLog: local.activityLog, councils: local.councils, pins: local.pins, compliance: local.compliance, access: local.access, contacts: local.contacts, onHeadroom: local.onHeadroom, accountRetry: local.accountRetry,
         accounts: local.accounts, accountsAct: local.accountsAct, keepAccountKey: local.keepAccountKey, dismissSwitchOffer: local.dismissSwitchOffer,
         crashReport: local.crashReport,
         chooseProviderProgram: local.chooseProviderProgram,

@@ -41,3 +41,6 @@ export class OwnPids implements Iterable<number> {
     roots(): Array<{ pid: number; created: number | null | undefined }>;
 }
 export function restoredStream(before: { size: number } | null, x: { running: boolean | null; pids: number[]; max: number; size: number } | null, seen: { pid: number; created: number | null | undefined }, identityNow: (pid: number) => number | null | undefined): { ok: boolean; why: string };
+// The launcher's question has the keyboard, or no key is pressed (Tynn #1602; test/tray-question-front-1602.test.ts).
+export interface FrontWindow { title: string; process: string; pid: number }
+export function questionInFront(front: FrontWindow | null | undefined, pid: number | null): boolean;

@@ -187,6 +187,17 @@ describe('the open mail', () => {
         expect($('[data-mail-pictures]')).toBeNull();
     });
 
+    it('its button says how many it would load; a mail with none has no button (Tynn #1530)', async () => {
+        const ask = async () => ({});
+        await open(mail({ html: `<img src="${REMOTE}"><img src="${REMOTE}"><img src="https://pictures.example.test/c.png"><img src="${PLAIN}">` }), ask);
+        expect($('[data-action="mail-pictures"]')!.textContent).toBe('Show images (2)');
+        // Another page: this one has read its mail.
+        act(() => root.unmount()); root = createRoot(host);
+        await open(mail({ html: '<p>Hi</p>' }), ask);
+        expect($('iframe[data-mail-html]')).not.toBeNull();
+        expect($('[data-action="mail-pictures"]')).toBeNull();
+    });
+
     it('says how many did not come, and can be asked again', async () => {
         await open(mail({ html: `<img src="${REMOTE}"><img src="https://pictures.example.test/c.png">` }), async () => ({ [REMOTE]: PIC }));
         await click('[data-action="mail-pictures"]');

@@ -216,6 +216,9 @@ describe('the pin on a chat message', () => {
     it('ONE CLICK PINS ANY MESSAGE, and the same button takes it off; none on one still arriving or never sent', async () => {
         const h = hosted([]);
         await draw({ bridge: h.bridge, messages: SAID });
+        // A mail between agents has its pin in the list its line opens (Tynn #1772).
+        expect(all('[data-pin-message]').map((b) => b.getAttribute('data-pin-message'))).toEqual(['m1', 'm2', 'm3']);
+        await click(q('[data-action="mail-line"]'));
         expect(all('[data-pin-message]').map((b) => b.getAttribute('data-pin-message'))).toEqual(['m1', 'm2', 'm3', 'm4']);
         await click(button('m2'));
         expect(h.sent).toEqual([{ kind: 'message', agentId: 'a1', who: 'agent', at: AT + 1000, text: 'Here.', from: 'atlas' }]);

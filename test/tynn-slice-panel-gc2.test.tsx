@@ -165,7 +165,7 @@ describe('deleting a proposed Slice (delete-proposed)', () => {
         expect(del.getAttribute('aria-label')).toBe('Delete this proposed Slice');
         click(del);
         expect(onAction).not.toHaveBeenCalled();
-        expect($('[data-tynn-delete-confirm]')?.textContent).toMatch(/cannot be undone/i);
+        expect($('[data-tynn-delete-confirm]')?.textContent).toMatch(/can be restored/i);
         click($('[data-tynn-delete-confirm] [data-tynn-delete-yes]'));
         expect(onAction).toHaveBeenCalledWith({ action: 'slice.delete', ids: { sliceId: 's1' } });
     });
@@ -348,6 +348,6 @@ describe('the wiring under the panel', () => {
             },
         };
         expect(await runTynnBoardAction(p, 'ws1', { action: 'releases.list', ids: {} })).toEqual({ ok: true, releases: [{ id: 'r1', number: '0.4.0', title: 'Board', status: 'active', kind: 'roadmap' }] });
-        expect(calls).toEqual(['/api/v1/projects/p1/releases']);
+        expect(calls).toEqual(['/api/v1/projects/p1/releases?limit=100']);
     });
 });
