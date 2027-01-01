@@ -440,7 +440,7 @@ describe('a card that is higher than its room', () => {
         expect([was < 0, top()]).toEqual([true, was]);
     });
     it('a line that the keyboard comes to is not left under the one that stays at the top edge', () => {
-        show([approval(1), approval(2), approval(5, { priority: 'urgent' })]); more();
+        show([approval(1)]); show([approval(1), approval(2), approval(5, { priority: 'urgent' })]); more();
         expect([q('[data-toast-line="appr_2"]')!.className.includes('scroll-mt-9'), q('[data-urgent]')!.className.includes('scroll-mt-9')]).toEqual([true, false]);
     });
     it('"Show all" in one that fitted shows it from its top', () => {
