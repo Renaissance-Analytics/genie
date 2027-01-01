@@ -16,7 +16,7 @@ describe('the screen', () => {
     it('empty: the empty state in its words, and Add a host', () => {
         const html = draw(hostDirectory({ profile: 'client', local: { kind: 'none' }, paired: [], launcher: false }));
         expect(html).toContain('data-host-directory=""');
-        expect(html).toContain('No host on this computer. Pick a host, or add one.');
+        expect(html).toContain('No host on this computer, and none paired with it.');
         expect(html).toContain('data-action="add-host"');
         expect(html).not.toContain('data-host-row');
     });

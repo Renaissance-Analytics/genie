@@ -80,6 +80,14 @@ function Window([string]$class, [string]$title) {
   [System.Windows.Automation.AutomationElement]::FromHandle($h)
 }
 function PanelUp { $h = [TrayHand]::FindWindow([NullString]::Value, 'Genie tray'); $h -ne [IntPtr]::Zero -and [TrayHand]::IsWindowVisible($h) }
+# Genie's icon behind the arrow, when that is open.
+function BehindTheArrow {
+  foreach ($class in 'TopLevelWindowForOverflowXamlIsland', 'NotifyIconOverflowWindow') {
+    $h = [TrayHand]::FindWindow($class, [NullString]::Value)
+    if ($h -ne [IntPtr]::Zero -and [TrayHand]::IsWindowVisible($h)) { $found = Named (Window $class '') 'Genie'; if ($found) { return $found } }
+  }
+  $null
+}
 # Its names in the taskbar, for a row that finds no icon.
 function TaskbarNames($root) {
   if ($null -eq $root) { return 'no taskbar' }
@@ -110,13 +118,13 @@ switch ($Do) {
       $arrow = $null
       foreach ($words in 'Show Hidden Icons', 'Show hidden icons', 'Notification Chevron') { $arrow = Named $bar $words; if ($arrow) { break } }
       if ($null -eq $arrow) { Done $false "no icon of Genie's and no arrow in the taskbar: $(TaskbarNames $bar)" }
-      $said += "the arrow at $(ClickOn $arrow)"
-      foreach ($i in 1..20) {
-        Start-Sleep -Milliseconds 250
-        foreach ($class in 'TopLevelWindowForOverflowXamlIsland', 'NotifyIconOverflowWindow') { $icon = Named (Window $class '') 'Genie'; if ($icon) { break } }
+      # What is behind it may be open still from the time before: the arrow closes it then, and a second click opens it again.
+      foreach ($time in 1..2) {
+        $said += "the arrow at $(ClickOn $arrow)"
+        foreach ($i in 1..20) { Start-Sleep -Milliseconds 250; $icon = BehindTheArrow; if ($icon) { break } }
         if ($icon) { break }
       }
-      if ($null -eq $icon) { Done $false "no icon of Genie's behind the arrow" }
+      if ($null -eq $icon) { Done $false "no icon of Genie's behind the arrow, clicked twice; there: $(TaskbarNames (Window 'TopLevelWindowForOverflowXamlIsland' ''))" }
     }
     $said += "the icon at $(ClickOn $icon)"
     foreach ($i in 1..40) { if (PanelUp) { break }; Start-Sleep -Milliseconds 250 }
