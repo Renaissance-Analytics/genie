@@ -51,6 +51,9 @@ function str(v: unknown): string | null {
     return typeof v === 'string' && v.length > 0 ? v : null;
 }
 
+/** What a command or skill says of itself. Claude Code gives its own the word for their kind there: that is none (Tynn #1844). */
+const aboutOf = (description: unknown): string => { const said = str(description) ?? ''; return /^ *(?:command|skill)[.]? *$/i.test(said) ? '' : said; };
+
 /** The extensions an ACP update reports, or `null` when the update is not an `available_commands_update`. */
 export function extensionsFrom(update: Record<string, unknown>): ProviderExtensions | null {
     if (update['sessionUpdate'] !== 'available_commands_update') return null;
@@ -63,7 +66,7 @@ export function extensionsFrom(update: Record<string, unknown>): ProviderExtensi
         if (!name || seen.has(name)) continue;
         seen.add(name);
         const source = isRecord(c['_meta']) ? c['_meta'][COMMAND_SOURCE_META] : undefined;
-        commands.push({ name, description: str(c['description']) ?? '', source: source === 'command' || source === 'skill' ? source : null });
+        commands.push({ name, description: aboutOf(c['description']), source: source === 'command' || source === 'skill' ? source : null });
     }
     const meta = isRecord(update['_meta']) ? update['_meta'] : {};
     const plugins = Array.isArray(meta[PLUGINS_META])
