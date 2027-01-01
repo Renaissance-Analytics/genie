@@ -99,7 +99,8 @@ try {
 
     // 5. OVER WHILE THE MENU IS OPEN: nobody presses anything, and it leaves.
     await openMenu(theirs);
-    check(await reads(theirs, () => new RegExp(`until ${day()}`)) !== null && await canOpen(theirs), '5-CONTROL-there-while-it-lasts');
+    // The menu opens with the list it had, where the machine is still locked, and the answer comes a moment later (run 0101-002737).
+    check(await reads(theirs, () => new RegExp(`until ${day()}`)) !== null && await until(() => canOpen(theirs), 30_000) === true, '5-CONTROL-there-while-it-lasts');
     g.state.active = false; g.state.over = 'link_ended';
     const since = Date.now();
     check(await gone(theirs, ROW, 45_000), '5b-over-it-leaves-the-open-menu', `${Date.now() - since} ms`);
