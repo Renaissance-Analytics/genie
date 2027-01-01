@@ -97,6 +97,8 @@ export class ComesBack {
         const record = find(id);
         if (!record) return;
         const then = interrupted ? { text: goOn, by: 'genie', turn: true as const } : undefined;
+        // The host has the words before it is off the lists: a sudden end in between loses neither (Tynn #1745).
+        const told = () => Promise.all([host.deliverKept(record.id, then), lists.dropFromAtQuit(id)]);
         await host.ended(record.id);
         // Stopped by the person meanwhile.
         if (!host.endedForShutdown(record.id) && !host.startedIds().includes(record.id)) return;
@@ -107,12 +109,11 @@ export class ComesBack {
             // Another update began before it was up: it comes back with that one.
             if (started.ok) { drain().add({ id, interrupted }); return; }
             // It waits for something short, and starts by itself then, with what waited (`launchUnblocked`).
-            if (started.held) { await lists.dropFromAtQuit(id); await host.deliverKept(record.id, then); return; }
+            if (started.held) { await told(); return; }
             host.notComingBack(record.id, started.reason);
             throw new Error(started.reason);
         }
-        await lists.dropFromAtQuit(id);
-        await host.deliverKept(record.id, then);
+        await told();
     }
 
     #name(id: string): string { return this.#ports.find(id)?.name ?? id; }
