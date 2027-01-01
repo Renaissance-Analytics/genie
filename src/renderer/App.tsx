@@ -140,6 +140,7 @@ import { hostBehind, hostUpdatesFromHere, hostUpdateOffered, hostUpdateRunning, 
 import { HostUpdatePrompt } from './components/HostUpdatePrompt.js';
 import { openedHere } from './opened-here.js';
 import { useOwnTynnSignIn } from './own-tynn-sign-in.js';
+import { DEVICES_LOST_DECK_ID, DEVICES_OPEN_OPTION, REMOTE_ACCESS_ROUTE } from '../core/paired-devices-notice.js';
 import { KEPT_DISK_DECK_ID, KEPT_DISK_OPEN_OPTION, STORAGE_ROUTE } from '../core/kept-files.js';
 import { webSocketTransport } from './ws-transport.js';
 import { MOBILE_PATH, councilsOnPhone, deviceLabelFromUserAgent, fitWithin, mobileEntry, mobileHash, mobilePhase, mobileView, previewKind, previewMime, reconnectDelay, type MobileEntry } from '../core/mobile.js';
@@ -2973,6 +2974,8 @@ function DesktopApp({ bridge }: AppProps) {
             onAnswerDeckItem={(item, optionId, note): void | Promise<void> => {
                 // Its page opens in this window; the answer puts the notice away (Tynn #1526).
                 if (item.id === KEPT_DISK_DECK_ID && optionId === KEPT_DISK_OPEN_OPTION) navigate(STORAGE_ROUTE);
+                // The notice stays: the phones are still to be paired (Tynn #1733).
+                if (item.id === DEVICES_LOST_DECK_ID && optionId === DEVICES_OPEN_OPTION) { navigate(REMOTE_ACCESS_ROUTE); return; }
                 if (openedHere(item, optionId, resolvedBridge !== ownBridge, (url) => { window.open(url, '_blank', 'noopener'); })) return;
                 // The Deck answers for an agent the route is NOT on, so the id comes from the
                 // item rather than from the URL — and the item's id says which channel it takes.

@@ -123,19 +123,25 @@ export async function saidInWords<T>(done: 'read' | 'written', path: string, run
     }
 }
 
+const isFolder = (path: string): Promise<boolean> => stat(path).then((s) => s.isDirectory(), () => false);
+
+/** Its bytes. One that another program holds for a moment, on Windows, is tried again a few times; what is thrown is the last try's. */
+export async function readWhenLetGo(path: string, { read = readFile as (path: string) => Promise<Buffer>, platform = process.platform }: { readonly read?: (path: string) => Promise<Buffer>; readonly platform?: NodeJS.Platform } = {}): Promise<Buffer> {
+    for (let attempt = 0; ; attempt += 1) {
+        try { return await read(path); } catch (error) {
+            if (platform !== 'win32' || !HELD.has(codeOf(error)) || attempt >= HELD_DELAYS_MS.length || await isFolder(path)) throw error;
+            await new Promise<void>((done) => { setTimeout(done, HELD_DELAYS_MS[attempt]!); });
+        }
+    }
+}
+
 /** Its bytes; null: there is none. Thrown (LeftAlone) when it cannot be read. */
 export async function bytesOf(path: string): Promise<Buffer | null> {
-    for (let attempt = 0; ; attempt += 1) {
-        try { const bytes = await readFile(path); wentWell('read', path); return bytes; } catch (error) {
-            const code = codeOf(error);
-            if (code === 'ENOENT') return null;
-            if (process.platform === 'win32' && HELD.has(code) && attempt < HELD_DELAYS_MS.length && !(await stat(path).then((s) => s.isDirectory(), () => false))) {
-                await new Promise<void>((done) => { setTimeout(done, HELD_DELAYS_MS[attempt]!); });
-                continue;
-            }
-            if (code === 'EISDIR' || await stat(path).then((s) => s.isDirectory(), () => false)) throw new LeftAlone(path, 'is not a file', true);
-            throw new LeftAlone(path, couldNotBe('read', path, error));
-        }
+    try { const bytes = await readWhenLetGo(path); wentWell('read', path); return bytes; } catch (error) {
+        const code = codeOf(error);
+        if (code === 'ENOENT') return null;
+        if (code === 'EISDIR' || await isFolder(path)) throw new LeftAlone(path, 'is not a file', true);
+        throw new LeftAlone(path, couldNotBe('read', path, error));
     }
 }
 
