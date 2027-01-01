@@ -52,6 +52,8 @@ export interface HostMcpPorts {
      * AGENT.md, its registry — genie-host.ts wires createThroughAddAgent). Absent = this host cannot, and the tool says so.
      */
     readonly createAgent?: import('./mcp-tools-agents.js').AgentToolsDeps['create'];
+    /** `agentMcp` (Tynn #1033): this host's sites, and the operations an agent's settings use. Absent = no such tool. */
+    readonly agentMcp?: import('./genie-tool-deps.js').GenieToolParts['agentMcp'];
     /** The agent the person already approved in Tynn (Tynn #1180). Absent = the person is asked in the Deck, always. */
     readonly approvedInTynn?: import('./mcp-tools-agents.js').AgentToolsDeps['approvedInTynn'];
     /** The host's own registry (P3.2): a workspace's path, its default agent, the address slugs. */
@@ -214,6 +216,7 @@ export function startHostMcp(ports: HostMcpPorts): HostMcp {
             ...(ports.playwright ? { playwright: ports.playwright } : {}),
             ...(ports.councils ? { councils: ports.councils, log: ports.log } : {}),
             ...(ports.pins ? { pins: ports.pins } : {}),
+            ...(ports.agentMcp ? { agentMcp: ports.agentMcp, log: ports.log } : {}),
             ...(ports.computerLoad ? { computerLoad: ports.computerLoad } : {}),
             ...(ports.openedBy ? { openedBy: ports.openedBy } : {}),
             ...(ports.compliance ? { compliance: ports.compliance, log: ports.log } : {}),

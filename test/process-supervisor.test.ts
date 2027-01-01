@@ -181,6 +181,8 @@ describe('the log outlives the run (P1)', () => {
             '[genie] started (pid 1002): php artisan queue:work',
             'Processing job 2',
         ]);
+        // Of its run of now alone (Tynn #1033).
+        expect(sup.saidThisRun('proc_queue')).toBe('Processing job 2');
     });
 
     it('a process that gave up says so in its log, and a manual restart keeps what came before', () => {

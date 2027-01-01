@@ -61,6 +61,8 @@ export const PERSON_ONLY_TOOLS: ReadonlySet<string> = new Set([
     'compliance',
     'computerLoad',
     'pin',
+    // Another agent's MCP servers (Tynn #1033): the default agent's alone, and the person decides.
+    'agentMcp',
 ]);
 
 /** Why an app may never be granted this element, or null: `grantable: false`, or gated by the person's approval. */
