@@ -809,7 +809,7 @@ async function clientOnlyUpdate() {
     check(hostRecord()?.build === OLD, `15b. the host still runs ${OLD}`, JSON.stringify(hostRecord()));
     check(!a.app.gone && alive(a.app.pid), '15c. the open client window still runs: it was left on its build', `pid ${a.app.pid}`);
     await ledgersStreamedThrough(a, '15d', 'through the client update');
-    await whatsNewByPart(a, { host: OLD, client: OLD, browser: NEW });
+    await whatsNewByPart(a, { host: OLD, client: NEW, browser: NEW });
 
     step('16', `the next window: it runs from ${join(CODE_ROOT, 'client', NEW)}`);
     await endClient(a);
@@ -831,7 +831,8 @@ async function clientOnlyUpdate() {
 
 /**
  * WHAT'S NEW, PART BY PART (Tynn #1075): the name and the build in the title bar are pressed, and each part is there with its build and its own
- * notes. Now is when the parts differ: the Browser is updated, the host is not, and this window still runs the client before.
+ * notes. Now is when the parts differ: the client and the Browser are updated, the host is not. This row's window is the
+ * tree's own (`electron .`), no installed client, so it has no build of its own and says what the launcher has installed.
  */
 async function whatsNewByPart(session, builds) {
     const evaluate = (expression) => session.cdp.evaluate(expression, 15_000);
@@ -847,7 +848,7 @@ async function whatsNewByPart(session, builds) {
         const first = /\*\*(.+?)\*\*/.exec(doc)?.[1] ?? null;
         check(first === null ? none : words.includes(first), `15f. the ${part}'s part has ${first === null ? 'no notes, and says so' : `its own notes ("${first}")`}`, words.slice(0, 200));
     }
-    shot(`whats-new-parts-${OS}.png`);
+    await pageShot(session, `whats-new-parts-${OS}.png`);
     check((await closeWhatsNew(evaluate)).closed, "15g. What's New closes by its own button");
 }
 
