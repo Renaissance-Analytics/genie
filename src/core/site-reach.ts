@@ -103,6 +103,19 @@ export function siteReach(door: ReachDoor, host: string): SiteReach {
     return { kind: 'setup', words: REACH_WORDS.setup, why: `Open in your browser asks your computer once for administrator permission: Genie ${what}.` };
 }
 
+/**
+ * The page to open in the person's own browser (Tynn #1763): `page`, the address they are on, where it is a page of the site
+ * at `site` (`https://<name>.gen`, as the host answered it); else the site itself. The host's answer decides which site is
+ * opened: an address of any other place, or one that carries a login, never is.
+ */
+export function pageOnSite(site: string, page: unknown): string {
+    if (typeof page !== 'string') return site;
+    try {
+        const at = new URL(page);
+        return at.origin === new URL(site).origin && at.username === '' && at.password === '' ? at.href : site;
+    } catch { return site; }
+}
+
 /** A Genie site's name, or null: what "Open in your browser" may be asked for from a bar (a `.gen` host, nothing else). */
 export function genSiteName(host: unknown): string | null {
     if (typeof host !== 'string') return null;
