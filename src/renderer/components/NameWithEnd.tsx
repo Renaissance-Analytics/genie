@@ -36,7 +36,7 @@ export function NameWithEnd({ name, className = '' }: { name: string; className?
         const observer = new ResizeObserver((entries) => {
             const room = entries[0]?.contentRect.width, widthOf = widthIn(getComputedStyle(el).font);
             if (!room || widthOf === null) return;
-            const left = cutInMiddle(name, room, widthOf);
+            const left = cutInMiddle(name, room + 0.5, widthOf); // a box as wide as its words may be given a fraction less
             setStart((was) => (was?.of === name && was.left === left ? was : { of: name, left }));
         });
         observer.observe(el);
