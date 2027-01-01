@@ -41,7 +41,10 @@ const queueOf = (v: View): readonly DeckItem[] => (v.queue && v.queue.length > 0
 const idsOf = (v: View): string[] => queueOf(v).map((q) => q.id);
 
 function Question({ bridge }: { bridge: QuestionBridge }) {
-    const [view, setView] = useState<View | null>(null);
+    const [given, setView] = useState<View | null>(null);
+    // THE ANSWER IS KEPT (Tynn #1771): its agent was stopped by the person. Said until it is put away or the agent is started.
+    const [kept, setKept] = useState<{ id: string; agentId: string; name: string | null } | null>(null);
+    const view = given !== null && kept !== null && given.item.id === kept.id ? null : given;
     const [sending, setSending] = useState(false);
     // A refusal belongs to the question it was given for: said with that question, gone when that question is.
     const [refusal, setRefusal] = useState<{ id: string; reason: string } | null>(null);
@@ -68,20 +71,24 @@ function Question({ bridge }: { bridge: QuestionBridge }) {
     // Each question's images as last handed to main: they go again only when they change (main/question-window.ts).
     const imagesSent = useRef(new Map<string, QuestionDraft['images']>());
     /** The person is done with it: nothing they wrote is waiting any more. */
-    const done = (id: string) => {
+    const done = (id: string, says = false) => {
         setDrafts((local) => dropDraft(local, id));
         setPicked((p) => (p === id ? null : p));
         imagesSent.current.delete(id);
-        void bridge.done?.(id);
+        void bridge.done?.(id, says);
     };
-    const settle = (call: Promise<Outcome>, id: string) => {
+    const closeKept = () => { if (kept) { setKept(null); void bridge.done?.(kept.id); } };
+    const startKept = kept ? bridge.start?.(kept.agentId, kept.id) ?? null : null;
+    const settle = (call: Promise<Outcome>, id: string, answered?: DeckItem) => {
         setSending(true);
         setRefusal(null);
         // A refusal, and a bridge that failed outright, are both said beside the Answer button — never swallowed.
         void call
             .then((r) => {
                 if (!r.ok) { setRefusal({ id, reason: r.reason }); return; }
-                done(id);
+                const waits = answered?.stoppedByYou === true && answered.agentId !== null ? { id, agentId: answered.agentId, name: answered.agentName } : null;
+                if (waits) setKept(waits);
+                done(id, waits !== null);
             })
             .catch((error: unknown) => { setRefusal({ id, reason: error instanceof Error ? error.message : String(error) }); })
             .finally(() => setSending(false));
@@ -174,13 +181,14 @@ function Question({ bridge }: { bridge: QuestionBridge }) {
                 imagesSent.current.set(id, images);
                 void bridge.draft?.(id, changed ? { ...words, images: images ?? [] } : words);
             }}
-            onAnswer={(selections, notes, id, images, revision) => settle(bridge.answer(selections, notes, id, images, revision), id)}
+            onAnswer={(selections, notes, id, images, revision) => settle(bridge.answer(selections, notes, id, images, revision), id, queue.find((q) => q.id === id))}
             onLater={() => { setPicked(null); void bridge.later(); }}
             // Said beside the buttons like a refused answer — a Dismiss that did nothing must not look like one that worked.
             // The notes the person wrote in the form go with it — the agent reads why, or what to do instead.
             onDismiss={(notes, id, revision) => settle(bridge.dismiss(notes, id, revision), id)}
             onTell={(text, id, agentId) => settle(bridge.tell(agentId, text), id)}
-            onLetGo={done}
+            onLetGo={(id) => done(id)}
+            kept={kept === null ? null : { agentId: kept.agentId, name: kept.name, onClose: closeKept, ...(startKept ? { onStart: async () => { const r = await startKept(); if (r.ok) closeKept(); return r; } } : {}) }}
         />
     );
 }

@@ -5,6 +5,7 @@ import { cloudAccountBook, type CloudAccountBook } from './deploy-accounts.js';
 import { DeployAudit } from './deploy-audit.js';
 import { newestCommitAt } from './deploy-branch.js';
 import { deployDeck, type DeployDeck } from './deploy-deck.js';
+import { keyLook } from './deploy-keys.js';
 import { keptMarkKey } from './deploy-mark-key.js';
 import type { CloudProvider } from './deploy-plan.js';
 import type { ProviderAdapter } from './deploy-provider.js';
@@ -62,6 +63,7 @@ export function deployHost(ports: DeployHostPorts): DeployHost {
         sessions, accounts, targets, rules, audit, file: file('plans.json'), log: ports.log,
         adapter: (provider) => adapters.get(provider) ?? null,
         newestCommit: (repo) => { mkdirSync(folder, { recursive: true }); return newestCommitAt(repo, folder); },
+        keys: keyLook(folder),
         changed: () => { for (const listener of [...listeners]) listener(); },
         ended: (item, how) => {
             const agent = item.by.kind === 'agent' ? ports.agentId(item.by.name, item.by.workspace) : null;

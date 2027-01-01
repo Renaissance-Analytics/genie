@@ -291,14 +291,14 @@ describe('the Repository panel\'s Tag release, by workspace (the host)', () => {
 
     it('tagOptions for a linked workspace: linked, HEAD, and the releases still to release from Tynn\'s release list (not released ones; the one in flight first)', async () => {
         await link();
-        const t = tynn({ '/api/v1/projects/p1/releases': { status: 200, body: RELEASES } });
+        const t = tynn({ '/api/v1/projects/p1/releases?limit=100': { status: 200, body: RELEASES } });
         const r = await repoCall(deps(t.ports), 'tagOptions', 'w', '');
         expect(r).toEqual({ ok: true, value: { linked: true, head: await git('rev-parse', 'HEAD'), versions: [
             { id: 'v1', number: '0.17.0', title: 'PM rollout', status: 'active' },
             { id: 'h1', number: '0.17.1', title: 'Hotfix', status: 'accepted' },
             { id: 'v2', number: '0.18.0', title: 'Next up', status: 'draft' },
         ], reason: null } });
-        expect(t.calls).toEqual([{ path: '/api/v1/projects/p1/releases', method: 'GET' }]);
+        expect(t.calls).toEqual([{ path: '/api/v1/projects/p1/releases?limit=100', method: 'GET' }]);
     });
 });
 

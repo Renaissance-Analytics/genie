@@ -348,6 +348,6 @@ describe('the wiring under the panel', () => {
             },
         };
         expect(await runTynnBoardAction(p, 'ws1', { action: 'releases.list', ids: {} })).toEqual({ ok: true, releases: [{ id: 'r1', number: '0.4.0', title: 'Board', status: 'active', kind: 'roadmap' }] });
-        expect(calls).toEqual(['/api/v1/projects/p1/releases']);
+        expect(calls).toEqual(['/api/v1/projects/p1/releases?limit=100']);
     });
 });

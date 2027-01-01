@@ -22,6 +22,17 @@ static PLACE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 fn alone() -> std::sync::MutexGuard<'static, ()> {
     PLACE.lock().unwrap_or_else(|p| p.into_inner())
 }
+/// The launcher's place, once the launcher of the test before is gone: Windows gives a pipe back only when the ended process is cleared away.
+fn free_place(r: &Roots) -> genie_launcher::control::Place {
+    let until = std::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        if let Some(place) = genie_launcher::control::take_place(r).unwrap() {
+            return place;
+        }
+        assert!(std::time::Instant::now() < until, "a launcher still has the place after 20 s");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
 
 fn launcher_package(build: &str) -> Package<'_> {
     Package::new("launcher", build, vec![(launcher_executable_name().to_string(), format!("the launcher {build}").into_bytes()), ("LICENSE".to_string(), b"new licence".to_vec())])
@@ -421,7 +432,7 @@ fn a_genie_that_finds_its_place_taken_clears_nothing_away() {
     let (_base, r, key) = setup("over-place-sweep");
     let half = r.track_dir(Track::Client).join(format!("{NEW}{}", genie_launcher::folder::PARTIAL_SUFFIX));
     std::fs::create_dir_all(&half).unwrap();
-    let place = genie_launcher::control::take_place(&r).unwrap().expect("no launcher has it");
+    let place = free_place(&r);
     let out = genie_in(&r, &key).arg("serve").output().unwrap();
     assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains("already running"), "{out:?}");
     assert!(half.is_dir(), "it was cleared away");
@@ -488,7 +499,7 @@ fn a_launcher_that_does_not_change_while_nothing_moves_is_given_up() {
 fn a_genie_that_is_still_starting_is_waited_for() {
     let _alone = alone();
     let (result, asked) = started_meanwhile("over-meanwhile-starting", |s| s == Step::Unpack(100), |r| {
-        let place = genie_launcher::control::take_place(r).unwrap().expect("no launcher has it");
+        let place = free_place(r);
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_secs(4));
             drop(place);
@@ -503,7 +514,7 @@ fn a_genie_that_is_still_starting_is_waited_for() {
 fn no_launcher_starts_while_its_place_is_taken() {
     let _alone = alone();
     let (_base, r, key) = setup("over-place");
-    let place = genie_launcher::control::take_place(&r).unwrap().expect("no launcher has it");
+    let place = free_place(&r);
     assert!(genie_launcher::control::take_place(&r).unwrap().is_none());
     let out = genie_in(&r, &key).arg("serve").output().unwrap();
     assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains("already running"), "{out:?}");
