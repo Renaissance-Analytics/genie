@@ -1,4 +1,6 @@
-import { mayWrite, parseContacts, type AgentRef, type Contact, type ContactAgent } from '../core/contacts.js';
+import { listedIds, mayWrite, parseContacts, type AgentRef, type Contact, type ContactAgent } from '../core/contacts.js';
+import { isTynnTooOld } from '../core/tynn-too-old.js';
+import { technical, theirsToDo, TYNN_FAILED } from './tynn-unreached.js';
 import { readJson, writeJsonAtomic } from './store.js';
 
 /**
@@ -27,10 +29,17 @@ export type ContactResult = { readonly ok: true } | { readonly ok: false; readon
 const good = (status: number): boolean => status >= 200 && status < 300;
 const enc = encodeURIComponent;
 
+/** What Tynn said to a cut. */
+type Heard = 'told' | 'not-there' | 'refused' | 'silent';
+
 export class ContactBook {
     readonly #ports: ContactBookPorts;
     #list: readonly Contact[] | null = null;
     readonly #cut = new Set<string>();
+    /** Cut in this run alone: neither the disk nor Tynn has it yet. */
+    readonly #unsure = new Set<string>();
+    /** Being cut now: whether that lasts is not known yet. */
+    readonly #cutting = new Set<string>();
     /** The cuts on disk are not the ones here: writing them failed. */
     #unkept = false;
     #reading: Promise<boolean> | null = null;
@@ -56,6 +65,16 @@ export class ContactBook {
 
     contacts(): readonly Contact[] {
         return (this.#list ?? []).filter((c) => !this.#cut.has(c.id));
+    }
+
+    /** For the person's list: with those whose cut would not outlast this run, so that they can be cut again. They may do nothing meanwhile. */
+    listed(): readonly Contact[] {
+        return (this.#list ?? []).filter((c) => !this.#cut.has(c.id) || this.#unsure.has(c.id));
+    }
+
+    /** Those of them whose cut was tried and did not last: Genie started again would have them back. */
+    unsaved(): readonly string[] {
+        return this.listed().filter((c) => this.#unsure.has(c.id) && !this.#cutting.has(c.id)).map((c) => c.id);
     }
 
     mayWrite(id: string, ours: AgentRef, theirs: AgentRef): boolean {
@@ -122,11 +141,27 @@ export class ContactBook {
     /** `told`: Tynn has heard it. If not, it is told again on every read. Rejects when only this run of Genie knows of it. */
     async cut(id: string): Promise<{ readonly ok: true; readonly told: boolean }> {
         this.#cut.add(id);
+        this.#unsure.add(id);
+        this.#cutting.add(id);
         this.#ports.onChange();
-        const kept = await this.#keep();
-        const told = await this.#tellCut(id);
-        if (!kept && !told) throw new Error('It is cut for now, but that could not be written down here and Tynn could not be reached. Cut it again when one of them works.');
-        return { ok: true, told };
+        let heard: Heard;
+        try {
+            await this.#keep();
+            heard = await this.#tellCut(id);
+            // A cut is over only when Tynn says so: its list, without this one.
+            if (heard === 'not-there') {
+                await this.refresh();
+                heard = this.#cut.has(id) ? 'refused' : 'told';
+            }
+        } finally { this.#cutting.delete(id); }
+        if (!this.#unsure.has(id)) return { ok: true, told: heard === 'told' };
+        this.#ports.onChange();
+        throw new Error(`This is cut only until Genie is started again: it could not be saved on this computer, and Tynn ${heard === 'silent' ? 'did not answer' : 'could not take it just now'}. Cut it again in a while.`);
+    }
+
+    /** The cut lasts: it leaves the list too. */
+    #sure(...ids: string[]): void {
+        if (ids.filter((id) => this.#unsure.delete(id)).length > 0) this.#ports.onChange();
     }
 
     #find(id: string): Contact | null {
@@ -138,16 +173,23 @@ export class ContactBook {
         let answer: TynnAnswer;
         try {
             answer = await this.#ports.host(method, `/${enc(id)}${path}`, body);
-        } catch {
-            return { ok: false, reason: 'Tynn could not be reached. Nothing was changed.' };
+        } catch (error) {
+            if (isTynnTooOld(error)) return { ok: false, reason: `${error.message} Nothing was changed.` };
+            // Tynn may have taken it: only its answer is known to be lost.
+            this.#ports.log?.(`contacts: no answer from Tynn to ${method}: ${technical(error)}`);
+            await this.refresh();
+            const todo = theirsToDo(error);
+            return { ok: false, reason: `No answer came from Tynn. It may have been done all the same: look at your contacts, they are read again.${todo === null ? '' : ` ${todo}`}` };
         }
         // Also after a refusal: it says that what is shown here is not how it is.
         await this.refresh();
         if (good(answer.status)) return { ok: true };
         const refusal = answer.body as { message?: unknown; next_at?: unknown } | null;
         const said = refusal?.message;
+        const worded = typeof said === 'string' && said !== '';
+        if (!worded && answer.status !== 404) this.#ports.log?.(`contacts: Tynn answered ${method} with HTTP ${answer.status}`);
         const next = typeof refusal?.next_at === 'string' ? Date.parse(refusal.next_at) : NaN;
-        return { ok: false, reason: typeof said === 'string' && said !== '' && answer.status !== 404 ? said : answer.status === 404 ? 'This is no longer there.' : `Tynn answered with HTTP ${answer.status}.`, ...(Number.isNaN(next) ? {} : { nextAt: next }) };
+        return { ok: false, reason: answer.status === 404 ? 'This is no longer there.' : worded ? said : TYNN_FAILED, ...(Number.isNaN(next) ? {} : { nextAt: next }) };
     }
 
     async #read(): Promise<boolean> {
@@ -171,26 +213,29 @@ export class ContactBook {
             if (list === null) return false;
             this.#list = list;
             if (since === this.#since) this.#ports.onRead?.();
-            await this.#settleCuts(list);
+            await this.#settleCuts(listedIds(answer.body));
         }
         this.#ports.onChange();
         return this.#list !== null && since === this.#since;
     }
 
-    async #settleCuts(list: readonly Contact[]): Promise<void> {
-        const listed = new Set(list.map((c) => c.id));
-        const over = [...this.#cut].filter((id) => !listed.has(id));
-        for (const id of over) this.#cut.delete(id);
+    /** A cut is done with once Tynn lists it no more. `null`: that cannot be said. */
+    async #settleCuts(listed: ReadonlySet<string> | null): Promise<void> {
+        const over = listed === null ? [] : [...this.#cut].filter((id) => !listed.has(id));
+        for (const id of over) { this.#cut.delete(id); this.#unsure.delete(id); }
         if (over.length > 0 || this.#unkept) await this.#keep();
-        for (const id of this.#cut) await this.#tellCut(id);
+        // One that is being cut right now is told by whoever cuts it.
+        for (const id of this.#cut) if (!this.#cutting.has(id)) await this.#tellCut(id);
     }
 
-    async #tellCut(id: string): Promise<boolean> {
+    async #tellCut(id: string): Promise<Heard> {
         try {
             const { status } = await this.#ports.host('DELETE', `/${enc(id)}`);
-            return good(status);
+            if (!good(status)) return status === 404 ? 'not-there' : 'refused';
+            this.#sure(id);
+            return 'told';
         } catch {
-            return false;
+            return 'silent';
         }
     }
 
@@ -199,6 +244,7 @@ export class ContactBook {
         try {
             await writeJsonAtomic(this.#ports.file, { cut: [...this.#cut] });
             this.#unkept = false;
+            this.#sure(...this.#unsure);
             return true;
         } catch (error) {
             this.#unkept = true;

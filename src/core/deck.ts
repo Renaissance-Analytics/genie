@@ -1,5 +1,6 @@
 import type { ApprovalOption } from './approval.js';
 import type { Question } from './attention.js';
+import type { DeployPlanView } from './deploy-view.js';
 
 /**
  * THE DECK — "does anything need me?"
@@ -101,6 +102,8 @@ export interface DeckItem {
      * Deck, greyed and said, with one-click Dismiss and "Dismiss all stale".
      */
     stale?: StaleReason | undefined;
+    /** The person stopped its agent (Tynn #1771): the answer is kept, and read when the person starts the agent. Absent = not so. */
+    stoppedByYou?: true | undefined;
     /** Why this was asked although its agent is Autonomous (Tynn #439), in words. Absent = nothing to explain. */
     why?: string | undefined;
     /**
@@ -117,6 +120,9 @@ export interface DeckItem {
     detailAs?: 'output' | 'files' | undefined;
     /** What an approval says before its answer, a line each (Tynn #1184: what a new agent may and may not do, and why). */
     lines?: readonly DeckLine[] | undefined;
+    /** The deployment plan it asks about (Tynn #874), drawn as a plan with each step and its price. `typed`: the names typed in its card, on the way back only. */
+    deploy?: DeployPlanView | undefined;
+    typed?: readonly string[] | undefined;
     /** The vote weights the person may change before approving (Tynn #1288); each that is changed makes another thing to approve. */
     weights?: readonly RequestWeight[] | undefined;
     /** Nobody would read a note with its answer, so its card offers none (Tynn #866: a council member that is gone). */

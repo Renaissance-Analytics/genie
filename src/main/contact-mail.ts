@@ -71,6 +71,11 @@ export class ContactMail {
     readonly #stood = new Map<string, string>();
     readonly #receiptTimers = new Map<string, () => void>();
     readonly #asked = new Map<string, number>();
+    /** The agents here that were away when a contact's mail came, by relationship: its Genie is told once when one is back. */
+    readonly #turnedAway = new Map<string, Set<string>>();
+    readonly #telling = new Set<Promise<void>>();
+    /** When a contact's Genie last said that what waits for it can come. */
+    readonly #toldAt = new Map<string, number>();
     #off: Array<() => void> = [];
     #running = false;
 
@@ -95,12 +100,13 @@ export class ContactMail {
 
     /** Once nothing is being delivered. */
     async idle(): Promise<void> {
-        while (this.#busy.size > 0) await Promise.allSettled([...this.#busy.values()]);
+        while (this.#busy.size + this.#telling.size > 0) await Promise.allSettled([...this.#busy.values(), ...this.#telling]);
     }
 
     /** Tynn said something new about the contacts: what waits is looked at again now, and what cannot go any more is settled. */
     changed(): void {
         if (!this.#running) return;
+        this.#sayBack();
         const waiting = new Set(this.#p.inbox.outboundToContacts().map((m) => m.outbound!.station));
         for (const c of this.#p.contacts.contacts()) if (this.#p.inbox.receiptsOwed(contactStation(c.id)).length > 0) waiting.add(contactStation(c.id));
         for (const station of waiting) void this.#flush(station);
@@ -109,6 +115,7 @@ export class ContactMail {
     /** Something was written about the agents here: only where one whose mail waits stands otherwise than before is it looked at now. */
     agentsChanged(): void {
         if (!this.#running) return;
+        this.#sayBack();
         const moved = new Set(this.#p.inbox.outboundToContacts().filter((m) => this.#stood.get(m.from) !== this.#standing(m.from)).map((m) => m.outbound!.station));
         for (const station of moved) void this.#flush(station);
     }
@@ -116,6 +123,33 @@ export class ContactMail {
     #standing(id: string): string {
         const { at, record } = this.#p.agent(id);
         return `${at}${record === null ? ' unknown' : ''}`;
+    }
+
+    #canTake(id: string): boolean {
+        return this.#p.agent(id).at === 'here' && (this.#p.cannotReceive?.(id) ?? null) === null;
+    }
+
+    /** An agent that a contact's mail was turned away for is back: that Genie need not wait for its next try. Said once; else the try does it. */
+    #sayBack(): void {
+        for (const [relationship, agents] of [...this.#turnedAway]) {
+            if (![...agents].some((id) => this.#canTake(id))) continue;
+            this.#turnedAway.delete(relationship);
+            const contact = this.#p.contacts.contacts().find((c) => c.id === relationship && c.stands);
+            if (contact === undefined) continue;
+            const said = (async () => {
+                const link = await this.#p.link(contact);
+                try { await link.call('xstation.read', { reads: [] }); } finally { link.close(); }
+            })().catch((error: unknown) => this.#p.log(`contact mail: ${contactStation(relationship)} could not be told that an agent is back: ${words(error)}`)).finally(() => { this.#telling.delete(said); });
+            this.#telling.add(said);
+        }
+    }
+
+    /** That Genie was reached, and speaks: what its last try left waiting goes now, but not at every word of it. */
+    #heardFrom(station: string): void {
+        const at = this.#now();
+        if (!this.#timers.has(station) || at - (this.#toldAt.get(station) ?? -Infinity) < ASK_AGAIN_MS) return;
+        this.#toldAt.set(station, at);
+        void this.#flush(station);
     }
 
     // ---- sending ------------------------------------------------------------------------------------------------------
@@ -251,7 +285,9 @@ export class ContactMail {
                     void this.#p.contacts.refresh();
                 }
             }
-            if (receipts.length > 0) {
+            // It may have ended, or been paused, while the mail was handed over: then nothing more is said there.
+            const still = find();
+            if (receipts.length > 0 && still !== null && still.stands && still.paused === null) {
                 await link.call('xstation.read', { reads: receipts });
                 await this.#p.inbox.markReceiptsSent(station, receipts.map((r) => r.id));
             }
@@ -312,7 +348,9 @@ export class ContactMail {
             const reads = (arg as { reads?: unknown } | null)?.reads;
             if (!Array.isArray(reads) || reads.length > 1_000) throw new Error('that is not a list of reads');
             const ids = reads.flatMap((r: unknown) => (typeof (r as { id?: unknown } | null)?.id === 'string' ? [(r as { id: string }).id] : []));
-            return { changed: await this.#p.inbox.peerRead(contactStation(contact.id), ids, this.#stamp()) };
+            const changed = await this.#p.inbox.peerRead(contactStation(contact.id), ids, this.#stamp());
+            this.#heardFrom(contactStation(contact.id));
+            return { changed };
         }
         // Which agents are here is Tynn's to tell a contact, not this call's.
         throw new Error('a contact’s workstation hands over agent mail, and nothing else');
@@ -349,7 +387,10 @@ export class ContactMail {
             throw new DefiniteRefusal('scope', NOT_CONNECTED);
         }
         // Received only by an agent that can receive (the owner, 2026-11-25). Not definite: the sender keeps it.
-        if (now.agent.at !== 'here' || (this.#p.cannotReceive?.(to) ?? null) !== null) throw new NotNow('that agent cannot take mail right now');
+        if (!this.#canTake(to)) {
+            this.#turnedAway.set(now.contact.id, (this.#turnedAway.get(now.contact.id) ?? new Set()).add(to));
+            throw new NotNow('that agent cannot take mail right now');
+        }
         const station = contactStation(now.contact.id);
         const { message } = await this.#p.inbox.receiveFromStation({
             station, stationName: now.contact.person, agentName: agentLabel(now.sender), person: true, id, from: contactPeer(station, now.sender), to: to as Participant, text,

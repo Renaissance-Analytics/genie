@@ -173,7 +173,7 @@ import { applyOutcome, providerSwitchAfter, switchOutcome, type DeletePlan, type
 import type { ModelChoices } from '../core/provider-models.js';
 import type { Diagnosis } from '../core/workspace-model.js';
 import type { RepoEntry } from '../core/repo-registry.js';
-import { comingOf, folderNotFound, workspaceFault, type WorkspaceFault } from '../core/dashboard-view.js';
+import { comingOf, stoppedByYouIn, folderNotFound, workspaceFault, type WorkspaceFault } from '../core/dashboard-view.js';
 import { useFilesPopped } from './use-files-popped.js';
 import { useDockNotices } from './dock-notice.js';
 import { useFilesWaiting } from './use-files-waiting.js';
@@ -863,6 +863,9 @@ interface RemoteHostUpdate {
     readonly dismiss: () => void;
 }
 
+/** Every agent's row, Genie's own too: its Stop is over by its row, as the others' are (Tynn #1771). */
+function useRosterRows({ agents, osAgent }: Pick<GenieSnapshot, 'agents' | 'osAgent'>) { return useMemo(() => (osAgent ? [...agents, osAgent] : agents), [agents, osAgent]); }
+
 /** Where the chat's remembered tabs are kept between launches. */
 const THREADS_KEY = 'genie.chat.threads';
 
@@ -1069,6 +1072,9 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
     const deckItems = useWithLeftAnswers(snapshot.deckItems);
     const [inFlight, setInFlight] = useState<string | null>(null);
     const [note, setNote] = useState<string | null>(null);
+    // An answer to an agent the person stopped is kept (Tynn #1771): said here until it is put away, or the agent runs.
+    const [answerKept, setAnswerKept] = useState<{ agentId: string; name: string | null } | null>(null);
+    const stoppedByYou = (id: string): boolean => stoppedByYouIn(snapshot, id);
     const [hash, setHash] = useState(() => (typeof window === 'undefined' ? '' : window.location.hash));
     useEffect(() => {
         const onHash = () => setHash(window.location.hash);
@@ -1081,7 +1087,7 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
     const go = (next: Parameters<typeof mobileHash>[0]) => { window.location.hash = mobileHash(next); };
     const agentId = visibleAgentSubject(snapshot, view.kind === 'agent' ? view.agentId : null);
     const { detail, problem: detailProblem } = useAgentDetail(bridge, agentId);
-    useHostSays({ rows: snapshot.agents }, [detail]);
+    useHostSays({ rows: useRosterRows(snapshot) }, [detail]);
     // The messages from before the rows a phone is sent, a small page at a time (Tynn #1254).
     const older = usePhoneOlder(bridge ?? null, detail);
     // A tool row's whole output, from the host, as the desktop Stream asks for it — one function per agent, so rows keep theirs.
@@ -1111,6 +1117,11 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
     // What a phone that may only look says on every page (Tynn #1265).
     const look = onlyLook(remote.state);
     const lookWords = look === null ? null : onlyLookWords(look, host);
+    // The phone's Start is the one restart too (genie#1238).
+    const startIt = (id: string) => bridge.agents.restart(id, 'graceful');
+    const answerWaits = answerKept !== null && stoppedByYou(answerKept.agentId) ? {
+        ...answerKept, onClose: () => setAnswerKept(null), ...(look === null ? { onStart: () => startIt(answerKept.agentId) } : {}),
+    } : null;
     const answer = (item: DeckItem, optionId: string, answerNote?: string): unknown => {
         setNote(null);
         const route = deckAnswerRoute(item, optionId, answerNote ?? '');
@@ -1142,7 +1153,7 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
         setInFlight(item.id);
         const went = answerGoing(item.id);
         void answerDeckForm(bridge.features, item, selections, notes, images)
-            .then(() => went(true), (error: unknown) => { went(false); throw error; })
+            .then(() => { went(true); if (item.agentId !== null && stoppedByYou(item.agentId)) setAnswerKept({ agentId: item.agentId, name: item.agentName }); }, (error: unknown) => { went(false); throw error; })
             .catch((error: unknown) => setNote((error instanceof Error ? error.message : String(error)).replace(/^Error invoking remote method '[^']*': (?:Error: )?/, '')))
             .finally(() => setInFlight(null));
     };
@@ -1181,6 +1192,7 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
                 answering={inFlight}
                 onAnswer={answer}
                 sendRefusal={sendRefusal ?? note}
+                kept={answerWaits?.agentId === agentId ? answerWaits : null}
                 onBack={() => { window.history.back(); }}
                 onSend={(text, files) => {
                     setSending(true);
@@ -1198,8 +1210,7 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
                         }, (error: unknown): ChatSendOutcome => { const reason = (error as Error).message; setSendRefusal(reason); return { kind: 'failed', reason }; })
                         .finally(() => setSending(false));
                 }}
-                // The phone's Start is the one restart too (genie#1238).
-                onStart={() => bridge.agents.restart(agentId, 'graceful')}
+                onStart={() => startIt(agentId)}
                 onFixStart={(fix) => fixStart(agentId, fix, phoneStartFixes(bridge, host))}
                 onRenewTynnKey={renewKeyDoor(remote.state, bridge.agents.renewTynnKey, agentId)}
                 onSettleSync={settleSyncDoor(remote.state, bridge.agents.settleTynnSync, agentId)}
@@ -1238,6 +1249,7 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
             host={host}
             locked={remote.state?.locked ?? false}
             refusal={note ?? remote.refusal}
+            kept={answerWaits}
             reconnecting={reconnecting}
             keep={keep}
             items={deckItems}
@@ -1723,7 +1735,7 @@ function DesktopApp({ bridge }: AppProps) {
     // An older host lists none: an empty list for each answer of its own, never one for all, which would stay the first computer's.
     const accountsAtWork = useMemo(() => (accountsSnapshot ? accountsSnapshot.atWork ?? [] : undefined), [accountsSnapshot]);
     const featuresAtWork = useMemo(() => features.atWork ?? [], [features]);
-    useHostSays({ rows: snapshot.agents, workspaces: allWorkspaces, flows: snapshot.signals.flowsLive, offers: accountsSnapshot?.offers, accounts: knownAccounts, atWork: accountsAtWork, featuresAtWork, mcp: features.integrations ? features.integrations.mcp.problem ?? null : undefined }, [detail, chatDetail], shownAt);
+    useHostSays({ rows: useRosterRows(snapshot), workspaces: allWorkspaces, flows: snapshot.signals.flowsLive, offers: accountsSnapshot?.offers, accounts: knownAccounts, atWork: accountsAtWork, featuresAtWork, mcp: features.integrations ? features.integrations.mcp.problem ?? null : undefined }, [detail, chatDetail], shownAt);
 
     useLetGo((kind, { action, of }) => shownHost.act({ kind, action, of }).then(() => {}));
 
@@ -2872,6 +2884,7 @@ function DesktopApp({ bridge }: AppProps) {
             features={features}
             marketplace={resolvedBridge?.marketplace}
             access={remote.state?.connected === true ? undefined : ownWindowBridge()?.access}
+            contacts={remote.state?.connected === true ? undefined : ownWindowBridge()?.contacts}
             gapps={resolvedBridge?.gapps}
             pickGappFolder={() => pickFolder('Choose the folder of the app package')}
             onBrowserBounds={(b) => { void (resolvedBridge?.features ?? NO_FEATURES).setBrowserBounds(b); }}
@@ -2914,7 +2927,11 @@ function DesktopApp({ bridge }: AppProps) {
                 // option) comes back as the reason and is said beside the Answer button, never only in the console.
                 setDeckFormRefusal(null);
                 const went = answerGoing(item.id);
-                return answerDeckForm(shownHost, item, selections, notes, images).then(() => { went(true); }).catch((error: unknown) => {
+                return answerDeckForm(shownHost, item, selections, notes, images).then(() => {
+                    went(true);
+                    // One the person stopped does not start for it (Tynn #1771): said, with Start beside it.
+                    if (item.agentId !== null && stoppedByYouIn(snapshot, item.agentId)) sayOnDock({ kind: 'kept', name: item.agentName, agentId: item.agentId });
+                }).catch((error: unknown) => {
                     went(false);
                     // Electron wraps a handler's throw as "Error invoking remote method '<channel>': Error: <reason>".
                     const reason = (error instanceof Error ? error.message : String(error)).replace(/^Error invoking remote method '[^']*': (?:Error: )?/, '');

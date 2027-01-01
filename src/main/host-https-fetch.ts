@@ -36,6 +36,8 @@ export interface HostHttpsOptions {
     readonly log?: (line: string) => void;
     /** Follow this many redirects on the same origin. Absent: every redirect is refused. */
     readonly followSameOrigin?: number;
+    /** A redirect is handed back as an answer without a body, and is not followed: its caller says what it means. */
+    readonly redirectAsAnswer?: boolean;
     /** Optional protocol-specific cap, enforced while receiving bytes, including chunked responses. */
     readonly maxResponseBytes?: number;
     /** A byte-preserving, backpressured body for signed Marketplace archives. */
@@ -52,6 +54,8 @@ export interface HostHttpsResponse {
 /** Binary upload bodies stay bytes; account/session fetches retain their narrower string-only contract. */
 export type HostHttpsInit = Omit<Parameters<SessionFetch>[1], 'body'> & { readonly body?: string | Uint8Array };
 export type HostHttpsFetch = (url: string, init: HostHttpsInit) => Promise<HostHttpsResponse>;
+/** What this answers: with every header too, by its name in small letters. */
+export interface HostHttpsAnswer extends HostHttpsResponse { readonly headers: HostHttpsResponse['headers'] & { all(): Record<string, string> } }
 
 function binaryBody(res: IncomingMessage, limit: number | undefined): ReadableStream<Uint8Array> {
     // No flowing data listener: the socket stays backpressured until its owner reads or cancels it.
@@ -85,11 +89,14 @@ export function rootsOfThisMachine(): readonly string[] {
 
 /** A route that could not carry the call, named: the account says "unreachable through <proxy>", and never "signed out". */
 export class ProxyRouteError extends Error {
-    constructor(message: string, readonly proxy: string) { super(message); this.name = 'ProxyRouteError'; }
+    /** `wrong`: the proxy itself is what does not work, so its setting is to be put right; not one that carried the call and lost the connection. */
+    constructor(message: string, readonly proxy: string, readonly wrong: boolean) { super(message); this.name = 'ProxyRouteError'; }
 }
 
 /** Connection-level: the proxy could not carry it. A certificate failure is not on this list, on purpose. */
 const ROUTE_FAILURES = new Set(['ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH', 'EPIPE']);
+/** Nothing answers at the address the setting names. */
+const NO_PROXY_THERE = new Set(['ECONNREFUSED', 'ENOTFOUND']);
 const codeOf = (error: unknown): string => String((error as { code?: unknown } | null)?.code ?? '');
 const isRouteFailure = (error: unknown): boolean => ROUTE_FAILURES.has(codeOf(error)) || codeOf(error).startsWith('ERR_PROXY');
 const explicitOf = (env: NodeJS.ProcessEnv, name: string): string | undefined => env[name] || env[name.toLowerCase()] || undefined;
@@ -100,7 +107,7 @@ function hostOfProxy(url: string): string {
     try { return new URL(url).host; } catch { return 'the proxy in HTTPS_PROXY'; }
 }
 
-export function hostHttpsFetch(options: HostHttpsOptions = {}): HostHttpsFetch {
+export function hostHttpsFetch(options: HostHttpsOptions = {}): (...asked: Parameters<HostHttpsFetch>) => Promise<HostHttpsAnswer> {
     const env = options.env ?? process.env;
     /** One agent per route: a context over every root costs real time, and a call should not. */
     const agents = new Map<string, Agent>();
@@ -137,14 +144,14 @@ export function hostHttpsFetch(options: HostHttpsOptions = {}): HostHttpsFetch {
         return { target: next, init };
     };
 
-    const send = (target: URL, init: HostHttpsInit, agent: Agent, hops = 0): ReturnType<HostHttpsFetch> => new Promise((resolve, reject) => {
+    const send = (target: URL, init: HostHttpsInit, agent: Agent, hops = 0): Promise<HostHttpsAnswer> => new Promise((resolve, reject) => {
         // A body goes with its length in bytes (PM GC-4): Node frames a DELETE (or GET/HEAD/OPTIONS) body only when it is
         // told its length, so without it a server reads none — a rule override's clear reached Tynn with no revision.
         const headers = init.body === undefined ? init.headers
             : { ...Object.fromEntries(Object.entries(init.headers).filter(([name]) => name.toLowerCase() !== 'content-length')), 'Content-Length': String(Buffer.byteLength(init.body)) };
         const ask = request(target, { method: init.method, headers, agent, rejectUnauthorized: true, signal: init.signal }, (res) => {
             const status = res.statusCode ?? 0;
-            if (status >= 300 && status < 400) {
+            if (status >= 300 && status < 400 && !options.redirectAsAnswer) {
                 res.destroy();
                 try {
                     const next = redirected(target, init, status, res.headers.location, hops);
@@ -152,7 +159,10 @@ export function hostHttpsFetch(options: HostHttpsOptions = {}): HostHttpsFetch {
                 } catch (error) { reject(error as Error); }
                 return;
             }
-            const headers = { get: (name: string): string | null => { const value = res.headers[name.toLowerCase()]; return Array.isArray(value) ? value.join(', ') : value ?? null; } };
+            const headers = {
+                get: (name: string): string | null => { const value = res.headers[name.toLowerCase()]; return Array.isArray(value) ? value.join(', ') : value ?? null; },
+                all: (): Record<string, string> => Object.fromEntries(Object.entries(res.headers).flatMap(([name, value]) => (value === undefined ? [] : [[name, Array.isArray(value) ? value.join(', ') : value]]))),
+            };
             if (options.streamResponse) {
                 const body = binaryBody(res, options.maxResponseBytes);
                 resolve({ ok: status >= 200 && status < 300, status, headers, body, text: async () => {
@@ -200,7 +210,7 @@ export function hostHttpsFetch(options: HostHttpsOptions = {}): HostHttpsFetch {
             if (route.kind === 'unsupported') {
                 failure = new ProxyRouteError(route.port === 0
                     ? `The OS's proxy answer could not be read (${route.host}), so ${target.host} was not called.`
-                    : `The OS names a ${route.scheme.toUpperCase()} proxy (${labelOf(route)}), which the host cannot use, so ${target.host} could not be reached.`, labelOf(route));
+                    : `The OS names a ${route.scheme.toUpperCase()} proxy (${labelOf(route)}), which the host cannot use, so ${target.host} could not be reached.`, labelOf(route), true);
             } else {
                 try {
                     return await send(target, init, agentFor(route));
@@ -209,7 +219,7 @@ export function hostHttpsFetch(options: HostHttpsOptions = {}): HostHttpsFetch {
                     const message = error instanceof Error ? error.message : String(error);
                     failure = new ProxyRouteError(/\b407\b/.test(message)
                         ? `${target.host} could not be reached: the proxy ${labelOf(route)} asks for a sign-in (407), and the host has no prompt to answer it with.`
-                        : `${target.host} could not be reached through the proxy ${labelOf(route)} (${codeOf(error)}).`, labelOf(route));
+                        : `${target.host} could not be reached through the proxy ${labelOf(route)} (${codeOf(error)}).`, labelOf(route), /\b407\b/.test(message) || NO_PROXY_THERE.has(codeOf(error)));
                 }
             }
             if (!next) throw failure;

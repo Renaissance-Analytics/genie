@@ -20,7 +20,7 @@ export type WorkspaceProtocolKey = 'listRepos' | 'addRepo' | 'removeRepo' | 'rem
     | 'hibernate' | 'wake' | 'remove';
 type Workspaces = GenieBridge['workspaces'];
 type Agents = GenieBridge['agents'];
-type HostFamily = Required<Pick<GenieBridge, 'updates' | 'tynnRecheck' | 'activity' | 'activityLog' | 'councils' | 'pins' | 'compliance' | 'access' | 'onHeadroom' | 'accountRetry' | 'accounts' | 'accountsAct' | 'keepAccountKey' | 'dismissSwitchOffer' | 'marketplace' | 'gapps' | 'crashReport' | 'chooseProviderProgram' | 'scratchTerminal'>>;
+type HostFamily = Required<Pick<GenieBridge, 'updates' | 'tynnRecheck' | 'activity' | 'activityLog' | 'councils' | 'pins' | 'compliance' | 'access' | 'contacts' | 'onHeadroom' | 'accountRetry' | 'accounts' | 'accountsAct' | 'keepAccountKey' | 'dismissSwitchOffer' | 'marketplace' | 'gapps' | 'crashReport' | 'chooseProviderProgram' | 'scratchTerminal'>>;
 type Refusal = { ok: false; reason: string };
 type Connected = { ok: true } | Refusal;
 
@@ -346,6 +346,19 @@ export function localSession(port: LocalFramePort | undefined): { control: Local
             letFewerIn: (code) => requestBridge((bridge) => bridge.access!.letFewerIn(code)),
             remove: () => requestBridge((bridge) => bridge.access!.remove()),
             addAgain: () => requestBridge((bridge) => bridge.access!.addAgain()),
+        },
+        // The people whose agents reach this machine's, and the other way (Tynn #1555); heard again after every reconnect.
+        contacts: {
+            read: (fresh) => read((bridge) => bridge.contacts!.read(fresh)),
+            invite: (input) => requestBridge((bridge) => bridge.contacts!.invite(input)),
+            withdraw: (id) => requestBridge((bridge) => bridge.contacts!.withdraw(id)),
+            open: (link) => requestBridge((bridge) => bridge.contacts!.open(link)),
+            accept: (input) => requestBridge((bridge) => bridge.contacts!.accept(input)),
+            decline: (link) => requestBridge((bridge) => bridge.contacts!.decline(link)),
+            change: (id, change) => requestBridge((bridge) => bridge.contacts!.change(id, change)),
+            show: (id, agents, off) => requestBridge((bridge) => bridge.contacts!.show(id, agents, off)),
+            cut: (id) => requestBridge((bridge) => bridge.contacts!.cut(id)),
+            subscribe: (listener) => subscribe((bridge) => bridge.contacts!.subscribe(listener)),
         },
         // The councils (Tynn #867), over the same connection.
         councils: {

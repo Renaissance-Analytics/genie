@@ -81,6 +81,8 @@ export interface HostRemoteApiPorts {
     readonly activityLog?: { onChange(listener: () => void): () => void };
     /** That something of the councils changed (Tynn #867): each client reads them again. */
     readonly councils?: { onChange(listener: () => void): () => void };
+    /** That the contacts of this machine changed (Tynn #1555): its own window reads them again. */
+    readonly contacts?: { onChange(listener: () => void): () => void };
     /** That something was pinned, changed or taken off (Tynn #1611): each client reads the pins again. */
     readonly pins?: { onChange(listener: () => void): () => void };
     /** That a model server changed, or what is seen of it (Tynn #1610). */
@@ -135,12 +137,13 @@ export function hostRemoteApi(ports: HostRemoteApiPorts): HostApi {
             const offPins = ports.pins?.onChange(() => { revision += 1; listener(PINS_EVENT, { revision }); listener(LOCAL_EVENTS.pins, { revision }); });
             const offServers = ports.modelServers?.onChange(() => { revision += 1; listener(MODEL_SERVERS_EVENT, { revision }); listener(LOCAL_EVENTS.modelServers, { revision }); });
             const offCouncils = ports.councils?.onChange(() => { revision += 1; listener(COUNCILS_EVENT, { revision }); listener(LOCAL_EVENTS.councils, { revision }); });
+            const offContacts = ports.contacts?.onChange(() => { revision += 1; listener(LOCAL_EVENTS.contacts, { revision }); });
             // The accounts (Tynn #1285): to other machines' windows only, a counter of its own and nothing else.
             let accountsRevision = 0;
             const offAccounts = ports.accounts?.onChange(() => { accountsRevision += 1; listener(ACCOUNTS_EVENT, { revision: accountsRevision }); });
             // A review of a workspace (Tynn #520): which workspace, and nothing of what it found.
             const offCompliance = ports.complianceRuns?.onChange((workspaceId) => { listener(COMPLIANCE_EVENT, { workspaceId }); listener(LOCAL_EVENTS.compliance, { workspaceId }); });
-            return () => { offServers?.(); offPins?.(); offCouncils?.(); offAccounts?.(); offReady?.(); offCompliance?.(); offAlone?.(); offRegistry?.(); offFrontDoor?.(); offSettings?.(); offSummary?.(); offRemote?.(); offActivityLog?.(); };
+            return () => { offServers?.(); offPins?.(); offCouncils?.(); offContacts?.(); offAccounts?.(); offReady?.(); offCompliance?.(); offAlone?.(); offRegistry?.(); offFrontDoor?.(); offSettings?.(); offSummary?.(); offRemote?.(); offActivityLog?.(); };
         },
         workspaceOfAgent: (agentId) => ports.workspaceOfAgent?.(agentId) ?? null,
         ...(ports.registry ? { registryRead: (method: string) => ports.registry!.read(method as import('./registry-protocol.js').RegistryRead), registryWatch: () => ports.registry!.watch.now() } : {}),

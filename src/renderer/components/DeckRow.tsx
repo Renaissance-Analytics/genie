@@ -23,6 +23,7 @@ import {
 } from '../../core/deck.js';
 import { heldAs, refusedOn, whyBesides, type RefusedAnswer } from '../../core/sent-answers.js';
 import { ApprovalCard, ApprovalMarker } from './ApprovalCard.js';
+import { DeployPlanCard } from './DeployPlanCard.js';
 import { MaximizeButton, usePreviewFull } from './PreviewFull.js';
 import { previewFullClass } from '../../core/preview-full.js';
 
@@ -231,7 +232,9 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, o
             {item.answer.kind === 'inline' && item.source === 'agent-question' && toastIds?.has(item.id) && !looking ? (
                 <ApprovalMarker where="the toast at the bottom left" item={item.id} />
             ) : null}
-            {onCard && item.answer.kind === 'inline' ? (
+            {onCard && item.deploy ? (
+                <DeployPlanCard item={item} plan={item.deploy} {...refusedOn(refused, item)} onAnswer={(it, optionId) => onAnswer(it, optionId)} />
+            ) : onCard && item.answer.kind === 'inline' ? (
                 <ApprovalCard key={item.request} compact heldAs={heldAs(item)} noNote={item.noNote} noteHint={item.noteHint} {...refusedOn(refused, item)} approval={{ question: item.title, options: item.answer.options, why: whyBesides(item, refused) }} lines={item.lines} weights={item.weights && { item: item.id, members: item.weights }} answering={answeringHere} onAnswer={(optionId, note) => onAnswer(item, optionId, note)} onTrustWorkspace={onTrustWorkspace && item.workspaceId ? () => onTrustWorkspace(item.workspaceId!) : undefined} />
             ) : null}
 
