@@ -5,7 +5,7 @@
  *
  * A lived-in workspace with 6 and then 60 changed files, in a wide, a low, a narrower and a narrow window, the chat open. A file is ticked,
  * staged and taken back; the summary, the description and the commit are reached; nothing in the panel scrolls sideways (Tynn #1723). Only with the mouse and its wheel: what a script scrolls
- * can be a box that no person can. `### repo-files-foot <check>=PASS|FAIL`, then `### repo-files-foot=`.
+ * can be a box that no person can. Then the strip of tabs over it with 1, 6 and 12 terminals: each tab and button is reached, nothing scrolls sideways. `### repo-files-foot <check>=PASS|FAIL`, then `### repo-files-foot=`.
  */
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -244,6 +244,51 @@ try {
             await sleep(400);
         }
     }
+
+    // ── THE STRIP OF TABS over the panes (Tynn #1723): what has no room goes on in a further row ──
+    const TAB = '[data-terminal-tab]', ADDS = ['[data-terminal-add]', '[data-action="add-code"]', '[data-action="add-plugin-pane"]'];
+    const PICK = ['[data-terminal-tab] > button:first-child', '[data-plugin-tab] > button:first-child'];
+    const many = (sel) => page((s) => document.querySelectorAll(s).length, sel);
+    /** How the strip stands: each tab's line, what around it or in it is wider than it may be, and the height left for the panes. */
+    const strip = () => page(() => {
+        const bar = document.querySelector('[data-terminal-tabs]'), top = bar.getBoundingClientRect().top, wide = [];
+        for (let up = bar; up; up = up.parentElement) if (up.scrollWidth > up.clientWidth + 1 && (up === bar || getComputedStyle(up).overflowX !== 'visible')) wide.push(`${up.tagName.toLowerCase()} ${up.clientWidth} holds ${up.scrollWidth}`);
+        const edge = bar.getBoundingClientRect().right;
+        for (const e of bar.children) if (e.getBoundingClientRect().right > edge + 0.5) wide.push(`${(e.textContent ?? '').slice(0, 24)} ends ${Math.round(e.getBoundingClientRect().right - edge)} past the strip`);
+        return { lines: [...bar.children].map((e) => Math.round(e.getBoundingClientRect().top - top)), wide, high: Math.round(bar.clientHeight), panes: Math.round(bar.parentElement.querySelector('[data-layout]')?.clientHeight ?? 0) };
+    });
+    for (const wanted of [1, 6, 12]) {
+        await size([1440, 900]);
+        for (let n = await many(TAB); n < wanted; n += 1) { await pressAt(await spot([ADDS[0], 0])); if (!(await until(async () => (await many(TAB)) > n, 30_000, 200))) break; }
+        if (!check((await many(TAB)) === wanted, `CONTROL-${wanted}-terminals`, String(await many(TAB)))) break;
+        for (const width of [480, 760, 1000, 1440]) {
+            const at = `${wanted}-terminals-${width}`;
+            await size([width, 900]);
+            const away = [], moved = [], wide = [];
+            for (const sel of ADDS) if ((await spot([sel, 0]))?.whole !== true) away.push(sel);
+            for (const sel of PICK) for (let i = 0; i < (await many(sel)); i += 1) {
+                const there = await spot([sel, i]), before = await strip();
+                if (there?.whole !== true) { away.push(`${sel} ${i}`); continue; }
+                await pressAt(there); await sleep(250);
+                const after = await strip();
+                if (JSON.stringify(before.lines) !== JSON.stringify(after.lines)) moved.push([sel, i, before.lines, after.lines]);
+                wide.push(...after.wide);
+            }
+            const now = await strip();
+            check(away.length === 0, `${at}-every-tab-and-button-is-reached`, away);
+            check(moved.length === 0, `${at}-no-tab-changes-its-line-when-one-is-picked`, moved);
+            check(wide.length === 0, `${at}-nothing-scrolls-sideways-with-any-of-them`, [...new Set(wide)]);
+            check(now.panes >= 300, `${at}-the-panes-keep-their-height`, { strip: now.high, panes: now.panes });
+            await shot(`${at}-dark`); await look('light'); await sleep(400); await shot(`${at}-light`); await look('dark'); await sleep(300);
+        }
+    }
+    await size([480, 900]);
+    const LONG = 'powershell-with-the-settings-of-the-spring-catalogue-and-its-suppliers';
+    await page((s, name) => { document.querySelector(`${s} button span[title]`).textContent = name; return true; }, TAB, LONG);
+    await sleep(300);
+    const cut = await page((s) => { const e = document.querySelector(`${s} button span[title]`); return { shown: e.clientWidth, whole: e.scrollWidth }; }, TAB), said = await strip();
+    check(cut.shown < cut.whole && said.wide.length === 0 && (await spot(['[data-terminal-close]', 0]))?.whole === true, 'a-long-name-is-cut-and-its-tab-stays-in-the-strip', { ...cut, ...said });
+    await shot('a-long-name-480');
 } catch (error) {
     check(false, 'the-row-threw', error instanceof Error ? error.stack ?? error.message : String(error));
 }
