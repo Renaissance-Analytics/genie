@@ -1,4 +1,4 @@
-import { mayWrite, parseContacts, type AgentRef, type Contact, type ContactAgent } from '../core/contacts.js';
+import { listedIds, mayWrite, parseContacts, type AgentRef, type Contact, type ContactAgent } from '../core/contacts.js';
 import { isTynnTooOld } from '../core/tynn-too-old.js';
 import { technical, theirsToDo, TYNN_FAILED } from './tynn-unreached.js';
 import { readJson, writeJsonAtomic } from './store.js';
@@ -141,14 +141,14 @@ export class ContactBook {
         this.#unsure.add(id);
         this.#cutting.add(id);
         this.#ports.onChange();
-        let kept: boolean, told: boolean;
+        let kept: boolean, heard: 'told' | 'refused' | 'silent';
         try {
             kept = await this.#keep();
-            told = await this.#tellCut(id);
+            heard = await this.#tellCut(id);
         } finally { this.#cutting.delete(id); }
-        if (kept || told) return { ok: true, told };
+        if (kept || heard === 'told') return { ok: true, told: heard === 'told' };
         this.#ports.onChange();
-        throw new Error('This is cut only until Genie is started again: it could not be saved on this computer, and Tynn did not answer. Cut it again in a while.');
+        throw new Error(`This is cut only until Genie is started again: it could not be saved on this computer, and Tynn ${heard === 'silent' ? 'did not answer' : 'could not take it just now'}. Cut it again in a while.`);
     }
 
     /** The cut lasts: it leaves the list too. */
@@ -205,27 +205,29 @@ export class ContactBook {
             if (list === null) return false;
             this.#list = list;
             if (since === this.#since) this.#ports.onRead?.();
-            await this.#settleCuts(list);
+            await this.#settleCuts(listedIds(answer.body));
         }
         this.#ports.onChange();
         return this.#list !== null && since === this.#since;
     }
 
-    async #settleCuts(list: readonly Contact[]): Promise<void> {
-        const listed = new Set(list.map((c) => c.id));
-        const over = [...this.#cut].filter((id) => !listed.has(id));
+    /** A cut is done with once Tynn lists it no more. `null`: that cannot be said. */
+    async #settleCuts(listed: ReadonlySet<string> | null): Promise<void> {
+        const over = listed === null ? [] : [...this.#cut].filter((id) => !listed.has(id));
         for (const id of over) { this.#cut.delete(id); this.#unsure.delete(id); }
         if (over.length > 0 || this.#unkept) await this.#keep();
         for (const id of this.#cut) await this.#tellCut(id);
     }
 
-    async #tellCut(id: string): Promise<boolean> {
+    async #tellCut(id: string): Promise<'told' | 'refused' | 'silent'> {
         try {
             const { status } = await this.#ports.host('DELETE', `/${enc(id)}`);
-            if (good(status)) this.#sure(id);
-            return good(status);
+            // Not there is over too: nothing is left for it to end.
+            if (!good(status) && status !== 404) return 'refused';
+            this.#sure(id);
+            return 'told';
         } catch {
-            return false;
+            return 'silent';
         }
     }
 

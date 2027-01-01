@@ -38,6 +38,15 @@ const sentence = (words: string): string => `${words.trim().replace(/[.]+$/, '')
 const nameOf = (c: Contact): string => c.person || c.email || 'Somebody Tynn does not name';
 const firstName = (name: string): string => name.split(' ')[0] || name;
 const words = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+/** An invitation is named by a number of this window's, never by its secret. */
+let count = 0;
+const next = (): string => String(count += 1);
+/** Whether what asked is on screen still: an answer that comes late closes nothing that was opened since. */
+function useStillHere(): { readonly current: boolean } {
+    const here = useRef(true);
+    useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
+    return here;
+}
 
 /** What the tab, its two buttons and its dialogs share; null in a window without contacts of its own. */
 export function useContacts(props: ContactsProps | undefined, shown: boolean, here: { /** Which workspaces and agents there are: with another one, more can be chosen. */ readonly mark: string; readonly addWorkspace: (() => void) | undefined }) {
@@ -45,7 +54,7 @@ export function useContacts(props: ContactsProps | undefined, shown: boolean, he
     const [view, setView] = useState<ContactsView | null>(null);
     const [dialog, setDialog] = useState<'invite' | 'answer' | null>(null);
     const [opened, setOpened] = useState<string | null>(null);
-    const [said, setSaid] = useState<{ readonly text: string } | null>(null);
+    const [said, setSaid] = useState<{ readonly text: string; readonly bad: boolean } | null>(null);
     const turn = useRef(0), ask = useRef(api);
     /** How far down the list the person was: they are there again when they come back from a contact. */
     const place = useRef(0);
@@ -80,7 +89,7 @@ export function useContacts(props: ContactsProps | undefined, shown: boolean, he
     // It ended, here or on the other side: whoever looked at it is back at the list.
     useEffect(() => { if (opened !== null && view?.contacts && !contact) setOpened(null); }, [opened, view, contact]);
     if (!props) return null;
-    return { ...props, addWorkspace: here.addWorkspace, view, read, dialog, setDialog, contact: shown ? contact : null, open: setOpened, place, said, say: (text: string) => setSaid({ text }), heard: () => setSaid(null) };
+    return { ...props, addWorkspace: here.addWorkspace, view, read, dialog, setDialog, contact: shown ? contact : null, open: setOpened, left: (id: string) => setOpened((now) => (now === id ? null : now)), place, said, say: (text: string, bad = false) => setSaid({ text, bad }), heard: () => setSaid(null) };
 }
 export type ContactsState = NonNullable<ReturnType<typeof useContacts>>;
 
@@ -109,7 +118,7 @@ export function ContactsOver({ state, workspaces }: { state: ContactsState; work
 function Says({ said, heard }: Pick<ContactsState, 'said' | 'heard'>) {
     const { toast } = useToast(), now = useRef({ toast, heard });
     now.current = { toast, heard };
-    useEffect(() => { if (!said) return; now.current.toast({ title: said.text, variant: 'success' }); now.current.heard(); }, [said]);
+    useEffect(() => { if (!said) return; now.current.toast({ title: said.text, variant: said.bad ? 'error' : 'success' }); now.current.heard(); }, [said]);
     return null;
 }
 
@@ -199,7 +208,7 @@ function Waiting({ state, invitations }: { state: ContactsState; invitations: re
                         <li key={i.id} data-invitation={i.id} className={`flex items-center gap-3 py-2 ${RULE} last:border-b-0`}>
                             <div className="min-w-0 flex-1">
                                 <p className="text-[13px] font-medium">For a {ROLE_WORD[i.role]}</p>
-                                <p className={`${TONE} break-words`}>{i.role === 'client' ? 'To work on their workstation' : `To ${i.role === 'team' ? 'look at' : 'use'} ${usedWords(i, state.view?.machine ?? 'this machine')}`}{day ? `, until ${day}` : ''}</p>
+                                <p className={`${TONE} break-words`}>{i.role === 'client' ? (i.whole ? 'To work on their whole workstation, or on what they give of it' : 'To work on their workstation') : `To ${i.role === 'team' ? 'look at' : 'use'} ${usedWords(i, state.view?.machine ?? 'this machine')}`}{day ? `, until ${day}` : ''}</p>
                             </div>
                             <HostButton action="contacts.withdraw" of={i.id} size="xs" className={OUTLINE} variant="ghost" data-action="contacts-withdraw" run={async () => {
                                 const answer = await state.api.withdraw(i.id);
@@ -248,14 +257,15 @@ function firstUse(view: ContactsView, agentOpen: string | null, workspaces: Work
     // Never everything by itself, also where there is nothing smaller to choose.
     return { whole: false, workspaces: workspaces.filter((w) => at.includes(w.id)).map((w) => w.id) };
 }
-function MayUse({ machine, workspaces, use, onUse }: { machine: string; workspaces: Workspaces; use: Use; onUse: (use: Use) => void }) {
+function MayUse({ machine, workspaces, use, wholeToo = true, onUse }: { machine: string; workspaces: Workspaces; use: Use; /** Whether all of it can be given: not where nobody asked for that. */ wholeToo?: boolean; onUse: (use: Use) => void }) {
+    const under = wholeToo ? ' pl-6' : '', none = wholeToo ? 'There is no workspace here yet: pick the whole, or add a workspace and give only that.' : 'There is no workspace here yet: add one, and give that.';
     const tick = (id: string, on: boolean): void => onUse({ whole: false, workspaces: workspaces.map((w) => w.id).filter((w) => (w === id ? on : use.workspaces.includes(w))) });
     return (
         <div data-may-use="" className="flex flex-col gap-2">
-            <RadioGroup size="xs" label="What they may use" labelHidden className={`gap-2 ${LINED}`} value={use.whole ? 'whole' : workspaces.length > 0 ? 'some' : ''} onValueChange={(v: string) => onUse({ ...use, whole: v === 'whole' })}
-                list={[{ value: 'whole', label: `The whole of ${machine}` }, ...(workspaces.length > 0 ? [{ value: 'some', label: 'Only these workspaces' }] : [])]} />
-            {!use.whole && workspaces.length > 0 ? <div className="flex max-h-40 flex-wrap gap-x-4 gap-y-2 overflow-y-auto pl-6">{workspaces.map((w) => <Checkbox key={w.id} size="xs" className={LINED} label={w.name} checked={use.workspaces.includes(w.id)} onCheckedChange={(on) => tick(w.id, on)} />)}</div> : null}
-            {!usable(use) ? <p className={workspaces.length > 0 ? `${TONE} pl-6` : TONE}>{workspaces.length > 0 ? 'Tick at least one workspace.' : 'There is no workspace here yet: pick the whole, or add a workspace and give only that.'}</p> : null}
+            {wholeToo ? <RadioGroup size="xs" label="What they may use" labelHidden className={`gap-2 ${LINED}`} value={use.whole ? 'whole' : workspaces.length > 0 ? 'some' : ''} onValueChange={(v: string) => onUse({ ...use, whole: v === 'whole' })}
+                list={[{ value: 'whole', label: `The whole of ${machine}` }, ...(workspaces.length > 0 ? [{ value: 'some', label: 'Only these workspaces' }] : [])]} /> : null}
+            {!use.whole && workspaces.length > 0 ? <div className={`flex max-h-40 flex-wrap gap-x-4 gap-y-2 overflow-y-auto${under}`}>{workspaces.map((w) => <Checkbox key={w.id} size="xs" className={LINED} label={w.name} checked={use.workspaces.includes(w.id)} onCheckedChange={(on) => tick(w.id, on)} />)}</div> : null}
+            {!usable(use) ? <p className={workspaces.length > 0 ? `${TONE}${under}` : TONE}>{workspaces.length > 0 ? 'Tick at least one workspace.' : none}</p> : null}
         </div>
     );
 }
@@ -318,17 +328,20 @@ function InviteDialog({ state, view, workspaces }: { state: ContactsState; view:
     const [use, setUse] = useState<Use>(() => firstUse(view, state.agentOpen, workspaces));
     const [ask, setAsk] = useState(false);
     const [picked, setPicked] = useState(() => firstPicked(view, state.agentOpen));
-    const [url, setUrl] = useState<string | null>(null);
-    const link = useCopyText();
-    const at = useShownComputer(), visitsHere = role !== 'client', close = () => state.setDialog(null);
+    const [made, setMade] = useState<{ readonly url: string; readonly role: InvitedAs } | null>(null);
+    const link = useCopyText(), stillHere = useStillHere(), copied = useRef(false);
+    /** Somebody would have closed it without the link, which is shown this once: it stays, and says so. */
+    const [kept, setKept] = useState(false);
+    const at = useShownComputer(), visitsHere = role !== 'client', url = made?.url ?? null, close = () => state.setDialog(null);
     useEffect(() => { hostSays({ invitations: { of: view.machine, ids: view.invitations.map((i) => i.id) } }, at); }, [view.machine, view.invitations, at]);
     const make = async () => {
-        const answer = await state.api.invite(visitsHere ? { role, ...use, workspaces: use.whole ? [] : use.workspaces, askEachVisit: ask, agents: [] } : { role, whole: false, workspaces: [], askEachVisit: false, agents: picked });
-        if (answer.ok) setUrl(answer.url);
+        const answer = await state.api.invite(visitsHere ? { role, ...use, workspaces: use.whole ? [] : use.workspaces, askEachVisit: ask, agents: [] } : { role, whole: true, workspaces: [], askEachVisit: false, agents: picked });
+        if (answer.ok && stillHere.current) setMade({ url: answer.url, role });
+        else if (answer.ok) state.say('The invitation was made, but you closed it before its link was there. Take it back in the list, then make another.', true);
         return answer;
     };
     return (
-        <Modal open onClose={close} size="lg">
+        <Modal open onClose={() => { if (made === null || copied.current) close(); else setKept(true); }} size="lg">
             <Modal.Header>{url === null ? 'Invite somebody' : 'Your invitation'}</Modal.Header>
             <Modal.Body>
                 {url === null ? (
@@ -341,18 +354,21 @@ function InviteDialog({ state, view, workspaces }: { state: ContactsState; view:
                         {visitsHere ? <>
                             <div className="flex flex-col gap-2.5"><Heading>What they may use</Heading><MayUse machine={view.machine} workspaces={workspaces} use={use} onUse={setUse} /></div>
                             <div className="border-t border-[var(--border-1)] pt-3"><AskEveryTime><AskSwitch on={ask} onChange={setAsk} /></AskEveryTime></div>
-                        </> : <AgentPick agents={view.agents} picked={picked} workspaces={workspaces} add={state.addWorkspace} onPick={setPicked} />}
+                        </> : <>
+                            <p data-client-asks="">You ask for their whole workstation. They can give you less.</p>
+                            <AgentPick agents={view.agents} picked={picked} workspaces={workspaces} add={state.addWorkspace} onPick={setPicked} />
+                        </>}
                         <p className={TONE}>The link works once, for 7 days. You send it yourself.</p>
                     </div>
                 ) : (
                     <div data-invitation-link="" className="flex flex-col gap-2.5 text-[13px]">
                         <div className="flex items-center gap-2.5">
                             <code className="min-w-0 flex-1 truncate rounded-md border border-[var(--border-2)] bg-[var(--bg-0)] px-2.5 py-2 font-mono text-xs select-all">{url}</code>
-                            <Button size="sm" color="blue" icon="copy" type="button" data-action="contacts-copy-link" data-copy-state={link.state} onClick={() => { void link.copy(url); }}>{copyWords(link.state, 'Copy')}</Button>
+                            <Button size="sm" color="blue" icon="copy" type="button" data-action="contacts-copy-link" data-copy-state={link.state} onClick={() => { void link.copy(url).then((ok) => { copied.current ||= ok; }); }}>{copyWords(link.state, 'Copy')}</Button>
                             <CopyAnnounce state={link.state} />
                         </div>
-                        <p>Send it yourself to the person who is to be your {ROLE_WORD[role]}. It works once, for 7 days.</p>
-                        <p className={TONE}>Copy it now: it is shown this once.</p>
+                        <p>Send it yourself to the person who is to be your {ROLE_WORD[made?.role ?? role]}. It works once, for 7 days.</p>
+                        <p role="status" className={kept ? 'text-xs text-[var(--warning-text)]' : TONE}>{kept ? 'It is shown this once. Copy it first, or press Done if you do not need it.' : 'Copy it now: it is shown this once.'}</p>
                     </div>
                 )}
             </Modal.Body>
@@ -375,10 +391,17 @@ function AnswerDialog({ state, view, workspaces }: { state: ContactsState; view:
     const [ask, setAsk] = useState(false);
     const [picked, setPicked] = useState(() => firstPicked(view, state.agentOpen));
     const close = () => state.setDialog(null);
+    /** Which link is in the field, and which invitation is shown: what one of them waits for, or was refused, is never another's. */
+    const [nth, setNth] = useState(next);
+    const now = useRef(nth), asked = useRef(''), stillHere = useStillHere();
+    now.current = nth;
     const look = async () => {
         setWrong(null);
+        asked.current = nth;
         const link = typed, answer = await state.api.open(link);
-        if (!answer.ok) { setWrong(answer.reason); return null; }
+        // Another one was asked for since: this one is not what the person waits for.
+        if (asked.current !== nth) return null;
+        if (!answer.ok) { if (now.current === nth) setWrong(answer.reason); return null; }
         setAsk(answer.offer.on === 'yours' && answer.offer.askEachVisit);
         setOpened({ link, offer: answer.offer });
         return answer;
@@ -388,19 +411,21 @@ function AnswerDialog({ state, view, workspaces }: { state: ContactsState; view:
             <Modal.Header>I have an invitation</Modal.Header>
             <Modal.Body>
                 <div data-invitation-typed="" className="flex flex-col gap-2">
-                    <Input size="sm" label="The link you were sent, or only its code" autoFocus autoComplete="off" value={typed} onValueChange={(v) => { setTyped(v); setWrong(null); }} {...(wrong === null ? {} : { error: wrong })} />
+                    <Input size="sm" label="The link you were sent, or only its code" autoFocus autoComplete="off" value={typed} onValueChange={(v) => { setTyped(v); setNth(next()); setWrong(null); }} {...(wrong === null ? {} : { error: wrong })} />
                     <p className={TONE}>You see everything it gives before you accept it.</p>
                 </div>
             </Modal.Body>
             <Modal.Footer className="[&>*]:flex-1 sm:[&>*]:flex-none">
                 <Button size="sm" type="button" variant="ghost" className={OUTLINE} onClick={close}>Cancel</Button>
-                <HostButton action="contacts.open" size="sm" color="blue" data-action="contacts-open-invitation" disabled={typed.trim() === ''} run={look}>Open it</HostButton>
+                <HostButton action="contacts.open" of={nth} size="sm" color="blue" data-action="contacts-open-invitation" disabled={typed.trim() === ''} run={look}>Open it</HostButton>
             </Modal.Footer>
         </Modal>
     );
     const { link, offer } = opened, { person } = offer, first = firstName(person), here = offer.on === 'yours';
     const settle = (asked: Promise<ContactsAnswer>, done: string) => asked.then(async (answer) => {
-        if (answer.ok) { state.say(done); close(); }
+        if (answer.ok) state.say(done);
+        else if (!stillHere.current) state.say(`The invitation of ${person}: ${answer.reason}`, true);
+        if (answer.ok && stillHere.current) close();
         await state.read(false);
         return answer;
     });
@@ -411,12 +436,14 @@ function AnswerDialog({ state, view, workspaces }: { state: ContactsState; view:
     const what = here ? 'what you tick below' : usedWords(offer, offer.workstation);
     return (
         <Modal open onClose={close} size="lg">
+            <Modal.Header>You are invited</Modal.Header>
             <Modal.Body>
                 <div data-invitation-offer="" className="flex flex-col gap-3.5 text-[13px]">
                     <div className="flex items-center gap-2.5 rounded-lg bg-[var(--bg-1)] px-3 py-2.5">
                         <Avatar size="sm" fallback={initials(person)} className="shrink-0" />
                         <div className="min-w-0">
                             <p><strong className="font-semibold">{person}</strong> invites you to be their <strong className="font-semibold">{ROLE_WORD[offer.youBecome]}</strong></p>
+                            <WhoInvites email={offer.email} />
                             <p className={TONE}>{first} {offer.theyBecome === 'owner' ? 'stays the Owner' : `becomes your ${ROLE_WORD[offer.theyBecome]}`}. From {offer.workstation}.</p>
                         </div>
                     </div>
@@ -430,19 +457,26 @@ function AnswerDialog({ state, view, workspaces }: { state: ContactsState; view:
                         <Right not>{offer.control ? '' : 'change anything there, '}see who else has access, lock or remove {machine}, or add account keys</Right>
                     </ul>
                     {here ? <>
-                        <Heading>{first} asks for {offer.whole ? 'the whole workstation' : usedWords(offer, machine)}. You can give less.</Heading>
-                        <MayUse machine={machine} workspaces={workspaces} use={use} onUse={setUse} />
+                        <Heading>{offer.whole ? `${first} asks for the whole workstation. You can give less.` : offer.workspaces.length > 0 ? `${first} asks for ${usedWords(offer, machine)}. You can give less.` : `${first} names nothing. You choose what to give.`}</Heading>
+                        <MayUse machine={machine} workspaces={workspaces} use={use} wholeToo={offer.whole} onUse={setUse} />
                         {(view.agents ?? []).length === 0 ? <NoAgents unread={view.agents === null} workspaces={workspaces} add={state.addWorkspace} /> : null}
                         <div className="border-t border-[var(--border-1)] pt-3"><AskEveryTime><AskSwitch on={ask} onChange={setAsk} /></AskEveryTime></div>
                     </> : <AgentPick agents={view.agents} picked={picked} workspaces={workspaces} add={state.addWorkspace} onPick={setPicked} />}
                 </div>
             </Modal.Body>
             <Modal.Footer className="[&>*]:flex-1 sm:[&>*]:flex-none">
-                <HostButton action="contacts.decline" size="sm" type="button" variant="ghost" className={OUTLINE} data-action="contacts-decline" run={() => settle(state.api.decline(link), `Declined. ${person} is not your contact`)}>Decline</HostButton>
-                <HostButton action="contacts.accept" size="sm" color="blue" icon="check" data-action="contacts-accept" disabled={here && !usable(use)} run={accept}>Accept</HostButton>
+                <Button size="sm" type="button" variant="ghost" className={OUTLINE} data-action="contacts-not-now" onClick={close}>Not now</Button>
+                <HostButton action="contacts.decline" of={nth} size="sm" type="button" variant="ghost" className={OUTLINE} data-action="contacts-decline" run={() => settle(state.api.decline(link), `Declined. ${person} is not your contact`)}>Decline</HostButton>
+                <HostButton action="contacts.accept" of={nth} size="sm" color="blue" icon="check" data-action="contacts-accept" disabled={here && !usable(use)} run={accept}>Accept</HostButton>
             </Modal.Footer>
         </Modal>
     );
+}
+
+/** A name can be anybody's: the address says who it is, and where it cannot be said, that is. */
+function WhoInvites({ email }: { email: string | null | undefined }) {
+    const ask = 'Ask them whether they sent you this before you accept.';
+    return <p data-invitation-from="" className={typeof email === 'string' ? WHOLE : 'text-xs text-[var(--warning-text)]'}>{typeof email === 'string' ? email : `${email === null ? 'Their email address is not confirmed.' : 'Tynn does not say their email address yet.'} ${ask}`}</p>;
 }
 
 function Right({ not = false, children }: { not?: boolean; children: ReactNode }) {
@@ -461,8 +495,8 @@ export function RelationshipPage({ state, contact, workspaces }: { state: Contac
     const cut = async () => {
         const answer = await state.api.cut(contact.id);
         if (!answer.ok) return answer;
-        state.say(`The relationship with ${name} is over${answer.told ? '' : ' here. Tynn hears it as soon as it can be reached'}`);
-        state.open(null);
+        state.say(`The relationship with ${name} is over${answer.told ? '' : ' here. Genie tells Tynn again until it has heard it'}`);
+        state.left(contact.id);
         await state.read(false);
         return answer;
     };

@@ -2,7 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { ContactsApi } from '../src/core/contacts-page.js';
+import type { ContactsBridge } from '../src/core/contacts-page.js';
 import { Dashboard } from '../src/renderer/components/Dashboard.js';
 import { TynnRelationships, type Machine } from './helpers/tynn-relationships.js';
 
@@ -23,10 +23,10 @@ const settle = () => act(async () => { for (let n = 0; n < 5; n += 1) await new 
 const press = async (s: string) => { await act(async () => { const at = q(s); if (!at) throw new Error(`there is no ${s}`); at.click(); }); await settle(); };
 const labels = () => [...document.body.querySelectorAll('label')].map((l) => (l.textContent ?? '').trim());
 const choose = (label: string) => act(async () => { const at = [...document.body.querySelectorAll('label')].find((l) => (l.textContent ?? '').trim() === label); if (!at) throw new Error(`there is no choice called ${label}`); document.getElementById(at.htmlFor)!.click(); });
-const window_ = async (api: ContactsApi, machine: Machine) => {
+const window_ = async (api: ContactsBridge, machine: Machine) => {
     act(() => root.unmount());
     root = createRoot(box);
-    await act(async () => { root.render(<Dashboard rows={[]} onAddWorkspace={() => {}} firstRun={null} workspaces={machine.workspaces.map((w) => ({ ...w, path: `C:/${w.id}` }))} onOpenAgent={() => {}} onAddAgent={undefined} contacts={{ api: { ...api, subscribe: () => () => {} }, agentOpen: machine.agents[0]?.id ?? null, onSignIn: () => {} }} />); });
+    await act(async () => { root.render(<Dashboard rows={[]} onAddWorkspace={() => {}} firstRun={<p>First steps</p>} workspaces={machine.workspaces.map((w) => ({ ...w, path: `C:/${w.id}` }))} onOpenAgent={() => {}} onAddAgent={undefined} contacts={{ api, agentOpen: machine.agents[0]?.id ?? null, onSignIn: () => {} }} />); });
     await settle();
     await press('[data-dashboard-tab="contacts"]');
 };

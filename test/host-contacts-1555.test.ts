@@ -463,8 +463,8 @@ describe('the contacts of a running host', () => {
             const h = await away();
             expect(await h.contacts.show('r1', ['agent-front-desk', 'agent-writer'], [])).toEqual({ ok: true });
             expect(names(h)).toEqual(['front-desk', 'till', 'writer']);
-            // The other is here and not ticked: it goes at once.
-            expect(await h.contacts.show('r1', [], ['agent-front-desk'])).toEqual({ ok: true });
+            // The others are here and were taken off: they go at once.
+            expect(await h.contacts.show('r1', [], ['agent-front-desk', 'agent-writer'])).toEqual({ ok: true });
             expect(names(h)).toEqual(['till']);
         });
         it('one that is here, and that the page neither ticked nor took off, stays: the person was not asked about it', async () => {

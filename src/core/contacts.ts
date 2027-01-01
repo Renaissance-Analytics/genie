@@ -127,6 +127,12 @@ export function parseContacts(body: unknown): Contact[] | null {
     return Array.isArray(list) ? some(list, contactOf) : null;
 }
 
+/** The relationships Tynn lists, also those this Genie cannot read; `null` where one has no id to go by, so that none can be said to be gone. */
+export function listedIds(body: unknown): ReadonlySet<string> | null {
+    const list = raw(body)?.['relationships'], ids = Array.isArray(list) ? list.map((r) => text(raw(r)?.['id'])) : [null];
+    return ids.every((id) => id !== null) ? new Set(ids) : null;
+}
+
 /** An agent of this workstation: `ids` name its workspace, here and in Tynn; `workspace` is null while what that is called cannot be read. */
 export interface OwnAgent extends ContactAgent { readonly ids: readonly string[] }
 

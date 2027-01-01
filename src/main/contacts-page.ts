@@ -41,7 +41,12 @@ const no = (reason: string): Refusal => ({ ok: false, reason });
 /** What went wrong, to stand inside a sentence: without a full stop of its own. */
 const words = (error: unknown): string => (error instanceof Error ? error.message : String(error)).replace(/[.]+$/, '');
 type Body = Record<string, unknown> | null;
-type Asked = { readonly ok: true; readonly body: Body } | (Refusal & { readonly trouble: ContactsTrouble | null });
+/** `lost`: no answer came, so Tynn may have taken it. */
+type Asked = { readonly ok: true; readonly body: Body } | (Refusal & { readonly trouble: ContactsTrouble | null; readonly lost?: true });
+/** So long what was done waits for the list that shows it. */
+const LIST_WAIT_MS = 3_000;
+const ON_ITS_WAY = 'Your first answer to this invitation is still on its way. Wait for it, then look at your contacts.';
+const MAY_HAVE_ARRIVED = 'Your first answer may have arrived all the same: look at your contacts.';
 
 export function contactsPage(ports: ContactsPagePorts): ContactsApi & { changed(): void; /** Something about the account changed: only who is signed in, and where, is a change here. */ accountChanged(): void } {
     let invitations: readonly OpenInvitation[] = [];
@@ -87,7 +92,7 @@ export function contactsPage(ports: ContactsPagePorts): ContactsApi & { changed(
                 : method === 'GET' || path === '/open' ? `Tynn could not be reached. Nothing was changed.${end}`
                     : path === '' ? `No answer came from Tynn, so there is no link to show. The invitation may stand all the same: if it is in the list, take it back there, then make another.${end}`
                         : `No answer came from Tynn. It may have been done all the same: look at your contacts, they are read again.${end}`;
-            return failed(reason, { kind: 'offline', why: todo ?? 'Check your connection, then try again', ...(isTynnTooOld(error) ? { tooOld: true as const } : {}) });
+            return { ...failed(reason, { kind: 'offline', why: todo ?? 'Check your connection, then try again', ...(isTynnTooOld(error) ? { tooOld: true as const } : {}) }), ...(versions ? {} : { lost: true as const }) };
         }
     };
     const readInvitations = async (): Promise<void> => {
@@ -116,9 +121,29 @@ export function contactsPage(ports: ContactsPagePorts): ContactsApi & { changed(
     const settle = async (asked: Promise<Asked>): Promise<ContactsAnswer> => {
         const answer = await asked;
         stale = true;
-        await ports.contacts()?.book.refresh();
+        // Not for longer: that it was done is known, and who pressed waits for just that.
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        await Promise.race([ports.contacts()?.book.refresh(), new Promise((done) => { timer = setTimeout(done, LIST_WAIT_MS); })]);
+        clearTimeout(timer);
         ports.onChange();
         return answer.ok ? { ok: true } : no(answer.reason);
+    };
+    /** The invitations being answered now, by their secret, which stays in this process. */
+    const answering = new Map<string, { readonly said: string; readonly answer: Promise<ContactsAnswer> }>();
+    /** Those whose answer never came. */
+    const unheard = new Set<string>();
+    /** An invitation is answered once: the same press again waits for the first one's answer. */
+    const answerOnce = async (path: '/accept' | '/decline', token: string, input: unknown, body: object = {}): Promise<ContactsAnswer> => {
+        const said = JSON.stringify([path, input]), before = answering.get(token);
+        if (before) return before.said === said ? before.answer : no(ON_ITS_WAY);
+        const answer = settle(ask('POST', path, { token, ...body }).then((asked) => {
+            if (!asked.ok && asked.lost) unheard.add(token);
+            else if (!asked.ok && unheard.has(token)) return { ...asked, reason: `${asked.reason} ${MAY_HAVE_ARRIVED}` };
+            else unheard.delete(token);
+            return asked;
+        })).finally(() => { answering.delete(token); });
+        answering.set(token, { said, answer });
+        return answer;
     };
     const reachOf = ({ whole, workspaces }: Reach): { whole: true } | { workspaces: readonly string[] } | null => (whole ? { whole: true } : workspaces.length > 0 ? { workspaces } : null);
     /** What the other person is told of the agents here, before there is a contact to tell it of. */
@@ -151,7 +176,7 @@ export function contactsPage(ports: ContactsPagePorts): ContactsApi & { changed(
             };
         },
         invite: async (input) => {
-            const visitsHere = input.role !== 'client', reach = visitsHere ? reachOf(input) : {};
+            const visitsHere = input.role !== 'client', reach = reachOf(input);
             if (reach === null) return no(CHOOSE);
             const agents = agentsFor(visitsHere ? 'yours' : 'theirs', input, input.agents);
             if (agents === null) return no(NO_AGENTS);
@@ -180,13 +205,13 @@ export function contactsPage(ports: ContactsPagePorts): ContactsApi & { changed(
             if (reach === null) return no(CHOOSE);
             const agents = agentsFor(input.on, input, input.agents);
             if (agents === null) return no(NO_AGENTS);
-            return settle(ask('POST', '/accept', { token, ...reach, ...(input.on === 'yours' ? { ask_each_visit: input.askEachVisit } : {}), agents }));
+            return answerOnce('/accept', token, { ...input, link: null }, { ...reach, ...(input.on === 'yours' ? { ask_each_visit: input.askEachVisit } : {}), agents });
         },
         decline: async (link) => {
             const token = invitationTokenOf(link);
-            return token === null ? no(NO_LINK) : settle(ask('POST', '/decline', { token }));
+            return token === null ? no(NO_LINK) : answerOnce('/decline', token, null);
         },
-        change: (id, change) => settle(ask('PATCH', `/${encodeURIComponent(id)}`, 'askEachVisit' in change ? { ask_each_visit: change.askEachVisit } : { capability: change.control ? 'control' : 'readonly' })),
+        change: (id, change) => settle(ask('PATCH', `/${encodeURIComponent(id)}`, { ask_each_visit: change.askEachVisit })),
         show: async (id, agents, off) => {
             const said = await (ports.contacts()?.show(id, agents, off) ?? no(STARTING));
             return said.ok ? { ok: true } : no(said.reason);
@@ -212,8 +237,9 @@ function acceptOf(v: unknown): AcceptInput | null {
     return typeof i['link'] === 'string' && (on === 'yours' || on === 'theirs') ? { link: i['link'], on, ...reach(i), askEachVisit: i['askEachVisit'] === true, agents: picked(i) } : null;
 }
 function changeOf(v: unknown): ContactChange | null {
-    const { askEachVisit, control } = rowOf(v);
-    return typeof askEachVisit === 'boolean' ? { askEachVisit } : typeof control === 'boolean' ? { control } : null;
+    const { askEachVisit, ...more } = rowOf(v);
+    // Nothing else can be changed from here, and a call that asks for more is not done in part.
+    return typeof askEachVisit === 'boolean' && Object.keys(more).length === 0 ? { askEachVisit } : null;
 }
 
 /** genie-host's answers for `contacts.*`. RemoteHost refuses them to all but this machine's own window (`local`); so does this. */

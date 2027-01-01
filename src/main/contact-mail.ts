@@ -285,7 +285,9 @@ export class ContactMail {
                     void this.#p.contacts.refresh();
                 }
             }
-            if (receipts.length > 0) {
+            // It may have ended, or been paused, while the mail was handed over: then nothing more is said there.
+            const still = find();
+            if (receipts.length > 0 && still !== null && still.stands && still.paused === null) {
                 await link.call('xstation.read', { reads: receipts });
                 await this.#p.inbox.markReceiptsSent(station, receipts.map((r) => r.id));
             }

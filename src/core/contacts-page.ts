@@ -41,6 +41,8 @@ export interface ContactsView {
 /** What an invitation says before it is answered. */
 export interface Offer {
     readonly person: string;
+    /** The address of their account; `null` while nobody has confirmed it. Absent: this Tynn does not say (Tynn #1696). */
+    readonly email?: string | null;
     readonly workstation: string;
     readonly youBecome: ContactRole;
     readonly theyBecome: ContactRole;
@@ -59,7 +61,7 @@ export interface Offer {
 export interface Reach { readonly whole: boolean; readonly workspaces: readonly string[] }
 export interface InviteInput extends Reach { readonly role: InvitedAs; readonly askEachVisit: boolean; readonly agents: readonly string[] }
 export interface AcceptInput extends Reach { readonly link: string; readonly on: Offer['on']; readonly askEachVisit: boolean; readonly agents: readonly string[] }
-export type ContactChange = { readonly askEachVisit: boolean } | { readonly control: boolean };
+export type ContactChange = { readonly askEachVisit: boolean };
 
 export type Refusal = { readonly ok: false; readonly reason: string };
 export type ContactsAnswer = { readonly ok: true } | Refusal;
@@ -116,11 +118,13 @@ function named(v: unknown): Array<{ id: string; name: string }> | null {
 export function offerOf(v: unknown): Offer | null {
     const o = raw(v), from = raw(o?.['from']), rights = raw(o?.['rights']);
     const person = text(from?.['name']), workstation = text(from?.['workstation']), workspaces = named(rights?.['workspaces']), expiresAt = text(o?.['expires_at']);
-    if (o === null || rights === null || person === null || workstation === null || workspaces === null || expiresAt === null) return null;
+    if (o === null || from === null || rights === null || person === null || workstation === null || workspaces === null || expiresAt === null) return null;
+    const email = from['email'] === undefined ? undefined : from['email'] === null ? null : text(from['email']) ?? false;
+    if (email === false) return null;
     const { on, capability, whole } = rights;
     if (!ROLES.includes(o['you_become']) || !ROLES.includes(o['they_become']) || (on !== 'yours' && on !== 'theirs') || (capability !== 'control' && capability !== 'readonly') || typeof whole !== 'boolean') return null;
     const agents = Array.isArray(o['agents']) ? o['agents'].map(agentOf).filter((a) => a !== null) : [];
-    return { person, workstation, youBecome: o['you_become'] as ContactRole, theyBecome: o['they_become'] as ContactRole, on, control: capability === 'control', whole, workspaces, askEachVisit: rights['asked_each_visit'] !== false, agents, expiresAt };
+    return { person, ...(email === undefined ? {} : { email }), workstation, youBecome: o['you_become'] as ContactRole, theyBecome: o['they_become'] as ContactRole, on, control: capability === 'control', whole, workspaces, askEachVisit: rights['asked_each_visit'] !== false, agents, expiresAt };
 }
 
 function invitationOf(v: unknown): OpenInvitation | null {

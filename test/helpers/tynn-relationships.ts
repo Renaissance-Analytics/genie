@@ -1,6 +1,6 @@
 import { contactsPage, type ContactsPagePorts } from '../../src/main/contacts-page.js';
 import { parseContacts, type Contact, type OwnAgent } from '../../src/core/contacts.js';
-import type { ContactsApi } from '../../src/core/contacts-page.js';
+import type { ContactsBridge } from '../../src/core/contacts-page.js';
 
 /**
  * A stand-in for Tynn's invitations that refuses what Tynn refuses (tynn.ai: ThisWorkstationRelationshipsController,
@@ -22,7 +22,8 @@ export class TynnRelationships {
     readonly asked: Array<{ readonly by: string; readonly call: string; readonly body: Body | undefined }> = [];
 
     /** A Genie on this machine: the real half of its host, asked by its window. */
-    genie(id: string, machine: Machine): ContactsApi {
+    genie(id: string, machine: Machine): ContactsBridge {
+        const told = new Set<() => void>();
         this.#machines.set(id, machine);
         const list = (): readonly Contact[] => parseContacts({ relationships: this.#relationships.filter((r) => r.to === id || r.invitation.from === id).map((r) => this.#seen(id, r)) })!;
         const ports: ContactsPagePorts = {
@@ -35,10 +36,10 @@ export class TynnRelationships {
             machine: () => machine.name,
             contacts: () => ({ book: { known: () => true, listed: list, unsaved: () => [], refresh: async () => true, cut: async () => ({ ok: true, told: true }) }, show: async () => ({ ok: true }) }),
             agents: () => machine.agents,
-            onChange: () => {},
+            onChange: () => { for (const tell of told) tell(); },
             log: () => {},
         };
-        return contactsPage(ports);
+        return { ...contactsPage(ports), subscribe: (tell) => { told.add(tell); return () => { told.delete(tell); }; } };
     }
 
     /** A Client invited without a word of what is asked for. Its secret. */
