@@ -77,7 +77,7 @@ export function deployHost(ports: DeployHostPorts): DeployHost {
     const runner = new DeployRunner({
         sessions, accounts, targets, rules, audit, file: file('plans.json'), log: ports.log,
         adapter, newestCommit, onBranch: (repo, commit) => commitOnBranch(repo, commit, folder),
-        keys: keyLook(folder),
+        keys: keyLook(folder), keychain: ports.keychain,
         changed,
         ended: async (item, how) => {
             const agent = item.by.kind === 'agent' ? ports.agentId(item.by.name, item.by.workspace) : null;

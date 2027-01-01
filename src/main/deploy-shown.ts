@@ -23,12 +23,12 @@ export const isHidden = ({ name, secret }: TargetSpec['env'][number], value: str
 export const plainValues = (want: Want, values: Values): Values => (want.kind !== 'be' ? {} : Object.fromEntries(want.spec.env.filter((e) => Object.hasOwn(values, e.name) && !isHidden(e, values[e.name]!)).map((e) => [e.name, values[e.name]!])));
 
 const nameOf = (given: Given): string => (given.of === 'field' ? `${given.resource ?? 'fields'}.${given.field}` : given.of);
-function givenText(spec: TargetSpec, given: Given): string | null {
+export function givenText(spec: TargetSpec, given: Given): string | null {
     if (given.of !== 'field') return spec[given.of];
     const fields = given.resource === undefined ? spec.fields : spec.resources.find((r) => r.name === given.resource)?.fields;
     return fields !== undefined && Object.hasOwn(fields, given.field) ? fields[given.field]! : null;
 }
-const allGiven = (spec: TargetSpec): readonly Given[] => [
+export const allGiven = (spec: TargetSpec): readonly Given[] => [
     ...(['build', 'start'] as const).filter((of) => spec[of] !== null).map((of) => ({ of })), ...Object.keys(spec.fields).map((field) => ({ of: 'field' as const, field })),
     ...spec.resources.flatMap((r) => Object.keys(r.fields).map((field) => ({ of: 'field' as const, field, resource: r.name }))),
 ];
