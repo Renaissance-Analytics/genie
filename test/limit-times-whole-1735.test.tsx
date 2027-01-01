@@ -196,7 +196,7 @@ describe('what the window is given, and where it says it', () => {
         london();
         const { words, times } = sent(activeOutView(out)!);
         const thread = { agentId: 'a1', name: 'atlas', fidelity: 'declared', unread: null, context: null, messages: [], activeOut: { words, times } } as never;
-        const a = `account_${'a'.repeat(32)}`, view = { ...accountsView([{ id: a, provider: 'claude', label: 'Harbour', identity: { email: null, plan: null }, configDir: '/g/a', method: 'subscription' as const }], [], { claude: a }, {})[0]!, activeOut: { words, times } } as never;
+        const a = `account_${'a'.repeat(32)}`, view = { ...accountsView([{ id: a, provider: 'claude', label: 'Harbour', identity: { email: null, plan: null }, configDir: '/g/a', method: 'subscription' as const }], [], { claude: a }, {})[0]!, activeOut: { words, times, switchTo: { id: `account_${'c'.repeat(32)}`, label: 'Account 3' } } } as never;
         readHere();
         const chat = renderToStaticMarkup(<ChatFlyout thread={thread} onSend={() => {}} onClose={() => {}} onSwitchAccount={() => {}} />);
         expect(chat).toContain(`Harbour is out until ${TOKYO}.`);
