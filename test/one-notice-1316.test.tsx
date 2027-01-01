@@ -10,7 +10,8 @@ import { EMPTY_FEATURES } from '../src/renderer/features.js';
 import { EMPTY_SNAPSHOT, NO_FILES, type GenieSnapshot } from '../src/renderer/bridge.js';
 import type { ChatThread } from '../src/renderer/components/ChatFlyout.js';
 import { Shell, type ShellProps } from '../src/renderer/Shell.js';
-import { useAlerts, useAlertToasts } from '../src/renderer/use-alerts.js';
+import { useAlertToasts } from '../src/renderer/use-alerts.js';
+import { useSaidAlerts } from './helpers/small-notices.js';
 
 /**
  * ONE REQUEST, ONE NOTICE (Tynn #1316). An approval has its card, or stands in the open chat: the small "Waits for approval" is
@@ -37,7 +38,7 @@ const nothing = (): void => {};
 function Window({ items, dnd, chat, page, talk }: Shown) {
     const snapshot = { ...base, deckItems: items };
     const { alertToasts, dismissAlert, showAlert } = useAlertToasts(snapshot.deckItems, snapshot.agents);
-    useAlerts(snapshot, { notification_sounds: true, do_not_disturb: dnd }, showAlert, undefined);
+    useSaidAlerts(snapshot, { notification_sounds: true, do_not_disturb: dnd }, showAlert);
     const [answering, setAnswering] = useState<readonly ApprovalAnswering[]>([]);
     // What stands on the page after every draw, not only the last one.
     useLayoutEffect(() => { const now = small(); if (now.length > 0) drawn.push(now); });

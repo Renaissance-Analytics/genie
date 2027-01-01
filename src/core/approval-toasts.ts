@@ -1,4 +1,4 @@
-import { deckBand, type DeckItem } from './deck.js';
+import { deckBand, ranOut, type DeckItem } from './deck.js';
 
 /**
  * APPROVALS AS PERSISTENT LEFT TOASTS (Tynn #730; the owner, 2026-11-14: "everything that lands in the Deck waiting for
@@ -54,7 +54,7 @@ export const CARD_HEIGHT = 'max-h-[max(calc(var(--toast-room,100vh)-var(--toast-
 export function isApprovalToast(item: DeckItem): boolean {
     return item.source === 'agent-question'
         && !item.id.startsWith('q_')
-        && !item.id.startsWith('apprx_')
+        && !ranOut(item)
         && item.answer.kind === 'inline'
         && item.forwardedFrom === null
         && item.stale === undefined;

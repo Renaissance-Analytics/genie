@@ -331,7 +331,10 @@ describe('what still needs the person comes up once when Do Not Disturb ends', (
         const host = await during();
         await host.agents([agentRow('atlas', { broke: 'Codex is not installed' }), agentRow('birch', { done: 5 }), agentRow('elm'), CEDAR]);
         expect([small(), outside, heard()]).toEqual([[], [], 0]);
+        const timers = vi.spyOn(globalThis, 'setTimeout');
         await host.turned(false);
+        // Nobody may be there yet when it ends by its schedule: it is not taken away after a while.
+        expect(timers.mock.calls.filter(([, ms]) => ms === 8_000 || ms === 60_000)).toEqual([]);
         expect(small()).toHaveLength(1);
         expect(small()[0]).toContain('atlas@orbit-api');
         expect(small()[0]).toContain('Codex is not installed');

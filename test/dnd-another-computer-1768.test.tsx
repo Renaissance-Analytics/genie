@@ -174,3 +174,24 @@ it('a computer whose list is the same as the first one’s: what waits there is 
     await until(() => now().length > 0, 'what waits on the second never came');
     expect(now()).toEqual(['appr_1']);
 });
+
+it('a computer where an agent broke long ago and one waits: going there says none of it as new; what comes there then is', async () => {
+    own = { settings: dnd(false), estate: estate() };
+    const there = (...items: DeckItem[]) => ({ ...estate(...items), agents: [{ ...row, state: 'broken', reason: 'Codex is not installed' }] }) as unknown as GenieSnapshot;
+    const question = (id: string): DeckItem => ({ ...asks(id), title: `Which ${id}?`, answer: { kind: 'form', fields: 1 } });
+    computers[SECOND] = { settings: dnd(false), estate: there(question('q_1')), asked: [] };
+    at('http://desk.example/#genie://dashboard');
+    await act(async () => { root.render(<App />); });
+    await until(() => shown().dnd === false, 'the window never showed its own computer');
+    vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    try {
+        await connect(SECOND);
+        await until(() => shown().items.includes('q_1'), 'the window never showed the second');
+        await some();
+        const small = () => [...box.querySelectorAll('[data-alert-toast]')].map((e) => e.textContent ?? '');
+        expect(small()).toEqual([]);
+        await act(async () => { emit(links.at(-1)!, { kind: 'event', channel: 'snapshot', payload: there(question('q_1'), question('q_2')) }); });
+        await until(() => small().length > 0, 'what came there is not said');
+        expect(small().join()).toContain('Which q_2?');
+    } finally { vi.restoreAllMocks(); }
+});

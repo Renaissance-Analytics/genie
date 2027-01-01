@@ -15,7 +15,8 @@ import { playAlertSound } from '../src/renderer/alert-sound.js';
 import { EMPTY_SNAPSHOT, NO_TERMINALS, type GenieSnapshot } from '../src/renderer/bridge.js';
 import { AlertToasts } from '../src/renderer/components/AlertToasts.js';
 import { Workspace, type WorkspaceOpsProps } from '../src/renderer/components/Workspace.js';
-import { useAlerts, useAlertToasts } from '../src/renderer/use-alerts.js';
+import { useAlertToasts } from '../src/renderer/use-alerts.js';
+import { useSaidAlerts } from './helpers/small-notices.js';
 
 /**
  * A NOTICE THAT ASKS FOR NO APPROVAL IS NOT ANNOUNCED AS ONE (Tynn #1210). What is left after an Approve ("writer is approved in
@@ -87,7 +88,7 @@ describe('what is left after an Approve', () => {
 describe('in the window', () => {
     function Window({ snapshot }: { snapshot: GenieSnapshot }) {
         const { alertToasts, dismissAlert, showAlert } = useAlertToasts(snapshot.deckItems, snapshot.agents);
-        useAlerts(snapshot, { notification_sounds: true }, showAlert, undefined);
+        useSaidAlerts(snapshot, { notification_sounds: true }, showAlert);
         return <AlertToasts toasts={alertToasts} onDismiss={dismissAlert} />;
     }
     const outside: string[] = [];

@@ -1,5 +1,5 @@
 import { isApprovalToast, limitStack } from './approval-toasts.js';
-import { deckBand, noticeClass, type DeckItem } from './deck.js';
+import { deckBand, noticeClass, ranOut, type DeckItem } from './deck.js';
 import { HOST_ERROR_DECK_PREFIX } from './host-errors.js';
 
 /**
@@ -100,7 +100,7 @@ export interface NoticeStackView {
     /** How many live notices there are in all. */
     readonly total: number;
     readonly expanded: boolean;
-    /** The INFO cards drawn now: the ones the window times out. */
+    /** The INFO cards drawn now: the ones the window times out. Not a request that ran out: that stays until it is dismissed. */
     readonly timed: readonly string[];
 }
 
@@ -114,6 +114,6 @@ export function noticeView(state: NoticeState, items: readonly DeckItem[], onBoa
         more: live.length - shown.length,
         total: live.length,
         expanded,
-        timed: shown.filter((i) => noticeClass(i) === 'info').map((i) => i.id),
+        timed: shown.filter((i) => noticeClass(i) === 'info' && !ranOut(i)).map((i) => i.id),
     };
 }

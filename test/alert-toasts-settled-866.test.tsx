@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DeckItem } from '../src/core/deck.js';
 import { EMPTY_SNAPSHOT, type GenieSnapshot } from '../src/renderer/bridge.js';
 import { AlertToasts } from '../src/renderer/components/AlertToasts.js';
-import { useAlerts, useAlertToasts } from '../src/renderer/use-alerts.js';
+import { useAlertToasts } from '../src/renderer/use-alerts.js';
+import { useSaidAlerts } from './helpers/small-notices.js';
 
 /**
  * A NOTICE ABOUT SOMETHING THAT NO LONGER WAITS IS WRONG (Tynn #866). The Deck said "Needs you 0" while the passing toasts
@@ -23,7 +24,7 @@ const deck = (ids: readonly string[] | null, more: Partial<GenieSnapshot> = {}):
 let settings: Record<string, boolean> = { notification_sounds: false };
 function Window({ snapshot }: { snapshot: GenieSnapshot }) {
     const { alertToasts, dismissAlert, showAlert } = useAlertToasts(snapshot.deckItems, snapshot.agents);
-    useAlerts(snapshot, settings, showAlert, undefined);
+    useSaidAlerts(snapshot, settings, showAlert);
     return <AlertToasts toasts={alertToasts} onDismiss={dismissAlert} />;
 }
 
