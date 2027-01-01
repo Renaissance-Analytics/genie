@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ListedPty } from '../src/main/spawn-host-protocol.js';
+import { createNativeTerminalPort } from '../src/main/local-terminal-native.js';
 import { TerminalHost, type PtyOpened, type PtyPort, type PtySpawnOptions } from '../src/main/terminal-host.js';
 
 /**
@@ -65,6 +66,12 @@ describe('a terminal’s number in its workspace (Tynn #1723)', () => {
         expect(numbers(host)).toEqual({ [a]: 1, [b]: 2, [c]: 3, [other]: 1 });
         host.close(a); expect(numbers(host)).toEqual({ [b]: 2, [c]: 3, [other]: 1 });
         const d = open(); expect(numbers(host)).toEqual({ [b]: 2, [c]: 3, [other]: 1, [d]: 1 });
+    });
+
+    it('is told to a window on this computer, from the same list', async () => {
+        const host = new TerminalHost(fakePty().port), port = createNativeTerminalPort({ terminals: () => host, workspaces: () => [{ id: 'ws', path: '/w' }], trackCwd: () => false, environment: () => ({}), freshSnapshot: async () => null, openError: () => {} });
+        for (const workspaceId of ['ws', 'two', 'ws', 'ws']) host.open({ workspaceId, cwd: '/w' });
+        expect((await port.invoke('list', ['ws']) as { number?: number }[]).map((t) => t.number)).toEqual([1, 2, 3]);
     });
 
     it('is the same after genie-host has started again; one opened before there were numbers gets a free one', () => {
