@@ -76,7 +76,7 @@ function tynnAnswers(req, res) {
         const path = (req.url ?? '').split('?')[0];
         // /api/meta is the dated-API check (PM GC-1): Tynn answers it to anyone, with no bearer, before any auth check. A Tynn
         // that does not is "older than this Genie", and the host then refuses every later Tynn call as a version mismatch.
-        if (path === '/api/meta' && req.method === 'GET') return reply(200, { current: '2026-12-01', versions: [{ date: '2026-12-01', sunset: null }], min_genie: '2.0.0-beta.66' });
+        if (path === '/api/meta' && req.method === 'GET') return reply(200, { current: '2026-12-31', versions: [{ date: '2026-12-31', sunset: null }], min_genie: '2.0.0-beta.66' });
         if (req.headers.authorization !== `Bearer ${PAIRING}`) return reply(404, { message: 'Not Found' });
         if (path === '/api/v1/me') { asked.me += 1; return reply(200, USER); }
         if (path === '/api/v1/workstations/me' && req.method === 'GET') { asked.role += 1; return reply(200, { role: 'pilot', workstation: { id: THIS_MACHINE, name: 'This machine' } }); }
@@ -280,9 +280,10 @@ try {
     check(await waitFor(cdp, `Boolean(document.querySelector('[data-route]'))`, 60_000), '0b. the app is up, on a home of its own');
     const signedIn = await waitFor(cdp, (name) => (window.genieTest ?? window.genie).features.snapshot().then((d) => d?.integrations?.tynn?.user?.name === name), 60_000, [USER.name]);
     check(signedIn, '0c. the host signed in to the fake Tynn over real TLS, through the proxy', `/me asked ${asked.me} time(s); tunnels ${tunnels}`);
-    // Tynn's role for this machine was read, and is 'pilot': the data that used to draw a badge is there to draw one.
-    const roleRead = await waitFor(cdp, `(window.genieTest ?? window.genie).features.snapshot().then((d) => d?.remote?.tynnWorkstation?.role === 'pilot')`, 45_000);
-    check(roleRead && asked.role > 0, '0d. CONTROL: Tynn told this machine its role (pilot), and the window has it', `workstations/me asked ${asked.role} time(s)`);
+    // Registered, by the answer that still carries the old value; the window is given nothing of it.
+    const own = await waitFor(cdp, `(window.genieTest ?? window.genie).features.snapshot().then((d) => (d?.remote?.tynnWorkstation?.registered === true ? JSON.stringify(d.remote.tynnWorkstation) : null))`, 45_000);
+    check(Boolean(own) && asked.role > 0, '0d. CONTROL: Tynn answered for this machine, with the old value', `workstations/me asked ${asked.role} time(s)`);
+    check(Boolean(own) && !/pilot|drone|"role"/i.test(String(own)), '0e. and the window is told nothing of that value', String(own));
 
     // 1. THE CONNECT MENU (the host picker): the title bar's Connect icon.
     const BUTTON = '[data-title-bar] [data-system-icon="Connect"], [data-system-icon="Connect"]';

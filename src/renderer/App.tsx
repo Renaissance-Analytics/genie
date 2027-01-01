@@ -2709,8 +2709,8 @@ function DesktopApp({ bridge }: AppProps) {
         // Another window of Genie's browser, on the machine this window shows (Tynn #1078).
         ...(resolvedBridge?.browserWindow ? [{ id: 'new-browser-window', label: 'New browser window', run: () => { void resolvedBridge.browserWindow?.open(undefined, undefined, true); } }] : []),
         ...(look === null ? [{ id: 'add-workspace', label: 'Add a workspace…', run: () => previewAdd() }] : []),
-        // genie#1278 C1: paste a share link, or find my workstations — for the role Tynn gave this machine (the same in either Tynn role).
-        ...connectPaletteActions(features.remote?.tynnWorkstation?.role ?? null).map((a) => ({ id: a.id, label: a.label, run: () => setConnectDialog(a.id === OPEN_SHARE_LINK_ACTION.id ? 'link' : 'workstations') })),
+        // genie#1278 C1: paste a share link, or find my workstations .
+        ...connectPaletteActions().map((a) => ({ id: a.id, label: a.label, run: () => setConnectDialog(a.id === OPEN_SHARE_LINK_ACTION.id ? 'link' : 'workstations') })),
     ];
     const paletteItems: CommandItem[] = [
         ...(look === null ? promptPaletteItems(savedPrompts, promptPlatform) : []),

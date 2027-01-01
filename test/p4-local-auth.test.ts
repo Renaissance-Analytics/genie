@@ -11,7 +11,7 @@ import { allowEveryPairing } from './support/allow-every-pairing.js';
 
 // Each send drains the real host's async frame handler; an unanswered frame is an assertion failure, never a timeout.
 const settled = () => new Promise<void>((resolve) => setImmediate(resolve));
-const owner: PreAuth = { label: 'relay owner', isOwner: true, workspaceId: null, readonly: false };
+const owner: PreAuth = { label: 'relay owner', isOwner: true, station: 'ws_laptop', workspaceId: null, readonly: false };
 const localProof = { kind: 'local' as const, label: 'this window', isOwner: true, workspaceId: null, readonly: false };
 let dir: string;
 let devices: DeviceStore;

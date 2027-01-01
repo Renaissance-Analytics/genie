@@ -18,14 +18,14 @@ import { allowEveryPairing } from './support/allow-every-pairing.js';
  */
 /** Its contacts too (Tynn #1555): who may invite, accept and cut is held by the same two checks. */
 const ACCESS = REMOTE_METHODS.filter((m) => m.startsWith('access.') || m.startsWith('contacts.'));
-const ARGS: Readonly<Record<string, unknown>> = { 'access.newLink': { workspaceId: 'shop', capability: 'readonly', expiresInDays: 7 }, 'access.endLink': 'ln_1', 'access.takeAway': { id: 'sh_1', by: 'share' }, 'access.letIn': '123456',
+const ARGS: Readonly<Record<string, unknown>> = { 'access.newLink': { workspaceId: 'shop', capability: 'readonly', expiresInDays: 7 }, 'access.endLink': 'ln_1', 'access.takeAway': { id: 'sh_1', by: 'share' },
     'contacts.read': true, 'contacts.invite': { role: 'client' }, 'contacts.withdraw': 'rel_9', 'contacts.open': 'a link', 'contacts.accept': { link: 'a link', on: 'yours', whole: true }, 'contacts.decline': 'a link',
     'contacts.change': 'rel_1', 'contacts.show': 'rel_1', 'contacts.cut': 'rel_1' };
 /** What follows the first argument, for the calls that take a second one. */
 const MORE: Readonly<Record<string, readonly unknown[]>> = { 'contacts.change': [{ askEachVisit: true }], 'contacts.show': [['agent_1'], ['agent_2']] };
 const argsOf = (m: string): unknown[] => [ARGS[m], ...(MORE[m] ?? [])];
 const asked = { read: vi.fn(async () => ({ state: 'signed-out' as const })), newLink: vi.fn(async () => ({ ok: false as const, reason: 'x' })), endLink: vi.fn(async () => ({ ok: true as const })), takeAway: vi.fn(async () => ({ ok: true as const })),
-    lock: vi.fn(async () => ({ ok: true as const })), letFewerIn: vi.fn(async () => ({ ok: true as const })), remove: vi.fn(async () => ({ ok: true as const })), addAgain: vi.fn(async () => ({ ok: true as const })) };
+    lock: vi.fn(async () => ({ ok: true as const })), remove: vi.fn(async () => ({ ok: true as const })), addAgain: vi.fn(async () => ({ ok: true as const })) };
 const done = () => vi.fn(async () => ({ ok: true as const }));
 const contacts = { read: vi.fn(async () => ({ machine: 'here', contacts: [], unsaved: [], invitations: [], agents: [], trouble: null })), invite: vi.fn(async () => ({ ok: true as const, url: 'a link' })), withdraw: done(), open: vi.fn(async () => ({ ok: false as const, reason: 'x' })),
     accept: done(), decline: done(), change: done(), show: done(), cut: vi.fn(async () => ({ ok: true as const, told: true })) };
@@ -70,9 +70,9 @@ describe('who may ask', () => {
     it.each<[string, () => ReturnType<typeof connect>, RegExp]>([
         ['another machine that was paired', () => pin(), /own Genie window/],
         ['a phone', () => pin({ profile: 'mobile' }), /own Genie window/],
-        ['the owner from another machine or a browser page, through Tynn', relay({}), /own Genie window/],
-        ['the same, only looking', relay({ readonly: true }), /own Genie window/],
-        ['another workstation of the owner', relay({ station: 'ws_other' }), /./],
+        ['a phone or a browser page of the owner, through Tynn', relay({}), /./],
+        ['another workstation of the owner', relay({ station: 'ws_other' }), /own Genie window/],
+        ['the same, only looking', relay({ station: 'ws_other', readonly: true }), /own Genie window/],
         ['a share link with full control of the whole machine', relay({ isOwner: false, guest: 'guest-1' }), /./],
         ['a share link to one workspace', relay({ isOwner: false, workspaceId: 'shop', guest: 'guest-1' }), /./],
         ['a window of this computer that shows another machine', window({ window: 'remote' }), /its own window/],
@@ -81,7 +81,7 @@ describe('who may ask', () => {
         const c = await from();
         expect(c.welcomed).toBe(true);
         await c.call('baton.take', [{}]);
-        expect(ACCESS.length).toBeGreaterThanOrEqual(17);
+        expect(ACCESS.length).toBeGreaterThanOrEqual(16);
         for (const m of ACCESS) expect(await c.call(m, argsOf(m)), m).toMatchObject({ ok: false, reason: expect.stringMatching(why) });
         // Writing into a project.json (Tynn #1370) is refused to each of them too.
         for (const args of WRITES) expect(await c.call('projectJson.write', args), args[0]).toMatchObject({ ok: false, reason: expect.stringMatching(why) });
@@ -134,7 +134,7 @@ describe('what comes later', () => {
         const src = join(__dirname, '..', 'src'), files = (await readdir(src, { recursive: true })).filter((f) => /[.]tsx?$/.test(f));
         const naming = async (what: RegExp) => { const out: string[] = []; for (const f of files) if (what.test(await readFile(join(src, f), 'utf8'))) out.push(basename(f)); return out.sort(); };
         expect(files.some((f) => basename(f) === 'mcp-host-tools.ts') && files.some((f) => basename(f) === 'plugin-host.ts')).toBe(true);
-        expect(await naming(/['"`]access[.](read|newLink|endLink|takeAway|lock|letIn|remove|addAgain)['"`]/)).toEqual(['host-actions.ts', 'remote-bridge.ts', 'remote-protocol.ts', 'WhoHasAccess.tsx', 'who-has-access.ts'].sort());
+        expect(await naming(/['"`]access[.](read|newLink|endLink|takeAway|lock|remove|addAgain)['"`]/)).toEqual(['host-actions.ts', 'remote-bridge.ts', 'remote-protocol.ts', 'WhoHasAccess.tsx', 'who-has-access.ts'].sort());
         expect(await naming(/accessOwnAnswers|whoHasAccess[(]/)).toEqual(['genie-host.ts', 'host-api.ts', 'who-has-access.ts']);
         expect(await naming(/['"`]contacts[.](read|invite|withdraw|open|accept|decline|change|show|cut)['"`]/)).toEqual(['Contacts.tsx', 'contacts-page.ts', 'host-actions.ts', 'press-over.ts', 'remote-bridge.ts', 'remote-protocol.ts']);
         expect(await naming(/contactsOwnAnswers|contactsPage[(]/)).toEqual(['contacts-page.ts', 'genie-host.ts', 'host-api.ts']);

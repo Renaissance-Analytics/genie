@@ -304,7 +304,7 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
                 return;
             }
             case 'pairing':
-                setState({ pairing: { expiresAt: m.expiresAt, ...(m.guest === true ? { guest: true as const } : {}) } });
+                setState({ pairing: { expiresAt: m.expiresAt, ...(m.guest === true ? { guest: true as const } : {}), ...(m.nobodyThere === true ? { nobodyThere: true as const } : {}) } });
                 return;
             case 'refused': {
                 // A call the host does not know: an older host than this client needs, said as such (Tynn #651).
@@ -667,7 +667,6 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
             endLink: (id) => answer('access.endLink', id),
             takeAway: (person) => answer('access.takeAway', { id: person.id, by: person.by }),
             lock: () => answer('access.lockMachine'),
-            letFewerIn: (code) => answer('access.letIn', code),
             remove: () => answer('access.remove'),
             addAgain: () => answer('access.addAgain'),
         }, contacts: {

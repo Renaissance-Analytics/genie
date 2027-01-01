@@ -42,9 +42,8 @@ describe('the host summary: what genie-host runs, as the tray and the quit read 
             processes: [],
             services: [],
             sites: [],
-            // Not said here: a drone signed out, fail closed (the role and the account, Tynn #954 2g-3a), with a keychain that
+            // Not said here: signed out (the account, Tynn #954 2g-3a), with a keychain that
             // cannot keep secrets and no GitHub block (Tynn #959, 2g-3b).
-            workstationRole: 'drone',
             tynnAccountKey: null,
             keychainReady: false,
             githubBlocked: false,
@@ -57,7 +56,7 @@ describe('the host summary: what genie-host runs, as the tray and the quit read 
     });
 
     it('read from the wire: a malformed summary is the empty one, never a throw', () => {
-        expect(readHostSummary({ terminals: [{ workspaceId: 'ws_a', pid: 1 }], armedFlows: ['x'], scheduledTasks: [], processes: ['vite'], services: [], sites: ['shop.gen'] })).toEqual({ terminals: [{ workspaceId: 'ws_a', pid: 1 }], armedFlows: ['x'], scheduledTasks: [], processes: ['vite'], services: [], sites: ['shop.gen'], workstationRole: 'drone', tynnAccountKey: null, keychainReady: false, githubBlocked: false });
+        expect(readHostSummary({ terminals: [{ workspaceId: 'ws_a', pid: 1 }], armedFlows: ['x'], scheduledTasks: [], processes: ['vite'], services: [], sites: ['shop.gen'] })).toEqual({ terminals: [{ workspaceId: 'ws_a', pid: 1 }], armedFlows: ['x'], scheduledTasks: [], processes: ['vite'], services: [], sites: ['shop.gen'], tynnAccountKey: null, keychainReady: false, githubBlocked: false });
         expect(readHostSummary(null)).toEqual(EMPTY_HOST_SUMMARY);
         expect(readHostSummary({ terminals: 'no', armedFlows: [1], scheduledTasks: null })).toEqual(EMPTY_HOST_SUMMARY);
     });
@@ -136,7 +135,7 @@ describe('genie-host computes it and ends its own terminals at shutdown', () => 
     const host = code(src('src/main/genie-host.ts'));
 
     it('composed over its terminal host, its flows and its process book, said on each of their changes', () => {
-        // ...and the role, the account (2g-3a) and the keychain and GitHub's block (2g-3b) after them.
+        // ...and the account (2g-3a) and the keychain and GitHub's block (2g-3b) after them.
         expect(host).toMatch(/const hostSummary = hostSummaryFeed\(\{\s*read: \(\) => hostSummaryOf\(terminalHost\.list\(\), hostFlows\.list\(\), hostBook\.kept\(\), \{/);
         expect(host).toMatch(/terminalHost\.onChange\(listener\)/);
         // Given to hostRemoteApi and said from the host's start (P6-3 follow-up, own-watches-served-from-start.test.ts).

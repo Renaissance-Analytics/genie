@@ -4642,7 +4642,7 @@ export class SessionHost {
     /** `notice` in the chat, also for an agent that does not run: into its record, where its chat reads it. */
     async tell(agentId: AgentId, message: string): Promise<void> {
         if (this.notice(agentId, message, { chat: true })) return;
-        await this.settled();
+        await this.settled(agentId);
         await openAgentThread(this.#store(), agentId).record([{ kind: 'notice', level: 'warning', message, chat: true, [RUN_FIELD]: randomUUID() }]);
         this.#histories.delete(agentId);
         this.#emit(agentId);
@@ -5083,7 +5083,7 @@ export class SessionHost {
         let late: ReturnType<typeof setTimeout> | undefined;
         await Promise.race([this.putBack(agentId), new Promise<void>((done) => { late = setTimeout(done, PUT_BACK_WAIT_MS); })]);
         clearTimeout(late);
-        await this.settled();
+        await this.settled(agentId);
         const limit = Math.max(0, Math.min(HISTORY_LIMIT, Math.floor(options.limit)));
         const maxBytes = Math.max(0, Math.min(HISTORY_ROWS_MAX_BYTES, Math.floor(options.maxBytes)));
         const history = await readHistory(this.#store(), agentId, { limit });
@@ -5114,7 +5114,7 @@ export class SessionHost {
      * is a refusal with its reason.
      */
     async toolOutput(agentId: AgentId, toolCallId: string): Promise<ToolOutputReply> {
-        await this.settled();
+        await this.settled(agentId);
         const store = this.#store();
         if (!(store instanceof ThreadStore)) return { ok: false, reason: 'this agent’s history keeps no tool outputs' };
         try {
@@ -5131,7 +5131,7 @@ export class SessionHost {
      * oldest go), is a refusal with its reason.
      */
     async attachment(agentId: AgentId, attachmentId: string): Promise<AttachmentReply> {
-        await this.settled();
+        await this.settled(agentId);
         const store = this.#store();
         if (!(store instanceof ThreadStore)) return { ok: false, reason: 'this agent’s history keeps no images' };
         try {
