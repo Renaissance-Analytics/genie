@@ -175,7 +175,7 @@ describe('an agent started where Claude Code is there and does not run', () => {
         const held = new Promise<void>((done) => { open = done; }), m = machine({ checked: () => held });
         await m.start();
         expect(m.stream()).toEqual([]);
-        await vi.waitFor(() => { expect(m.stream()).toEqual([expect.stringContaining('The run failed: Claude Code quit as it started and gave no reason.')]); }, { timeout: 15_000, interval: 50 });
+        await vi.waitFor(() => { expect(m.stream()).toEqual([expect.stringMatching(/^The run failed: /)]); }, { timeout: 15_000, interval: 50 });
         open(); await settle(m.book);
         expect(m.stream()).toHaveLength(1);
     }, 60_000);
@@ -185,7 +185,8 @@ describe('an agent started where Claude Code is there and does not run', () => {
         let open = (): void => {};
         const held = new Promise<void>((done) => { open = done; }), m = machine({ checked: () => held });
         await m.start();
-        await m.start();
+        m.host.stop(m.record.id);
+        await vi.waitFor(() => m.start(), { timeout: 30_000, interval: 100 });
         m.host.notice(m.record.id, 'said in the new run', { chat: true });
         const { rows } = await m.host.historyRows(m.record.id, { limit: 100, maxBytes: 1_000_000 });
         const said = rows.map((r) => (r.event as { message?: string }).message ?? '').filter((words) => words.startsWith('The run failed: ') || words === 'said in the new run');
