@@ -757,7 +757,7 @@ fn ui_probe(a: Value) -> Result<Value, String> {
     #[cfg(feature = "ui")]
     if a["surface"] == "updates" {
         let clicked = a["click"].as_str().map(crate::ui::click_updates);
-        return Ok(json!({"open": crate::ui::updates_open(), "clicked": clicked}));
+        return Ok(json!({"open": crate::ui::updates_open(), "clicked": clicked, "focused": crate::ui::focused()}));
     }
     #[cfg(feature = "ui")]
     {
@@ -765,7 +765,7 @@ fn ui_probe(a: Value) -> Result<Value, String> {
         let clicked = a["click"].as_str().map(|id| crate::ui::click(surface, id));
         let closed = (a["close"] == true).then(|| crate::ui::close_surface(surface));
         let cancelled = (a["cancelAsks"] == true).then(crate::ui::cancel_asks);
-        Ok(json!({"open": crate::ui::is_open(surface), "shown": crate::ui::shown(surface), "clicked": clicked, "closed": closed, "asking": crate::ui::asking(), "cancelled": cancelled}))
+        Ok(json!({"open": crate::ui::is_open(surface), "shown": crate::ui::shown(surface), "clicked": clicked, "closed": closed, "asking": crate::ui::asking(), "cancelled": cancelled, "focused": crate::ui::focused()}))
     }
     #[cfg(not(feature = "ui"))]
     {

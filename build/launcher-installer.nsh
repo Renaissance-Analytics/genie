@@ -12,7 +12,8 @@
 ;
 ; AUTOMATED (and electron-updater's silent run): Genie-setup.exe /S [/PROFILE=both|client] shows nothing; the launcher
 ; installs the packages here (`Genie.exe install --from`), checking each signature and every file exactly as a download
-; is, and a launcher that refuses fails the install with its words. /PROFILE is for the tests: no window offers it.
+; is, and a launcher that refuses fails the install with its words. /PROFILE is for the tests: no window offers it. Without it
+; none is named to the launcher, which keeps what this computer has (Tynn #1777).
 ;
 ; THE UNINSTALL: only a real one (an update also runs the old uninstaller over the folder) asks the launcher to stop the
 ; host gracefully and remove the code root. The data root (~\.genie) is kept, as it always was.
@@ -36,6 +37,7 @@ Var pid
 !ifndef BUILD_UNINSTALLER
   ; What the launcher needs before the packages are unpacked, and the files beside Genie.exe: scripts/build-track-packages.mjs.
   !define GENIE_OVER "${PROJECT_DIR}\release\tracks\over"
+  ; "" (none was given), or the launcher's own words for it.
   Var GenieProfile
   ; "" (no Genie of the launcher's is there), "asks" or "silent".
   Var GenieOver
@@ -44,15 +46,15 @@ Var pid
   Var GenieOverAnswer
 
   !macro customInit
-    StrCpy $GenieProfile "both"
+    StrCpy $GenieProfile ""
     ${GetParameters} $R0
     ClearErrors
     ${GetOptions} $R0 "/PROFILE=" $R1
     ${ifNot} ${Errors}
       ${if} $R1 == "client"
-        StrCpy $GenieProfile "client"
+        StrCpy $GenieProfile " --profile client"
       ${elseif} $R1 == "both"
-        StrCpy $GenieProfile "both"
+        StrCpy $GenieProfile " --profile both"
       ${else}
         MessageBox MB_ICONSTOP "This installer does not know the option /PROFILE=$R1." /SD IDOK
         SetErrorLevel 2
@@ -236,13 +238,13 @@ Var pid
   !insertmacro genieDoctor
   ClearErrors
   ${if} ${Silent}
-    DetailPrint "Installing Genie's programs ($GenieProfile)..."
+    DetailPrint "Installing Genie's programs..."
     ; THE BRIDGE (Tynn #1058 L9): electron-updater runs this silently over the single app, whose window has just closed.
     ; The launcher's card says what is happening until its client window is up, never a blank desktop.
     ${if} ${isUpdated}
       Exec '"$INSTDIR\Genie.exe" moving-card'
     ${endif}
-    nsExec::ExecToLog '"$INSTDIR\Genie.exe" install --profile $GenieProfile --from "$INSTDIR\packages" --yes'
+    nsExec::ExecToLog '"$INSTDIR\Genie.exe" install$GenieProfile --from "$INSTDIR\packages" --yes'
     Pop $0
     RMDir /r "$INSTDIR\packages"
     ${if} $0 != 0
