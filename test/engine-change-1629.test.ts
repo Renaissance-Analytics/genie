@@ -79,7 +79,10 @@ function onlyFromTheChange(x: Awaited<ReturnType<typeof host>>): void {
     const off = x.r.stack.engines.onChanging(() => { off(); x.pushed.length = 0; });
 }
 
-describe('a service changed in Genie while Docker is still answering an older question (Tynn #1629)', () => {
+/** Each test builds genie-host's real hosting. Alone that takes under a second; with ten of these at once on Windows, 3.9 s and up to 4.7 s. */
+const LIMIT = 20_000;
+
+describe('a service changed in Genie while Docker is still answering an older question (Tynn #1629)', { timeout: LIMIT }, () => {
     it('Stop: the answer to the press does not say that it runs, and the last picture says that it has ended', async () => {
         const x = await host(), id = x.r.stack.engines.list()[0]!.id;
         await lookUnderWay(x, PG);
