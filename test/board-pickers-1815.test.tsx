@@ -104,6 +104,30 @@ describe('the repository', () => {
 });
 
 describe('the release', () => {
+    // A field keeps the focus when something was chosen in it: pressed again, it has to offer the others, not only what it names.
+    it.each([['pressed', () => act(() => field().click())], ['opened with the arrow key', () => key('ArrowDown')]])('right after a choice, with the focus still in it, the field %s offers the whole list', async (_how, again) => {
+        const w = world(); await open(w); await enter();
+        act(() => [...document.querySelectorAll<HTMLElement>('[role="listbox"] [role="option"]')].find((o) => o.textContent === LABEL.r2)!.click());
+        await settle();
+        expect(offered()).toEqual([]);
+        const asked = w.asked.filter((a) => a.action === 'releases.list').length;
+        again(); await settle();
+        expect(offered()).toEqual(['All releases', LABEL.r9, LABEL.r1, LABEL.r2]);
+        expect(document.activeElement).toBe(field());
+        expect(w.asked.filter((a) => a.action === 'releases.list')).toHaveLength(asked + 1);
+    });
+
+    it('closed with Escape, the field that is pressed offers the whole list again; a press while it is open changes nothing', async () => {
+        await open(world()); await enter();
+        type('phone');
+        act(() => field().click());
+        expect([field().value, offered()]).toEqual(['phone', [LABEL.r2]]);
+        key('Escape'); await settle();
+        expect(offered()).toEqual([]);
+        act(() => field().click()); await settle();
+        expect(offered()).toEqual(['All releases', LABEL.r9, LABEL.r1, LABEL.r2]);
+    });
+
     it('all of them first, hotfixes before the roadmap, no shipped one and no draft; the field says all while none is chosen', async () => {
         await open(world());
         expect(field().value).toBe('All releases');
