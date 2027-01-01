@@ -20,8 +20,8 @@
  * for, a cloud machine), so they leave the mark of a clean end themselves.
  * Screenshots: ci-out/move-cut/<case>-*-<os>.png. Exit 0 every check passed; 1 a check failed; 2 not a test machine.
  */
-import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { randomBytes } from 'node:crypto';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createHash, randomBytes } from 'node:crypto';
 import { join, resolve } from 'node:path';
 import { callFunction } from './cdp-call.mjs';
 import { closeWhatsNew } from './cdp-whats-new.mjs';
@@ -49,17 +49,23 @@ async function shoot(cdp, name) {
         if (shot.result?.data) writeFileSync(join(OUT, `${name}-${OS}.png`), Buffer.from(shot.result.data, 'base64'));
     } catch (error) { console.log(`  screenshot ${name}: none (${error instanceof Error ? error.message : String(error)})`); }
 }
-/** Every file below a folder by name and size, without git's own; `null`: the folder is not there. */
+/** What Genie itself writes into a workspace that is awake, by name: its rules and its skills (agent-gitignore.ts). */
+const GENIES = [/^[.]agents[/]_genie[/](shared|genie-claude|genie-codex)[.]md$/, /^[.](agents|claude)[/]skills[/]genie(-[a-z-]+)?[/]SKILL[.]md$/];
+/** The copy it keeps of a project.json whose format it raises: the person's own is then in there. */
+const RAISED = /^project[.]json[.]pre-schema-[0-9.]+[.]bak$/;
+/** Every file of the person's below a folder, by name and what is in it, without git's own; `null`: the folder is not there. */
 function filesOf(dir) {
     if (!existsSync(dir)) return null;
     const out = new Map();
-    const walk = (at, rel) => { for (const e of readdirSync(at, { withFileTypes: true })) { if (rel === '' && e.name === '.git') continue; const next = rel === '' ? e.name : `${rel}/${e.name}`; if (e.isDirectory()) walk(join(at, e.name), next); else out.set(next, lstatSync(join(at, e.name)).size); } };
+    const walk = (at, rel) => { for (const e of readdirSync(at, { withFileTypes: true })) { if (rel === '' && e.name === '.git') continue; const next = rel === '' ? e.name : `${rel}/${e.name}`; if (e.isDirectory()) walk(join(at, e.name), next); else if (!GENIES.some((g) => g.test(next))) out.set(next, e.isFile() ? createHash('sha256').update(readFileSync(join(at, e.name))).digest('hex') : 'no file'); } };
     walk(dir, '');
+    const before = [...out.keys()].find((rel) => RAISED.test(rel));
+    if (before !== undefined && out.has('project.json')) { out.set('project.json', out.get(before)); out.delete(before); }
     return out;
 }
 /** How two lists of files differ, for the line of a check that fails. */
-const differ = (a, b) => ({ files: a?.size ?? null, of: b.size, more: [...(a ?? [])].filter(([rel]) => !b.has(rel)).map(([rel]) => rel).slice(0, 6), less: [...b].filter(([rel]) => !a?.has(rel)).map(([rel]) => rel).slice(0, 6), other: [...(a ?? [])].filter(([rel, size]) => b.has(rel) && b.get(rel) !== size).map(([rel]) => rel).slice(0, 6) });
-const sameFiles = (a, b) => a !== null && b !== null && a.size === b.size && [...a].every(([rel, size]) => b.get(rel) === size);
+const differ = (a, b) => ({ files: a?.size ?? null, of: b.size, more: [...(a ?? [])].filter(([rel]) => !b.has(rel)).map(([rel]) => rel).slice(0, 6), less: [...b].filter(([rel]) => !a?.has(rel)).map(([rel]) => rel).slice(0, 6), other: [...(a ?? [])].filter(([rel, is]) => b.has(rel) && b.get(rel) !== is).map(([rel]) => rel).slice(0, 6) });
+const sameFiles = (a, b) => a !== null && b !== null && a.size === b.size && [...a].every(([rel, is]) => b.get(rel) === is);
 function otherDisk(root) {
     const here = statSync(root).dev, sys = `${process.env.SystemDrive ?? 'C:'}/`;
     for (const c of [process.env.MOVE_WS_CROSS_DEST, ...(WIN ? ['D:/', `${sys}Users/Public`, sys] : ['/dev/shm', '/mnt'])].filter(Boolean)) {
@@ -138,7 +144,8 @@ async function one(name, { big = 12, delay = 0, other = true, safe = false, when
         const awakeIn = async (at) => {
             const ok = await until(async () => (kept()?.path === at && kept()?.asleep !== true && (await runs(again.cdp, ATLAS)) && (await runs(again.cdp, CEDAR)) ? true : null), 180_000);
             is(ok === true, `Genie names ${at === source ? 'the old' : 'the new'} folder, it is awake, and both agents run`, ok === true ? '' : { kept: kept(), atlas: await whyOf(again.cdp, ATLAS), cedar: await whyOf(again.cdp, CEDAR), said: await notice(again.cdp, CUT) });
-            const where = readOr(stub.events).split('\n').filter((l) => / session start /.test(l) && Number(l.split(' ')[0]) > began).map((l) => l.split(' cwd=')[1]).filter((c) => [source, target].some((f) => c?.toLowerCase() === f.toLowerCase())).at(-1);
+            // A provider runs for Genie a moment before its program has written its first line.
+            const where = await until(() => readOr(stub.events).split('\n').filter((l) => / session start /.test(l) && Number(l.split(' ')[0]) > began).map((l) => l.split(' cwd=')[1]).filter((c) => [source, target].some((f) => c?.toLowerCase() === f.toLowerCase())).at(-1), 30_000);
             is(where?.toLowerCase() === at.toLowerCase(), 'the agent was started in that folder', where ?? 'not started');
         };
         await after({ ...state, cdp: again.cdp, awakeIn, name });
@@ -165,7 +172,7 @@ async function finished({ cdp, is, source, target, whole, awakeIn, record, name 
     is(sameFiles(filesOf(target), whole), 'every file is in the new folder', differ(filesOf(target), whole));
     is(!existsSync(source), 'the old folder is not left where it was');
     const put = trashed(source);
-    is(renamed ? put.length === 0 : put.length === 1 && sameFiles(filesOf(put[0]), whole), renamed ? 'nothing went to a trash' : 'the old folder is in the trash beside it, whole', put);
+    is(renamed ? put.length === 0 : put.length === 1 && sameFiles(filesOf(put[0]), whole), renamed ? 'nothing went to a trash' : 'the old folder is in the trash beside it, whole', { put, ...(put[0] ? differ(filesOf(put[0]), whole) : {}) });
     is(/finished it when it started again/.test(ended ?? ''), 'the person is told that it was finished', ended ?? 'nothing');
     is(record() === null && await notice(cdp, CUT) === null, 'nothing is asked', await notice(cdp, CUT) ?? '');
     await shoot(cdp, `${name}-told`);
@@ -177,14 +184,14 @@ await one('copying', {
     after: async ({ cdp, is, source, target, whole, awakeIn }) => {
         const half = filesOf(target);
         await awakeIn(source);
-        is(sameFiles(filesOf(source), whole), 'every file is where it was');
+        is(sameFiles(filesOf(source), whole), 'every file is where it was', differ(filesOf(source), whole));
         const said = await until(async () => { const n = await notice(cdp, CUT); return n && /[0-9] files?, /.test(n) ? n : null; }, 60_000);
         is(said?.includes(`An unfinished copy is at ${target}`) === true, 'the half copy is named, with its size', said ?? 'no notice');
         await shoot(cdp, 'copying-asked');
         is(await press(cdp, CUT, 'remove'), 'it can be removed');
         const told = await until(() => notice(cdp, ENDED), 120_000), put = trashed(target);
         is(!existsSync(target) && put.length === 1 && sameFiles(filesOf(put[0]), half) && told?.includes(put[0]) === true, 'it is in the trash beside it, and the notice says where', { put, told });
-        is(sameFiles(filesOf(source), whole), 'the original is untouched');
+        is(sameFiles(filesOf(source), whole), 'the original is untouched', differ(filesOf(source), whole));
     },
 });
 await one('checked', { when: fixing, still: fixing, after: (s) => finished(s) });
@@ -194,7 +201,7 @@ await one('edited', {
         await awakeIn(source);
         const said = await until(() => notice(cdp, CUT), 60_000);
         is(said?.includes('notes/7/7.txt') === true && said.includes('did not switch'), 'the notice says that it did not switch, and names the file', said ?? 'no notice');
-        is(readFileSync(join(source, 'notes', '7', '7.txt'), 'utf8') === 'written after the copy was checked' && trashed(source).length === 0 && filesOf(target)?.size === whole.size, 'both folders are left as they were');
+        is(readFileSync(join(source, 'notes', '7', '7.txt'), 'utf8') === 'written after the copy was checked' && trashed(source).length === 0 && sameFiles(filesOf(target), whole), 'both folders are left as they were');
     },
 });
 await one('switched', { when: (s) => s.kept()?.path === s.target, still: (s) => existsSync(s.source), after: (s) => finished(s) });
