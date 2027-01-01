@@ -76,8 +76,18 @@ if (mode === 'fail') {
     // A damaged installer: trying it again cannot help, so Get the installer and Close (never Try again).
     if (!seen.actionsShown || JSON.stringify(seen.actions) !== JSON.stringify(['Get the installer', 'Close'])) fail(`not Get the installer and Close: ${JSON.stringify(seen.actions)}`);
     if (!/do not match its signed manifest/.test(seen.detail)) fail('the launcher\'s own words are not under Show details');
-    await js(`document.getElementById('fail-close').click()`);
-    console.log('### setup-cdp=PASS the failure screen: the failed step marked, plain words, Get the installer and Close, the launcher\'s words under Show details');
+    // By keyboard alone (Tynn #1777): Tab to Show details, Enter opens them; back to Close, and Space closes the window.
+    const key = async (name, vk, text, modifiers = 0) => { for (const type of ['keyDown', 'keyUp']) await call('Input.dispatchKeyEvent', { type, key: name, code: name === ' ' ? 'Space' : name, windowsVirtualKeyCode: vk, modifiers, ...(text && type === 'keyDown' ? { text } : {}) }); await sleep(200); };
+    const focusTo = async (id, modifiers = 0) => { let at = ''; for (let i = 0; i < 8 && at !== id; i++) { await key('Tab', 9, '', modifiers); at = await js('document.activeElement.id'); } if (at !== id) fail(`Tab does not reach ${id} (it is on "${at}")`); };
+    await focusTo('show-details');
+    await shot('launcher-setup-keys.png');
+    await key('Enter', 13, String.fromCharCode(13));
+    await sleep(400);
+    if (!(await js(`document.getElementById('details').getClientRects().length > 0`))) fail('Enter on Show details did not open them');
+    await shot('launcher-setup-keys-details.png');
+    await focusTo('fail-close', 8);
+    await key(' ', 32, ' ');
+    console.log('### setup-cdp=PASS the failure screen: the failed step marked, plain words, Get the installer and Close, the launcher\'s words under Show details, opened and closed by keyboard');
     ws.close();
     process.exit(0);
 }

@@ -11,7 +11,7 @@
 <style>/*GENIE_CSS*/
 html,body{height:100%;overflow:hidden;user-select:none}
 .tb{-webkit-app-region:drag}
-.tb-ctl i{cursor:pointer;-webkit-app-region:no-drag}
+.tb-ctl button{cursor:pointer;-webkit-app-region:no-drag}
 .btn[disabled]{opacity:.6;cursor:default}
 .why{color:var(--ink);font-size:13.5px;margin:12px 4px 0;text-align:center}
 .steps li.failed{color:var(--ink)}
@@ -52,7 +52,7 @@ html,body{height:100%;overflow:hidden;user-select:none}
 
 <section class="screen on" id="s-choose">
   <div class="win">
-    <div class="tb"><svg class="tb-lamp"><use href="#lamp"/></svg><span>Set up Genie</span><div class="tb-ctl"><i data-act="minimize">–</i><i data-act="close">×</i></div></div>
+    <div class="tb"><svg class="tb-lamp"><use href="#lamp"/></svg><span>Set up Genie</span><div class="tb-ctl"><button data-act="minimize" aria-label="Minimize">–</button><button data-act="close" aria-label="Close">×</button></div></div>
     <div class="body">
       <div class="hero big-hero first" style="--p:0"><div class="glow"></div><div class="smoke"><i></i><i></i><i></i></div><div class="dust" data-n="14"></div><svg class="lamp"><use href="#lamp"/></svg></div>
       <h1 class="center">Let’s set up Genie</h1>
@@ -68,7 +68,7 @@ html,body{height:100%;overflow:hidden;user-select:none}
 
 <section class="screen" id="s-install">
   <div class="win">
-    <div class="tb"><svg class="tb-lamp"><use href="#lamp"/></svg><span>Set up Genie</span><div class="tb-ctl"><i data-act="minimize">–</i><i data-act="close">×</i></div></div>
+    <div class="tb"><svg class="tb-lamp"><use href="#lamp"/></svg><span>Set up Genie</span><div class="tb-ctl"><button data-act="minimize" aria-label="Minimize">–</button><button data-act="close" aria-label="Close">×</button></div></div>
     <div class="body">
       <div class="hero working" id="install-hero" style="--p:0"><div class="glow"></div><div class="smoke"><i></i><i></i><i></i><i></i></div><div class="dust" data-n="18"></div><svg class="lamp"><use href="#lamp"/></svg></div>
       <h1 class="center" id="install-title">Setting up Genie…</h1>
@@ -85,7 +85,7 @@ html,body{height:100%;overflow:hidden;user-select:none}
           <button class="btn primary" id="get-installer">Get the installer</button>
           <button class="btn" id="fail-close">Close</button>
         </div>
-        <a class="link center" id="show-details">Show details</a><div class="details" id="details"></div>
+        <button class="link center" id="show-details">Show details</button><div class="details" id="details" tabindex="0"></div>
       </div>
     </div>
   </div>
@@ -93,7 +93,7 @@ html,body{height:100%;overflow:hidden;user-select:none}
 
 <section class="screen" id="s-ready">
   <div class="win">
-    <div class="tb"><svg class="tb-lamp"><use href="#lamp"/></svg><span>Set up Genie</span><div class="tb-ctl"><i data-act="minimize">–</i><i data-act="close">×</i></div></div>
+    <div class="tb"><svg class="tb-lamp"><use href="#lamp"/></svg><span>Set up Genie</span><div class="tb-ctl"><button data-act="minimize" aria-label="Minimize">–</button><button data-act="close" aria-label="Close">×</button></div></div>
     <div class="body">
       <div class="hero ready" style="--p:100">
         <div class="glow"></div>
@@ -135,6 +135,7 @@ html,body{height:100%;overflow:hidden;user-select:none}
 
   function send(msg) { if (window.ipc) window.ipc.postMessage(JSON.stringify(msg)); }
   function $(id) { return document.getElementById(id); }
+  document.addEventListener('focusin', function (e) { send({ kind: 'focus', id: e.target.id || e.target.getAttribute('data-act') }); });
   var state = { screen: 's-choose', percent: 0, error: null };
 
   function show(id) {

@@ -17,7 +17,7 @@ html,body{height:100%;overflow:hidden;user-select:none}
    the head and the foot, and every line a host or a feed writes is bounded. */
 .board{height:100%}
 .win{width:100%;height:100%}
-.tb-ctl i{cursor:pointer}
+.tb-ctl button{cursor:pointer}
 .body{position:relative;z-index:3;box-sizing:border-box;width:100%;max-width:520px;margin:0 auto}
 #s-list .ulist{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;margin:0 -6px;padding:0 6px}
 .foot{flex:none}
@@ -65,19 +65,19 @@ html,body{height:100%;overflow:hidden;user-select:none}
 </svg>
 <main class="board">
   <div class="win">
-    <div class="tb" id="tb"><svg class="tb-lamp"><use href="#lamp"/></svg><span id="tb-title">Updates</span><div class="tb-ctl"><i data-act="minimize">–</i><i data-act="close">×</i></div></div>
+    <div class="tb" id="tb"><svg class="tb-lamp"><use href="#lamp"/></svg><span id="tb-title">Updates</span><div class="tb-ctl"><button data-act="minimize" aria-label="Minimize">–</button><button data-act="close" aria-label="Close">×</button></div></div>
 
     <!-- 3a: every item on its own -->
     <div class="body" id="s-list">
       <div class="u-head">
         <h1>Updates</h1>
         <span class="pill soft" id="ready-pill"></span>
-        <a class="link check" id="check">Check now</a>
+        <button class="link check" id="check">Check now</button>
       </div>
       <p class="muted small">Each one updates on its own. Only the host pauses your agents, briefly.</p>
       <div class="ulist" id="ulist"></div>
       <div class="foot split" id="foot-all">
-        <a class="link" id="later">Later</a>
+        <button class="link" id="later">Later</button>
         <button class="btn primary" id="all">Update all</button>
       </div>
     </div>
@@ -121,7 +121,7 @@ html,body{height:100%;overflow:hidden;user-select:none}
       <ul class="agents compact" id="back-agents"></ul>
       <div class="foot">
         <div class="pair"><button class="btn wide" id="back-list">See updates</button><button class="btn primary wide" id="back-open">Open Genie</button></div>
-        <a class="link center" id="back-log">See what went wrong (host log)</a>
+        <button class="link center" id="back-log">See what went wrong (host log)</button>
       </div>
     </div>
   </div>
@@ -164,6 +164,8 @@ html,body{height:100%;overflow:hidden;user-select:none}
     }
     return '';
   }
+  // A reason has three lines of the row; a longer one scrolls there, by keyboard too (Tynn #1777).
+  function reason(t) { var e = el('div', 'why bounded', t); if (t && t.length > 110) e.setAttribute('tabindex', '0'); return e; }
   function agentNames(h) { var a = h && h.agents; if (a && Array.isArray(a.names)) return a.names; return []; }
   function initial(n) { return (n || '?').trim().charAt(0).toUpperCase(); }
   function setText(e, t) { t = t == null ? '' : String(t); if (e.textContent !== t) e.textContent = t; }
@@ -205,16 +207,16 @@ html,body{height:100%;overflow:hidden;user-select:none}
     title.appendChild(el('span', 'ver', ver));
     g.appendChild(title);
     if (t.state === 'ready') {
-      if (t.track === 'host') g.appendChild(el('div', 'note host-note', 'Includes a client update · your agents keep working'));
+      if (t.track === 'host') g.appendChild(el('div', 'note host-note', 'Includes a client update · your agents pause briefly'));
       else if (t.track === 'launcher') g.appendChild(el('div', 'note', 'Updates first · nothing stops'));
       else g.appendChild(el('div', 'note', 'No restart of your host'));
       var notes = firstLine(t.offer && t.offer.notes);
       if (notes) g.appendChild(el('div', 'muted tiny', notes));
       // An older update's failure, in one line; its whole reason is the line's tooltip (Tynn #1232).
       if (t.earlier) { var was = el('div', 'earlier', 'The update to ' + (t.earlier.build || 'an earlier build') + ' did not work'); was.setAttribute('title', t.earlier.why || ''); g.appendChild(was); }
-      if (t.applyFailed && !t.step && !holding(trackKey(t), t)) g.appendChild(el('div', 'why bounded', t.applyFailed.why || 'This update did not happen.'));
+      if (t.applyFailed && !t.step && !holding(trackKey(t), t)) g.appendChild(reason(t.applyFailed.why || 'This update did not happen.'));
     } else if (t.state === 'refused' || t.state === 'failed') {
-      g.appendChild(el('div', 'why bounded', t.why || 'This update could not be made ready.'));
+      g.appendChild(reason(t.why || 'This update could not be made ready.'));
     }
     r.appendChild(g);
     if (t.state === 'ready') {
@@ -241,14 +243,14 @@ html,body{height:100%;overflow:hidden;user-select:none}
   var opened = {};
   function warningLines(t) {
     var names = Array.isArray(t.affected) ? t.affected : [];
-    if (names.length === 0) return [el('div', 'why bounded', t.warning)];
+    if (names.length === 0) return [reason(t.warning)];
     var key = 'tool:' + t.tool;
     var noun = NOUNS[t.tool] || ['Used by', 'process', 'processes'];
     var line = el('div', 'why used');
     line.setAttribute('title', t.warning);
     line.appendChild(el('span', '', noun[0] + ' ' + names.length + ' ' + (names.length === 1 ? noun[1] : noun[2])));
     var open = opened[key] === true;
-    var more = el('a', 'link', open ? 'Hide' : 'Show all ' + names.length);
+    var more = el('button', 'link', open ? 'Hide' : 'Show all ' + names.length);
     more.setAttribute('data-act-affected', '');
     more.onclick = function (e) { if (e && e.stopPropagation) e.stopPropagation(); if (opened[key]) delete opened[key]; else opened[key] = true; redraw(); };
     line.appendChild(more);
@@ -256,6 +258,7 @@ html,body{height:100%;overflow:hidden;user-select:none}
     if (open) {
       var list = el('div', 'affected');
       list.setAttribute('data-affected', '');
+      list.setAttribute('tabindex', '0');
       names.forEach(function (n) { list.appendChild(el('div', '', n)); });
       out.push(list);
     }
@@ -268,7 +271,7 @@ html,body{height:100%;overflow:hidden;user-select:none}
     if (rows.length === 0) {
       var q = quietRow('i-tools', 'Tools', tools.why ? '' : (tools.checking ? 'checking…' : 'up to date · installed by your host'), null);
       q.setAttribute('data-key', 'tools');
-      if (tools.why) q.querySelector('.grow').appendChild(el('div', 'why bounded', tools.why));
+      if (tools.why) q.querySelector('.grow').appendChild(reason(tools.why));
       return [q];
     }
     return rows.map(function (t) {
@@ -284,8 +287,8 @@ html,body{height:100%;overflow:hidden;user-select:none}
       g.appendChild(title);
       if (busy) g.appendChild(el('div', 'note', t.updating + '…'));
       else if (notice) g.appendChild(el('div', 'why', t.advisory || 'No newer version is known'));
-      else if (t.refused) g.appendChild(el('div', 'why bounded', t.refused));
-      else if (t.applyFailed && !holding(toolKey(t), t)) g.appendChild(el('div', 'why bounded', t.applyFailed.why || 'This update did not happen.'));
+      else if (t.refused) g.appendChild(reason(t.refused));
+      else if (t.applyFailed && !holding(toolKey(t), t)) g.appendChild(reason(t.applyFailed.why || 'This update did not happen.'));
       else if (t.warning) warningLines(t).forEach(function (l) { g.appendChild(l); });
       else if (t.tone === 'security-update') g.appendChild(el('div', 'why', t.advisory || 'A security fix'));
       else g.appendChild(el('div', 'note', 'Installed by your host · no restart'));
@@ -414,6 +417,7 @@ html,body{height:100%;overflow:hidden;user-select:none}
   function drawAgents(ul, rows) {
     rows.forEach(function (li, i) { var was = ul.childNodes[i]; if (was) morph(was, li); else ul.appendChild(li); });
     while (ul.childNodes.length > rows.length) ul.removeChild(ul.lastChild);
+    if (rows.length > 4) setAttr(ul, 'tabindex', '0'); else ul.removeAttribute('tabindex');
   }
 
   // EACH AGENT AS THE HOST SAYS IT IS (Tynn #1153, issue #840): `agents.states`, asked of the host at each look. One it says
@@ -468,6 +472,8 @@ html,body{height:100%;overflow:hidden;user-select:none}
   document.querySelectorAll('[data-act]').forEach(function (i) { i.onclick = function (e) { e.stopPropagation(); say(i.getAttribute('data-act')); }; });
   $('tb').addEventListener('mousedown', function (e) { if (e.button === 0 && !e.target.closest('.tb-ctl')) say('drag'); });
   document.addEventListener('keydown', function (e) { if (e.key === 'Escape') say('later'); });
+  // Which action has the focus, for a VM row that works the window by keyboard (launcher.uiProbe).
+  document.addEventListener('focusin', function (e) { var t = e.target; say('focus', { id: t.id || t.getAttribute('data-act') || t.textContent }); });
   var first = /*GENIE_UPDATES*/null;
   if (first) window.render(first);
   say('shown');

@@ -302,6 +302,7 @@ pub fn run_setup(roots: &Roots, options: InstallOptions, keys: Vec<VerifyingKey>
                     }
                     Some("loaded") => eval(&proxy, "opens", &json!({"profile": options.profile.as_str()})),
                     Some("minimize") => window.set_minimized(true),
+                    Some("focus") => println!("setup: the focus is on {}", msg["id"].as_str().unwrap_or("?")),
                     Some("close") if !installing => *control_flow = ControlFlow::Exit,
                     Some("install") if !installing && installed.is_none() => {
                         installing = true;
@@ -994,6 +995,7 @@ pub fn run_resident(data_dir: PathBuf) -> Result<(), String> {
                             ui_say!("genie: {} is shown: {}", surface.name(), msg["text"].as_str().unwrap_or("").replace('\n', " | "));
                         }
                     }
+                    Some("focus") => focus_said(if surface == Surface::Panel { "panel" } else { "pad" }, &msg),
                     Some("drag") => {
                         if let Some(s) = slot.as_ref() {
                             let _ = s.window.drag_window();
@@ -1104,6 +1106,7 @@ pub fn run_resident(data_dir: PathBuf) -> Result<(), String> {
                 let msg = serde_json::from_str::<Value>(&body).unwrap_or(Value::Null);
                 match msg["kind"].as_str() {
                     Some("shown") => ui_say!("genie: the Updates window is shown"),
+                    Some("focus") => focus_said("updates", &msg),
                     Some("drag") => {
                         if let Some((window, _, _)) = &updates {
                             let _ = window.drag_window();
@@ -1405,6 +1408,19 @@ static PANEL_OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool
 static PAD_OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// What each window's page last said it shows (its own words, read in the webview: `launcher.uiProbe`).
 static SHOWN: std::sync::Mutex<Vec<(Surface, Value)>> = std::sync::Mutex::new(Vec::new());
+
+/// The action that last took the focus, `{surface, id}`, in the words of its window's page (`launcher.uiProbe`).
+static FOCUS: std::sync::Mutex<Value> = std::sync::Mutex::new(Value::Null);
+
+fn focus_said(surface: &str, msg: &Value) {
+    if let Ok(mut held) = FOCUS.lock() {
+        *held = json!({"surface": surface, "id": msg["id"]});
+    }
+}
+
+pub fn focused() -> Value {
+    FOCUS.lock().map(|f| f.clone()).unwrap_or(Value::Null)
+}
 
 fn resident() -> Option<EventLoopProxy<Resident>> {
     RESIDENT.get().and_then(|p| p.lock().ok().map(|p| p.clone()))

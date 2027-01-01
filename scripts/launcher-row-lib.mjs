@@ -337,6 +337,12 @@ export function pressKey(key) {
     if (WIN) spawnSync('powershell', ['-NoProfile', '-Command', `Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait('${key === 'Escape' ? '{ESC}' : key}')`], { timeout: SYNC_MS, windowsHide: true });
     else spawnSync('wtype', ['-k', key], { timeout: SYNC_MS });
 }
+/** The keys that work a window without a mouse, as this system's keyboard names them; `Back` is Shift and Tab together. */
+const PERSON_KEYS = WIN ? { Tab: '{TAB}', Back: '+{TAB}', Enter: '{ENTER}', Space: ' ' } : { Tab: 'Tab', Enter: 'Return', Space: 'space' };
+export function personKey(name) {
+    if (name === 'Back' && !WIN) spawnSync('wtype', ['-M', 'shift', '-k', 'Tab', '-m', 'shift'], { timeout: SYNC_MS });
+    else pressKey(PERSON_KEYS[name]);
+}
 /**
  * THE LINUX TRAY'S MENU, OPENED AS A PERSON OPENS IT (best effort, for a screenshot; quit-keeps-host-cdp.mjs's way):
  * Waybar draws a StatusNotifierItem's menu and only a pointer opens it. Omarchy keeps the tray's icons in a drawer behind
