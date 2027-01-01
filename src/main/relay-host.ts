@@ -498,18 +498,18 @@ export function relayHostLink(deps: RelayHostLinkDeps): RelayHostLink {
 
     const dial = async () => {
         setState('connecting');
-        let hello: TicketHostHello;
+        let hello: TicketHostHello, socket: RelaySocket;
         try {
             hello = await deps.hello();
+            if (closing) return;
+            socket = deps.socket(`${deps.relayUrl.replace(/\/+$/, '')}/ws/host`);
         } catch (error) {
-            // No ticket: Tynn's refusal, said; tried again later.
+            // No ticket (Tynn's refusal), or no socket could be made (Tynn #1732): said; tried again later.
             const reason = error instanceof Error ? error.message : String(error);
             setState('closed', reason);
             scheduleReconnect(reason);
             return;
         }
-        if (closing) return;
-        const socket = deps.socket(`${deps.relayUrl.replace(/\/+$/, '')}/ws/host`);
         ws = socket;
         /** The relay's refusal of this hello, said when its close comes. */
         let refused: string | null = null;

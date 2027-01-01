@@ -81,6 +81,9 @@ export class RelayHostService {
     #legacy: LegacyIdentity | null = null;
     #again = false;
     #ready: boolean;
+    /** Which start of the link is the newest, and how its next try is called off. */
+    #start = 0;
+    #cancelBegin: () => void = () => {};
     readonly #epoch = randomUUID();
     #rev = 0;
 
@@ -230,10 +233,24 @@ export class RelayHostService {
         this.#stopLink();
         this.#relayFor = want;
         if (!want || !registered) { this.#changed(); return; }
-        const identity = await this.#ports.workstation.identity(registered.host).catch(() => null);
-        if (!identity || this.#relayFor !== want) { this.#changed(); return; }
+        this.#relay = { state: 'connecting' };
+        this.#changed();
+        await this.#begin(registered.host, this.#start, 0);
+    }
+
+    /** Start the link on this machine's own key. One that cannot be read is said and read again; only the newest start goes on (Tynn #1732). */
+    async #begin(host: string, start: number, tries: number): Promise<void> {
+        let why = '';
+        const identity = await this.#ports.workstation.identity(host).catch((error: unknown) => { why = ` (${error instanceof Error ? error.message : String(error)})`; return null; });
+        if (this.#start !== start) return;
+        if (!identity) {
+            this.#relay = { state: 'unavailable', reason: `Genie could not read this machine’s key${why}. It tries again by itself.` };
+            this.#cancelBegin = this.#ports.schedule?.(ROLE_RETRY_MS[Math.min(tries, ROLE_RETRY_MS.length - 1)]!, () => { if (this.#start === start) void this.#begin(host, start, tries + 1); }) ?? (() => {});
+            this.#changed();
+            return;
+        }
         this.#handle = this.#ports.start({
-            host: registered.host, workstationId: identity.workstationId, fingerprint: identity.fingerprint,
+            host, workstationId: identity.workstationId, fingerprint: identity.fingerprint,
             onStatus: (status) => { this.#relay = status; this.#changed(); },
         });
         this.#changed();
@@ -246,6 +263,9 @@ export class RelayHostService {
     }
 
     #stopLink(): void {
+        this.#start += 1;
+        this.#cancelBegin();
+        this.#cancelBegin = () => {};
         this.#handle?.stop();
         this.#handle = null;
         this.#relay = { state: 'off' };
