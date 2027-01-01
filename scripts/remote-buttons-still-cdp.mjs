@@ -118,7 +118,7 @@ async function pictures(g, p, name) {
 try {
     const now = Date.now(), claude = 'account_legacy_claude';
     const seed = ({ home, genieHome, runtime }) => {
-        writeFileSync(join(runtime, 'accounts.json'), JSON.stringify({ version: 1, active: { claude }, accounts: [{ id: claude, provider: 'claude', legacy: true, label: 'Main', labelEdited: true, home: join(home, '.claude'), identity: { name: null, email: 'main@example.invalid', plan: 'max' }, createdAt: new Date(now).toISOString() }] }));
+        writeFileSync(join(runtime, 'accounts.json'), JSON.stringify({ version: 1, active: { claude }, accounts: [['claude', 'Main', 'main@example.invalid', 'max'], ['codex', 'Account 1', null, null]].map(([provider, label, email, plan]) => ({ id: `account_legacy_${provider}`, provider, legacy: true, label, labelEdited: true, home: join(home, `.${provider}`), identity: { name: null, email, plan }, createdAt: new Date(now).toISOString() })) }));
         const windows = [{ window: '5h', usedPct: 38, leftPct: 62, resetsAtMs: now + 4 * 3_600_000, over: false }];
         writeFileSync(join(genieHome, 'headroom-board.json'), JSON.stringify({ format: 2, readings: [{ source: { provider: 'claude', accountId: claude }, runId: 'seed', room: { plan: null, ...windows[0], windows } }] }));
     };
@@ -173,9 +173,12 @@ try {
         if (saved?.ok) await a.act({ kind: 'flows.runNow', flowId: saved.flowId });
         return saved ?? null;
     }, WORKSPACE, name);
+    // A flow runs only in a workspace that is trusted.
+    await g.host.page.evaluate(async (id) => { const w = window.genieTest ?? window.genie, path = (await w.snapshot()).workspaces.find((x) => x.id === id).path; await w.features.act({ kind: 'workspace.trust', workspaceId: id, workspacePath: path }); return true; }, WORKSPACE);
     const flow = await startFlow('Weekly report of the whole garden');
     await startFlow('Second one, of the back office');
-    check(flow?.ok === true && await has(remote, '[data-title-bar] [data-flow-stop]', 20_000) === true, '2b-CONTROL-a-flow-runs-there', JSON.stringify(flow));
+    const runs = () => g.host.page.evaluate(() => (window.genieTest ?? window.genie).features.snapshot().then((d) => JSON.stringify((d.flows?.flows ?? d.flows ?? []).map?.((f) => ({ name: f.name, held: f.held, inFlight: f.inFlight, runs: f.runs })) ?? null).slice(0, 900)));
+    check(flow?.ok === true && await has(remote, '[data-title-bar] [data-flow-stop]', 20_000) === true, '2b-CONTROL-a-flow-runs-there', `${JSON.stringify(flow)} ${await runs()}`);
     const taken = await buttonsFollow(remote); await remote.evaluate(NAMED);
     /** As wide as that; the window's own buttons are smaller for a page that is zoomed. */
     const wide = async (width) => {
@@ -224,7 +227,7 @@ try {
         check(steps.every((s) => s.endsWith(':yes')), `3-CONTROL-control-really-changed-${width}`, steps.join(', '));
         check(seen.moved.length === 0, `3b-no-button-moves-when-control-changes-${width}`, seen.moved.join('; '));
         check(seen.onto.length === 0, `3c-Disconnect-stays-off-the-others-places-${width}`, seen.onto.join('; '));
-        const edge = await remote.evaluate(() => { const bar = document.querySelector('[data-title-bar]'), end = document.querySelector('[data-title-end]').getBoundingClientRect(); return { over: document.documentElement.scrollWidth - innerWidth, out: [...bar.querySelectorAll('button')].filter((b) => { const r = b.getBoundingClientRect(); return r.width > 0 && (r.right > innerWidth + 1 || r.left < -1); }).length, end: [Math.round(end.left), Math.round(end.right)] }; });
+        const edge = await remote.evaluate(() => { const bar = document.querySelector('[data-title-bar]'), end = document.querySelector('[data-title-end]').getBoundingClientRect(); return { over: document.documentElement.scrollWidth - innerWidth, out: [...bar.querySelectorAll('button')].filter((b) => { const r = b.getBoundingClientRect(); return getComputedStyle(b).visibility === 'visible' && r.width > 0 && (r.right > innerWidth + 1 || r.left < -1); }).length, end: [Math.round(end.left), Math.round(end.right)] }; });
         check(edge.over <= 0 && edge.out === 0, `3d-nothing-runs-out-${width}`, JSON.stringify(edge));
     }
     // 3g. NOTHING LIES OVER ANYTHING ELSE, with all of that in the bar, whoever has control; and who has it is there to read where there is room.
@@ -242,8 +245,9 @@ try {
             // Read as it is drawn: what is hidden or cut is not said.
             const said = await remote.evaluate(() => [...document.querySelectorAll('[data-remote-says]')].filter((e) => e.getBoundingClientRect().width > 0 && getComputedStyle(e).visibility === 'visible').map((e) => ({ text: e.innerText, cut: e.scrollWidth > e.clientWidth })));
             const want = who === 'this window' ? 'you are driving' : 'Second Person is driving';
-            if (width >= 1024 || who === 'this window') check(said.some((s) => s.text === want && !s.cut), `3i-who-has-control-is-there-to-read-${width}-${who.replace(' ', '-')}`, JSON.stringify(said));
-            else check((await remote.evaluate(() => document.querySelector('[data-action="take-control"]')?.title ?? '')) === 'Take control from Second Person', `3i-who-has-control-is-in-the-buttons-tooltip-${width}`);
+            // By the widths: side by side with all the rest at 1440, and in the second row at 1024. Else who has it is in the button.
+            if (width === 1440 || width === 1024 || who === 'this window') check(said.some((s) => s.text === want && !s.cut), `3i-who-has-control-is-there-to-read-${width}-${who.replace(' ', '-')}`, JSON.stringify(said));
+            else check((await remote.evaluate(() => { const b = document.querySelector('[data-action="take-control"]'); return b !== null && b.title === b.getAttribute('aria-label') ? b.title : ''; })) === 'Take control from Second Person', `3i-who-has-control-is-in-the-buttons-tooltip-${width}`);
         }
     }
     // 3e. WHAT ELSE MAY COME INTO THE BAR, drawn into the real window: a longer name, a count, the host's update, one more chip.

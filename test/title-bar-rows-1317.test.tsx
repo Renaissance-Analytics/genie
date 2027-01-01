@@ -68,12 +68,14 @@ describe('one row or two', () => {
     });
 
     it('in a window on another machine the second row is the right end’s alone, from a wider window on, and a flow takes nothing from it (Tynn #1737)', () => {
-        for (const width of [1380, 1024, 480]) {
+        for (const width of [1160, 1024, 480]) {
             window_ = width; draw(AWAY);
             expect(bar().getAttribute('data-title-second'), `${width}`).toBe('end');
             expect(q('[data-title-break]').nextElementSibling).toBe(q('[data-title-end]'));
             expect(q('[data-title-end]').querySelector('[data-remote-badge]')).not.toBeNull();
         }
+        window_ = 1280; draw(AWAY);
+        expect(bar().hasAttribute('data-title-second')).toBe(false);
         window_ = 1440; draw(AWAY);
         expect(bar().hasAttribute('data-title-second')).toBe(false);
         const place = q('[data-title-place]').style.minWidth;
@@ -212,11 +214,13 @@ describe('both rows move the window', () => {
     it('the bar is the drag area, no row of it opts out, and each button does', () => {
         window_ = 480; draw();
         expect(bar().className).toContain('[-webkit-app-region:drag]');
-        for (const at of ['[data-title-place]', '[data-title-end]', '[data-title-break]', '[data-title-icons]', '[data-remote-badge]']) expect(q(at).className, at).not.toContain('app-region');
+        for (const at of ['[data-title-place]', '[data-title-end]', '[data-title-break]', '[data-title-icons]']) expect(q(at).className, at).not.toContain('app-region');
         for (const b of bar().querySelectorAll('button')) {
             let el: Element | null = b; while (el && el !== bar() && !el.className.toString().includes(NO_DRAG)) el = el.parentElement;
             expect(el, b.outerHTML.slice(0, 120)).not.toBe(bar());
         }
+        draw(AWAY);
+        expect(q('[data-remote-badge]').className).not.toContain('app-region');
     });
 });
 

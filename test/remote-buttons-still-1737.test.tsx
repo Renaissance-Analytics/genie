@@ -2,6 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { BADGES } from '../src/core/title-fit.js';
 import type { VisitMail } from '../src/core/guest-mail.js';
 import { connectEnded, overForGood, relayConnectView, YOU_LEFT } from '../src/core/relay-connect.js';
 import type { AskAgentMail } from '../src/renderer/components/AgentMailButton.js';
@@ -57,8 +58,8 @@ describe('the badge of the other machine', () => {
         // One width, whatever stands in it, and it never gives way.
         expect(q('[data-remote-control]')!.className.split(' ')).toEqual(expect.arrayContaining(['w-[88px]', 'shrink-0']));
         // Disconnect has fewer words by the window's width alone; Agents has room for its count from the start.
-        expect(q('[data-action="disconnect-host"] span[class="max-sm:hidden"]')!.textContent).toBe('Disconnect');
-        expect(q('[data-action="agent-mail"]')!.className.split(' ')).toEqual(expect.arrayContaining(['min-w-[68px]', 'max-sm:min-w-[60px]']));
+        expect(q('[data-action="disconnect-host"]')!.textContent).toBe('Disconnect');
+        expect(q('[data-action="agent-mail"]')!.className.split(' ')).toContain('min-w-[68px]');
         // What may be long stands left of every button, and is cut.
         const says = q('[data-remote-says]')!;
         if (!q('[data-remote-control]')!.contains(says)) {
@@ -70,11 +71,11 @@ describe('the badge of the other machine', () => {
     });
     it('has one width, whoever has control and however full the bar is, so nothing left of it moves', async () => {
         await draw();
-        const was = q('[data-remote-badge]')!.className;
-        expect(was.split(' ')).toEqual(expect.arrayContaining(['w-[278px]', 'sm:w-[400px]', 'lg:w-[540px]', '2xl:w-[640px]', 'shrink-0']));
+        const seen = () => `${q('[data-remote-badge]')!.className} ${q('[data-remote-badge]')!.style.width}`, was = seen();
+        expect(was.split(' ')).toEqual(expect.arrayContaining(['shrink-0', `${BADGES[0].width}px`]));
         for (const [what, remote] of STATES) {
             await draw(remote);
-            expect(q('[data-remote-badge]')!.className, what).toBe(was);
+            expect(seen(), what).toBe(was);
             expect(q('[data-remote-badge]')!.outerHTML, what).not.toContain('data-tight');
         }
     });
@@ -108,15 +109,18 @@ describe('the icons at the left', () => {
     });
     it('the name of Genie stands at the same place where it opens nothing, and the version keeps its room while an update is due', async () => {
         await draw({}, more);
-        const beside = () => q('[data-title-word]')!.parentElement!.className.split(' ').filter((c) => ['-ml-1.5', 'gap-2', 'px-1', 'py-0.5'].includes(c)).sort();
+        const beside = () => { const word = q('[data-title-word]')!; return (word.closest('button') ?? word.parentElement!).className.split(' ').filter((c) => /^(-?m[lxr]?-|gap-|p[xylr]?-|border)/.test(c)).sort(); };
         const was = beside();
-        expect(was).toHaveLength(4);
+        expect(was).toEqual(['-ml-1.5', 'gap-2', 'px-1', 'py-0.5']);
         await draw({ viewOnly: true }, { ...more, onOpenWhatsNew: undefined });
         expect(beside()).toEqual(was);
         expect(q('[data-title-word]')!.closest('button')).toBeNull();
         await draw({}, { ...more, update: { phase: 'available', label: 'An update', action: 'update-download', version: '2.1.0' } as never });
         expect(q('[data-running-version]')).toBeNull();
         expect(q('[data-version-room]')!.className.split(' ')).toContain('invisible');
+        // Not known yet: its room is there, as wide.
+        await draw({}, { ...more, version: null });
+        expect(q('[data-version-room]')!.className.split(' ')).toEqual(expect.arrayContaining(['w-[84px]', 'invisible']));
     });
 });
 

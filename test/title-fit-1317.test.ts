@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ALL_FITS, ONE_ROW, ONE_ROW_AWAY, PLACE_AWAY, PLACE_LEAST, titleFit, type TitleWidths } from '../src/core/title-fit.js';
+import { ALL_FITS, ONE_ROW, ONE_ROW_AWAY, PLACE_AWAY, PLACE_LEAST, TOOLS_AWAY, WAITS_AWAY, titleFit, type TitleWidths } from '../src/core/title-fit.js';
 
 /**
  * THE TITLE BAR IN A NARROW WINDOW (Tynn #1317): what is drawn, and on which row. How many rows is the window's width alone (Tynn #1643).
@@ -62,6 +62,19 @@ describe('a window on another machine (Tynn #1737)', () => {
     it('a flow that starts changes nothing for what stands beside it', () => {
         for (const bar of [1600, 1440]) expect([a({ bar }).place, a({ bar, flows: 140 }).place]).toEqual([PLACE_AWAY, PLACE_AWAY]);
         for (const bar of [1280, 1024, 720, 480]) { const was = a({ bar }), now = a({ bar, flows: 140 }); expect([now.word, now.version, now.second]).toEqual([was.word, was.version, was.second]); }
+    });
+    it('the badge has as many words as fit beside all that may come, by the window’s width alone: the update first, then who has control', () => {
+        for (const bar of [2000, 1600, 1440, 1280, 1024, 720, 480, 384]) {
+            const was = a({ bar }).badge;
+            // It never takes what may come beside it.
+            const row = a({ bar }).second === null ? bar - AROUND - TOOLS_AWAY - 12 - PLACE_AWAY : bar - 20;
+            if (!was.small) expect(was.width + WAITS_AWAY, `${bar}`).toBeLessThanOrEqual(row);
+            for (const over of [{ flows: 300 }, { room: 0 }, { address: 900 }]) expect(a({ bar, ...over }).badge, `${bar}`).toBe(was);
+        }
+        expect([2000, 1440, 1024].map((bar) => a({ bar }).badge).every((b) => b.update && b.control)).toBe(true);
+        // In between the update keeps its words: it asks for something.
+        expect([1280, 720].map((bar) => a({ bar }).badge).map((b) => [b.update, b.control])).toEqual([[true, false], [true, false]]);
+        expect(a({ bar: 480 }).badge.small).toBe(true);
     });
     it('the word gives its room to them in the smallest window', () => { expect([a({ bar: 480 }).word, a({ bar: 720 }).word]).toEqual([false, true]); });
 });

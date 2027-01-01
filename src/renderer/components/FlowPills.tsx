@@ -81,7 +81,7 @@ function Pill({ pill, onOpen, row, away }: { pill: FlowPill; onOpen?: ((flowId: 
             title={`${pill.name} · ${wordsOf(pill)}`}
             aria-label={`${pill.name}, ${wordsOf(pill)}. Open the run`}
             run={() => onOpen(pill.flowId)}
-            className={`[-webkit-app-region:no-drag] flex min-w-0 items-center gap-1 whitespace-nowrap rounded-full border border-l-[3px] border-[var(--border-1)] border-l-[var(--ws,var(--border-2))] bg-[var(--bg-1)] px-2 py-0 text-[11px] text-[var(--fg-2)] hover:bg-[var(--bg-2)] ${row ? 'w-full justify-start' : away ? 'max-w-28 shrink-0 max-sm:min-w-7 max-sm:shrink' : 'max-w-40 shrink-0'}`}
+            className={`[-webkit-app-region:no-drag] flex min-w-0 items-center gap-1 whitespace-nowrap rounded-full border border-l-[3px] border-[var(--border-1)] border-l-[var(--ws,var(--border-2))] bg-[var(--bg-1)] px-2 py-0 text-[11px] text-[var(--fg-2)] hover:bg-[var(--bg-2)] ${row ? 'w-full justify-start' : away ? 'max-w-22 shrink-0 max-sm:min-w-7 max-sm:shrink' : 'max-w-40 shrink-0'}`}
         >
             <StateIcon state={pill.state} />
             <span className="truncate">{pill.name}</span>
@@ -114,11 +114,11 @@ export function FlowPills({ live, ended, now, workspaceId, onOpen, onStop, away 
         // It takes no focus before it stands at its place. A list that only says what runs has nothing to go to.
         const into = () => {
             const first = list.current?.querySelector('button');
-            first?.focus();
+            first?.focus({ preventScroll: true });
             if (!list.current || (first && document.activeElement !== first)) frame = requestAnimationFrame(into);
         };
         into();
-        return () => { cancelAnimationFrame(frame); if (document.activeElement === document.body || list.current?.contains(document.activeElement)) plus.current?.focus(); };
+        return () => { cancelAnimationFrame(frame); if (document.activeElement === document.body || list.current?.contains(document.activeElement)) plus.current?.focus({ preventScroll: true }); };
     }, [open]);
     const narrow = useNarrow();
     const { shown, more } = flowPills({ live, ended, now, workspaceId, max: narrow || away ? NARROW_PILLS_SHOWN : PILLS_SHOWN });
