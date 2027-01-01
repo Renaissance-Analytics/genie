@@ -82,7 +82,8 @@ function stubClaude(root) {
 
 const notice = (cdp, id) => call(cdp, (s) => document.querySelector(`[data-deck-item="${s}"]`)?.innerText.split(/[ \n\t]+/).join(' ') ?? null, id);
 const press = (cdp, id, answer) => call(cdp, (s, o) => { const b = document.querySelector(`[data-deck-item="${s}"] [data-approval-option="${o}"]`); if (!b || b.disabled) return false; b.click(); return true; }, id, answer);
-const runs = (cdp, id) => call(cdp, (a) => window.genieTest.agentDetail(a).then((d) => d?.session?.running === true), id).catch(() => false);
+/** Its session is up: one that is still starting has `running` too, and its program may not be there yet. */
+const runs = (cdp, id) => call(cdp, (a) => window.genieTest.agentDetail(a).then((d) => d?.session?.running === true && d.session.starting !== true), id).catch(() => false);
 const dashboard = (cdp) => call(cdp, () => { window.location.hash = '#genie://dashboard'; return true; });
 
 /**
