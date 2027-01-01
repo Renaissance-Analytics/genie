@@ -69,7 +69,7 @@ export interface InboxMessage {
     /** The host's last repeated handoff refusal while this mail waits; cleared when it is acknowledged. */
     readonly deliveryRefusal?: { readonly attempts: number; readonly reason: string; readonly at: string };
     /** Genie-generated status, not an agent-authored reply or a grant of conversation-opening permission. */
-    readonly automaticReply?: { readonly kind: 'paused'; readonly inReplyTo: string };
+    readonly automaticReply?: { readonly kind: 'paused' | 'stopped'; readonly inReplyTo: string };
     /**
      * An APP sent it (genie#1345, core/app-inbox.ts): the site, process or script key, as Genie decided from its
      * credential, and what it reported beside the text. Absent on every message a person or an agent sent — and only
@@ -519,9 +519,9 @@ export class InboxStore {
         const arrivals: InboxMessage[] = [message];
         const fromAgent = asAgentId(input.from);
         const toAgent = asAgentId(input.to);
-        let pauseNotice: string | null = null;
+        let pauseNotice: string | null = null, stopped = false;
         if (fromAgent && toAgent && fromAgent !== toAgent) {
-            try { pauseNotice = pausedAgentReply(this.#sessionOf(toAgent)); } catch {
+            try { const session = this.#sessionOf(toAgent); pauseNotice = pausedAgentReply(session); stopped = session?.stoppedByPerson === true; } catch {
                 // Unknown availability must not refuse ordinary mail or invent a pause.
             }
         }
@@ -529,7 +529,7 @@ export class InboxStore {
             arrivals.push({
                 seq: seq + 1, id: `msg_${randomUUID()}`, from: input.to, to: input.from,
                 text: pauseNotice, attachments: [], sentAt: message.sentAt, readAt: null,
-                automaticReply: { kind: 'paused', inReplyTo: message.id },
+                automaticReply: { kind: stopped ? 'stopped' : 'paused', inReplyTo: message.id },
             });
         }
         // One durable write before either arrival is announced. No recursive send: two paused agents cannot loop.

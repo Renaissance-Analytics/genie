@@ -23,6 +23,7 @@ export interface DeckAssemblyInput {
     readonly inbox: Pick<InboxStore, 'unread'>;
     readonly agents: Readonly<Record<string, { name: string; workspaceId: string }>>;
     readonly asker?: DeckSourceInput['asker'];
+    readonly stoppedByPerson?: DeckSourceInput['stoppedByPerson'];
 }
 
 export function assembleDeckItems(input: DeckAssemblyInput): DeckItem[] {
@@ -49,6 +50,7 @@ export function assembleDeckItems(input: DeckAssemblyInput): DeckItem[] {
             workspaceNames,
             workspaceColors,
             ...(input.asker ? { asker: input.asker } : {}),
+            stoppedByPerson: input.stoppedByPerson,
         }),
     ];
 }

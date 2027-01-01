@@ -68,7 +68,7 @@ export function electronQuestionWindow(input: {
         const draft = id === undefined ? null : readQuestionDraft(id, raw);
         if (id !== undefined && draft) input.controller()?.draft(id, draft);
     });
-    ipcMain.handle('question:done', (_e, rawId: unknown) => { const id = idOf(rawId); if (id !== undefined) input.controller()?.done(id); });
+    ipcMain.handle('question:done', (_e, rawId: unknown, says: unknown) => { const id = idOf(rawId); if (id !== undefined) input.controller()?.done(id, says === true); });
     // A file the drawer cannot draw (a PDF, a binary) opens in Genie's Files panel, in THIS machine's main window: the
     // question is looked up in what this window holds and the path confined to its workspace, so the page cannot name a file
     // the drawer would have refused.

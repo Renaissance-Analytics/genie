@@ -25,8 +25,14 @@ export interface NudgeOnRosterDeps {
      * for the nudge as for its mail, refused by name in safe mode, a hibernating workspace or at the agent cap. Absent =
      * the nudge only reaches an agent already running.
      */
+    /** Kept for its next run: the person stopped it (Tynn #1771), and gets it when the person starts it. The newest of a task takes the place of the one before. */
+    readonly keep?: (id: AgentId, text: string, from: string) => Promise<void>;
     readonly wake?: (id: AgentId) => Promise<import('./host-mail-wake.js').HostWake>;
 }
+
+/** What a nudge says it is from. */
+export const nudgeSender = (task: string): string => `scheduled task "${task}"`;
+export const isNudgeSender = (by: string | null): boolean => by !== null && /^scheduled task "[\s\S]*"$/.test(by);
 
 export async function nudgeOnRoster(deps: NudgeOnRosterDeps, address: string, text: string, task: string): Promise<NudgeOutcome> {
     const found = deps.resolve(address);
@@ -37,9 +43,13 @@ export async function nudgeOnRoster(deps: NudgeOnRosterDeps, address: string, te
         // Woken first, as mail wakes it: a new session holds the prompt while its provider starts, and sends it when ready.
         if (deps.wake) {
             const woke = await deps.wake(found.id);
+            if (!woke.ok && woke.stoppedByPerson === true && deps.keep) {
+                await deps.keep(found.id, text, nudgeSender(task));
+                return { ok: false, kept: true, reason: `${address} gets it when it is started: ${woke.reason}` };
+            }
             if (!woke.ok) return { ok: false, reason: `${address} could not be started for the nudge: ${woke.reason}` };
         }
-        const delivered = await deps.deliver(found.id, text, `scheduled task "${task}"`);
+        const delivered = await deps.deliver(found.id, text, nudgeSender(task));
         return delivered ? { ok: true } : { ok: false, reason: `${address} is not running: Genie has no session for it to take the nudge (start the agent, or send it a message)` };
     } catch (error) {
         return { ok: false, reason: `the delivery to ${address} failed: ${error instanceof Error ? error.message : String(error)}` };

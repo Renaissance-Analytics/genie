@@ -11,7 +11,8 @@ import { makePlan, type Plan } from './deploy-plan.js';
  * - used once;
  * - given only by the person. An agent can never approve a plan, its own or another's (§6).
  *
- * DATA DESTROYS need the resource's name typed, exactly, as well as Approve: a database, cache or bucket goes with its data.
+ * DATA DESTROYS need the resource's name typed, exactly, as well as Approve: a database, cache or bucket goes with its data, and so does all
+ * else unless its step says that it holds none.
  *
  * The hash is RECOMPUTED from the plan handed to `consume`, never read off it, so a plan object carrying an old hash over
  * new steps cannot pass.
@@ -32,9 +33,9 @@ interface Held {
     used: boolean;
 }
 
-/** The names a person must type to approve this plan: one per data resource it destroys. */
+/** The names a person must type to approve this plan: of all it destroys that holds data, or that does not say. */
 export function typedNamesNeeded(plan: Plan): string[] {
-    return plan.steps.filter((step) => step.kind === 'destroy' && DATA_KINDS.has(step.resource.kind)).map((step) => step.resource.name);
+    return [...new Set(plan.steps.filter((step) => step.kind === 'destroy' && (step.data !== false || DATA_KINDS.has(step.resource.kind))).map((step) => step.resource.name))];
 }
 
 export class ApprovalBook {

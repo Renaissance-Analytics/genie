@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { SHOWN_MAX, sameAgent, sameList, shownAgents, type Contact, type ContactKnock, type OwnAgent } from '../core/contacts.js';
+import { SHOWN_MAX, sameAgent, sameList, shownAgents, type Contact, type ContactAgent, type ContactKnock, type OwnAgent } from '../core/contacts.js';
 import { withTynnVersion } from '../core/tynn-api-version.js';
 import { TynnTooOldError, tynnTooOldFromText, type TynnTooOldLatch } from '../core/tynn-too-old.js';
 import { ContactBook, type ContactResult, type TynnAnswer } from './contact-book.js';
@@ -78,6 +78,8 @@ export interface HostContactsPorts extends Omit<WorkstationCallPorts, 'workstati
     readonly socket: (url: string) => SocketLike;
     readonly schedule: (fn: () => void, ms: number) => () => void;
     readonly onChange: () => void;
+    /** A contact no longer stands, or is another workstation: whatever it has open here ends now. */
+    readonly onLost?: () => void;
     /** Every agent of this workstation, or null while that cannot be said for sure. */
     readonly agents?: () => readonly OwnAgent[] | null;
     readonly now?: () => number;
@@ -104,6 +106,8 @@ export class HostContacts {
     #heardAt = -Infinity;
     /** The list of agents each contact was told last, so one Tynn did not take is not said over and over. */
     readonly #told = new Map<string, { readonly list: string; readonly at: number }>();
+    /** The contacts that stood at the last change, with their workstations. */
+    #standing = new Map<string, string>();
     /** Since when an agent a contact sees is not found here, by contact and agent. */
     #gone = new Map<string, number>();
     #telling: Promise<void> = Promise.resolve();
@@ -124,7 +128,7 @@ export class HostContacts {
         this.book = new ContactBook({
             file: join(ports.home, 'contacts.json'),
             host: (method, path, body) => { this.#slept(); return call(method, `/relationships${path}`, body); },
-            onChange: () => { ports.onChange(); this.agentsChanged(); },
+            onChange: () => { this.#lookLost(); ports.onChange(); this.agentsChanged(); },
             onRead: () => { this.#heardAt = this.#now(); },
             ...(ports.log ? { log: ports.log } : {}),
         });
@@ -133,6 +137,12 @@ export class HostContacts {
         this.channel.onLive(() => { void this.book.refresh(); });
         this.channel.onDown(() => { this.#missed(); void this.book.refresh(); });
         this.#lookAwake();
+    }
+
+    #lookLost(): void {
+        const was = this.#standing;
+        this.#standing = new Map(this.book.contacts().filter((c) => c.stands).map((c) => [c.id, c.workstationId]));
+        if ([...was].some(([id, station]) => this.#standing.get(id) !== station)) this.#ports.onLost?.();
     }
 
     /** What was rung meanwhile was not heard: nothing is taken by this list until Tynn has answered again. */
@@ -177,14 +187,33 @@ export class HostContacts {
         this.#telling = this.#telling.then(() => this.#tellAgents()).catch((error: unknown) => this.#ports.log?.(`contacts: the agents here could not be told: ${error instanceof Error ? error.message : String(error)}`));
     }
 
-    /** The person picks which agents here a contact sees, where they are the one who visits. */
-    async show(id: string, agents: readonly string[]): Promise<ContactResult> {
+    /**
+     * The person picks which agents here a contact sees, where they are the one who visits: `agents` are ticked, `off` were just
+     * taken off. One that is neither was not asked about, and stays; where it is not found here now, it waits like any other.
+     */
+    async show(id: string, agents: readonly string[], off: readonly string[]): Promise<ContactResult> {
         const contact = this.book.contacts().find((c) => c.id === id);
         const own = this.#ports.agents?.() ?? null;
         if (contact === undefined) return { ok: false, reason: 'This contact is no longer there.' };
         if (contact.rights.on === 'yours') return { ok: false, reason: 'They see the agents of the workspaces you gave them.' };
         if (own === null) return { ok: false, reason: 'Genie cannot read your agents right now. Nothing was changed.' };
-        return this.book.show(id, shownAgents({ ...contact, ours: own.filter((o) => agents.includes(o.id)) }, own));
+        const stays = contact.ours.filter((a) => !off.includes(a.id));
+        const picked = shownAgents({ ...contact, ours: own.filter((o) => agents.includes(o.id) || stays.some((a) => sameAgent(a, o))) }, own);
+        const waits = this.#waits(contact, stays.filter((a) => !picked.some((b) => sameAgent(a, b))), this.#gone);
+        return this.book.show(id, [...waits, ...picked].slice(0, SHOWN_MAX));
+    }
+
+    /**
+     * Leaving the list ends its connection, so an agent leaves when it is still gone a while later, not at the first look: a
+     * folder or a project.json can be unreadable for a moment. Which of the `missing` still wait; `gone` keeps since when.
+     */
+    #waits(contact: Contact, missing: readonly ContactAgent[], gone: Map<string, number>): ContactAgent[] {
+        return missing.filter((a) => {
+            const key = `${contact.id} ${a.id}`;
+            const since = this.#gone.get(key) ?? this.#now();
+            gone.set(key, since);
+            return this.#now() - since < CONTACTS_RECHECK_MS;
+        });
     }
 
     async #tellAgents(): Promise<void> {
@@ -194,21 +223,16 @@ export class HostContacts {
         const gone = new Map<string, number>();
         const lists = this.book.contacts().map((contact) => {
             const agents = shownAgents(contact, own);
-            // Leaving the list ends its connection, so it leaves when it is still gone a while later, not at the first look:
-            // a folder or a project.json can be unreadable for a moment.
-            const waits = contact.ours.filter((a) => {
-                if (agents.some((b) => sameAgent(a, b))) return false;
-                const key = `${contact.id} ${a.id}`;
-                const since = this.#gone.get(key) ?? this.#now();
-                gone.set(key, since);
-                return this.#now() - since < CONTACTS_RECHECK_MS;
-            });
+            const waits = this.#waits(contact, contact.ours.filter((a) => !agents.some((b) => sameAgent(a, b))), gone);
             return { contact, agents: [...waits, ...agents].slice(0, SHOWN_MAX) };
         });
         this.#gone = gone;
         for (const { contact, agents } of lists) {
             if (this.#stopped || this.#workstation !== workstation) return;
             if (!contact.stands || sameList(agents, contact.ours)) continue;
+            // Changed while another contact was told, maybe by the person: this list is from before it. The change itself looks again.
+            const now = this.book.contacts().find((c) => c.id === contact.id);
+            if (now === undefined || !sameList(now.ours, contact.ours)) continue;
             const list = JSON.stringify(agents);
             const last = this.#told.get(contact.id);
             if (last?.list === list && this.#now() - last.at < CONTACTS_RECHECK_MS) continue;
