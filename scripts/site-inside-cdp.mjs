@@ -55,6 +55,9 @@ const TABS = [
     { id: 'more', name: 'Files', layout: 'single', cells: [{ kind: 'files', ref: null }] },
 ];
 
+/** The first of its agents. */
+const ATLAS = `agent_${'1'.repeat(32)}`;
+
 /** Where each shown page is and its box, and what is wrong in the window. */
 const look = (p) => p.evaluate(() => {
     const seen = (e) => e.getClientRects().length > 0 && e.getBoundingClientRect().width > 0;
@@ -130,11 +133,11 @@ const picker = (p) => p.evaluate(async (cells) => {
 try {
     const site = (name, gen, port) => ({ repo: '', runMode: 'host', kind: 'http', enabled: true, name, genName: gen, hostPort: port });
     const sites = { storefrontaaaaaaa: site('storefront', SITE, await serve('Storefront', '#f3efe6', GOODS)), handbookaaaaaaaaa: site('handbook', DOCS, await serve('Handbook', '#e6eef3', PAGES)) };
-    const g = live = await twoGenies({ out: OUT, say, host: { port: 9506, agents: ['atlas', 'juno', 'documentation-and-screenshots', 'wren'].map((name, n) => ({ id: `agent_${(n + 1).toString(16).repeat(16)}`, name })), seed: ({ workspace }) => {
+    const g = live = await twoGenies({ out: OUT, say, host: { port: 9506, agents: ['atlas', 'juno', 'documentation-and-screenshots', 'wren'].map((name, n) => ({ id: `agent_${(n + 1).toString(16).repeat(32)}`, name })), seed: ({ workspace }) => {
         writeFileSync(join(workspace, 'project.json'), `${JSON.stringify({ name: 'sample-project', sites }, null, 2)}\n`);
         const board = join(workspace, '.artboard'); mkdirSync(board);
         writeFileSync(join(board, 'front.html'), '<!doctype html><title>Front page</title><body style="font:16px sans-serif;padding:24px"><h1>The front page</h1><p>Apples, bread and honey</p></body>');
-        writeFileSync(join(board, 'index.json'), JSON.stringify({ posts: [{ id: 'front', title: 'The front page in spring', kind: 'html', file: 'front.html', createdAt: new Date().toISOString(), agentId: 'agent_1111111111111111', askVerdict: true }] }));
+        writeFileSync(join(board, 'index.json'), JSON.stringify({ posts: [{ id: 'front', title: 'The front page in spring', kind: 'html', file: 'front.html', createdAt: new Date().toISOString(), agentId: ATLAS, askVerdict: true }] }));
     } } });
     await g.host.start();
     const p = g.host.page;
@@ -201,7 +204,7 @@ try {
     mouse.down(); await sleep(200);
     mouse.move(from + 40, Y); await sleep(500);
     const carried = await edgeAt(), to = stop - 60, over = await under(to);
-    check(aim !== null && from === stop + 32 && Math.abs(carried - from - 40) <= 8 && over === 'WEBVIEW', '7a-CONTROL-the-mouse-takes-the-edge-and-a-site-is-beside-it', words({ stop, from, aim, carried, to, over }));
+    check(aim !== null && from === stop + 32 && Math.abs(carried - from - 40) <= 8 && over === 'WEBVIEW', '7a-CONTROL-the-mouse-takes-the-edge-and-a-site-is-beside-it', words({ stop, from, aim, carried, to, over, window: mouse.where() }));
     mouse.move(to, Y); await sleep(500);
     const past = await edgeAt(); mouse.up(); await sleep(500);
     // Nothing has moved since: only the letting go itself can have been heard.
@@ -224,7 +227,7 @@ try {
     // made is, on the ArtBoard: a page in a frame, which has the mouse to itself as a site has.
     const sitesShown = () => p.evaluate(() => [...document.querySelectorAll('webview')].filter((w) => getComputedStyle(w).visibility === 'visible' && w.getBoundingClientRect().width > 0).length);
     const SPLIT = '[data-split-handle="0"]', POST = '[data-plugin-pane] iframe';
-    check(await settled(2) !== null && await sitesShown() === 2, '8-CONTROL-the-look-sees-the-sites', String(await sitesShown()));
+    check(await until(async () => await sitesShown() === 2, 20_000, 200), '8-CONTROL-the-look-sees-the-sites', words(await look(p)));
     await p.evaluate((workspace) => (window.genieTest ?? window.genie).workspaces.setSetting(workspace, 'panel_layout', 'columns'), WORKSPACE);
     await go(`workspace/${WORKSPACE}?view=terminals`);
     const panes = await click(p, '[data-terminal-add-empty]') && await click(p, '[data-action="add-plugin-pane"]') && await click(p, '[data-plugin-panel="ai.genie.artboard/board"]') && await drawn(p, POST, 30_000) && await drawn(p, SPLIT, 10_000);
@@ -248,9 +251,9 @@ try {
     check(Math.abs(left - far) <= 8 && after === left, '8d-and-stays-where-it-was-let-go', words({ far, left, after }));
 
     // THE PLAN'S EDGE is on an agent's own page, which takes the place of the workspace: no site there either.
-    await tab('beside'); await settled(2); await p.size(1720, 900); await go('agent/agent_1111111111111111');
+    await tab('beside'); await settled(2); await p.size(1720, 900); await go(`agent/${ATLAS}?tab=stream`);
     const plan = await drawn(p, '[data-plan-resize]', 20_000);
-    check(plan && await sitesShown() === 0, '9-the-plans-edge-has-no-site-beside-it', words({ plan, sites: await sitesShown() }));
+    check(plan && await sitesShown() === 0, '9-the-plans-edge-has-no-site-beside-it', words({ plan, sites: await sitesShown(), says: plan ? '' : await p.evaluate(() => document.querySelector('main')?.innerText.slice(0, 200) ?? '') }));
     await p.shot(join(OUT, '8-the-plans-edge.png'));
     await tab('beside'); await settled(2);
 
