@@ -198,11 +198,11 @@ html,body{height:100%;overflow:hidden;user-select:none}
     },
     // What this computer is, said by the launcher once the page is there: one installed without a host gets none (Tynn #1801).
     opens: function (r) {
-      if (r.profile === 'client') $('first-sub').textContent = 'This computer has no host, and gets none.';
+      if (r.profile === 'client') $('first-sub').textContent = 'This computer has no host. Genie here works with your hosts on other computers.';
     },
     ready: function (r) {
       $('ready-sub').textContent = r.profile === 'client'
-        ? 'Genie is installed. Pick a host when it opens, or add one.'
+        ? 'When Genie opens, pick one of your hosts on other computers.'
         : 'Your host is running on this computer. It keeps your agents going, even with Genie closed.';
       show('s-ready');
       $('open').focus();

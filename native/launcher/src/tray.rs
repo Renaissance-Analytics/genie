@@ -150,9 +150,13 @@ pub fn host_line(v: &View) -> String {
 }
 
 /// The icon's tip now: none while the panel is open. Windows draws it above the icon, over the panel's last entries, and it took the clicks
-/// meant for them (Tynn #1758).
+/// meant for them (Tynn #1758). Before the launcher's first look there are no words: its name then.
 pub fn tip_now(words: &str, panel_open: bool) -> &str {
-    if panel_open { "" } else { words }
+    match (panel_open, words) {
+        (true, _) => "",
+        (false, "") => "Genie",
+        _ => words,
+    }
 }
 
 /// The panel opened or closed: its icon's tip goes, or is back. On its own thread: the shell answers in its own time.
@@ -644,7 +648,7 @@ mod win {
     pub fn say_tip() {
         let hwnd = WINDOW.load(Ordering::SeqCst) as HWND;
         let Ok(words) = TIP.lock() else { return };
-        if hwnd.is_null() || words.is_empty() {
+        if hwnd.is_null() {
             return;
         }
         let mut d = data(hwnd);
