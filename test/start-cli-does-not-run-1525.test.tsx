@@ -115,8 +115,8 @@ const DOES_NOT_RUN = /^Claude Code is installed but does not run: `claude --vers
 
 /** Said only where Genie's own check of the program had no answer when the wait for it was over. */
 const CHECK_SILENT = 'Genie checked whether its program runs at all, and that check gave no answer in time.';
-/** Windows does not start a file that is no program: the driver's own words for it. */
-const WINDOWS_SAID = 'failed to spawn: failed to start the provider (216) (exit code 127).';
+/** Windows does not start a file that is no program: the driver's own words for it, and nothing of an end, for nothing was started. */
+const WINDOWS_SAID = 'failed to spawn: failed to start the provider (216).';
 
 describe('an agent started where Claude Code is there and does not run', () => {
     it('says that it does not run and why, and offers Repair', async () => {

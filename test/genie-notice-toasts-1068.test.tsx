@@ -138,6 +138,13 @@ describe('what is a notice toast', () => {
         expect(v.more).toBe(1);
         expect(noticeView(noticeReducer(s, { kind: 'expand', on: true }), [HOSTS, LIMIT], ON_BOARD).shown.map((i) => i.id)).toEqual([HOSTS.id]);
     });
+
+    it('Do Not Disturb turned off: what asks for something is there by itself, no longer behind +N (Tynn #1768)', () => {
+        const s = noticeReducer(after([HOSTS, LIMIT], true), { kind: 'items', items: [HOSTS, LIMIT], onBoard: ON_BOARD, dnd: false });
+        expect(noticeView(s, [HOSTS, LIMIT], ON_BOARD)).toMatchObject({ shown: [HOSTS, LIMIT], more: 0 });
+        // One that is gone meanwhile is not.
+        expect(noticeView(noticeReducer(after([HOSTS], true), { kind: 'items', items: [], onBoard: ON_BOARD, dnd: false }), [], ON_BOARD).total).toBe(0);
+    });
 });
 
 const row = (over: Partial<AgentRow>): AgentRow => ({
