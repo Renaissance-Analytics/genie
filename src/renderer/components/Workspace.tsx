@@ -1,3 +1,4 @@
+import { followDrag } from '../drag-edge.js';
 import { waitingWords } from '../../core/unsaved-files.js';
 import { LostEdits } from './LostEdits.js';
 import type { ActivityFeed } from '../../core/activity-feed.js';
@@ -482,9 +483,7 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
             const next = dragSplit(from, index, delta);
             set('panel_splits', serializeSplits(String(ops?.settings?.values?.panel_splits ?? ''), layout, axis === 'columns' ? { columns: next, rows: splits.rows } : { columns: splits.columns, rows: next }));
         };
-        const onUp = () => { window.removeEventListener('pointermove', onMove); window.removeEventListener('pointerup', onUp); };
-        window.addEventListener('pointermove', onMove);
-        window.addEventListener('pointerup', onUp);
+        followDrag(e, { move: onMove });
     };
     // Handles sit between tracks in the columns and rows arrangements; the 2×2 grid keeps equal tracks until it earns its own handles.
     const handleAxis: 'columns' | 'rows' | null = layout === 'columns' ? 'columns' : layout === 'rows' ? 'rows' : null;
