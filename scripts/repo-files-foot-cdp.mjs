@@ -302,6 +302,19 @@ try {
     const cut = await page((s) => { const e = document.querySelector(`${s} button span[title]`); return { shown: e.clientWidth, whole: e.scrollWidth }; }, TAB), said = await strip();
     check(cut.shown < cut.whole && said.wide.length === 0 && (await spot(['[data-terminal-close]', 0]))?.whole === true, 'a-long-name-is-cut-and-its-tab-stays-in-the-strip', { ...cut, ...said });
     await shot('a-long-name-480');
+
+    // ── A TAB OF ONE'S OWN with two terminals: each is headed by its folder, and they are told apart; the id is only on hover ──
+    const ids = await page((s) => [...document.querySelectorAll(s)].slice(0, 2).map((e) => e.getAttribute('data-terminal-tab')), TAB);
+    const own = { tabs: [{ id: 'shells', name: 'Shells', layout: 'columns', cells: ids.map((ref) => ({ kind: 'terminal', ref })) }] };
+    const where = await page((id) => window.genieTest.snapshot().then((s) => s.workspaces.find((w) => w.id === id)?.path ?? ''), SHOP);
+    await page((id, tabs) => window.genieTest.workspaces.setSetting(id, 'workspace_tabs', tabs).then(() => true), SHOP, JSON.stringify(own));
+    await page((id) => { window.location.hash = `#genie://workspace/${id}?view=tab:shells`; return true; }, SHOP);
+    const heads = () => page(() => [...document.querySelectorAll('[data-panel-name]')].map((e) => ({ name: e.textContent, hover: e.getAttribute('title') ?? '' })));
+    const folder = where.split(/[^-a-zA-Z0-9_. ]/).pop();
+    const right = (h) => folder !== '' && h.length === 2 && h.every((e, i) => e.name.startsWith(`${folder} · `) && !e.name.includes(ids[i]) && e.hover.includes(ids[i])) && h[1].name === `${h[0].name} 2`;
+    await until(async () => right(await heads()), 15_000, 250);
+    check(right(await heads()), 'two-terminals-in-a-tab-are-headed-by-their-folder-and-told-apart', { folder, ids, heads: await heads() });
+    for (const width of [480, 1440]) { await size([width, 900]); await shot(`two-terminals-in-a-tab-${width}`); }
 } catch (error) {
     check(false, 'the-row-threw', error instanceof Error ? error.stack ?? error.message : String(error));
 }
