@@ -194,6 +194,8 @@ export interface ChatContext {
     tone: 'ok' | 'warn' | 'bad' | 'muted' | 'cool';
     /** The hover: the full date and time a rate-limit hold resumes. Absent = no hover. */
     title?: string;
+    /** Held by its provider's limit: until when, in the words `text` has after "Paused" (Tynn #1761). Absent = not held. */
+    held?: string;
     /** `Working · Plan n/m`: the plan's open items, listed when the line is hovered (Tynn #703). Absent = no plan to list. */
     planView?: ChatPlanView;
     /** A turn its PROVIDER stopped (Tynn #859): the stop in words and how many times it has stopped for that reason. */
@@ -277,7 +279,7 @@ export function chatContext(detail: ChatDetail, coming?: ComingAgent | null): Ch
     if (s.pendingApproval !== null) return { text: 'Parked · waiting on you', tone: 'warn' };
     // Held for its provider's limit (Tynn #794): until when, never Idle.
     const held = limitWords(s.limit);
-    if (held) { const title = limitTitle(s.limit); return { text: `Paused · ${held}`, tone: 'warn', ...(title ? { title } : {}) }; }
+    if (held) { const title = limitTitle(s.limit); return { text: `Paused · ${held}`, tone: 'warn', held, ...(title ? { title } : {}) }; }
     // AN OVERLOADED PROVIDER IS WAITED OUT (Tynn #1060): the retry's count-down, and Stop beside it.
     if (s.overloadRetry) return { text: overloadRetryWords(s.overloadRetry.at, Date.now()), tone: 'warn', retryAt: s.overloadRetry.at, title: `Try ${s.overloadRetry.attempt} of ${s.overloadRetry.of} (${s.overloadRetry.reason})` };
     // ENDED AS STALLED (Tynn #855): the line says so, with how long it was silent.

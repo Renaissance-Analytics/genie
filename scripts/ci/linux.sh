@@ -505,6 +505,8 @@ row_unit() {
     kill "$sampler" 2>/dev/null; wait "$sampler" 2>/dev/null
     awk -v cores="$cores" '{ n += 1; sum += $2; if ($2 > max) max = $2; if ($2 > cores) over += 1 } END { if (n) printf "UNIT load: 1-minute load average %.1f, highest %.1f, above the %d cores in %d of %d samples (5 s apart)\n", sum / n, max, cores, over, n; else print "UNIT load: not sampled" }' "$OUT/unit-load.tsv"
     node scripts/ci/slow-tests.mjs "$OUT/vitest-results.json" "$OUT/slow-tests.tsv" || true
+    # A file that could not start is in no count (Tynn #1840): named here, last, and the row fails.
+    node scripts/ci/unrun-tests.mjs "$OUT/vitest-results.json" || { [ "$code" != 0 ] || code=1; }
     return "$code"
 }
 row_build() { need_build; }
