@@ -432,6 +432,32 @@ describe('what still needs the person comes up once when Do Not Disturb ends', (
         expect(outside).toEqual(['3 things need you | atlas: npm run step-1, npm run step-2\nbirch: npm run step-5']);
     });
 
+    it('on again while a terminal is asked about: the cards of that moment are said at the next end, once', async () => {
+        const host = await during();
+        front = false;
+        let answer = (): void => {};
+        host.silent(() => new Promise((_done, no) => { answer = () => { no(new Error('the line closed')); }; }));
+        await host.terminalAsks('t_1', 'elm');
+        await host.items([asks(1)]);
+        await host.turned(false);
+        await host.turned(true);
+        await act(async () => { answer(); });
+        expect(outside).toEqual([]);
+        await host.turned(false);
+        await act(async () => { answer(); });
+        expect(outside).toHaveLength(1);
+        expect(outside[0]).toContain('2 things need you');
+        expect(outside[0]).toContain('npm run step-1');
+    });
+
+    it('Genie’s alerts stay in view while the list of cards is opened over them', async () => {
+        const host = await during();
+        await host.agents([agentRow('atlas', { broke: 'Codex is not installed' }), agentRow('birch'), agentRow('elm'), CEDAR], [asks(1), asks(2)]);
+        await host.turned(false);
+        // At the top of what is seen of the column, whatever it is scrolled to, and never so high that no card fits under it.
+        expect(page.querySelector('[data-alert-toasts]')?.className).toMatch(/(^| )sticky top-0 .*max-h-/);
+    });
+
     it('it says nothing when the window is in front, when nothing came, or for a question, whose window comes to the front by itself', async () => {
         const host = await during();
         await host.items([asks(1)]);

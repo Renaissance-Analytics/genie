@@ -134,12 +134,12 @@ export function useSmallNotices(given: Now): Raise {
         // What is still so is read from this computer's own list.
         if (!listHere || deckItems === null) return;
         const ended = kept.on, rows = new Set(now.current.agents.map((a) => a.id)), cards = deckItems.filter((i) => ended && isCard(i, rows) && !kept.before.has(i.id));
-        const list = ended ? waited.reduce(withNeeded, kept.needed) : waited;
+        const list = ended ? waited.reduce(withNeeded, kept.needed) : waited, before = kept.before;
         kept.on = false; kept.waiting = []; kept.needed = []; kept.before = new Set(deckItems.map((i) => i.id));
         const say = (asked: readonly boolean[]): void => {
             const n = now.current, so = list.filter((_, i) => asked[i]);
-            // It came on again, or the window went on, while a terminal was asked: what needs the person waits there.
-            if (n.at !== at || n.is !== 'off') { kept.on = true; kept.needed = [...so.filter((r) => r.needs), ...kept.needed]; return; }
+            // It came on again, or the window went on, while a terminal was asked: what needs the person waits there, its cards too.
+            if (n.at !== at || n.is !== 'off') { kept.on = true; kept.before = before; kept.needed = [...so.filter((r) => r.needs), ...kept.needed]; return; }
             const toasts = so.flatMap((r) => r.toast ?? []);
             if (!ended) { hear(so, n.settings.values ?? {}); for (const t of toasts) n.show(t); return; }
             for (const t of [...toasts.filter((x) => !x.brokenAgents), ...brokeLine(toasts.filter((x) => x.brokenAgents))]) n.show({ ...t, stays: true, windowOnly: true });
