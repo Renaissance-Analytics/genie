@@ -103,12 +103,11 @@ if (mode === 'fail') {
     if (!(await js(`document.getElementById('details').getClientRects().length > 0`))) fail('Enter on Show details did not open them');
     await shot('launcher-setup-keys-details.png');
     await laidOut('details open');
-    const said = await js(`document.getElementById('details').textContent`);
-    await js(`document.getElementById('details').textContent = Array.from({ length: 30 }, (_, i) => 'Line ' + (i + 1) + ' of a long reason, with the name of a file that is not the one in the list.').join(String.fromCharCode(10)); true`);
+    await js(`window.detailsWere = document.getElementById('details').textContent; document.getElementById('details').textContent = Array.from({ length: 30 }, (_, i) => 'Line ' + (i + 1) + ' of a long reason, with the name of a file that is not the one in the list.').join(String.fromCharCode(10)); true`);
     await sleep(200);
     await shot('launcher-setup-long-details.png');
     await laidOut('long details open');
-    await js(`document.getElementById('details').textContent = ${JSON.stringify(said)}; true`);
+    await js(`document.getElementById('details').textContent = window.detailsWere; true`);
     await focusTo('fail-close', 8);
     await key(' ', 32, ' ');
     console.log('### setup-cdp=PASS the failure screen: the failed step marked, plain words, Get the installer and Close, the launcher\'s words under Show details, opened and closed by keyboard');
