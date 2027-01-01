@@ -66,7 +66,7 @@ describe('the columns', () => {
     });
 
     it('a column with no cards says so', () => {
-        expect(columnOf(html, 'accepted')).toMatch(/data-tynn-empty="accepted"[^>]*>No Slices</);
+        expect(columnOf(html, 'accepted')).toMatch(/data-tynn-empty="accepted"[^>]*>No Slice was accepted in the last 14 days</);
     });
 
     it('a counted column says it counts toward WIP; one that does not, does not', () => {

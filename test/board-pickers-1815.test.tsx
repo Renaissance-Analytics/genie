@@ -8,7 +8,7 @@ import { runTynnBoardAction } from '../src/main/tynn-board-client.js';
 import { TynnBoardTab } from '../src/renderer/components/TynnBoardPanel.js';
 import { TynnHomePanel } from '../src/renderer/components/TynnHomePanel.js';
 import { TynnHomeTab } from '../src/renderer/components/TynnTab.js';
-import { boardJson, card, repoBoardJson } from './tynn-board-fixture.js';
+import { boardJson, card, repoBoardJson, sliceJson } from './tynn-board-fixture.js';
 
 /**
  * Tynn #1815: the board's bar in the Tynn tab offers the repository and the release it is about, as tynn.ai's does: the release

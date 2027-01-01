@@ -753,7 +753,7 @@ function Unread({ reason, onRefresh, ...pickers }: PickersProps & { reason: stri
             <div className="flex"><PickRelease {...pickers} /></div>
             <div className="flex flex-wrap items-center gap-2">
                 <p data-tynn-board-state="error" role="alert" className="text-[var(--warning)]">{reason}</p>
-                {onRefresh ? <Button size="sm" variant="outline" type="button" icon="refresh-cw" data-tynn-board-again="" loading={trying} onClick={() => { void again(); }}>Try again</Button> : null}
+                {onRefresh ? <Button size="sm" type="button" icon="refresh-cw" data-tynn-board-again="" loading={trying} onClick={() => { void again(); }}>Try again</Button> : null}
             </div>
         </div>
     );
@@ -835,7 +835,8 @@ export function TynnBoardTab({ workspaceId, host }: { workspaceId: string; host:
         // Any other failure says nothing of the repository.
         if (!r.ok && r.state === 'signed-out' && at.repo !== undefined && scopeRef.current === at && (await host.read(workspaceId, without(at, 'repo', 'focus'))).ok) {
             if (scopeRef.current !== at) return;
-            setScope(without(at, 'repo', 'focus'));
+            // The release may be taken out at the same moment (its list came): only the repository goes here.
+            setScope((s) => (s.repo === at.repo ? without(s, 'repo', 'focus') : s));
             setGone('That repository is no longer in this project. The board shows all repositories.');
             return;
         }

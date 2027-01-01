@@ -1,6 +1,6 @@
 import { Icon, Sidebar } from '@particle-academy/react-fancy';
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { type BoardOp, type LiveState } from '../../core/tynn-board.js';
+import { readBoardChoice, writeBoardChoice, type BoardOp, type LiveState } from '../../core/tynn-board.js';
 import type { ReleaseKind } from '../../core/release-kind.js';
 import type { ActOutcome } from '../features.js';
 import { PageFollower, readTynnSection, writeTynnSection, TYNN_FIRST_SECTION, TYNN_SECTIONS, type HomeView, type ReleasesView, type TynnPageActionInput, type TynnPageQuery, type TynnPageState, type TynnSectionId, type TynnTabHost } from '../../core/tynn-pages.js';
