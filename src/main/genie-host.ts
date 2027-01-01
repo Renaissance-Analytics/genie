@@ -75,7 +75,8 @@ import { StallWatchdog } from './stall-watchdog.js';
 import { watchHolds } from './hold-stack.js';
 import { HangWatchdog } from './hang-watchdog.js';
 import { CrashStateHost } from './crash-state-host.js';
-import { EXIT_NO_ROOM, noRoom } from '../core/no-room.js';
+import { EXIT_NO_ROOM } from '../core/no-room.js';
+import { noRoomFor } from './disk-room.js';
 import { crashHeader, exitRecordOf, previousRunCause, previousRunRecord, readLifecycleTail, writeCrashRecord } from './crash-records.js';
 import { runningAgentNote } from '../core/crash-record.js';
 import { pluginGuardOption } from './plugin-guard-memory.js';
@@ -4980,7 +4981,7 @@ let neverBegan: (() => void) | null = null;
 let starts = true;
 /** A START THE DISK DID NOT LET THROUGH (Tynn #1852) is no crash, and its exit code says so to the launcher: its log is on that disk too. */
 function endForNoRoom(error: unknown): void {
-    const why = starts ? noRoom(error) : null;
+    const why = starts ? noRoomFor(error, home) : null;
     if (why === null) return;
     say(`the disk with ${home} ${why === 'full' ? 'is full' : 'cannot be written'} (${error instanceof Error ? error.message : String(error)})`);
     neverBegan?.();

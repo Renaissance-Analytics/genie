@@ -16,7 +16,7 @@
 import { OwnPids, WIN, OS, Cdp, alive, check, freePort, openClient, ownHome, refuse, run, since, sleep, step, testMachineOrRefuse, ticksOf, until, wireCall, readOr, readJson } from './launcher-row-lib.mjs';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { chmodSync, closeSync, copyFileSync, cpSync, existsSync, mkdirSync, openSync, rmSync, statfsSync, writeFileSync, writeSync } from 'node:fs';
+import { chmodSync, closeSync, copyFileSync, cpSync, existsSync, mkdirSync, openSync, readdirSync, rmSync, statfsSync, writeFileSync, writeSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -191,6 +191,8 @@ try {
     endOne(killed);
     await until(() => !alive(killed), 20_000);
     for (const p of seen) if (alive(p)) endOne(p);
+    // SQLite's shared files, which it makes anew when they are not there: with the ones a killed host leaves, a start may need no room at all.
+    for (const f of readdirSync(RUNTIME, { recursive: true })) if (f.endsWith('-shm')) rmSync(join(RUNTIME, f), { force: true });
     refused = fillDisk();
     check(refused !== null, '4a. CONTROL: nothing more can be written there', String(refused));
     w = await hostsWindow('killed');

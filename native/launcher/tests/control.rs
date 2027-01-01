@@ -264,6 +264,7 @@ fn a_host_that_finds_no_room_on_its_disk_is_said_with_the_disk_and_what_helps() 
     // Once there is room, the next start is one like any other.
     let out = run(genie_in(&r, &key).arg("ensure-host"));
     assert!(out.status.success(), "{}", text(&out));
+    assert!(genie_launcher::host::stop_host(&r).is_ok(), "the host of this test is ended");
 }
 
 #[test]

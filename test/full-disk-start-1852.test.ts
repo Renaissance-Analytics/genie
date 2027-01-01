@@ -4,6 +4,7 @@ import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { hostDirectory } from '../src/core/host-directory.js';
 import { EXIT_NO_ROOM, noRoom } from '../src/core/no-room.js';
+import { noRoomFor } from '../src/main/disk-room.js';
 import { CLEAN_EXIT_FILE, SAFE_MODE_FILE } from '../src/core/safe-mode.js';
 import { SafeMode } from '../src/main/safe-mode-host.js';
 
@@ -12,13 +13,14 @@ import { SafeMode } from '../src/main/safe-mode-host.js';
  * one that ended before that took it along, so after a full disk the next start was in safe mode and nothing came back by itself.
  * Such a start now leaves everything as it found it: the next one decides as if it had not been.
  */
-const disk = vi.hoisted(() => ({ full: false }));
+const disk = vi.hoisted(() => ({ full: false, code: 'ENOSPC' }));
 vi.mock('node:fs', async (original) => {
     const real = await original<typeof import('node:fs')>();
-    return { ...real, writeFileSync: (...args: Parameters<typeof real.writeFileSync>) => { if (disk.full) throw Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' }); real.writeFileSync(...args); } };
+    return { ...real, writeFileSync: (...args: Parameters<typeof real.writeFileSync>) => { if (disk.full) throw Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' }); real.writeFileSync(...args); },
+        writeSync: ((...args: Parameters<typeof real.writeSync>) => { if (disk.full) throw Object.assign(new Error(disk.code), { code: disk.code }); return real.writeSync(...args); }) as typeof real.writeSync };
 });
 const dirs: string[] = [];
-afterEach(() => { disk.full = false; for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
+afterEach(() => { disk.full = false; disk.code = 'ENOSPC'; for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
 const T0 = Date.UTC(2027, 0, 1, 9, 0, 0);
 const BUILD = '2027.1.1-1', BEFORE = '2026.12.31-1';
 const boot = (dir: string, at: number, pid: number, more: { build?: string; unattended?: boolean } = {}) => SafeMode.open(dir, { now: () => at, pid, untilServed: more.build ?? BUILD, ...(more.unattended ? { unattended: true } : {}) });
@@ -122,6 +124,21 @@ describe('what says that there is no room', () => {
         [new Error('the token could not be saved: ENOSPC: no space left on device, write'), 'full'],
     ])('%s', (error, kind) => { expect(noRoom(error)).toBe(kind); });
     it.each([[new TypeError('x is not a function')], [coded('EACCES')], [coded('EPERM')], [coded('EIO')], [new Error('ENOSPCE')], ['ENOSPC'], [null], [undefined]])('not %s', (error) => { expect(noRoom(error)).toBeNull(); });
+    // Windows: SQLite's shared file cannot grow on a full disk, and it says this.
+    const sqlite = Object.assign(new Error('disk I/O error'), { code: 'ERR_SQLITE_ERROR', errcode: 4874 });
+    it('where SQLite says no more than that it could not write, the disk itself is asked', () => {
+        const dir = fresh();
+        expect(noRoom(sqlite)).toBeNull();
+        expect(noRoomFor(sqlite, dir)).toBeNull();
+        disk.full = true;
+        expect(noRoomFor(sqlite, dir)).toBe('full');
+        expect(noRoomFor(new Error('the knowledge could not be opened', { cause: new Error('disk I/O error') }), dir)).toBe('full');
+        // Any other end of a start is a crash, on a full disk too; and so is a disk that fails.
+        expect(noRoomFor(new TypeError('x is not a function'), dir)).toBeNull();
+        disk.code = 'EIO';
+        expect(noRoomFor(sqlite, dir)).toBeNull();
+        expect(readdirSync(dir)).toEqual([]);
+    });
     it('an error that is its own cause ends', () => { const e = new Error('round') as Error & { cause?: unknown }; e.cause = e; expect(noRoom(e)).toBeNull(); });
 });
 
