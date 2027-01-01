@@ -39,6 +39,11 @@ describe('the room for it', () => {
             expect(what.querySelector('[data-activity-secondary]')?.textContent).toContain('The settings page saves on blur.');
         }
     });
+    it('a workspace gives way to the context only where both stand on one line: alone it has the whole line', () => {
+        const place = (width: number) => drawn(width).querySelector('[data-activity-row="r0"] [data-activity-secondary] [data-activity-workspace-name]')!.parentElement!.className;
+        expect(fitActivityColumns({ width: 702, actions: true }).folded).toEqual(['workspace']); expect(place(702)).not.toContain('max-w-');
+        expect(place(471)).toContain('max-w-[40%]');
+    });
     it('CONTROL: with the agent in its column there is no such line', () => {
         const root = drawn(702);
         expect(root.querySelector('[data-activity-agent-line]')).toBeNull();
