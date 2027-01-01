@@ -119,8 +119,12 @@ describe('one row or two', () => {
 
     it('what would spill out at the left counts as no room too: the remote badge is counted from its right end (Tynn #1737)', () => {
         const flat = HTMLElement.prototype.getBoundingClientRect;
-        HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) { const r = flat.call(this); return this.parentElement?.hasAttribute('data-remote-badge') && !q('[data-title-end]').getAttribute('data-tight')!.includes('words') ? { ...r, left: -20 } as DOMRect : r; };
+        HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) { const r = flat.call(this); return this.parentElement?.hasAttribute('data-remote-badge') && !q('[data-title-end]').getAttribute('data-tight')!.includes('words') ? { ...r, left: -20, width: drawn } as DOMRect : r; };
+        let drawn = 0;
         draw({ remote: { host: 'studio', driver: 'desk', driving: false, locked: false, onDisconnect: () => {} } });
+        // Not drawn: it takes no room, wherever it is said to be.
+        expect(q('[data-title-end]').getAttribute('data-tight')).toBe('');
+        drawn = 40; draw({ route: 'genie://settings/5', remote: { host: 'studio', driver: 'desk', driving: false, locked: false, onDisconnect: () => {} } });
         expect(q('[data-title-end]').getAttribute('data-tight')).toBe('names words');
         for (const at of ['[data-title-end]', '[data-remote-badge]']) expect(q(at).className.split(' ')).toContain('justify-end');
     });

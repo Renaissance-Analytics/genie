@@ -188,8 +188,12 @@ const AWAY = 'pointer-events-none invisible absolute left-0 top-0';
 
 /** The right end in its own words, or with less of them (core/title-fit.ts `TIGHTER`): the first that has room. Its names are cut before. */
 function tighten(end: HTMLElement): void {
-    // What has no room spills to the left where a row is counted from its right end, and `scrollWidth` says nothing of that.
-    const before = (el: Element): boolean => el.firstElementChild !== null && el.firstElementChild.getBoundingClientRect().left < el.getBoundingClientRect().left + (Number.parseFloat(getComputedStyle(el).paddingLeft) || 0) - 1;
+    // What has no room spills to the left where a row is counted from its right end, and `scrollWidth` says nothing of that. What is
+    // not drawn has its place at 0 and spills nowhere.
+    const before = (el: Element): boolean => {
+        const first = [...el.children].map((child) => child.getBoundingClientRect()).find((at) => at.width > 0);
+        return first !== undefined && first.left < el.getBoundingClientRect().left + (Number.parseFloat(getComputedStyle(el).paddingLeft) || 0) - 1;
+    };
     const over = (el: Element): boolean => el.scrollWidth > el.clientWidth + 1 || before(el);
     for (let n = 0; n <= TIGHTER.length; n += 1) {
         end.setAttribute('data-tight', TIGHTER.slice(0, n).join(' '));
