@@ -144,7 +144,7 @@ describe('the read: the overview, the list (by kind), and each waiting release\'
     it('reads at the contract\'s doors, labels each released card with its kind, and puts a release in review with its decision', async () => {
         const { p, calls } = ports({
             [`${P}/releases/overview`]: { status: 200, body: OVERVIEW },
-            [`${P}/releases`]: { status: 200, body: LIST },
+            [`${P}/releases?limit=100`]: { status: 200, body: LIST },
             [`${P}/releases/v3/decision`]: { status: 200, body: DRAFT },
         });
         const r = await readTynnReleases(p, 'ws1', {});
@@ -152,7 +152,7 @@ describe('the read: the overview, the list (by kind), and each waiting release\'
         const view = (r as { ok: true; view: ReleasesView }).view;
         expect(calls).toEqual([
             { path: `${P}/releases/overview`, method: 'GET' },
-            { path: `${P}/releases`, method: 'GET' },
+            { path: `${P}/releases?limit=100`, method: 'GET' },
             { path: `${P}/releases/v3/decision`, method: 'GET' },
         ]);
         expect(view.kind).toBeNull();
@@ -164,24 +164,24 @@ describe('the read: the overview, the list (by kind), and each waiting release\'
         const hotfixes = { ...LIST, data: LIST.data.filter((x) => x.release_kind === 'hotfix') };
         const { p, calls } = ports({
             [`${P}/releases/overview`]: { status: 200, body: OVERVIEW },
-            [`${P}/releases?kind=hotfix`]: { status: 200, body: hotfixes },
+            [`${P}/releases?kind=hotfix&limit=100`]: { status: 200, body: hotfixes },
         });
         const r = await readTynnReleases(p, 'ws1', { kind: 'hotfix' });
         const view = (r as { ok: true; view: ReleasesView }).view;
-        expect(calls.map((c) => c.path)).toEqual([`${P}/releases/overview`, `${P}/releases?kind=hotfix`]);
+        expect(calls.map((c) => c.path)).toEqual([`${P}/releases/overview`, `${P}/releases?kind=hotfix&limit=100`]);
         expect(view.kind).toBe('hotfix');
         expect(view.releases.map((x) => x.id)).toEqual(['v2']);
         expect(view.waiting).toEqual([]);
         // Anything else is no kind: Tynn is asked for every release.
-        const any = ports({ [`${P}/releases/overview`]: { status: 200, body: OVERVIEW }, [`${P}/releases`]: { status: 200, body: { data: [] } } });
+        const any = ports({ [`${P}/releases/overview`]: { status: 200, body: OVERVIEW }, [`${P}/releases?limit=100`]: { status: 200, body: { data: [] } } });
         await readTynnReleases(any.p, 'ws1', { kind: 'everything' });
-        expect(any.calls.map((c) => c.path)).toEqual([`${P}/releases/overview`, `${P}/releases`]);
+        expect(any.calls.map((c) => c.path)).toEqual([`${P}/releases/overview`, `${P}/releases?limit=100`]);
     });
 
     it('a decision Tynn will not give is said on that release\'s card; the page still reads', async () => {
         const { p } = ports({
             [`${P}/releases/overview`]: { status: 200, body: OVERVIEW },
-            [`${P}/releases`]: { status: 200, body: LIST },
+            [`${P}/releases?limit=100`]: { status: 200, body: LIST },
             [`${P}/releases/v3/decision`]: { status: 422, body: { message: 'This release has no repository to decide for.' } },
         });
         const view = ((await readTynnReleases(p, 'ws1', {})) as { ok: true; view: ReleasesView }).view;

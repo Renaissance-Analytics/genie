@@ -32,12 +32,12 @@ const RELEASES = {
 describe('reading a page of the tab', () => {
     it('reads Releases for the workspace\'s own project, at the overview with the product asked for, then the release list (PM GC-3)', async () => {
         const LIST = { ok: true, type: 'release.list', version: 1, meta: { count: 1 }, data: [{ id: 'r1', number: '2.0.0', title: 'Cutover', status: 'released', release_kind: 'roadmap', updated_at: '2026-12-01T10:00:00Z' }] };
-        const { p, calls } = ports({ status: 404, body: {} }, { paths: { '/api/v1/projects/p1/releases/overview?product=prod1': { status: 200, body: RELEASES }, '/api/v1/projects/p1/releases': { status: 200, body: LIST } } });
+        const { p, calls } = ports({ status: 404, body: {} }, { paths: { '/api/v1/projects/p1/releases/overview?product=prod1': { status: 200, body: RELEASES }, '/api/v1/projects/p1/releases?limit=100': { status: 200, body: LIST } } });
         const r = await readTynnPage(p, 'w1', 'releases', { product: 'prod1' });
         expect(r).toMatchObject({ ok: true, page: 'releases', view: { totalSlices: 2, kind: null, waiting: [], releases: [{ id: 'r1', kind: 'roadmap', sliceCount: 2, slicesAccepted: 2, top: [{ number: '#1099', state: 'accepted' }] }] } });
         expect(calls).toEqual([
             { path: '/api/v1/projects/p1/releases/overview?product=prod1', method: 'GET' },
-            { path: '/api/v1/projects/p1/releases', method: 'GET' },
+            { path: '/api/v1/projects/p1/releases?limit=100', method: 'GET' },
         ]);
     });
 

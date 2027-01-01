@@ -198,7 +198,7 @@ describe('7E chat drafts through the admitted local door', () => {
         expect(await bridge.chatDrafts!.readFile(randomUUID())).toBeNull(); await bridge.chatDrafts!.save('agent_a', null); expect(await bridge.chatDrafts!.load()).toEqual({});
     });
     it('a remote bridge exposes no workstation draft port', async () => {
-        const f = await fixture(), remote = await f.client({ kind: 'relay', label: 'owner', isOwner: true, workspaceId: null, readonly: false }); expect(remote.bridge.chatDrafts).toBeUndefined();
+        const f = await fixture(), remote = await f.client({ kind: 'relay', label: 'owner', isOwner: true, workspaceId: null, readonly: false, station: 'ws_laptop' }); expect(remote.bridge.chatDrafts).toBeUndefined();
     });
     it('all five native handlers/preload paths/inventory rows retire together', () => {
         for (const path of ['src/main/main.ts', 'src/main/preload.ts', 'src/core/ipc-inventory.ts']) {

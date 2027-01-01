@@ -24,7 +24,7 @@ const CALLERS: Record<string, Caller> = {
 function harness(over: { verdict?: 'allowed' | 'denied'; refuse?: string } = {}) {
     const roster = [rec('a1', 'atlas'), rec('a2', 'wren')];
     const asked: Array<{ caller: string; action: string; detail: string }> = [];
-    const registered: Array<{ workspaceId: string; provider: string; name: string; purpose: string }> = [];
+    const registered: Array<{ workspaceId: string; provider: string; name: string; purpose: string; createdBy: string }> = [];
     const deps: AgentToolsDeps = {
         resolveCaller: (key) => CALLERS[key] ?? null,
         roster: () => roster,
@@ -57,7 +57,8 @@ describe('what createAgent does', () => {
         const h = harness();
         const out = parse(await h.call('k-atlas', { name: 'scout', provider: 'codex', instructions: 'Review PRs.' }));
         expect(h.asked).toEqual([{ caller: 'atlas', action: 'agents.create', detail: 'Create a new agent “scout” (codex) in tynn — instructions: Review PRs.' }]);
-        expect(h.registered).toEqual([{ workspaceId: 'tynn', provider: 'codex', name: 'scout', purpose: 'Review PRs.' }]);
+        // `createdBy`: whose agent it is (Tynn #1033).
+        expect(h.registered).toEqual([{ workspaceId: 'tynn', provider: 'codex', name: 'scout', purpose: 'Review PRs.', createdBy: 'a1' }]);
         expect(out).toMatchObject({ ok: true, name: 'scout', address: 'tynn:claude:scout' });
     });
 

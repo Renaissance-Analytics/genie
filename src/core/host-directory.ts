@@ -14,7 +14,7 @@ import { remoteFromSearch } from './remote-window.js';
  *
  * Pure: the window draws what this returns (renderer/components/HostDirectoryScreen.tsx).
  */
-export const HOST_DIRECTORY_EMPTY = 'No host on this computer. Pick a host, or add one.';
+export const HOST_DIRECTORY_EMPTY = 'No host on this computer, and none paired with it.';
 
 export type InstallProfile = 'both' | 'client';
 

@@ -124,7 +124,7 @@ stop_clients "$BCODE"
 echo "--- 3. A's client beside B's host"
 start_client "$A" '' "$PORT_A"
 node scripts/host-directory-cdp.mjs "$PORT_A" "$OUT" host-directory-empty-linux.png | tee "$OUT/empty.out" || fail 'the empty directory was not photographed (above)'
-node -e 'const r=JSON.parse(process.argv[1]);process.exit(r.empty==="No host on this computer. Pick a host, or add one."&&r.add?0:1)' "$(rows_of "$OUT/empty.out")" || fail "the empty state is $(rows_of "$OUT/empty.out")"
+node -e 'const r=JSON.parse(process.argv[1]);process.exit(r.empty==="No host on this computer, and none paired with it."&&r.add?0:1)' "$(rows_of "$OUT/empty.out")" || fail "the empty state is $(rows_of "$OUT/empty.out")"
 printf '{"hosts":["wss://studio.example:7443","ws://10.0.0.5:7443"]}' >"$A/.genie/runtime/device-hosts.json"
 node scripts/host-directory-cdp.mjs "$PORT_A" "$OUT" host-directory-paired-linux.png reload | tee "$OUT/paired.out" || fail 'the paired directory was not photographed (above)'
 node -e 'const r=JSON.parse(process.argv[1]);process.exit(r.rows.map(x=>x.id).join(",")==="wss://studio.example:7443,ws://10.0.0.5:7443"&&r.rows.every(x=>x.state==="paired")?0:1)' "$(rows_of "$OUT/paired.out")" || fail "the paired rows are $(rows_of "$OUT/paired.out")"
