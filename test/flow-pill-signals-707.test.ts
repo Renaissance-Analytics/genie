@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { flowPillSignals, type PillFlow } from '../src/core/flow-pill-signals.js';
 
@@ -28,4 +29,10 @@ describe('flowPillSignals', () => {
         ], NOW);
         expect(out.flowsEnded).toEqual([]);
     });
+});
+
+it('genie-host, where flows run, says them to every window, and again at each change (Tynn #1737)', () => {
+    const host = readFileSync('src/main/genie-host.ts', 'utf8');
+    expect(/setSignals\(\(\) => \(\{([^]*?)\n {4}\}\)\)/.exec(host)?.[1]).toMatch(/flowsRunning: hostFlows[.]list\(\)[.]filter[^]*[.]{3}flowPillSignals\(hostFlows[.]list\(\)/);
+    expect(host).toMatch(/flowsService[.]onEvent\(\(\) => \{ phoneTouch\(\); \}\)/);
 });

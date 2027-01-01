@@ -625,6 +625,7 @@ export function TitleBar(props: TitleBarProps) {
                     style={{ width: `${fit.badge.width}px` }}
                     className={`flex shrink-0 items-center justify-end rounded-md bg-[var(--warning)]/15 py-0.5 font-mono text-[11px] text-[var(--warning)] ${fit.badge.small ? 'gap-x-1 px-1.5' : 'gap-x-2 px-2'}`}
                 >
+                    {/* A Fancy button grows and shrinks over 200 ms: here only its colour may take time, or its neighbours move (Tynn #1737). */}
                     {/* What may be long or go stands left of the buttons, and has the room that they leave. */}
                     <span className="flex min-w-0 flex-1 items-center gap-x-2">
                         <span title={remoteBadge(remote.host)} className="min-w-0 truncate font-semibold">{remoteBadge(remote.host)}</span>
@@ -637,7 +638,7 @@ export function TitleBar(props: TitleBarProps) {
                                     aria-label={`${remote.host}: version and update`}
                                     // no-drag on the button itself (Tynn #686): in the bar's drag region a click is the OS's.
                                     title={remote.update.behind ? `${remote.host}: an update is available` : `${remote.host}: version and update`}
-                                    className="[-webkit-app-region:no-drag] flex shrink-0 items-center gap-1 whitespace-nowrap rounded border border-[var(--warning)]/40 px-1.5 py-0 font-sans text-[11px] font-medium text-[var(--warning)] hover:bg-[var(--warning)]/20">
+                                    className="[-webkit-app-region:no-drag] flex shrink-0 items-center gap-1 whitespace-nowrap rounded border border-[var(--warning)]/40 px-1.5 py-0 font-sans text-[11px] font-medium text-[var(--warning)] transition-colors hover:bg-[var(--warning)]/20">
                                     {remote.update.behind ? <><Icon name="download" size="xs" /><span className={fit.badge.update ? '' : 'hidden'}>Update available</span></> : <Icon name="chevron-down" size="xs" />}
                                 </Button>
                             </Popover.Trigger>
@@ -648,20 +649,20 @@ export function TitleBar(props: TitleBarProps) {
                     ) : null}
                     {remote.agentMail !== undefined ? <AgentMailButton host={remote.host} ask={remote.agentMail}
                         // Room for its count from the start, so that the count pushes nothing aside.
-                        className={`[-webkit-app-region:no-drag] justify-center shrink-0 whitespace-nowrap rounded border border-[var(--warning)]/40 px-1.5 py-0 font-sans text-[11px] font-medium text-[var(--warning)] hover:bg-[var(--warning)]/20 ${fit.badge.small ? 'min-w-[60px]' : 'min-w-[68px]'}`} /> : null}
+                        className={`[-webkit-app-region:no-drag] justify-center shrink-0 whitespace-nowrap rounded border border-[var(--warning)]/40 px-1.5 py-0 font-sans text-[11px] font-medium text-[var(--warning)] transition-colors hover:bg-[var(--warning)]/20 ${fit.badge.small ? 'min-w-[60px]' : 'min-w-[68px]'}`} /> : null}
                     {/* One place, in px (a letter's width changes when its font arrives), for the button and for what stands there without it. */}
                     <span data-remote-control="" className="flex w-[88px] shrink-0 items-center justify-center whitespace-nowrap font-sans">
                         {fixed !== null ? <span data-remote-says="" className="text-[var(--fg-3)]">{fixed}</span> : remote.onTakeControl ? (
                             <Button size="xs" type="button" data-action="take-control" title={takes} aria-label={takes} onClick={remote.onTakeControl}
                                 // no-drag: in the bar's drag region a click is the OS's.
-                                className="[-webkit-app-region:no-drag] w-full shrink-0 justify-center whitespace-nowrap rounded border border-[var(--warning)]/40 px-1.5 py-0 font-sans text-[11px] font-medium text-[var(--warning)] hover:bg-[var(--warning)]/20">
+                                className="[-webkit-app-region:no-drag] w-full shrink-0 justify-center whitespace-nowrap rounded border border-[var(--warning)]/40 px-1.5 py-0 font-sans text-[11px] font-medium text-[var(--warning)] transition-colors hover:bg-[var(--warning)]/20">
                                 Take control
                             </Button>
                         ) : null}
                     </span>
                     {remote.onDisconnect ? (
                         <Button size="xs" type="button" data-action="disconnect-host" aria-label={`Disconnect from ${remote.host}`} title={`Disconnect from ${remote.host}`} onClick={remote.onDisconnect}
-                            className="[-webkit-app-region:no-drag] shrink-0 whitespace-nowrap rounded border border-[var(--warning)]/40 px-1.5 py-0 font-sans text-[11px] font-medium text-[var(--warning)] hover:bg-[var(--warning)]/20">
+                            className="[-webkit-app-region:no-drag] shrink-0 whitespace-nowrap rounded border border-[var(--warning)]/40 px-1.5 py-0 font-sans text-[11px] font-medium text-[var(--warning)] transition-colors hover:bg-[var(--warning)]/20">
                             {/* By the window's width alone, never by what else the bar holds: then it would change its place with that. */}
                             {fit.badge.small ? <Icon name="log-out" size="xs" /> : 'Disconnect'}
                         </Button>

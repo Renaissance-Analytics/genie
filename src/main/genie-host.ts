@@ -395,6 +395,7 @@ import { CatalogService } from './catalog-host.js';
 import { GAppBook } from './gapps-host.js';
 import { GAppServer } from './gapp-server.js';
 import { setOfferedFlowKinds } from '../core/flow-canvas.js';
+import { flowPillSignals } from '../core/flow-pill-signals.js';
 import { catalogFlowKinds } from '../core/catalog-projections.js';
 import { hostCatalog } from './genie-catalog.js';
 import { CAP_UPDATED_ON_TYNN, UPDATED_ON_TYNN, capability, catalogCapabilities, remoteOffer } from '../core/protocol-version.js';
@@ -3459,10 +3460,11 @@ async function main(): Promise<void> {
     // That they stopped or run again, and who is signed in: neither is written in them.
     councilNotices.onChange(councilsChanged);
     void tynnOpening.then((account) => { account.onChange(councilsChanged); councilsChanged(); }, () => {});
-    // What this host can measure itself: mail agents have not collected, the OS agent working, and GitHub blocking (its own
-    // GitHub account, Tynn #959). Flows in flight are the window's to say (Tynn #551 notes it); with no window they read none.
+    // What this host can measure itself: the flows in flight (they run here, and each window's title bar shows them: Tynn #707,
+    // #1737), mail agents have not collected, the OS agent working, and GitHub blocking (its own GitHub account, Tynn #959).
     phoneRegistry.setSignals(() => ({
-        flowsRunning: 0,
+        flowsRunning: hostFlows.list().filter((f) => f.inFlight).length,
+        ...flowPillSignals(hostFlows.list(), Date.now()),
         uncollectedMail: hostRegistry.listAgents().reduce((n, a) => n + own.inbox.unread(a.id).length, 0),
         githubBlocked: (githubAccountNow?.view().signal ?? null) !== null,
         osAgentWorking: (() => { const os = hostRegistry.listAgents().find(isOsAgent); return os ? host.probe(os.id)?.turnState === 'working' : false; })(),
@@ -3489,6 +3491,7 @@ async function main(): Promise<void> {
     kept.onNotice(() => { phoneTouch(); });
     playwrightInstaller.onChange(() => { phoneTouch(); });
     stalledTurns.onChange(() => { phoneTouch(); });
+    flowsService.onEvent(() => { phoneTouch(); });
     stores.onEvent((event) => { if (event.store === 'registry') void phoneRegistry.refresh(); else phoneTouch(); });
     // The registry was written (P7): a workspace added, or pointed at another folder, is looked at now.
     stores.onEvent((event) => { if (event.store === 'registry') { void missingWorkspaces.check(); } });

@@ -69,6 +69,12 @@ describe('the badge of the other machine', () => {
         // The words of the narrow bar leave nothing beside another button that could change its width.
         for (const at of ['[data-action="agent-mail"]', '[data-remote-control]', '[data-action="disconnect-host"]']) expect(q(at)!.outerHTML).not.toContain('data-tight');
     });
+    it('a button of it is as wide as it will be at once: only its colour takes time', async () => {
+        await draw(STATES.find(([what]) => what === 'nobody drives')![1]);
+        const buttons = [...document.querySelectorAll('[data-remote-badge] button')];
+        expect(buttons.length).toBeGreaterThan(2);
+        for (const b of buttons) expect([b.getAttribute('data-action'), b.className.split(' ').filter((c) => c.startsWith('transition'))]).toEqual([b.getAttribute('data-action'), ['transition-colors']]);
+    });
     it('has one width, whoever has control and however full the bar is, so nothing left of it moves', async () => {
         await draw();
         const seen = () => `${q('[data-remote-badge]')!.className} ${q('[data-remote-badge]')!.style.width}`, was = seen();
