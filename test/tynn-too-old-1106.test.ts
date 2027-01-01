@@ -379,13 +379,13 @@ describe('remote access and sign-in read "update Genie", never "unreachable"', (
             account: () => ({ host: () => HOST, status: () => status, request: async () => { throw new TynnTooOldError(status.tooOld); } }) as never,
             workstation: { identity: async () => ({ workstationId: 'ws_me', fingerprint: 'fp' }), ensure: async () => ({ ok: true, workstationId: 'ws_me' }) as never, legacyDone: async () => null },
             enabled: () => true,
-            readRole: async () => null,
+            readOwn: async () => ({ answered: false, words: 'no answer (HTTP 426)' }),
             start: () => ({ status: () => ({ state: 'off' }), stop: () => {}, revalidate: async () => {}, judge: () => {} }),
             onChange: () => {},
         };
         const service = new RelayHostService(ports);
         await service.register();
-        expect(service.status().workstation).toEqual({ registered: false, reason: tooOldReason('2.0.0-beta.68'), role: null });
+        expect(service.status().workstation).toEqual({ registered: false, reason: tooOldReason('2.0.0-beta.68') });
     });
 
     it('Settings reads it: integrations.tynn.tooOld, and no second "message" line', () => {

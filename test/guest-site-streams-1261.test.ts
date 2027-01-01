@@ -36,11 +36,12 @@ const thumbprint = (jwk: { crv: string; kty: string; x: string }) => createHash(
 function mintGrant(claims: Record<string, unknown>): string {
     const b64 = (v: unknown) => Buffer.from(JSON.stringify(v)).toString('base64url');
     const head = b64({ alg: 'EdDSA', typ: 'wsgrant+jwt', kid: 'tynn-1' });
-    const body = b64({ aud: WS_ID, exp: Math.floor(Date.now() / 1000) + 300, jti: 'g1', sub: 'user_2', name: 'wren', aud_role: 'pilot', ...claims });
+    const body = b64({ aud: WS_ID, exp: Math.floor(Date.now() / 1000) + 300, jti: 'g1', sub: 'user_2', name: 'wren', ...claims });
     return `${head}.${body}.${sign(null, Buffer.from(`${head}.${body}`), tynnKey.privateKey).toString('base64url')}`;
 }
 
-const OWNER = { sub: 'user_1', name: 'olive', src: 'owner', cap: 'control', scope: ['host:all'] };
+/** The owner, on a registered computer of their own. */
+const OWNER = { sub: 'user_1', name: 'olive', src: 'owner', src_ws: 'ws_olive', cap: 'control', scope: ['host:all'] };
 const ONE = { src: 'invite', cap: 'control', scope: ['workspace:shared'] };
 const WHOLE = { src: 'grant', cap: 'control', scope: ['host:all'] };
 

@@ -4,7 +4,6 @@
  * person does on Tynn, `tynn` (its folder) and `act` (a PHP script that does it, by name).
  */
 import { spawnSync } from 'node:child_process';
-import { createHmac, randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { request } from 'node:http';
 
@@ -26,21 +25,4 @@ export async function askReal(method, path, body, version) {
 export function onTynn(what, ...args) {
     const r = spawnSync('php', [REAL.act, what, ...args], { cwd: REAL.tynn, encoding: 'utf8', timeout: 60_000 });
     if (r.status !== 0) throw new Error(`on Tynn: ${what} failed: ${(r.stderr || r.stdout || String(r.error)).trim().slice(-300)}`);
-}
-
-const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
-/** An authenticator app: a secret of its own, and the code of this moment (RFC 6238, 6 digits, 30 s). */
-export function authenticator() {
-    const secret = [...randomBytes(32)].map((b) => LETTERS[b % 32]).join('');
-    const bits = [...secret].map((c) => LETTERS.indexOf(c).toString(2).padStart(5, '0')).join('');
-    const key = Buffer.from(bits.match(/.{8}/g).map((b) => parseInt(b, 2)));
-    return {
-        secret,
-        code() {
-            const step = Buffer.alloc(8);
-            step.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30_000)));
-            const h = createHmac('sha1', key).update(step).digest(), at = h[19] & 15;
-            return String((h.readUInt32BE(at) & 0x7fffffff) % 1_000_000).padStart(6, '0');
-        },
-    };
 }

@@ -537,7 +537,7 @@ describe('no value is said anywhere: a log line, an outcome, an error, a refusal
 
 describe('the summary says whether genie-host’s keychain can keep secrets, and GitHub’s block', () => {
     it('said from the host’s own reading; read from the wire fail closed', () => {
-        expect(hostSummaryOf([], [], [], { workstationRole: 'pilot', tynnAccountKey: null, keychainReady: true, githubBlocked: true })).toMatchObject({ keychainReady: true, githubBlocked: true });
+        expect(hostSummaryOf([], [], [], { tynnAccountKey: null, keychainReady: true, githubBlocked: true })).toMatchObject({ keychainReady: true, githubBlocked: true });
         expect(hostSummaryOf([], [], [])).toMatchObject({ keychainReady: false, githubBlocked: false });
         expect(EMPTY_HOST_SUMMARY).toMatchObject({ keychainReady: false, githubBlocked: false });
         const base = { terminals: [], armedFlows: [], scheduledTasks: [], processes: [], services: [], sites: [] };
