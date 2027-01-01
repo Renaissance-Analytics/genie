@@ -341,7 +341,12 @@ describe('a chat that is gone: the new one opens with what Genie recorded', { ti
         expect(w.notices()).toContain(SAID);
         // In the chat, where the person reads, not only in the work stream.
         expect(w.host.rowsFor(w.id).flatMap((r) => (r.event.kind === 'notice' && r.event.message === SAID ? [r.event.chat] : []))).toEqual([true]);
-        expect(w.notices()).toContain('Context carried from Genie\'s record (1 turn)');
+        // One line for it, which opens to the exact text the agent was given: no second one beside the message that carried it.
+        const opened = w.host.rowsFor(w.id).flatMap((r) => (r.event.kind === 'notice' && r.event.carried ? [{ says: r.event.message, turns: r.event.carried.turns, text: r.event.carried.text }] : []));
+        expect(opened.map((o) => [o.says, o.turns])).toEqual([[SAID, 1]]);
+        carriesTheRecord(opened[0]!.text);
+        expect(w.text(1)[0]!.startsWith(opened[0]!.text)).toBe(true);
+        expect(w.notices().filter((n) => n.startsWith('Context carried'))).toEqual([]);
         // The person's own words are theirs alone, and the next message carries nothing.
         const yours = w.host.rowsFor(w.id).flatMap((r) => (r.event.kind === 'message' && r.event.speaker === 'you' ? [r.event.text] : []));
         expect(yours.at(-1)).toBe('Ship it');

@@ -138,14 +138,14 @@ export function SkillsAndCommands({ extensions: reported, provider, initialQuery
                             <ul className="flex flex-col">
                                 {group.items.map((c) => {
                                     const opened = open.includes(c.name);
-                                    const about = c.description || 'No description.';
+                                    const about = c.description;
                                     return (
                                         <li key={c.name} data-command={c.name} className={`flex min-w-0 items-baseline gap-x-3 ${outcome?.name === c.name && busy !== c.name ? 'flex-wrap gap-y-0.5' : ''} border-b border-[var(--border-1)]/50 py-1 text-[12px]`}>
-                                            <span data-command-name="" className="max-w-[45%] shrink-0 break-all font-mono text-[var(--fg-1)]">/{c.name}</span>
-                                            {/* The part that gives way. A click opens the whole text; hover shows it too. */}
-                                            <Button size="xs" variant="ghost" type="button" data-command-about="" title={about} aria-expanded={opened} onClick={() => setOpen((now) => (now.includes(c.name) ? now.filter((n) => n !== c.name) : [...now, c.name]))} className={`h-auto min-w-0 flex-1 justify-start p-0 text-left font-sans text-[12px] font-normal text-[var(--fg-3)] ${opened ? 'whitespace-normal break-words' : 'truncate'}`}>
+                                            <span data-command-name="" className={`${about ? 'max-w-[45%] shrink-0' : 'min-w-0 flex-1'} break-all font-mono text-[var(--fg-1)]`}>/{c.name}</span>
+                                            {/* The part that gives way. A click opens the whole text; hover shows it too. With nothing to say there is none. */}
+                                            {about ? <Button size="xs" variant="ghost" type="button" data-command-about="" title={about} aria-expanded={opened} onClick={() => setOpen((now) => (now.includes(c.name) ? now.filter((n) => n !== c.name) : [...now, c.name]))} className={`h-auto min-w-0 flex-1 justify-start p-0 text-left font-sans text-[12px] font-normal text-[var(--fg-3)] ${opened ? 'whitespace-normal break-words' : 'truncate'}`}>
                                                 {about}
-                                            </Button>
+                                            </Button> : null}
                                             {c.source ? <span data-command-kind={c.source} className="shrink-0 text-[11px] text-[var(--fg-4)]">{c.source}</span> : null}
                                             {/* Its switch (Tynn #1114): a skill only; a command is the CLI's own and has none. */}
                                             {onSetSkill && skillOn.has(c.name) ? (
