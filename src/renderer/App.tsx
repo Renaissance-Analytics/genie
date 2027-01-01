@@ -434,7 +434,7 @@ function ownWindowBridge(): GenieBridge | undefined {
  * DRIVING ANOTHER MACHINE (§6.8). One client at a time; its bridge replaces the local one while
  * connected; the token a PIN pairing mints is remembered per host in this device's own storage.
  */
-function useRemote(): { client: RemoteClient | null; shownAt: string | null; state: RemoteState | null; remembered: string[]; known: KnownHost[]; bound: string | null; boundEntered: string | null; connect: (input: { host: string; pin: string; label: string; entered?: string }) => Promise<boolean>; disconnect: () => void; reconnect: () => void; /** Why the connection ended that is being made again; `null` when none is. */ returning: string | null; /** Known: this window has the machine updated. */ restarts: boolean; lockedOut: LockedOut | null; forget: (url: string) => void; upgrade: HostUpgradeStep | null; upgradeHost: () => void; hostUpdate: RemoteHostUpdate; tynnWorkstations: TynnWorkstationList | null; reloadTynnWorkstations: () => void; recheckTynnWorkstations: () => void; tynnRefresh: ConnectProgress; boundName: string | null; relayConnect: RelayConnect; takeControl: () => Promise<void>; clearRefusal: () => void; url: string | null; agentMail: AskAgentMail | undefined } {
+function useRemote(): { client: RemoteClient | null; shownAt: string | null; state: RemoteState | null; remembered: string[]; known: KnownHost[]; bound: string | null; boundEntered: string | null; connect: (input: { host: string; pin: string; label: string; entered?: string }) => Promise<boolean>; disconnect: () => void; reconnect: () => void; /** Why the connection ended that is being made again; `null` when none is. */ returning: string | null; /** The machine that Reconnect brings back; `null` where it cannot. */ returnsTo: string | null; /** Known: this window has the machine updated. */ restarts: boolean; lockedOut: LockedOut | null; forget: (url: string) => void; upgrade: HostUpgradeStep | null; upgradeHost: () => void; hostUpdate: RemoteHostUpdate; tynnWorkstations: TynnWorkstationList | null; reloadTynnWorkstations: () => void; recheckTynnWorkstations: () => void; tynnRefresh: ConnectProgress; boundName: string | null; relayConnect: RelayConnect; takeControl: () => Promise<void>; clearRefusal: () => void; url: string | null; agentMail: AskAgentMail | undefined } {
     const [client, setClient] = useState<RemoteClient | null>(null);
     // The address `client` was dialled at.
     const [clientAt, setClientAt] = useState<string | null>(null);
@@ -549,6 +549,8 @@ function useRemote(): { client: RemoteClient | null; shownAt: string | null; sta
     const tynnSilent = useRef(false);
     /** The last dial over the tailnet failed for something only the person can do, such as typing the PIN (Tynn #1763). */
     const asksPerson = useRef(false);
+    /** The machine this window was connected to and can be again with one press; `null` once only a PIN helps. Each dial starts from a state that names none (Tynn #1736). */
+    const [returnsTo, setReturnsTo] = useState<string | null>(null);
     /**
      * THE CONNECTION THIS WINDOW STANDS BY, OR THE DIAL FOR ONE (Tynn #1736). Another dial, or Disconnect, puts its own in this place before
      * it closes the one before, so what this window closes itself is never taken for a loss, and a dial that was overtaken brings nothing.
@@ -574,6 +576,7 @@ function useRemote(): { client: RemoteClient | null; shownAt: string | null; sta
             if (wasUp || !s.connected || standing.current !== mine) return;
             wasUp = true;
             leaving.current = false;
+            setReturnsTo(s.host);
             if (tynn) hostRedial.up(); else redial.up();
         });
         transport.onClose(() => {
@@ -645,6 +648,7 @@ function useRemote(): { client: RemoteClient | null; shownAt: string | null; sta
                 const auth = deviceAuth(pin, label, pairedNow.current, url.url);
                 if (!auth) {
                     asksPerson.current = true;
+                    setReturnsTo(null);
                     const lastRefusal = unmoved.current.includes(url.url)
                         ? 'This device is paired with that machine, and this machine’s keychain has not taken the pairing yet. Unlock it, then try again.'
                         : 'type the PIN shown on that machine — this device has not paired with it yet';
@@ -675,6 +679,7 @@ function useRemote(): { client: RemoteClient | null; shownAt: string | null; sta
                 else {
                     const reason = transport.closedBecause() ?? r.reason;
                     asksPerson.current = /not paired/i.test(reason);
+                    if (asksPerson.current) setReturnsTo(null);
                     setState((s) => ({ ...(s ?? EMPTY_REMOTE), lastRefusal: reason }));
                 }
                 // Locked there (Tynn #1351): this window tries again by itself, also when it was never up. A Take Over window has its ticket once.
@@ -873,6 +878,7 @@ function useRemote(): { client: RemoteClient | null; shownAt: string | null; sta
         // A Tynn workstation's Retry starts its reconnect over (Tynn #651): a skew found then keeps dialling until it is updated.
         reconnect: () => { void reconnectHost(); },
         returning,
+        returnsTo,
         restarts,
         lockedOut,
         upgrade,
@@ -2791,7 +2797,7 @@ function DesktopApp({ bridge }: AppProps) {
             workstations={remote.tynnWorkstations}
             onOpenWorkstation={(w: TynnWorkstationRow) => openRemoteHost(`relay:${w.id}`, bridge, typeof window === 'undefined' ? undefined : window.genie, (u) => { void remote.connect({ host: u, pin: '', label: '' }); }, w.name).then(() => leaveDeadWay(w.id))}
             onOpenSurface={() => setConnectDialog('other')}
-            other={<ConnectRemote state={remote.state} remembered={remote.remembered} onConnect={(i) => { void remote.connect({ ...i, entered: i.host }); }} onDisconnect={remote.disconnect} known={remote.known} onForgetHost={remote.forget} onReconnect={remote.reconnect} onOpenHost={(url: string) => openRemoteHost(url, bridge, typeof window === 'undefined' ? undefined : window.genie, (u) => { void remote.connect({ host: u, pin: '', label: '' }); })} tynnWorkstations={remote.tynnWorkstations} onOpenWorkstation={(w: TynnWorkstationRow) => openRemoteHost(`relay:${w.id}`, bridge, typeof window === 'undefined' ? undefined : window.genie, (u) => { void remote.connect({ host: u, pin: '', label: '' }); }, w.name)} onOpenLink={() => setConnectDialog('link')} onRefresh={remote.reloadTynnWorkstations} onRecheck={remote.recheckTynnWorkstations} refresh={remote.tynnRefresh} />}
+            other={<ConnectRemote state={remote.state} remembered={remote.remembered} onConnect={(i) => { void remote.connect({ ...i, entered: i.host }); }} onDisconnect={remote.disconnect} known={remote.known} onForgetHost={remote.forget} onReconnect={remote.reconnect} returnsTo={remote.returnsTo} onOpenHost={(url: string) => openRemoteHost(url, bridge, typeof window === 'undefined' ? undefined : window.genie, (u) => { void remote.connect({ host: u, pin: '', label: '' }); })} tynnWorkstations={remote.tynnWorkstations} onOpenWorkstation={(w: TynnWorkstationRow) => openRemoteHost(`relay:${w.id}`, bridge, typeof window === 'undefined' ? undefined : window.genie, (u) => { void remote.connect({ host: u, pin: '', label: '' }); }, w.name)} onOpenLink={() => setConnectDialog('link')} onRefresh={remote.reloadTynnWorkstations} onRecheck={remote.recheckTynnWorkstations} refresh={remote.tynnRefresh} />}
             openLink={typeof window === 'undefined' ? undefined : window.genie?.tynnNetwork?.openLink}
             onWindowOpened={typeof window === 'undefined' ? undefined : window.genie?.tynnNetwork?.onWindowOpened}
             refresh={remote.tynnRefresh}
@@ -2826,7 +2832,7 @@ function DesktopApp({ bridge }: AppProps) {
                 ) : (
                     <>
                         <h1 className="text-sm font-semibold">Connecting to {tailnetHost}…</h1>
-                        <ConnectRemote state={remote.state} remembered={[remote.boundEntered ?? remote.bound]} onConnect={(i) => { void remote.connect({ ...i, entered: i.host }); }} onDisconnect={remote.disconnect} onReconnect={remote.reconnect} upgrade={remote.upgrade} />
+                        <ConnectRemote state={remote.state} remembered={[remote.boundEntered ?? remote.bound]} onConnect={(i) => { void remote.connect({ ...i, entered: i.host }); }} onDisconnect={remote.disconnect} onReconnect={remote.reconnect} returnsTo={remote.returnsTo} upgrade={remote.upgrade} />
                     </>
                 )}
                 {connectingTo}
@@ -2925,7 +2931,7 @@ function DesktopApp({ bridge }: AppProps) {
             onOpenConnectOther={() => setConnectDialog('other')}
             remoteConnect={{
                 state: remote.state, remembered: remote.remembered, onConnect: remote.connect, onDisconnect: remote.disconnect,
-                known: remote.known, onForgetHost: remote.forget, onReconnect: remote.reconnect,
+                known: remote.known, onForgetHost: remote.forget, onReconnect: remote.reconnect, returnsTo: remote.returnsTo,
                 onUpgradeHost: remote.upgradeHost, upgrade: remote.upgrade,
                 // Its own window when this Genie can open one (Genie 1's remote.open); else this window connects.
                 onOpenHost: (url: string) => openRemoteHost(url, bridge, typeof window === 'undefined' ? undefined : window.genie, (u) => { void remote.connect({ host: u, pin: '', label: '' }); }),

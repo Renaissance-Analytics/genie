@@ -3071,6 +3071,8 @@ export interface RemoteConnectProps {
     readonly onOpenHost?: ((url: string) => void) | undefined;
     /** Forget a host and its token: the next connection needs the PIN again. */
     readonly onForgetHost?: ((url: string) => void) | undefined;
+    /** The machine this window was connected to, which one press brings back; the state of a dial that failed may not name it any more. */
+    readonly returnsTo?: string | null | undefined;
     /** This window's link to its host dropped: connect again with the token it holds. */
     readonly onReconnect?: (() => void) | undefined;
     /** The clock "last connected" is read against (tests pass a fixed one). */
@@ -3110,7 +3112,7 @@ function upgradeWords(step: HostUpgradeStep, host: string): string {
  * "DRIVE ANOTHER MACHINE" — a host, a PIN (or a remembered token), a label for this screen. While
  * connected: who you are driving and Disconnect. A refusal from the host is shown where it was caused.
  */
-export function ConnectRemote({ state, remembered, onConnect, onDisconnect, known = [], onOpenHost, onForgetHost, onReconnect, now = Date.now(), onUpgradeHost, upgrade = null, tynnWorkstations = null, onOpenWorkstation, onRecheck }: RemoteConnectProps) {
+export function ConnectRemote({ state, remembered, onConnect, onDisconnect, known = [], onOpenHost, onForgetHost, onReconnect, returnsTo = null, now = Date.now(), onUpgradeHost, upgrade = null, tynnWorkstations = null, onOpenWorkstation, onRecheck }: RemoteConnectProps) {
     const [opening, openWorkstation] = useOpenProgress(onOpenWorkstation);
     const button = 'rounded-lg border border-[var(--border-1)] px-2.5 py-1 text-[13px]';
     // Edits of its files that are not saved are on this device (Tynn #1360): forgetting it loses them, so that is asked first.
@@ -3134,8 +3136,9 @@ export function ConnectRemote({ state, remembered, onConnect, onDisconnect, know
         );
     }
     // The link to a host dropped (Genie 1's remote.reconnect): one click back, with the token this device holds.
-    const reconnect = state !== null && !state.connected && state.host && onReconnect ? (
-        <Button size="xs" type="button" data-action="reconnect" onClick={onReconnect} className={button}>Reconnect to {state.host}</Button>
+    const back = state?.host ?? returnsTo;
+    const reconnect = state !== null && !state.connected && back && onReconnect ? (
+        <Button size="xs" type="button" data-action="reconnect" onClick={onReconnect} className={button}>Reconnect to {back}</Button>
     ) : null;
     // THE KNOWN HOSTS (Genie 1's remote.known): each opens in its own window; Forget drops it and its token.
     const list = known.length > 0 ? (
