@@ -539,8 +539,13 @@ try {
         }
         await go('genie://dashboard', 'dashboard');
 
-        // ANSWERED: by a real press.
+        // ANSWERED: by a real press, once it was read down to its end: before that its answers are held (Tynn #1744).
         await sleep(1_500);
+        const held = () => page.evaluate(() => ({ ok: document.querySelector('[data-approval-toast] [data-approval-option][data-tone="ok"]')?.disabled ?? null, more: Boolean(document.querySelector('[data-approval-toast] [data-action="card-read-on"]')) }));
+        const unread = await held(); let presses = 0;
+        for (; presses < 40 && (await held()).ok; presses += 1) { await press('[data-approval-toast] [data-action="card-read-on"]'); await sleep(200); }
+        const readDown = await held();
+        check('held-until-read', unread.ok === true && unread.more && presses > 1 && readDown.ok === false, 'the answers are held until the long command was read down to its end', { unread, readDown, presses });
         await press('[data-approval-toast] [data-approval-option][data-tone="ok"]');
         now = await until('the answer', async () => { const o = await over(); return [...o.cards, ...o.lines].every((x) => x.id !== ASK) ? o : null; }, 20_000).catch(over);
         check('answered', one(now) && now.lines.length === 1 && waiting.every((id) => [...now.cards, ...now.lines].some((x) => x.id === id)), 'the approval is gone, the next card is open, and the two still wait', now);

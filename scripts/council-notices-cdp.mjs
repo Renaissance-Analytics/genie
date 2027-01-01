@@ -417,10 +417,10 @@ async function cards() {
     check(one.title && one.answers.length > 0 && one.answers.every(Boolean), '2h-its-first-line-and-all-its-answers-are-in-view', JSON.stringify(one));
     check(one.held.every(Boolean) && one.more, '2h-its-answers-are-held-and-it-says-there-is-more-to-read', JSON.stringify(one));
     await shot('2-one-opened-in-the-list');
-    // Read down with "More to read": the answers stay where they are, and can be pressed at the end.
+    // Read down with "More to read": the answers stay where they are, and can be pressed at the end. The card's own lower border is the 1px.
     let read_ = one;
     for (let i = 0; i < 20 && read_.held.some(Boolean); i += 1) { await click(`[data-approval-toast="${last}"] [data-action="card-read-on"]`); await sleep(250); read_ = await opened(last); }
-    check(!read_.held.some(Boolean) && read_.answers.every(Boolean) && JSON.stringify(read_.y) === JSON.stringify(one.y), '2h-read-to-its-end-they-are-pressed-where-they-were', JSON.stringify(read_));
+    check(!read_.held.some(Boolean) && read_.answers.every(Boolean) && read_.y.length === one.y.length && read_.y.every((y, i) => Math.abs(y - one.y[i]) <= 1), '2h-read-to-its-end-they-are-pressed-where-they-were', JSON.stringify(read_));
     await shot('2-one-opened-in-the-list-read');
     await click(`[data-approval-toast="${last}"] [data-approval-show-all="less"]`); await sleep(400);
     const ran = await pressed(folded.id, folded.options.find((o) => o.tone === 'ok')?.id ?? '');
