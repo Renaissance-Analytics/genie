@@ -1,6 +1,10 @@
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { cutMoveItem, moveToldItem, type MoveRecord, type MoveTold } from '../src/core/workspace-move.js';
 import type { TreeManifest } from '../src/main/workspace-move-copy.js';
+import { fixGitPaths } from '../src/main/workspace-move-fixups.js';
 import { WorkspaceMoves, type WorkspaceMovePorts } from '../src/main/workspace-move-host.js';
 
 /**
@@ -285,6 +289,7 @@ describe('what the person can say to a half copy', () => {
     });
 });
 
+type W = ReturnType<typeof world>['w'];
 /** A record as a host that is gone left it, and the next host. */
 async function found(record: Partial<MoveRecord>, before: (w: ReturnType<typeof world>['w']) => void, sameDisk = false) {
     const { w, host } = world(sameDisk);
@@ -301,12 +306,14 @@ describe('every file was there, and the two are not the same any more', () => {
     it.each(['fixing', 'switched'] as const)('before the switch (written: %s): no switch, nothing in the trash, and the notice says what differs', async (step) => {
         const { w, item } = await found({ step }, (x) => { x.differs = DIFFERS; });
         expect([w.path, w.asleep, w.running, [...w.disk]]).toEqual([OLD, false, true, [[OLD, 3], [NEW, 3]]]);
-        expect(w.events.filter((e) => /^(trash|remove|setPath|fix)/.test(e))).toEqual([]);
+        expect(w.events.filter((e) => /^(trash|remove|setPath)/.test(e))).toEqual([]);
+        // A worktree outside the workspace may name the copy by now: it names the original again, before anything runs there.
+        expect(w.events.filter((e) => /^(fix|wake)/.test(e))).toEqual([`fix ${NEW} -> ${OLD}`, `wake in ${OLD} with p1`]);
         expect(item().why).toBe(`${DIFFERS} So Genie did not switch to the new folder. orbit runs from ${OLD}, as before. The copy is at ${NEW}: 3 files, 30 B.`);
     });
     it('it was woken in its old folder since: agents work there, so it stays there', async () => {
         const { w, item } = await found({}, (x) => { x.asleep = false; x.running = true; });
-        expect([w.path, w.events]).toEqual([OLD, []]);
+        expect([w.path, w.events]).toEqual([OLD, [`fix ${NEW} -> ${OLD}`]]);
         expect(item().why).toMatch(/^It was woken in its old folder before the move was finished[.]/);
     });
     it('after the switch: it runs from the new folder, and the old one stays where it is, which is said', async () => {
@@ -321,8 +328,61 @@ describe('every file was there, and the two are not the same any more', () => {
         let pressed: unknown = null;
         next.moves.onChange((s) => { if (s.phase === 'verifying' && pressed === null) { pressed = s.cancellable; w.differs = 'aborted'; void next.moves.cancel('orbit'); } });
         await next.moves.takeUp();
-        expect([pressed, w.path, w.asleep]).toEqual([true, OLD, false]);
+        expect([pressed, w.path, w.asleep, w.names]).toEqual([true, OLD, false, OLD]);
+        expect(w.events.filter((e) => e.startsWith('fix'))).toEqual([`fix ${NEW} -> ${OLD}`]);
         expect(cutMoveItem(next.moves.cut()[0]!, 'orbit').why).toMatch(/^You cancelled this move[.]/);
+    });
+});
+
+describe('what names the unused copy is turned back (a worktree an agent made outside the workspace)', () => {
+    it.each([['gone', (x: W) => { x.disk.delete(NEW); }], ['not to be seen', (x: W) => { x.away = ['/srv/other']; }]] as const)('the new folder is %s', async (_what, before) => {
+        const { w } = await found({ step: 'fixing' }, before);
+        expect([w.path, w.asleep, w.events[0]]).toEqual([OLD, false, `fix ${NEW} -> ${OLD}`]);
+    });
+    it('CONTROL: cut before any of it was changed, nothing is turned back', async () => {
+        const { w } = await found({ step: 'copying' }, () => {});
+        expect(w.events.filter((e) => e.startsWith('fix'))).toEqual([]);
+    });
+    it('on a disk: its .git file names the original again, and not the copy that can go to the trash', async () => {
+        const dir = await mkdtemp(join(tmpdir(), 'genie-cut-1778-'));
+        try {
+            const original = join(dir, 'orbit'), copy = join(dir, 'other', 'orbit'), outside = join(dir, 'outside');
+            await mkdir(join(original, '.git', 'worktrees', 'feat'), { recursive: true }); await mkdir(outside);
+            await writeFile(join(original, '.git', 'worktrees', 'feat', 'gitdir'), `${join(outside, '.git')}\n`);
+            await writeFile(join(outside, '.git'), `gitdir: ${join(copy, '.git', 'worktrees', 'feat')}\n`);
+            await fixGitPaths({ target: original, from: copy, to: original, gitMarkers: ['.git'] });
+            const names = (await readFile(join(outside, '.git'), 'utf8')).replace('gitdir:', '').trim();
+            expect(join(names)).toBe(join(original, '.git', 'worktrees', 'feat'));
+        } finally { await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 }); }
+    });
+});
+
+describe('a rename, and something wrote a file into the old folder before Genie started again', () => {
+    it.each(['fixing', 'switched'] as const)('written: %s. It goes on in the new folder, and the files in the old one are said, not touched', async (step) => {
+        const { w, moves } = await found({ method: 'rename', step }, (x) => { x.disk.set(OLD, 1); }, true);
+        expect([w.path, w.asleep, w.running, w.names, [...w.disk]]).toEqual([NEW, false, true, NEW, [[OLD, 1], [NEW, 3]]]);
+        expect(w.events.filter((e) => /^(trash|remove|rename)/.test(e))).toEqual([]);
+        expect([moves.cut(), w.records.size]).toEqual([[], 0]);
+        expect(moveToldItem(moves.told()[0]!, 'orbit').why).toContain(`There are files at ${OLD} again`);
+    });
+    it.each([['while the folder was renamed', { step: 'renaming' }, true], ['while it was put back', { step: 'back' }, true], ['and it was woken there since', { step: 'fixing' }, false]] as const)('%s: both folders are named, neither is taken for the workspace, and the move is kept', async (_what, record, asleep) => {
+        const { w, moves, item, host } = await found({ method: 'rename', ...record }, (x) => { x.disk.set(OLD, 1); x.asleep = asleep; }, true);
+        expect([w.path, w.asleep, w.events, [...w.disk], w.records.get('orbit')?.step]).toEqual([OLD, asleep, [], [[OLD, 1], [NEW, 3]], record.step]);
+        expect(moves.told()).toEqual([]);
+        expect(item()).toMatchObject({ title: 'Workspace move not finished: orbit', answer: { options: [{ id: 'look', label: 'Look again' }, { id: 'leave', label: 'Forget this move' }] } });
+        for (const folder of [OLD, NEW]) expect(item().why).toContain(folder);
+        // The next start says it again. With the stray files out of the way, "Look again" finishes the move.
+        const next = host(); await next.moves.takeUp();
+        expect([next.moves.cut()[0]?.what, w.events]).toEqual(['both', []]);
+        w.disk.delete(OLD);
+        expect(await next.moves.answerCut('orbit', 'look')).toEqual({ ok: true });
+        await next.moves.settled('orbit'); await tick();
+        expect([w.path, w.asleep, next.moves.cut(), w.records.size]).toEqual([NEW, false, [], 0]);
+    });
+    it.each(['gone', 'away'] as const)('and the new folder is %s: it does not open in the old one, and the notice names the new one', async (how) => {
+        const { w, item } = await found({ method: 'rename', step: 'fixing' }, (x) => { x.disk.set(OLD, 1); if (how === 'gone') x.disk.delete(NEW); else x.away = ['/srv/other']; }, true);
+        expect([w.path, w.asleep, w.events, w.records.size]).toEqual([OLD, true, [], 1]);
+        expect(item()).toMatchObject({ title: 'Workspace move waits for a disk: orbit', why: expect.stringContaining(`Genie cannot find ${NEW}.`) });
     });
 });
 
@@ -382,6 +442,8 @@ describe('a disk that is not there', () => {
         await one.moves.settled('orbit'); await tick();
         expect([one.w.path, one.moves.cut()]).toEqual([NEW, []]);
         const two = await found({ step: 'fixing' }, (x) => { x.away = ['/srv/work']; });
+        // The copy is whole there, and nothing else names it once this is forgotten.
+        expect(two.item().detail).toContain(`"Forget this move" changes no file: what was copied to ${NEW} stays there.`);
         expect(await two.moves.answerCut('orbit', 'leave')).toEqual({ ok: true });
         expect([two.moves.cut(), two.w.records.size, two.w.events]).toEqual([[], 0, []]);
     });
