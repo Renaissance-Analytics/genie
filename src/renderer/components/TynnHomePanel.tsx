@@ -5,6 +5,7 @@ import { FormRefused, useSend } from '../typed.js';
 import type { LiveState } from '../../core/tynn-board.js';
 import { SLICE_STATE_LABEL } from '../../core/slice-state.js';
 import { HOME_FIELDS, HOME_RANGES, type ChartData, type HomeDashboard, type HomeDetails, type HomeSection, type HomeView, type TynnPageActionInput, type TynnPageQuery, type TynnPageState } from '../../core/tynn-pages.js';
+import { releaseChoices, type PickableRelease } from '../../core/release-picker.js';
 import { plainDay } from '../day.js';
 import { ReleasePicker } from './ReleasePicker.js';
 import { LiveMark, OpLine } from './TynnBoardPanel.js';
@@ -30,6 +31,10 @@ export interface TynnHomePanelProps {
     /** Shipped releases are offered too. */
     readonly shipped?: boolean | undefined;
     readonly onShipped?: ((on: boolean) => void) | undefined;
+    /** The project's list of releases; without one (not read yet, or not readable) the page's own are offered. */
+    readonly releases?: readonly PickableRelease[] | null | undefined;
+    readonly releasesUnread?: string | null | undefined;
+    readonly onLoadReleases?: (() => void) | undefined;
 }
 
 const TASK_STATUSES = [
@@ -113,8 +118,9 @@ function verdictLine(f: NonNullable<HomeDashboard['release']>['forecast'], veloc
     ].join('');
 }
 
-function Dashboard({ d, onQuery, shipped = false, onShipped }: { d: HomeDashboard } & Pick<TynnHomePanelProps, 'onQuery' | 'shipped' | 'onShipped'>) {
+function Dashboard({ d, onQuery, shipped = false, onShipped, releases, releasesUnread, onLoadReleases }: { d: HomeDashboard } & Pick<TynnHomePanelProps, 'onQuery' | 'shipped' | 'onShipped' | 'releases' | 'releasesUnread' | 'onLoadReleases'>) {
     const v = d.release;
+    const offered: readonly PickableRelease[] = releases ?? d.releases;
     const f = v?.forecast;
     const velocity = Number(d.metrics.velocity_avg ?? d.metrics.velocity ?? 0);
     const trend = d.metrics.velocity_trend;
@@ -126,9 +132,9 @@ function Dashboard({ d, onQuery, shipped = false, onShipped }: { d: HomeDashboar
             <div className="flex flex-wrap items-center gap-2">
                 <Pills label="Period" value={String(d.range)} items={HOME_RANGES.map((r) => ({ value: r, label: `${r} days` }))} attr="data-home-range" onPick={(r) => query({ range: r })} />
                 <span className="flex-1" />
-                {d.releases.length + d.shipped.length > 0 ? (
+                {releaseChoices(offered, true).length > 0 ? (
                     <span data-home-release="" className="flex min-w-0 max-w-full flex-[1_1_22rem] justify-end">
-                        <ReleasePicker releases={[...d.releases, ...d.shipped]} chosen={v} shipped={shipped} onPick={(id) => { if (id !== null) query({ release: id }); }} onShipped={(on) => onShipped?.(on)} />
+                        <ReleasePicker releases={offered} chosen={offered.find((r) => r.id === v?.id) ?? v} shipped={shipped} unread={releasesUnread} onOpen={onLoadReleases} onPick={(id) => { if (id !== null) query({ release: id }); }} onShipped={(on) => onShipped?.(on)} />
                     </span>
                 ) : null}
             </div>
@@ -348,7 +354,7 @@ function Details({ d, busy, onSave }: { d: HomeDetails; busy: boolean; onSave: T
 
 const SECTIONS: ReadonlyArray<{ value: HomeSection; label: string }> = [{ value: 'dashboard', label: 'Dashboard' }, { value: 'details', label: 'Details' }];
 
-export function TynnHomePanel({ state, onQuery, onSave, onRetry, live, shipped, onShipped }: TynnHomePanelProps) {
+export function TynnHomePanel({ state, onQuery, onSave, onRetry, live, ...pickers }: TynnHomePanelProps) {
     if (state.state !== 'ready') {
         const line = state.state === 'loading' ? <><Icon name="loader" size="xs" className="animate-spin" /> Reading Tynn…</> : state.state === 'not-linked' ? 'This workspace has no Tynn project.' : state.reason;
         return <p data-tynn-page-state={state.state} className="flex items-center gap-1.5 p-4 text-[12px] text-[var(--fg-3)]">{line}</p>;
@@ -363,7 +369,7 @@ export function TynnHomePanel({ state, onQuery, onSave, onRetry, live, shipped, 
                 <LiveMark live={live} />
             </div>
             {op ? <OpLine op={op} onRetry={op.phase === 'failed' ? onRetry : undefined} /> : null}
-            {view.section === 'dashboard' && view.dashboard ? <Dashboard d={view.dashboard} onQuery={onQuery} shipped={shipped} onShipped={onShipped} /> : null}
+            {view.section === 'dashboard' && view.dashboard ? <Dashboard d={view.dashboard} onQuery={onQuery} {...pickers} /> : null}
             {view.section === 'details' && view.details ? <Details d={view.details} busy={busy} onSave={onSave} /> : null}
         </div>
     );

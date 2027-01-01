@@ -6,6 +6,7 @@ import type { ActOutcome } from '../features.js';
 import { PageFollower, readTynnSection, writeTynnSection, TYNN_FIRST_SECTION, TYNN_SECTIONS, type HomeView, type ReleasesView, type TynnPageActionInput, type TynnPageQuery, type TynnPageState, type TynnSectionId, type TynnTabHost } from '../../core/tynn-pages.js';
 import { FormsOfWorkspace, wasSaved, whenDeleted } from '../kept-forms.js';
 import { deviceStore } from '../device-store.js';
+import { useReleaseList } from '../release-list.js';
 import { TynnBoardTab } from './TynnBoardPanel.js';
 import { TynnFeaturesPanel } from './TynnFeaturesPanel.js';
 import { TynnHomePanel } from './TynnHomePanel.js';
@@ -66,6 +67,8 @@ export function TynnHomeTab({ workspaceId, host }: { workspaceId: string; host: 
     // Kept with what was chosen on the board: whether shipped releases are offered is one wish (Tynn #1815).
     const [shipped, setShipped] = useState(() => readBoardChoice(deviceStore(), workspaceId).shipped);
     const offerShipped = (on: boolean) => { setShipped(on); writeBoardChoice(deviceStore(), workspaceId, { ...readBoardChoice(deviceStore(), workspaceId), shipped: on }); };
+    const { releases, unread, load } = useReleaseList(host, workspaceId);
+    useEffect(() => { void load(); }, [load]);
     const [state, setState] = useState<TynnPageState<HomeView>>({ state: 'loading' });
     const [op, setOp] = useState<BoardOp | null>(null);
     const [lastInput, setLastInput] = useState<TynnPageActionInput | null>(null);
@@ -115,6 +118,9 @@ export function TynnHomeTab({ workspaceId, host }: { workspaceId: string; host: 
             live={live}
             shipped={shipped}
             onShipped={offerShipped}
+            releases={Array.isArray(releases) && releases.length > 0 ? releases : null}
+            releasesUnread={unread}
+            onLoadReleases={load}
         />
     );
 }

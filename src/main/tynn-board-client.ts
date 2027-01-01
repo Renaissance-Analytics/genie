@@ -26,7 +26,7 @@ import {
     type RepositoryOption,
     type SliceRefusalDetail,
 } from '../core/tynn-board.js';
-import { tynnPagePath } from '../core/tynn-pages.js';
+import { decodeEntities, tynnPagePath } from '../core/tynn-pages.js';
 import { readReleaseRows } from './tynn-release-list.js';
 
 /**
@@ -188,7 +188,7 @@ async function readReleases(ports: TynnBoardPorts, projectId: string): Promise<{
         const id = typeof row.id === 'string' ? row.id : null;
         if (id === null) return [];
         const s = (v: unknown) => (typeof v === 'string' ? v : '');
-        return [{ id, number: s(row.number), title: s(row.title), status: s(row.status), kind: row.release_kind === 'hotfix' ? 'hotfix' : 'roadmap' }];
+        return [{ id, number: s(row.number), title: decodeEntities(s(row.title)), status: s(row.status), kind: row.release_kind === 'hotfix' ? 'hotfix' : 'roadmap', releasedAt: typeof row.released_at === 'string' ? row.released_at : null }];
     });
     return { ok: true, releases };
 }

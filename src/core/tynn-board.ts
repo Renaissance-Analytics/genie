@@ -458,8 +458,8 @@ export function startPlan(item: { readonly holder?: BoardClaim | null; readonly 
 
 /** One of the project's eligible claimants (GET /claimants): a member or an agent. */
 export interface Claimant { readonly type: 'user' | 'agent'; readonly id: string; readonly name: string }
-/** A release the board's pickers offer (release.list, PM GC-2): its id, number, title, status and kind. */
-export interface ReleaseOption { readonly id: string; readonly number: string; readonly title: string; readonly status: string; readonly kind: 'roadmap' | 'hotfix' }
+/** A release the board's pickers offer (release.list, PM GC-2): its id, number, title, status and kind, and when it went out (null for one that is not, and where Tynn does not say). */
+export interface ReleaseOption { readonly id: string; readonly number: string; readonly title: string; readonly status: string; readonly kind: 'roadmap' | 'hotfix'; readonly releasedAt?: string | null }
 /** A repository of the project, as the board's picker offers it (Tynn #1815): `owner/name`. */
 export interface RepositoryOption { readonly id: string; readonly name: string }
 /** The project's repositories from the Home's Details (GET /home?section=details), named as the board names one (`owner/name`). */

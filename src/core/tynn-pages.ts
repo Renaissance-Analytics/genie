@@ -326,10 +326,8 @@ export interface HomeDashboard {
     readonly sliceStates: Readonly<Record<string, number>>;
     readonly sparkline: readonly number[];
     readonly charts: { readonly velocity: ChartData; readonly agentActivity: ChartData };
-    /** The current roadmap only (#848): the active release, then any in review, then the upcoming ones in roadmap order. */
+    /** What the page itself knows of the releases: the picker offers them until it has the project's list, and when that cannot be read (Tynn #1815). */
     readonly releases: readonly HomeReleaseRef[];
-    /** The shipped ones, newest first: the picker offers them when asked to (Tynn #1815). */
-    readonly shipped: readonly HomeReleaseRef[];
     readonly release: HomeRelease | null;
     readonly comparison: ReadonlyArray<Readonly<Record<string, unknown>> & { readonly id: string; readonly status: string }>;
     readonly attention: readonly HomeAttention[];
@@ -389,20 +387,11 @@ export function decodeEntities(s: string): string {
 }
 
 export interface HomeReleaseRef { readonly id: string; readonly number: string | null; readonly title: string; readonly status: string }
-/**
- * Tynn #848: the picker's releases are the current roadmap only. tynn.ai's ProjectHome answers `availableReleases` as
- * every active, in-review, accepted and released release, `order` descending (its web dashboard wants the released
- * ones too). Genie keeps the active release(s), then any in review, then the upcoming (`accepted`) ones in roadmap
- * order, which is that order reversed. The released ones stand apart, for the picker's "Include shipped" (Tynn #1815).
- * Anything else (done, archived, draft, rejected) is never offered.
- */
-function roadmapReleases(served: unknown): { readonly releases: HomeReleaseRef[]; readonly shipped: HomeReleaseRef[] } {
-    const all = rows(served).flatMap((v): HomeReleaseRef[] => {
-        const id = str(v.id);
-        return id === null ? [] : [{ id, number: str(v.number), title: decodeEntities(str(v.title) ?? ''), status: str(v.status) ?? '' }];
-    });
-    return { releases: [...all.filter((v) => v.status === 'active'), ...all.filter((v) => v.status === 'review'), ...all.filter((v) => v.status === 'accepted').reverse()], shipped: all.filter((v) => v.status === 'released') };
-}
+/** The Home's `availableReleases`, as they come. Which of them are offered, and in which order, is the picker's to say (release-picker.ts). */
+const homeReleases = (served: unknown): HomeReleaseRef[] => rows(served).flatMap((v): HomeReleaseRef[] => {
+    const id = str(v.id);
+    return id === null ? [] : [{ id, number: str(v.number), title: decodeEntities(str(v.title) ?? ''), status: str(v.status) ?? '' }];
+});
 
 /** The activity list arrives bare from the JSON door, or wrapped in `data` the way Inertia hands the web page a resource collection. */
 const listOf = (v: unknown): Row[] => rows(isRow(v) && Array.isArray(v.data) ? v.data : v);
@@ -435,7 +424,7 @@ function homeDashboard(d: Row): HomeDashboard {
         sliceStates: counts(d.sliceStates),
         sparkline: Array.isArray(d.sparkline) ? d.sparkline.map((n) => (typeof n === 'number' && Number.isFinite(n) ? n : 0)) : [],
         charts: { velocity: chart(charts.velocity), agentActivity: chart(charts.agentActivity) },
-        ...roadmapReleases(d.availableReleases),
+        releases: homeReleases(d.availableReleases),
         release: homeRelease(d.release),
         comparison: rows(d.releaseComparison).flatMap((r) => { const id = str(r.id); return id === null ? [] : [{ ...r, id, status: str(r.status) ?? '' }]; }),
         attention: rows(d.attention).flatMap((a): HomeAttention[] => {
