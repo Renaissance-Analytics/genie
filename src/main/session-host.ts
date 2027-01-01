@@ -482,7 +482,8 @@ export function claudeOptionsFor(record: AgentRecord, cwd: string, resumeSession
  * approve, and each Genie/Tynn tool that acts for the person gates itself. Approving `genie` alone declined the other
  * one Genie had just handed the agent; prism-slave's ledger, 2026-10-22 20:56:36Z: `Codex asked "tynn" for an answer this
  * driver cannot give (form): Allow the tynn MCP server to run tool "project"?. Declined. Set mcpToolApproval for "tynn"
- * to let its tools run without asking.` A server a person wrote by hand lives in Codex's own config.toml, is never in
+ * to let its tools run without asking.` So is an app's server of the workspace (Tynn #1033): the person gave it to this agent, and a
+ * Claude agent runs it unasked as well. A server a person wrote by hand lives in Codex's own config.toml, is never in
  * this list, and keeps Codex's default — prism refuses an approval naming a server it was not given, so with no servers
  * there is nothing to approve. The chosen model goes on thread/start and thread/resume; none = Codex's own.
  */
@@ -941,7 +942,8 @@ const NOT_TOLD = 'The agent was not told to carry on: ';
 interface CutBefore { readonly cut: CutWork; readonly paused: boolean; readonly withNext?: boolean }
 /** `turn`: they are about the turn that was cut, and void when it turns out never to have begun (Tynn #1214). */
 /** `keep`: not a word of Genie's about the run, but a message for the next one that could not be written down yet (Tynn #1535). */
-interface OwedWords { readonly id: string; readonly text: string; readonly by: string | null; readonly turn?: true; keep?: true }
+/** `cut`: they say that its turn was cut, with whatever else. */
+interface OwedWords { readonly id: string; readonly text: string; readonly by: string | null; readonly turn?: true; readonly cut?: true; keep?: true }
 
 /** Every helper a cut run's work names: those cut, those that were over with work of their own, and those that started one of its tasks. */
 const helpersIn = (cut: CutWork): ReadonlySet<string> => new Set([...cut.subagents.flatMap((s) => [s.id, s.owner ?? s.id]), ...(cut.over ?? []).map((s) => s.id), ...cut.tasks.flatMap((t) => t.owner ?? [])]);
@@ -1059,6 +1061,7 @@ export class SessionHost {
     readonly #markGenieWords: ((agentId: AgentId) => void) | undefined;
     readonly #prepareMcpServers: ((record: AgentRecord, cwd: string, signal: AbortSignal) => Promise<readonly McpServer[]>) | undefined;
     readonly #builtInMcpServers: readonly McpServer[];
+    readonly #appMcpServersFor: ((record: AgentRecord) => readonly McpServer[]) | undefined;
     readonly #onTurnNumbered: ((agentId: AgentId, n: number) => void) | undefined;
     readonly #helperLinks: HelperKeep | undefined;
     readonly #onPlan: ((agentId: AgentId, steps: readonly { content: string; status: string }[]) => void) | undefined;
@@ -1202,6 +1205,11 @@ export class SessionHost {
          * (mcpOffFor): off, the provider is not given it at all, so it costs the agent no context. Absent = none.
          */
         builtInMcpServers?: readonly McpServer[];
+        /**
+         * THE MCP SERVERS OF ITS WORKSPACE'S APPS THAT THIS AGENT IS GIVEN (Tynn #1033; core/app-mcp.ts), each where it is now. Asked
+         * before each launch; handed after the servers above and never in place of one of them, and none in a run that is not trusted.
+         */
+        appMcpServersFor?: (record: AgentRecord) => readonly McpServer[];
         /**
          * A turn STARTED and took its number — main writes it to the record (`lastTurn`) for the next start. At the start,
          * not the end: a turn cut off by an exit or a quit had already taken its number, and the next run numbered it again.
@@ -1349,6 +1357,7 @@ export class SessionHost {
         this.#markGenieWords = options.markGenieWords;
         this.#prepareMcpServers = options.prepareMcpServers;
         this.#builtInMcpServers = options.builtInMcpServers ?? [];
+        this.#appMcpServersFor = options.appMcpServersFor;
         this.#onTurnNumbered = options.onTurnNumbered;
         this.#onPlan = options.onPlan;
         this.#helperLinks = options.helperLinks;
@@ -1633,6 +1642,32 @@ export class SessionHost {
         return [...this.#running.keys()];
     }
 
+    /**
+     * WHO GOES ON AFTER A SUDDEN END (Tynn #1745): those that run, those ended in order to be started again whose new run is not up yet, and
+     * those whose start after an update that was called off only waits. `midTurn`: of them, those with a turn in flight that is to go on, or whose
+     * turn was cut and who were not told so yet.
+     */
+    goesOn(): { readonly ids: AgentId[]; readonly midTurn: AgentId[] } {
+        const waits = [...this.#blockedStarts.keys()].filter((id) => this.#waitsToGoOn(id));
+        const ids = [...new Set([...this.#running.keys(), ...this.#startsAgain.keys(), ...waits])];
+        return { ids, midTurn: ids.filter((id) => (this.#running.has(id) ? this.cutsTurn(id) : this.#startsAgain.get(id)?.cut === true) || this.#cutUntold(id)) };
+    }
+    /** That its turn was cut is known here only: its move's new run is still coming up, or the words are neither with a run nor in its chat. */
+    #cutUntold(agentId: AgentId): boolean {
+        const move = this.#cutByMove.get(agentId);
+        return (move?.of.turnCut === true && !move.paused) || [...this.#owedWords.get(agentId) ?? []].some((words) => words.cut === true);
+    }
+    /** Ended for an update that was called off, and its start waits for something short. */
+    #waitsToGoOn(agentId: AgentId): boolean { return this.#blockedStarts.has(agentId) && this.endedForShutdown(agentId); }
+
+    /** Of an agent that was stopped (Tynn #1771): its run is not over yet, or it left programs running, by name; `null` = it is over. */
+    endingOf(agentId: AgentId): { readonly left?: string } | null {
+        if (this.#running.has(agentId)) return null;
+        if (this.#ending.has(agentId)) return {};
+        const left = this.#leftovers.get(agentId);
+        return left ? { left: `${left.slice(0, 3).map((p) => `${p.name} (${p.pid})`).join(', ')}${left.length > 3 ? ` and ${left.length - 3} more` : ''}` } : null;
+    }
+
     /** Whether this agent has a run: one that is up, ending, or that left processes (Tynn #1526). */
     isOpen(agentId: AgentId): boolean { return this.#running.has(agentId) || this.#ending.has(agentId) || this.#leftovers.has(agentId); }
 
@@ -1705,8 +1740,9 @@ export class SessionHost {
         if (this.#shutdownPending) return;
         for (const id of this.#running.keys()) this.#shutdownAgents.add(id);
         this.#shutdownPending = true;
-        // Not up yet since an update that was called off, waiting for a program that is being replaced: it comes back after this one.
-        for (const id of this.#blockedStarts.keys()) if (this.endedForShutdown(id)) this.#returns?.(id, true);
+        // Not up yet since an update that was called off, waiting for a program that is being replaced: it comes back after this one, and the next
+        // Genie tells it to go on. Called off again, this one still has the words.
+        for (const id of this.#blockedStarts.keys()) if (this.#waitsToGoOn(id)) this.#returns?.(id, true, this.#cutUntold(id));
         // Ended over a plugin, and not up again: the same.
         for (const [id, entry] of [...this.#running, ...[...this.#betweenStarts].map(([of, b]) => [of, b.entry] as const)]) if (!entry.session.running && entry.startAgain !== undefined) this.#againAfterwards(id, entry);
         for (const id of this.#startsAgain.keys()) this.#againAfterUpdate(id);
@@ -2022,16 +2058,26 @@ export class SessionHost {
             const off = new Set(mcpOffFor(record, this.#workspaceMcpOffFor?.(record) ?? []));
             return [...servers, ...this.#builtInMcpServers.filter((b) => !off.has(b.name) && !servers.some((s) => sameMcpServer(s, b)))];
         };
-        const mcpServers = withBuiltIn(this.#mcpServersFor?.(record) ?? []);
+        // The app servers of its workspace last (Tynn #1033): none takes the place of one Genie hands over itself.
+        const apps = this.#appMcpServersFor?.(record) ?? [], appNames = new Set<string>();
+        const withApps = (servers: readonly McpServer[]): readonly McpServer[] => {
+            const more = apps.filter((a) => !servers.some((s) => sameMcpServer(s, a)));
+            for (const a of more) appNames.add(a.name);
+            return [...servers, ...more];
+        };
+        const mcpServers = withApps(withBuiltIn(this.#mcpServersFor?.(record) ?? []));
         // CODEX MERGES A SERVER INTO ITS FILES' ENTRY OF THAT NAME (Tynn #1230): beside one that is not Genie's, Genie's own goes by
         // another name. Its files are read at each launch, and everything after this knows the servers by Genie's names.
         let given: CodexGiven | null = null;
-        const handedOver = (servers: readonly McpServer[]): { mcpServers: readonly McpServer[]; mcpHeldOff?: readonly string[]; codexArgs?: readonly string[] } => {
-            if (record.provider !== 'codex') return { mcpServers: servers };
+        // What is off is read once, at the spawn: a server switched off while the start was prepared is not handed over and disabled at
+        // once, which the driver refuses (Tynn #1033).
+        const offNow = (): { workspaceMcpOff: readonly string[]; off: readonly string[] } => { const workspaceMcpOff = this.#workspaceMcpOffFor?.(record) ?? []; return { workspaceMcpOff, off: mcpOffFor(record, workspaceMcpOff) }; };
+        const handedOver = (servers: readonly McpServer[], { workspaceMcpOff, off } = offNow()): { mcpServers: readonly McpServer[]; workspaceMcpOff: readonly string[]; mcpHeldOff?: readonly string[]; codexArgs?: readonly string[] } => {
+            if (record.provider !== 'codex') return { mcpServers: servers, workspaceMcpOff };
             const codexHome = account?.configDir ?? legacyProviderHomes().codex;
-            given = codexGiven(servers, codexConfigFiles(cwd, codexHome), undefined, codexManagedFile(codexHome));
+            given = codexGiven(servers, codexConfigFiles(cwd, codexHome), undefined, codexManagedFile(codexHome), off);
             // An entry Codex would not start with is left out of this start (Tynn #1246).
-            return { mcpServers: given.servers, mcpHeldOff: [...new Set([...given.off, ...given.leftOut.keys()])], codexArgs: codexLeftOutArgs(given.leftOut) };
+            return { mcpServers: given.servers, workspaceMcpOff, mcpHeldOff: [...new Set([...given.off, ...given.leftOut.keys()])], codexArgs: codexLeftOutArgs(given.leftOut) };
         };
         const serviceEnv = this.#serviceEnvFor?.(record.workspaceId) ?? {};
         // Its account's folder follows the main one (Tynn #1182): made ready now, so a change there reaches this start.
@@ -2051,7 +2097,8 @@ export class SessionHost {
             // documented flag or override turns that layer off for one launch, so Codex does not start here until the
             // person trusts the workspace. Claude Code has those flags (claudeTrustOptions) and starts restricted.
             if (untrusted !== null && record.provider === 'codex') throw new McpPreparationError('codexUntrusted');
-            const prepared = this.#prepareMcpServers ? withBuiltIn(await this.#prepareMcpServers(record, cwd, signal)) : mcpServers;
+            const genies = this.#prepareMcpServers ? withBuiltIn(await this.#prepareMcpServers(record, cwd, signal)) : withBuiltIn(this.#mcpServersFor?.(record) ?? []);
+            const ready = untrusted === null ? withApps(genies) : genies;
             if (signal.aborted) throw new Error('Preparation was cancelled.');
             // Before the spawn. What the look could not read counts as one.
             const starting = this.#running.get(record.id), looks = (this.#withoutProjectFilesFor !== undefined || this.#pluginGuard !== undefined) && record.provider === 'claude' && starting !== undefined;
@@ -2098,7 +2145,8 @@ export class SessionHost {
             if (account && (this.#accountReady?.(account) ?? null) !== null) throw new McpPreparationError('accountFolder');
             if (account && untrusted === null && this.#untrustedFilesFor !== undefined) this.#trustedLaunch?.(account, cwd);
             if (record.threadId === null) this.#ranUnasked.delete(record.id);
-            const factory = this.#driverFor(record, cwd, record.threadId, { ...(account ? { account } : {}), ...(read ? { accountKey: read.key } : {}), ...handedOver(prepared), serviceEnv, workspaceMcpOff: this.#workspaceMcpOffFor?.(record) ?? [], ...(untrusted ? { untrusted } : own ? { withoutProject: own } : {}), ...(plugins ? { plugins } : {}), ...(unasked ? { unasked } : this.#ranUnasked.has(record.id) ? { later: true as const } : {}) });
+            const last = offNow(), prepared = ready.filter((s) => !last.off.includes(s.name));
+            const factory = this.#driverFor(record, cwd, record.threadId, { ...(account ? { account } : {}), ...(read ? { accountKey: read.key } : {}), ...handedOver(prepared, last), serviceEnv, ...(untrusted ? { untrusted } : own ? { withoutProject: own } : {}), ...(plugins ? { plugins } : {}), ...(unasked ? { unasked } : this.#ranUnasked.has(record.id) ? { later: true as const } : {}) });
             if (!factory) throw new Error('The provider is unsupported.');
             const current = this.#running.get(record.id);
             if (current) {
@@ -2131,7 +2179,7 @@ export class SessionHost {
             waitingFor = 'the provider to answer';
             startPhase('handshake');
             return factory;
-        }) : this.#driverFor(record, cwd, record.threadId, { ...(account ? { account } : {}), ...handedOver(mcpServers), serviceEnv, workspaceMcpOff: this.#workspaceMcpOffFor?.(record) ?? [] });
+        }) : this.#driverFor(record, cwd, record.threadId, { ...(account ? { account } : {}), ...handedOver(mcpServers), serviceEnv });
         if (!driverFactory) {
             const reason = `Genie cannot run a "${record.provider}" agent. It stays registered and idle.`;
             this.refusals.set(record.id, reason);
@@ -2288,7 +2336,8 @@ export class SessionHost {
             ...(entry.account?.method === 'key' ? { keyRefusal: ((label) => () => keyRefusedWords(this.#accountOn(entry)?.label ?? label))(entry.account.label) } : {}),
             ...(entry.account?.cloud ? { modelUsed: ((place, label) => (model: string) => modelUsedWords(record.model, model, place, label))(entry.account.cloud, entry.account.label) } : {}),
             ...(this.#saveNote ? { saveNote: (room: Headroom | null) => this.#saveNote!(record.provider, this.#readingAccount(entry).accountId, room) } : {}),
-            onMcpServers: (reports) => this.#onMcpServers?.(record.id, reportedAsGiven(reports, given)),
+            // Those of its apps are on its record, and not learnt from what a session says (Tynn #1033).
+            onMcpServers: (reports) => this.#onMcpServers?.(record.id, reportedAsGiven(reports, given).filter((r) => !appNames.has(r.name))),
             onRestartForQueue: () => this.#restartForQueue(record, cwd),
             // An overloaded agent that exited during the wait (Tynn #1060): reloaded on the same conversation, the failed prompt resent.
             onOverloadExited: (failed) => this.#restartToResend(record, cwd, failed),
@@ -2564,7 +2613,7 @@ export class SessionHost {
             if (!started?.ok && !this.#blockedStarts.has(id)) this.#betweenStarts.delete(id);
             if (started && !started.ok && !this.#blockedStarts.has(id)) this.notComingBack(id);
             if (started?.ok && asked.how.says) this.notice(id, asked.how.says.words, { chat: true, ...(asked.how.says.level ? { level: asked.how.says.level } : {}) });
-            if (started && (asked.how.why === 'settings' || asked.how.why === 'called-off')) void (started.ok ? this.deliverOwed(id) : this.#blockedStarts.has(id) ? Promise.resolve() : this.#didNotStart(id, started.reason)).catch(() => undefined);
+            if (started && (asked.how.why === 'settings' || asked.how.why === 'called-off' || asked.how.why === 'account-move-back')) void (started.ok ? this.deliverOwed(id) : this.#blockedStarts.has(id) ? Promise.resolve() : this.#didNotStart(id, started.reason)).catch(() => undefined);
             this.#emit(id);
         }
         for (const [id, entry] of [...this.#running]) {
@@ -3521,11 +3570,11 @@ export class SessionHost {
     }
 
     /** What the agent is owed goes to this run, and then what its move ended: with its next message when it did nothing, or the person had stopped it. */
-    async #carryOn(agentId: AgentId, entry: Running, words: string | null, cut: Pick<CutBefore, 'paused' | 'withNext'> | undefined, turn = false): Promise<void> {
+    async #carryOn(agentId: AgentId, entry: Running, words: string | null, cut: (CutBefore & { readonly of: MoveCut }) | undefined, turn = false): Promise<void> {
         const paused = cut?.paused === true;
         if ((paused || cut?.withNext === true) && words !== null) this.#holdForNext(entry, words, 'Genie told it what the move ended.');
         // Owed before anything here can fail.
-        else if (words !== null) this.#owe(agentId, words, 'genie', turn);
+        else if (words !== null) this.#owe(agentId, words, 'genie', turn, cut?.of.turnCut === true);
         // What was sent while it came up waits in this run already.
         this.#releaseWork(entry);
         await this.deliverOwed(agentId, undefined, paused ? (by) => by === 'you' : undefined);
@@ -3842,7 +3891,14 @@ export class SessionHost {
     /** A move left no run to tell: what it cut is owed, in the agent's chat, to its next Restart. Not to one the person had stopped. */
     async #keepCut(agentId: AgentId, fresh?: boolean): Promise<void> {
         const owed = this.#oweCut(agentId, fresh);
-        if (owed !== null) await this.#inOrder(agentId, () => this.#keepWords(agentId, owed));
+        if (owed === null) return;
+        if (!this.#blockedStarts.has(agentId)) { await this.#inOrder(agentId, () => this.#keepWords(agentId, owed)); return; }
+        // Its start only waits for something short: carried to that run, here or in the next Genie, which so need not say it again (Tynn #1745).
+        owed.keep = true;
+        const again = this.#startsAgain.get(agentId);
+        if (again) again.cut = false;
+        await this.#writeKept(agentId, owed.id, owed.text, owed.by, null, owed).catch(() => { /* still owed: that start is handed it, or it is written before Genie ends */ });
+        this.#emit(agentId);
     }
 
     #oweCut(agentId: AgentId, fresh?: boolean): OwedWords | null {
@@ -3850,11 +3906,11 @@ export class SessionHost {
         this.#cutByMove.delete(agentId);
         if (!cut || cut.paused) return null;
         const of = { ...cut.of, ...(fresh === undefined ? {} : { fresh }) }, words = cutWorkWords(cut.cut, of);
-        return words === null ? null : this.#owe(agentId, words, 'genie', onlyTheTurn(cut.cut, of));
+        return words === null ? null : this.#owe(agentId, words, 'genie', onlyTheTurn(cut.cut, of), of.turnCut);
     }
 
-    #owe(agentId: AgentId, text: string, by: string | null, turn = false): OwedWords {
-        const words: OwedWords = { id: randomUUID(), text, by, ...(turn ? { turn: true as const } : {}) };
+    #owe(agentId: AgentId, text: string, by: string | null, turn = false, cut = turn): OwedWords {
+        const words: OwedWords = { id: randomUUID(), text, by, ...(turn ? { turn: true as const } : {}), ...(cut ? { cut: true as const } : {}) };
         const owed = this.#owedWords.get(agentId);
         if (owed) owed.add(words); else this.#owedWords.set(agentId, new Set([words]));
         return words;
@@ -4321,7 +4377,7 @@ export class SessionHost {
      */
     deliverOwed(agentId: AgentId, then?: { text: string; by: string; turn?: true }, only?: (by: string | null) => boolean, kept = false): Promise<number> {
         // `then` (the word to carry on after a Restart cut a turn) goes AFTER what was owed. Owed from here on, whatever fails below.
-        if (then) this.#owe(agentId, then.text, then.by, then.turn);
+        if (then) { this.#owe(agentId, then.text, then.by, then.turn, true); this.#emit(agentId); }
         // A Restart ended the move's new run before it was up: this run is told what the move cut.
         const here = this.#running.get(agentId);
         if (here && here.sayRunning !== true && this.#cutByMove.has(agentId) && (!this.#moving.has(agentId) || this.#moveStarted.has(agentId))) this.#oweCut(agentId);
@@ -4588,7 +4644,7 @@ export class SessionHost {
     /** `notice` in the chat, also for an agent that does not run: into its record, where its chat reads it. */
     async tell(agentId: AgentId, message: string): Promise<void> {
         if (this.notice(agentId, message, { chat: true })) return;
-        await this.settled();
+        await this.settled(agentId);
         await openAgentThread(this.#store(), agentId).record([{ kind: 'notice', level: 'warning', message, chat: true, [RUN_FIELD]: randomUUID() }]);
         this.#histories.delete(agentId);
         this.#emit(agentId);
@@ -4871,14 +4927,15 @@ export class SessionHost {
             if (between) this.#stopBetween(agentId, between, cutting);
             // Both may hold: ended for a new setting, and an update began before its new run.
             const waited = this.#stopInWait(agentId), taken = !between && this.#takenOver(agentId);
-            return waited || taken || (this.#waitingStarts?.stop(agentId) ?? false) || between !== undefined;
+            const left = options.again !== true && options.ending !== true && this.#endLeft(agentId);
+            return waited || taken || (this.#waitingStarts?.stop(agentId) ?? false) || between !== undefined || left;
         }
         // Started again after an update that was called off, and stopped before it was handed what was kept.
         if (options.ending !== true && options.ready !== true && !(options.again === true && this.#shutdownPending) && !this.#moving.has(agentId) && this.#endedReady.delete(agentId)) void this.#keptBecomes(agentId, 'undelivered').catch(() => undefined);
 
         if (options.again === true) {
             const { session } = entry, move = this.#moving.has(agentId) ? this.#cutByMove.get(agentId) : undefined;
-            this.#startsAgain.set(agentId, { tries: 0, taken: 0, accepts: entry.accepts, cut: move ? move.of.turnCut : (session.inTurn && !session.limitIdle) || (options.setting === true && !session.running && (entry.startAgain?.cut ?? entry.midTurn === true)), failed: options.failed });
+            this.#startsAgain.set(agentId, { tries: 0, taken: 0, accepts: entry.accepts, cut: move ? move.of.turnCut && !move.paused : (this.cutsTurn(agentId) && !session.limitIdle) || (options.setting === true && !session.running && (entry.startAgain?.cut ?? entry.midTurn === true)), failed: options.failed });
         }
         // A grace only for a provider that can end on its own, and never at quit or upgrade (`graceful: false`).
         const graceMs = options.graceful !== false && gracefulEndFor(entry.provider) ? this.#stopGraceMs : 0;
@@ -4933,6 +4990,37 @@ export class SessionHost {
         }
         if (this.#shutdownPending) this.#againAfterUpdate(agentId);
         this.#emit(agentId);
+        return true;
+    }
+
+    /** Stop pressed again on one whose last stop left programs running (Tynn #1771): those are ended again, each only if it is still the same one. */
+    #endLeft(agentId: AgentId): boolean {
+        const left = this.#leftovers.get(agentId);
+        if (!left || this.#ending.has(agentId)) return false;
+        const tree = this.#processTree ?? systemProcessTree;
+        const look = async (): Promise<readonly ProcessInfo[] | null> => (tree.read ? tree.read().catch(() => null) : tree.snapshot());
+        const ending = (async (): Promise<StopVerdict> => {
+            let still: readonly ProcessInfo[] = left;
+            for (let attempt = 0; attempt < 4; attempt += 1) {
+                const now = await look();
+                if (now === null) break;
+                still = stillRunning(left, now);
+                if (still.length === 0) return { verified: true, ended: left.length };
+                if (attempt === 3) break;
+                if (tree.reap) await tree.reap(still, now); else tree.killTree(still, now);
+                await new Promise((r) => setTimeout(r, 250));
+            }
+            return { verified: false, reason: `Still running after the stop: ${describeProcesses(still)}.`, survivors: still };
+        })().catch((): StopVerdict => ({ verified: false, reason: 'They could not be ended.', survivors: left }));
+        this.#ending.set(agentId, ending);
+        this.#emit(agentId);
+        void ending.then((verdict) => {
+            this.#ending.delete(agentId);
+            this.#verdicts.set(agentId, verdict);
+            if (verdict.verified) { this.#leftovers.delete(agentId); this.#stoppingIn.delete(agentId); }
+            else this.#leftovers.set(agentId, verdict.survivors);
+            this.#emit(agentId);
+        });
         return true;
     }
 
@@ -4997,7 +5085,7 @@ export class SessionHost {
         let late: ReturnType<typeof setTimeout> | undefined;
         await Promise.race([this.putBack(agentId), new Promise<void>((done) => { late = setTimeout(done, PUT_BACK_WAIT_MS); })]);
         clearTimeout(late);
-        await this.settled();
+        await this.settled(agentId);
         const limit = Math.max(0, Math.min(HISTORY_LIMIT, Math.floor(options.limit)));
         const maxBytes = Math.max(0, Math.min(HISTORY_ROWS_MAX_BYTES, Math.floor(options.maxBytes)));
         const history = await readHistory(this.#store(), agentId, { limit });
@@ -5028,7 +5116,7 @@ export class SessionHost {
      * is a refusal with its reason.
      */
     async toolOutput(agentId: AgentId, toolCallId: string): Promise<ToolOutputReply> {
-        await this.settled();
+        await this.settled(agentId);
         const store = this.#store();
         if (!(store instanceof ThreadStore)) return { ok: false, reason: 'this agent’s history keeps no tool outputs' };
         try {
@@ -5045,7 +5133,7 @@ export class SessionHost {
      * oldest go), is a refusal with its reason.
      */
     async attachment(agentId: AgentId, attachmentId: string): Promise<AttachmentReply> {
-        await this.settled();
+        await this.settled(agentId);
         const store = this.#store();
         if (!(store instanceof ThreadStore)) return { ok: false, reason: 'this agent’s history keeps no images' };
         try {
@@ -5261,7 +5349,11 @@ export class SessionHost {
     probeAtStop(agentId: AgentId): { readonly running: boolean; readonly turnState: string; readonly inTurn?: boolean | undefined } | null {
         // Between two runs it has none, or one that does not say whether its turn was cut. One the person stopped there is not among them.
         const again = this.#running.has(agentId) ? undefined : this.#startsAgain.get(agentId);
-        return again ? { running: false, turnState: 'idle', inTurn: again.cut } : this.probe(agentId);
+        if (again) return { running: false, turnState: 'idle', inTurn: again.cut };
+        if (this.#waitsToGoOn(agentId)) return { running: false, turnState: 'idle', inTurn: this.#cutUntold(agentId) };
+        const now = this.probe(agentId);
+        // Its turn ends with the stop it was asked for, and is not gone on with.
+        return now && this.#running.get(agentId)?.session.stopAskedByYou === true ? { ...now, inTurn: false } : now;
     }
 
     probe(agentId: AgentId): LiveSession | null {

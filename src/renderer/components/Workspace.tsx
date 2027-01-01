@@ -1,3 +1,4 @@
+import { followDrag } from '../drag-edge.js';
 import { waitingWords } from '../../core/unsaved-files.js';
 import { LostEdits } from './LostEdits.js';
 import type { ActivityFeed } from '../../core/activity-feed.js';
@@ -25,7 +26,7 @@ import { SitePanel } from './SitePanel.js';
 import type { Bounds } from '../../core/site-panel-views.js';
 import { popBackInto, popOutOf, siteWebviewLayerFor, tabsChanged, type SeenTabs } from '../site-webview-layer.js';
 import { TerminalCell } from './TerminalCell.js';
-import { TrustStep } from './TrustStep.js';
+import { TrustStep, useTrust } from './TrustStep.js';
 import { AgentFilesCard } from './AgentFilesCard.js';
 import type { ActOutcome, FeatureAction, TrustStepView } from '../features.js';
 import type { StorageView } from '../../core/workspace-storage.js';
@@ -209,7 +210,7 @@ export interface WorkspaceProps {
     /** Live site panels (beta.35 item 36, step 5): main places each site panel's page over its box. Absent = not live here. */
     sitePanels?: GenieBridge['sitePanels'] | undefined;
     /** Tynn #1103: a site panel's "Open in your browser" — this machine's host sets it up when due, then this window's normal browser. */
-    onOpenSiteInYourBrowser?: ((host: string) => Promise<{ readonly ok: true } | { readonly ok: false; readonly error: string }>) | undefined;
+    onOpenSiteInYourBrowser?: ((host: string, page?: string) => Promise<{ readonly ok: true } | { readonly ok: false; readonly error: string }>) | undefined;
     /** The same, as the host lists it (Tynn #1285). */
     yoursOf?: ((host: string) => AtWork) | undefined;
     /** Each agent's activity feed, pushed by the host (beta.33 item 10): the lanes' heartbeat, plan and feed. Absent = none yet. */
@@ -328,6 +329,7 @@ function formatHeld(bytes: number): string {
 export function Workspace({ compliance, missing = null, trustStep, onTrust, onUntrust, workspace, terminals, ops, onOpenRuntime, sitesOnly = false, initialState, files, sitePanels, onOpenSiteInYourBrowser, yoursOf, feeds, onStartAgent, panel, onTogglePanel, onOpenScratchTerminal, filesFile, filesLine = null, filesLineAsked, filesFilter, onFilesRoute, filesPinned, onPinFiles, filesPopped, filesWaiting, onPopOutFiles, onBringBackFiles, onPauseAgent, onResumeAgent, pluginPanels = [], artboardItem = null, pluginEntries, issueWatch = null, onRefreshIssueWatch, onSetIssueWatchRepo, storage = null, onStorageAction, tynnBoard, tynnUpdates, tynnIssues, view = 'home', rows = [], deckItems = [], onOpenDeckItem, questions, onOpenAgent, onAddAgent, onSaveToRepo, offers, onViewChange, agentTabs = [], onOpenFile, terminalPane, readOnly = false }: WorkspaceProps) {
     const [state, setState] = useState<WorkspaceState>(() => initialState ?? emptyWorkspace());
     const [terminalError, setTerminalError] = useState<string | null>(null);
+    const trust = useTrust(trustStep, onTrust);
     // Its colour (genie#1300): the tab strip's edge and the underline of the tab on screen.
     const wsColor = useWorkspaceColor(workspace.id);
     // THE TABS YOU DESIGNED (Tynn #282), kept in this workspace's `workspace_tabs` setting; read forgivingly.
@@ -482,9 +484,7 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
             const next = dragSplit(from, index, delta);
             set('panel_splits', serializeSplits(String(ops?.settings?.values?.panel_splits ?? ''), layout, axis === 'columns' ? { columns: next, rows: splits.rows } : { columns: splits.columns, rows: next }));
         };
-        const onUp = () => { window.removeEventListener('pointermove', onMove); window.removeEventListener('pointerup', onUp); };
-        window.addEventListener('pointermove', onMove);
-        window.addEventListener('pointerup', onUp);
+        followDrag(e, { move: onMove });
     };
     // Handles sit between tracks in the columns and rows arrangements; the 2×2 grid keeps equal tracks until it earns its own handles.
     const handleAxis: 'columns' | 'rows' | null = layout === 'columns' ? 'columns' : layout === 'rows' ? 'rows' : null;
@@ -771,7 +771,7 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
             {/* THE TRUST STEP COMES FIRST ON THE PAGE, above even the bar (scripts/trust-step-cdp.mjs check 5): nothing of an
                 untrusted workspace is offered before it asks. A terminal that could not open says so beside it. */}
             {terminalError ? <p role="alert" className="p-2 text-sm text-[var(--danger)]">{terminalError}</p> : null}
-            {trustStep && onTrust ? <TrustStep step={trustStep} onTrust={onTrust} /> : null}
+            {trustStep && trust ? <TrustStep step={trustStep} trust={trust} /> : null}
             {/*
               * THE STRIP (Tynn #282): Agents, the tabs you designed, a small +, Settings — + always just before Settings,
               * Settings always last. Labelled tabs, never a shortcut-only door (§4.0). The + needs somewhere to keep a tab:
@@ -969,7 +969,7 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
             {settingsShown && ops?.move ? <MoveWorkspaceCard workspaceId={workspace.id} workspaceName={workspace.name ?? workspace.id} path={workspace.path} ops={ops.move} /> : null}
             {settingsShown && onUntrust && !trustStep ? <UntrustCard workspaceId={workspace.id} onUntrust={onUntrust} /> : null}
             {settingsShown && ops?.agentFiles ? (
-                <AgentFilesCard {...ops.agentFiles} workspaceId={workspace.id} held={trustStep ? FILES_HOLD_WORDS.untrusted : ops.asleep ? FILES_HOLD_WORDS.asleep : null} />
+                <AgentFilesCard {...ops.agentFiles} workspaceId={workspace.id} trust={trust} held={trustStep ? FILES_HOLD_WORDS.untrusted : ops.asleep ? FILES_HOLD_WORDS.asleep : null} />
             ) : null}
             {settingsShown && ops?.governs ? (
                 <section data-governs data-ws-card="governs" className="flex flex-col gap-2 border-b border-[var(--border-1)] px-6 py-4 text-sm">
@@ -1112,7 +1112,7 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
                                 onRefused: (key: string, listener: (why: { readonly error: string; readonly locked?: boolean } | null) => void) => siteWebviewLayerFor(sitePanels).onRefused(key, listener),
                                 onRestart: () => { void sitePanels.restart(); },
                                 onPopped: (key: string, listener: (out: boolean) => void) => siteWebviewLayerFor(sitePanels).onPopped(key, listener),
-                                ...(onOpenSiteInYourBrowser ? { onOpenInYourBrowser: onOpenSiteInYourBrowser } : {}),
+                                ...(onOpenSiteInYourBrowser ? { onOpenInYourBrowser: (host: string) => onOpenSiteInYourBrowser(host, siteWebviewLayerFor(sitePanels).pageOf(panelKey(workspace.id, tab.id, at)) ?? undefined) } : {}),
                                 ...(yoursOf && p.ref !== null ? { yours: yoursOf(p.ref) } : {}),
                             } : undefined;
                             return <SitePanel host={p.ref} live={live} onPick={(host) => (at >= 0 ? saveTabs(placePanel(designed, tab.id, at, { kind: 'site', ref: host })) : undefined)} />;

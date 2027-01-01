@@ -31,6 +31,7 @@
  */
 
 import { appendFileSync, existsSync, readFileSync, rmSync } from 'node:fs';
+import { spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -598,6 +599,8 @@ function handle(frame) {
             if (planned) {
                 note(`plan: ${planned.steps.length} steps`);
                 void reportPlanToGenie(planned.steps);
+                // `child`: a program of its own beside it, as a helper's command is (Tynn #1771): it ends with the agent, or not.
+                if (planned.child === true) spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', windowsHide: true, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } });
                 let tick = 0;
                 setInterval(() => { tick += 1; delta(`plan tick ${tick}\n`); }, 1000);
                 return;

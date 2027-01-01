@@ -149,6 +149,22 @@ pub fn host_line(v: &View) -> String {
     }
 }
 
+/// The icon's tip now: none while the panel is open. Windows draws it above the icon, over the panel's last entries, and it took the clicks
+/// meant for them (Tynn #1758). Before the launcher's first look there are no words: its name then.
+pub fn tip_now(words: &str, panel_open: bool) -> &str {
+    match (panel_open, words) {
+        (true, _) => "",
+        (false, "") => "Genie",
+        _ => words,
+    }
+}
+
+/// The panel opened or closed: its icon's tip goes, or is back. On its own thread: the shell answers in its own time.
+pub fn panel_changed() {
+    #[cfg(windows)]
+    std::thread::spawn(win::say_tip);
+}
+
 pub fn tooltip(v: &View) -> String {
     let mut parts = vec!["Genie".to_string()];
     if v.needs_you > 0 {
@@ -585,7 +601,7 @@ mod win {
     use super::{act, menu, tooltip, view, Action, Item, ICON_PNG};
     use crate::control::Context;
     use std::sync::atomic::{AtomicIsize, Ordering};
-    use std::sync::{Arc, OnceLock};
+    use std::sync::{Arc, Mutex, OnceLock};
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
     use windows_sys::Win32::UI::WindowsAndMessaging::HICON;
     use windows_sys::Win32::UI::Shell::{Shell_NotifyIconGetRect, Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW, NOTIFYICONIDENTIFIER};
@@ -616,6 +632,29 @@ mod win {
         let w: Vec<u16> = text.encode_utf16().take(d.szTip.len() - 1).collect();
         d.szTip[..w.len()].copy_from_slice(&w);
         d.szTip[w.len()] = 0;
+    }
+
+    /// The tip's words as last read, said by `say_tip`.
+    static TIP: Mutex<String> = Mutex::new(String::new());
+
+    fn panel_open() -> bool {
+        #[cfg(feature = "ui")]
+        return crate::ui::is_open(crate::ui::Surface::Panel);
+        #[cfg(not(feature = "ui"))]
+        false
+    }
+
+    /// The tip as it is to be at this moment. One at a time, and the panel is looked at inside: whoever comes last says what is so.
+    pub fn say_tip() {
+        let hwnd = WINDOW.load(Ordering::SeqCst) as HWND;
+        let Ok(words) = TIP.lock() else { return };
+        if hwnd.is_null() {
+            return;
+        }
+        let mut d = data(hwnd);
+        d.uFlags = NIF_TIP;
+        set_tip(&mut d, super::tip_now(&words, panel_open()));
+        unsafe { Shell_NotifyIconW(NIM_MODIFY, &d) };
     }
 
     static DOTTED: AtomicIsize = AtomicIsize::new(0);
@@ -649,6 +688,7 @@ mod win {
         if unsafe { Shell_NotifyIconW(NIM_ADD, &d) } == 0 {
             eprintln!("genie: the tray icon could not be added");
         }
+        say_tip();
     }
 
     pub fn remove() {
@@ -779,13 +819,16 @@ mod win {
             std::thread::spawn(move || loop {
                 let v = view(&tip_ctx);
                 let mut d = data(tip_hwnd as HWND);
-                d.uFlags = NIF_TIP | NIF_ICON;
+                d.uFlags = NIF_ICON;
                 d.hIcon = icon(v.needs_you > 0);
-                set_tip(&mut d, &tooltip(&v));
                 #[allow(unused_unsafe)]
                 unsafe {
                     Shell_NotifyIconW(NIM_MODIFY, &d);
                 }
+                if let Ok(mut words) = TIP.lock() {
+                    *words = tooltip(&v);
+                }
+                say_tip();
                 std::thread::sleep(std::time::Duration::from_secs(5));
             });
             let mut msg: MSG = std::mem::zeroed();
@@ -885,6 +928,16 @@ mod tests {
 
     fn labels(items: &[Item]) -> Vec<String> {
         menu_text(items)
+    }
+
+    /// Tynn #1758: Windows draws the tip above the icon, where the panel is, and the tip takes the clicks there.
+    #[test]
+    fn no_tip_while_the_panel_is_open_and_its_current_words_after() {
+        assert_eq!(tip_now("Genie · Needs you: 2", true), "");
+        assert_eq!(tip_now("Genie · Needs you: 2", false), "Genie · Needs you: 2");
+        // Before the launcher's first look there are no words yet: the icon is called Genie, and the panel goes before that too.
+        assert_eq!(tip_now("", false), "Genie");
+        assert_eq!(tip_now("", true), "");
     }
 
     #[test]

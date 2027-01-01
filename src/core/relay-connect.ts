@@ -17,7 +17,7 @@ import { skewSentence } from './host-version.js';
 export type RelayStep = 'tynn' | 'relay' | 'host';
 export type RelayConnect =
     /** `asking` (Tynn #731): at `host`, the machine's person is being asked to let this guest in. */
-    | { readonly kind: 'working'; readonly step: RelayStep; readonly asking?: true }
+    | { readonly kind: 'working'; readonly step: RelayStep; readonly asking?: true; /** Nobody who could answer is connected to it now (a cloud workstation). */ readonly nobodyThere?: true }
     /**
      * `skew` (Tynn #651): the host runs a Genie older than this client needs: its build (`null`: it did not say) and this
      * client's, to update it to. Said in place of the reason, which is the host's protocol words.
@@ -41,7 +41,7 @@ const ORDER: readonly RelayStep[] = ['tynn', 'relay', 'host'];
 
 /** The machine's refusal of somebody it does not let in any more, in words for that person; `null` for any other reason. */
 export function notLetIn(reason: string): string | null {
-    // As relay-grant.ts `principalOf` says it, on this Genie and on older ones.
+    // As a machine with an older Genie says it.
     if (/^this workstation admits a guest only through a share link/.test(reason)) return 'This machine does not let you in any more. Ask its owner for a share link.';
     return /^this workstation accepts only its owner/.test(reason) ? 'This machine lets you in only from your own machines in Tynn, and this is not one of them.' : null;
 }
@@ -79,7 +79,7 @@ export const noAnswer = (o: { readonly reason: string; readonly unanswered?: boo
     o.unanswered === true || o.reason === GRANT_UNANSWERED || o.reason === TYNN_SILENT || o.reason.startsWith('Tynn could not be reached');
 
 /** What ended the connection to `who`, in words; the machine's own reason where there are no better ones. */
-function endedSentence(who: string, reason: string): string {
+export function endedSentence(who: string, reason: string): string {
     if (reason === TYNN_SILENT) return `Tynn did not answer for 2 minutes, so the connection to ${who} ended.`;
     if (reason === GRANT_UNANSWERED) return `Tynn did not say whether you may still use ${who}, so the connection ended.`;
     if (reason === 'grant expired') return `Your access to ${who} ran out before it was renewed, so the connection ended.`;
@@ -123,9 +123,9 @@ export function offlineSentence(name: string | null): string {
 }
 
 /** The connect view while the host's person is asked to let this guest in (Tynn #731): only at the host step. */
-export function withAsking(connect: RelayConnect, pairing: { readonly guest?: true } | null | undefined): RelayConnect {
+export function withAsking(connect: RelayConnect, pairing: { readonly guest?: true; readonly nobodyThere?: true } | null | undefined): RelayConnect {
     if (connect.kind !== 'working' || connect.step !== 'host' || pairing?.guest !== true) return connect;
-    return { ...connect, asking: true };
+    return { ...connect, asking: true, ...(pairing.nobodyThere === true ? { nobodyThere: true as const } : {}) };
 }
 
 export function relayConnectView(name: string | null, state: RelayConnect): RelayConnectView {
@@ -155,6 +155,6 @@ export function relayConnectView(name: string | null, state: RelayConnect): Rela
             status: i < at ? 'done' : i > at ? 'waiting' : state.kind === 'failed' ? 'failed' : 'working',
         })),
         problem: state.kind !== 'failed' ? null : state.skew ? skewSentence(name, state.skew) : state.offline ? offlineSentence(name) : notLetIn(state.reason) ?? state.reason,
-        notice: state.kind === 'working' && state.asking === true ? `Waiting for ${who} to let you in…` : null,
+        notice: state.kind === 'working' && state.asking === true ? (state.nobodyThere === true ? `No owner of ${who} is connected now. Waiting for one to let you in…` : `Waiting for ${who} to let you in…`) : null,
     };
 }
