@@ -1,5 +1,5 @@
 import { Button } from '@particle-academy/react-fancy';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { ActOutcome, TrustStepView } from '../features.js';
 
 /**
@@ -64,13 +64,28 @@ export function TrustStepBody({ step, phase, onTrust }: { step: TrustStepView; p
     );
 }
 
-/** Success is the step going away: the next snapshot no longer has it. */
-export function TrustStep({ step, onTrust }: { step: TrustStepView; onTrust: () => Promise<ActOutcome | unknown> }) {
-    const [phase, setPhase] = useState<TrustPhase>({ kind: 'idle' });
+export interface TrustPress { readonly phase: TrustPhase; readonly press: () => void }
+
+/**
+ * TRUSTING THE WORKSPACE ON THE PAGE, held by the page (Tynn #1779): the step at its top and the button on its Agent files card are one
+ * press, and both show it. `null` = there is nothing to trust, or this window may not. What was said of one workspace is not said of another.
+ * Success is the step going away: the next snapshot no longer has it.
+ */
+export function useTrust(step: TrustStepView | null | undefined, onTrust: (() => Promise<ActOutcome | unknown>) | undefined): TrustPress | null {
+    const id = step?.workspaceId ?? null;
+    const [phases, setPhases] = useState<Readonly<Record<string, TrustPhase>>>({});
+    // Two presses before anything is drawn are one.
+    const under = useRef(new Set<string>());
+    // The step went (trusted, or another page): what was refused then is not said later. One still under way goes on being shown.
+    useEffect(() => () => { if (id !== null) setPhases((all) => (all[id]?.kind === 'failed' ? { ...all, [id]: { kind: 'idle' } } : all)); }, [id]);
+    if (id === null || onTrust === undefined) return null;
+    const phase = phases[id] ?? { kind: 'idle' };
+    const setPhase = (next: TrustPhase): void => { setPhases((all) => ({ ...all, [id]: next })); };
     const press = (): void => {
-        if (phase.kind === 'pending') return;
+        if (under.current.has(id)) return;
+        under.current.add(id);
         setPhase({ kind: 'pending' });
-        void Promise.resolve().then(onTrust).then(
+        void Promise.resolve().then(onTrust).finally(() => { under.current.delete(id); }).then(
             (outcome) => {
                 const refused = typeof outcome === 'object' && outcome !== null && 'ok' in outcome && outcome.ok === false && 'reason' in outcome ? String(outcome.reason) : null;
                 setPhase(refused === null ? { kind: 'idle' } : { kind: 'failed', reason: refused });
@@ -78,5 +93,9 @@ export function TrustStep({ step, onTrust }: { step: TrustStepView; onTrust: () 
             (error: unknown) => { setPhase({ kind: 'failed', reason: error instanceof Error ? error.message : String(error) }); },
         );
     };
-    return <TrustStepBody step={step} phase={phase} onTrust={press} />;
+    return { phase, press };
+}
+
+export function TrustStep({ step, trust }: { step: TrustStepView; trust: TrustPress }) {
+    return <TrustStepBody step={step} phase={trust.phase} onTrust={trust.press} />;
 }
