@@ -125,27 +125,32 @@ export function budgetVerdict(gaps, budgetMs) {
  * WHOSE LATENESS A genie-host GAP IS (the beta.68 gate 1218-033444-49154e, its one red row): what the host's own CPU
  * profile shows over the gap. The gauge is a 10 ms timer; a beat late by 156 ms says only that the thread did not run its
  * timers. Busy (JS, native "(program)" or GC) for at least `busyShare` of the sampled time: the host was held by work,
- * and the gap is Genie's. Idle for most of it, or no sample taken inside it at all where the profile covers it: the host
- * sat in its event loop with a timer due, or its own sampler (another thread of the same process, at 1 ms) did not run
- * either. That is a process the machine did not schedule, a MACHINE STALL. A gap no profile covers is Genie's: missing
- * evidence never excuses a gap. Returns the numbers the verdict is made on, for the MACHINE STALL line.
+ * and the gap is Genie's. Idle for most of it: the host sat in its event loop with a timer due, and the machine did not
+ * schedule it, a MACHINE STALL. A gap no profile covers is Genie's: missing evidence never excuses a gap. Returns the
+ * numbers the verdict is made on, for the lines the row prints.
  *
- * ALMOST NO SAMPLE is no sample too, where the sampler samples every hold (`samplesEveryHold`, Tynn #1629): one "(program)"
- * sample in 102.7 ms was read as busy for all of it. Measured on Windows in native and system calls with every processor busy:
- * never fewer than one sample in 7.2 ms on average, never silent for more than 28.5 ms. So: fewer than one in 50 ms, and none
- * that shows JavaScript or GC. On Linux a large file read alone silences the sampler for longer than that.
+ * A SILENT SAMPLER SAYS NOTHING BY ITSELF (Tynn #1629): it is silent when the machine runs nobody, and just as silent while the
+ * host waits for another program, on both systems. No sample for half of the gap or more (in native and system calls one was
+ * never further off than 28.5 ms on Windows; `HOLE_MS` is well over that), and none of them JavaScript or GC: then it is asked how
+ * busy the `machine` was, which another process read (machine-load.mjs). Busy: the machine's. Otherwise, or not known: Genie's.
  */
-const SILENT_MS_A_SAMPLE = 50;
-export function hostGapCause(index, fromMs, toMs, { busyShare = 0.5, samplesEveryHold = false } = {}) {
+const HOLE_MS = 50;
+export function hostGapCause(index, fromMs, toMs, { busyShare = 0.5, machine = null } = {}) {
     const first = index?.samples[0]?.t, last = index?.samples.at(-1)?.t;
     if (!index || !(first <= fromMs) || !(last >= toMs)) return { cause: 'genie', busyMs: null, idleMs: null, samples: 0, why: 'no profile covers it' };
-    const w = windowProfile(index, fromMs, toMs, { top: 1 });
-    const busyMs = Math.round((w.ms.js + w.ms.program + w.ms.gc) * 10) / 10, idleMs = w.ms.idle;
+    const w = windowProfile(index, fromMs, toMs, { top: 1 }), r1 = (v) => Math.round(v * 10) / 10;
+    const busyMs = r1(w.ms.js + w.ms.program + w.ms.gc), idleMs = w.ms.idle;
     const base = { busyMs, idleMs, samples: w.samples, top: w.stacks[0]?.stack ?? null };
-    if (w.samples === 0) return { cause: 'machine', ...base, why: 'no sample inside it: the profiler thread was not run either' };
-    if (samplesEveryHold && w.ms.js + w.ms.gc === 0 && (toMs - fromMs) / w.samples > SILENT_MS_A_SAMPLE) return { cause: 'machine', ...base, why: `${w.samples} sample${w.samples === 1 ? '' : 's'} in ${Math.round((toMs - fromMs) * 10) / 10} ms, where one is due every ms: the profiler thread was not run either` };
-    if (busyMs >= busyShare * (busyMs + idleMs)) return { cause: 'genie', ...base, why: `busy ${busyMs} of ${Math.round((busyMs + idleMs) * 10) / 10} sampled ms` };
-    return { cause: 'machine', ...base, why: `idle ${idleMs} of ${Math.round((busyMs + idleMs) * 10) / 10} sampled ms, over ${w.samples} samples` };
+    const at = [fromMs, ...index.samples.filter((s) => s.t >= fromMs && s.t <= toMs).map((s) => s.t), toMs];
+    const silentMs = at.slice(1).reduce((sum, t, i) => sum + (t - at[i] > HOLE_MS ? t - at[i] : 0), 0);
+    if (w.ms.js + w.ms.gc === 0 && silentMs >= (toMs - fromMs) / 2) {
+        const said = machine && `(${machine.free} of ${machine.processors} processors free, ${machine.stolenMs} ms taken by other machines, ${machine.silentMs} ms in which its own reader was not run)`;
+        const silent = `no sample taken for ${r1(silentMs)} ms`;
+        if (machine?.busy) return { cause: 'machine', ...base, why: `${silent}; the machine was busy ${said}` };
+        return { cause: 'genie', ...base, why: `${silent}; ${machine ? `the machine was not busy ${said}` : 'how busy the machine was is not known'}` };
+    }
+    if (busyMs >= busyShare * (busyMs + idleMs)) return { cause: 'genie', ...base, why: `busy ${busyMs} of ${r1(busyMs + idleMs)} sampled ms` };
+    return { cause: 'machine', ...base, why: `idle ${idleMs} of ${r1(busyMs + idleMs)} sampled ms, over ${w.samples} samples` };
 }
 
 /**
@@ -156,11 +161,12 @@ export function hostGapCause(index, fromMs, toMs, { busyShare = 0.5, samplesEver
 export function hostBudgetVerdict(gaps, budgetMs, { maxStalls = 5, maxStallMs = 1000 } = {}) {
     const overs = gaps.filter((g) => g.ms > budgetMs);
     const genie = overs.filter((g) => g.cause?.cause !== 'machine');
-    const stalls = overs.filter((g) => g.cause?.cause === 'machine').map((g) => ({ ms: Math.round(g.ms * 10) / 10, startedMs: g.startedMs, ...g.cause }));
+    const told = (g) => ({ ms: Math.round(g.ms * 10) / 10, startedMs: g.startedMs, ...g.cause });
+    const stalls = overs.filter((g) => g.cause?.cause === 'machine').map(told);
     const stallMs = Math.round(stalls.reduce((a, g) => a + g.ms, 0) * 10) / 10;
     const infra = stalls.length > maxStalls || stallMs > maxStallMs;
     const worstMs = Math.round(Math.max(0, ...genie.map((g) => g.ms)) * 10) / 10;
-    return { ok: genie.length === 0 && !infra, infra, budgetMs, over: genie.length, worstMs, stalls, stallMs, maxStalls, maxStallMs };
+    return { ok: genie.length === 0 && !infra, infra, budgetMs, over: genie.length, worstMs, counted: genie.map(told), stalls, stallMs, maxStalls, maxStallMs };
 }
 
 /**
