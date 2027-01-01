@@ -2,7 +2,7 @@ import { Button, Icon, Input, Popover, Select } from '@particle-academy/react-fa
 import { useEffect, useState, type ReactNode } from 'react';
 import { ACTIVITY_KINDS, activityContext, activityGridTemplate, activityView, fitActivityColumns, type ActivityColumn, type ActivityEvent, type ActivityFilter, type ActivityKind, type ActivityNeeds, type Waiting } from '../../core/activity.js';
 import { shortDateTime } from '../../core/clock-words.js';
-import { shownState, type AgentRow } from '../../core/dashboard-view.js';
+import { colourState, shownState, type AgentRow } from '../../core/dashboard-view.js';
 import type { DeckItem } from '../../core/deck.js';
 import { cueAge, type SoundCue } from '../../core/sound-cues.js';
 import { withoutGone } from '../../core/waiting.js';
@@ -207,7 +207,7 @@ export function ActivityTab({ rows = [], workspaces = [], waiting, now: pinned, 
                             className="w-6 justify-center px-0 text-[var(--fg-3)] opacity-60 group-hover:opacity-100 hover:text-[var(--fg-1)]" />
                     );
                     const agentCell: ReactNode = <>
-                        {agent ? <span data-activity-state={shownState(agent)} style={agentStatusStyle(shownState(agent))} className="size-2 shrink-0 rounded-full bg-[var(--agent-status)]" /> : null}
+                        {agent ? <span data-activity-state={shownState(agent)} style={agentStatusStyle(colourState(agent))} className="size-2 shrink-0 rounded-full bg-[var(--agent-status)]" /> : null}
                         {agent ? <ProviderLogo provider={agent.provider} /> : null}
                         <NameWithEnd name={item.subject} className="font-medium" />
                     </>;

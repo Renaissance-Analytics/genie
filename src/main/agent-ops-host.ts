@@ -68,6 +68,8 @@ export interface AgentOpsPorts {
         stop(id: AgentRecord['id'], how?: { readonly again: true }): boolean | Promise<boolean>;
         /** Taken right after such a stop; called when that try is over, with a start or without. */
         againTry?(id: AgentRecord['id']): AgainTry;
+        /** Whether ending its run now cuts a turn that is to go on. Absent, or not answered: by the probe alone. */
+        cutsTurn?(id: AgentRecord['id']): boolean | undefined;
         /**
          * How the last stop ended, once it has (`SessionHost.ended`): a restart starts only after it. REQUIRED: it was
          * optional, main.ts never passed it, and every restart inside Claude's stop grace was refused "still stopping".
@@ -187,7 +189,7 @@ const UNKNOWN: Refusal = { ok: false, reason: 'unknown agent' };
 /** What a restart reads and writes (Tynn #551): genie-host restarts a phone's agent with no window, over these alone. */
 export interface AgentRestartPorts {
     readonly registry: Pick<AgentOpsPorts['registry'], 'find' | 'clearThread'>;
-    readonly host: Pick<AgentOpsPorts['host'], 'start' | 'stop' | 'ended' | 'probe' | 'deliverOwed' | 'againTry'>;
+    readonly host: Pick<AgentOpsPorts['host'], 'start' | 'stop' | 'ended' | 'probe' | 'deliverOwed' | 'againTry' | 'cutsTurn'>;
     readonly startRefusal: AgentOpsPorts['startRefusal'];
     readonly cwdFor: AgentOpsPorts['cwdFor'];
 }
@@ -201,7 +203,8 @@ export async function restartAgent(ports: AgentRestartPorts, agentId: string, ki
     // A turn this Restart is about to cut short: the agent is told so once it is back (Genie 1 told every relaunch).
     // A turn by Genie's own record (`inTurn`): `working` without a turn is what a session only STARTING read as (until
     // 2026-11-01), and a Restart pressed then cut nothing (measured: the second of two quick Restarts told the agent its turn was cut).
-    const cutsTurn = before?.running === true && before.inTurn === true;
+    // Not one the person was stopping: that is not to be gone on with (Tynn #1745).
+    const cutsTurn = before?.running === true && before.inTurn === true && ports.host.cutsTurn?.(record.id) !== false;
     // A running agent is already counted in its workspace's cap and is plainly awake: only a START is asked.
     if (before?.running !== true) {
         const refused = ports.startRefusal(record);

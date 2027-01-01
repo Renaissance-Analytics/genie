@@ -14,7 +14,8 @@ contextBridge.exposeInMainWorld('genieQuestion', {
     select: (id: string) => ipcRenderer.invoke('question:select', id),
     draft: (id: string, draft: { selections: string[][]; notes: string[]; revision?: number }) => ipcRenderer.invoke('question:draft', id, draft),
     // The person is done with a question: answered, dismissed, its words sent, or closed (Tynn #1250).
-    done: (id: string) => ipcRenderer.invoke('question:done', id),
+    // `says`: the page goes on to say that the answer is kept (Tynn #1771).
+    done: (id: string, says = false) => ipcRenderer.invoke('question:done', id, says),
     // Another machine's question: { kind: 'answer' | 'dismiss' | 'visuals', id, selections?, notes? } (main/remote-questions.ts).
     remote: (request: unknown) => ipcRenderer.invoke('question:remote', request),
     openInFiles: (id: string, path: string) => ipcRenderer.invoke('question:open-in-files', id, path),

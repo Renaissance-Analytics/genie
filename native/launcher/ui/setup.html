@@ -11,7 +11,7 @@
 <style>/*GENIE_CSS*/
 html,body{height:100%;overflow:hidden;user-select:none}
 .tb{-webkit-app-region:drag}
-.tb-ctl i{cursor:pointer;-webkit-app-region:no-drag}
+.tb-ctl button{cursor:pointer;-webkit-app-region:no-drag}
 .btn[disabled]{opacity:.6;cursor:default}
 .why{color:var(--ink);font-size:13.5px;margin:12px 4px 0;text-align:center}
 .steps li.failed{color:var(--ink)}
@@ -22,7 +22,14 @@ html,body{height:100%;overflow:hidden;user-select:none}
 [hidden]{display:none!important}
 .fail-actions{display:flex;gap:10px}
 .fail-actions .btn{flex:1}
-.details{display:none;max-height:150px;overflow:auto;font-size:11.5px;white-space:pre-wrap;color:var(--muted);margin-top:8px}
+/* The first screen has one thing to press: the lamp and its words stand in the middle above it. */
+.hero.first{margin:auto auto 18px}
+.hero.first ~ .foot{margin-top:auto}
+/* Nothing here is pressed together: the lamp is smaller after a failure and small beside the details, and what is still too long scrolls. */
+#s-install .body{overflow-y:auto}
+#s-install .body>*{flex-shrink:0}
+#install-hero.hero-sm{margin:0 auto 6px}
+.details{display:none;max-height:84px;overflow:auto;font-size:11.5px;white-space:pre-wrap;color:var(--muted);margin-top:8px}
 .details.open{display:block}
 </style>
 </head>
@@ -49,26 +56,11 @@ html,body{height:100%;overflow:hidden;user-select:none}
 
 <section class="screen on" id="s-choose">
   <div class="win">
-    <div class="tb"><svg class="tb-lamp"><use href="#lamp"/></svg><span>Set up Genie</span><div class="tb-ctl"><i data-act="minimize">–</i><i data-act="close">×</i></div></div>
+    <div class="tb"><svg class="tb-lamp"><use href="#lamp"/></svg><span>Set up Genie</span><div class="tb-ctl"><button data-act="minimize" aria-label="Minimize">–</button><button data-act="close" aria-label="Close">×</button></div></div>
     <div class="body">
-      <div class="hero" style="--p:0"><div class="glow"></div><div class="smoke"><i></i><i></i><i></i></div><div class="dust" data-n="14"></div><svg class="lamp"><use href="#lamp"/></svg></div>
+      <div class="hero big-hero first" style="--p:0"><div class="glow"></div><div class="smoke"><i></i><i></i><i></i></div><div class="dust" data-n="14"></div><svg class="lamp"><use href="#lamp"/></svg></div>
       <h1 class="center">Let’s set up Genie</h1>
-      <p class="muted center">Choose how this computer joins in. You can change it later.</p>
-
-      <label class="opt on" data-profile="both">
-        <span class="radio"></span>
-        <span class="grow">
-          <span class="row-title">Genie + this computer as a host <span class="pill soft">Recommended</span></span>
-          <span class="muted small">Your agents run here, and you can reach them from your other devices.</span>
-        </span>
-      </label>
-      <label class="opt" data-profile="client">
-        <span class="radio"></span>
-        <span class="grow">
-          <span class="row-title">Genie only</span>
-          <span class="muted small">Lighter. Connect to a host you already have; nothing runs in the background.</span>
-        </span>
-      </label>
+      <p class="muted center" id="first-sub">Your agents run on this computer, and you can reach them from your other devices.</p>
 
       <div class="foot">
         <button class="btn primary wide" id="install" autofocus>Install</button>
@@ -80,7 +72,7 @@ html,body{height:100%;overflow:hidden;user-select:none}
 
 <section class="screen" id="s-install">
   <div class="win">
-    <div class="tb"><svg class="tb-lamp"><use href="#lamp"/></svg><span>Set up Genie</span><div class="tb-ctl"><i data-act="minimize">–</i><i data-act="close">×</i></div></div>
+    <div class="tb"><svg class="tb-lamp"><use href="#lamp"/></svg><span>Set up Genie</span><div class="tb-ctl"><button data-act="minimize" aria-label="Minimize">–</button><button data-act="close" aria-label="Close">×</button></div></div>
     <div class="body">
       <div class="hero working" id="install-hero" style="--p:0"><div class="glow"></div><div class="smoke"><i></i><i></i><i></i><i></i></div><div class="dust" data-n="18"></div><svg class="lamp"><use href="#lamp"/></svg></div>
       <h1 class="center" id="install-title">Setting up Genie…</h1>
@@ -97,7 +89,7 @@ html,body{height:100%;overflow:hidden;user-select:none}
           <button class="btn primary" id="get-installer">Get the installer</button>
           <button class="btn" id="fail-close">Close</button>
         </div>
-        <a class="link center" id="show-details">Show details</a><div class="details" id="details"></div>
+        <button class="link center" id="show-details">Show details</button><div class="details" id="details" tabindex="0"></div>
       </div>
     </div>
   </div>
@@ -105,7 +97,7 @@ html,body{height:100%;overflow:hidden;user-select:none}
 
 <section class="screen" id="s-ready">
   <div class="win">
-    <div class="tb"><svg class="tb-lamp"><use href="#lamp"/></svg><span>Set up Genie</span><div class="tb-ctl"><i data-act="minimize">–</i><i data-act="close">×</i></div></div>
+    <div class="tb"><svg class="tb-lamp"><use href="#lamp"/></svg><span>Set up Genie</span><div class="tb-ctl"><button data-act="minimize" aria-label="Minimize">–</button><button data-act="close" aria-label="Close">×</button></div></div>
     <div class="body">
       <div class="hero ready" style="--p:100">
         <div class="glow"></div>
@@ -147,20 +139,18 @@ html,body{height:100%;overflow:hidden;user-select:none}
 
   function send(msg) { if (window.ipc) window.ipc.postMessage(JSON.stringify(msg)); }
   function $(id) { return document.getElementById(id); }
-  var profile = 'both';
-  var state = { screen: 's-choose', profile: profile, percent: 0, error: null };
+  document.addEventListener('focusin', function (e) { send({ kind: 'focus', id: e.target.id || e.target.getAttribute('data-act') }); });
+  var state = { screen: 's-choose', percent: 0, error: null };
 
+  function lampSize() {
+    var hero = $('install-hero'), open = $('details').classList.contains('open');
+    hero.classList.toggle('hero-sm', open);
+    hero.classList.toggle('hero-sm-c', !open && hero.classList.contains('bad'));
+  }
   function show(id) {
     document.querySelectorAll('.screen').forEach(function (s) { s.classList.toggle('on', s.id === id); });
     state.screen = id;
   }
-  document.querySelectorAll('.opt').forEach(function (o) {
-    o.addEventListener('click', function () {
-      document.querySelectorAll('.opt').forEach(function (x) { x.classList.toggle('on', x === o); });
-      profile = o.getAttribute('data-profile');
-      state.profile = profile;
-    });
-  });
   document.querySelectorAll('[data-act]').forEach(function (b) {
     b.addEventListener('click', function () { send({ kind: b.getAttribute('data-act') }); });
   });
@@ -169,12 +159,13 @@ html,body{height:100%;overflow:hidden;user-select:none}
   });
   $('install').addEventListener('click', function () {
     $('install').disabled = true;
-    send({ kind: 'install', profile: profile });
+    send({ kind: 'install' });
   });
   $('open').addEventListener('click', function () { $('open').disabled = true; send({ kind: 'open' }); });
   $('show-details').addEventListener('click', function () {
     var open = $('details').classList.toggle('open');
     $('show-details').textContent = open ? 'Hide details' : 'Show details';
+    lampSize();
   });
   $('retry').addEventListener('click', function () { send({ kind: 'retry' }); });
   $('get-installer').addEventListener('click', function () { send({ kind: 'get-installer' }); });
@@ -215,9 +206,13 @@ html,body{height:100%;overflow:hidden;user-select:none}
       p.steps.forEach(function (s) { ul.appendChild(li(s)); });
       if (p.detail) { $('details').textContent += p.detail + '\n'; }
     },
+    // What this computer is, said by the launcher once the page is there: one installed without a host gets none (Tynn #1801).
+    opens: function (r) {
+      if (r.profile === 'client') $('first-sub').textContent = 'This computer has no host. Genie is installed here without one.';
+    },
     ready: function (r) {
       $('ready-sub').textContent = r.profile === 'client'
-        ? 'Genie is installed. Pick a host when it opens, or add one.'
+        ? 'This computer has no host, so no agents run on it.'
         : 'Your host is running on this computer. It keeps your agents going, even with Genie closed.';
       show('s-ready');
       $('open').focus();
@@ -228,6 +223,7 @@ html,body{height:100%;overflow:hidden;user-select:none}
       if (state.screen !== 's-install') show('s-install');
       state.error = f.detail;
       $('install-hero').classList.add('bad');
+      lampSize();
       $('install-hero').style.setProperty('--p', '100');
       $('install-title').textContent = f.title;
       $('install-sub').textContent = 'Nothing was changed on this computer.';
@@ -258,7 +254,7 @@ html,body{height:100%;overflow:hidden;user-select:none}
       $('fail-actions').hidden = false;
       (f.retry ? $('retry') : f.get ? $('get-installer') : $('fail-close')).focus();
     },
-    // Back to the choice, for Try again.
+    // Back to the first screen, for Try again.
     reset: function () {
       state.error = null; state.percent = 0; lastSteps = [];
       $('install-hero').classList.remove('bad');
@@ -268,6 +264,7 @@ html,body{height:100%;overflow:hidden;user-select:none}
       $('install-bar').hidden = false; $('install-bar').classList.remove('bad'); $('install-bar').style.setProperty('--p', '0%');
       $('steps').textContent = ''; $('why').hidden = true; $('details').textContent = ''; $('details').classList.remove('open');
       $('show-details').textContent = 'Show details';
+      lampSize();
       $('fail-actions').hidden = true;
       $('install').disabled = false;
       show('s-choose');

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { freshProviderGauge, providerTickLine, providerTicks, type ProviderTick } from '../scripts/provider-ticks.mjs';
+import { freshProviderGauge, liveProvider, providerTickLine, providerTicks, type ProviderTick } from '../scripts/provider-ticks.mjs';
 
 const old: ProviderTick = { pid: 2560, generation: '00000000-0000-4000-8000-000000000001', bornAt: 100, tick: 99 };
 const fresh: ProviderTick = { pid: 2560, generation: '00000000-0000-4000-8000-000000000002', bornAt: 1100, tick: 1 };
@@ -47,6 +47,15 @@ describe('a fresh provider stream uses its generation and advancing ticks (Tynn 
         const gauge = make();
         expect(gauge.observe(reading([fresh], false), () => true)).toBeNull();
         expect(gauge.observe(reading([{ ...fresh, tick: 2 }]), () => false)).toBeNull();
+    });
+    it('the provider of the newest tick is found although the one before counted higher and its number belongs to another process now (run 0101-045403-10c1a0)', () => {
+        const before: ProviderTick[] = [1, 2, 99].map((tick) => ({ ...old, pid: 7684, tick })), now: ProviderTick = { ...fresh, pid: 8224, tick: 2 };
+        const was = liveProvider(before, () => true), is = liveProvider([...before, { ...now, tick: 1 }, now], () => true);
+        expect([was?.pid, is?.pid]).toEqual([7684, 8224]);
+        // And when the new one itself got that number.
+        expect(liveProvider([...before, { ...now, pid: 7684 }], () => true)?.key).not.toBe(was?.key);
+        expect([liveProvider([], () => true), liveProvider(before, () => false)]).toEqual([null, null]);
+        expect(readFileSync('scripts/stop-remembers-cdp.mjs', 'utf8')).toContain('liveProvider(ticks, alive)');
     });
     it('the rejection report includes the rejected generation, tick and Start boundary', () => {
         const gauge = make(); gauge.observe(reading([fresh]), () => true);
