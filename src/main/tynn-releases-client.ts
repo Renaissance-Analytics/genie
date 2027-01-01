@@ -1,12 +1,13 @@
 import { RELEASE_KINDS, type ReleaseKind } from '../core/release-kind.js';
 import { parseReleaseDecision, parseReleaseList, parseReleases, RELEASE_WAITING_STATUS, tynnPagePath, type ReleasesView, type WaitingRelease } from '../core/tynn-pages.js';
 import { bodyOf, NOT_LINKED, refusal, SIGNED_OUT, thrownRefusal, type TynnBoardPorts, type TynnBoardRefusal } from './tynn-board-client.js';
+import { readReleaseRows } from './tynn-release-list.js';
 
 /**
  * THE TYNN TAB'S RELEASES, AROUND THE RELEASE DECISION (PM GC-3, Tynn #936; workspace-ux 0.15.0 surface `releases`).
  * Read at the contract's doors only, on the WORKSPACE's project through the person's pairing:
  *   1. GET /releases/overview: the released releases, newest first (the cards);
- *   2. GET /releases (?kind=roadmap|hotfix when the page is narrowed): each release's kind and status. The overview names
+ *   2. GET /releases (?kind=roadmap|hotfix when the page is narrowed), to its end: each release's kind and status. The overview names
  *      no kind, so this labels the cards, narrows them, and finds the releases waiting for their go (status `review`);
  *   3. GET /releases/{id}/decision for each waiting release: its decision, or Tynn's reason on that card alone.
  */
@@ -37,11 +38,9 @@ export async function readTynnReleases(
     const parsed = parseReleases(await bodyOf(overview.res));
     if (parsed === null) return { ok: false, state: 'error', reason: 'Tynn answered with something that is not its Releases page.' };
 
-    const listed = await get(kind === null ? '/releases' : `/releases?kind=${kind}`);
-    if ('thrown' in listed) return listed.thrown;
-    if (!listed.res.ok) return refusal(listed.res);
-    const list = parseReleaseList(await bodyOf(listed.res));
-    if (list === null) return { ok: false, state: 'error', reason: 'Tynn answered with something that is not its release list.' };
+    const listed = await readReleaseRows(ports, projectId, kind);
+    if (!listed.ok) return listed;
+    const list = parseReleaseList({ data: listed.rows }) ?? [];
 
     const kindOf = new Map(list.map((r) => [r.id, r.kind]));
     const releases = parsed.releases

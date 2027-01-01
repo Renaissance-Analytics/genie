@@ -24,6 +24,7 @@ import {
     type ReleaseOption,
     type SliceRefusalDetail,
 } from '../core/tynn-board.js';
+import { readReleaseRows } from './tynn-release-list.js';
 
 /**
  * THE TYNN TAB TALKS TO TYNN AS AN APP (genie#1295; the owner, 2026-10-27: "the mcp is for agents, the api is for apps").
@@ -177,14 +178,10 @@ function bodyFor(action: string, raw: unknown): { body: unknown } | { refused: s
  */
 async function readReleases(ports: TynnBoardPorts, projectId: string): Promise<{ ok: true; releases: ReleaseOption[] } | TynnBoardRefusal> {
     if (!ports.signedIn()) return SIGNED_OUT;
-    let res;
-    try { res = await ports.request(`/api/v1/projects/${encodeURIComponent(projectId)}/releases`, { method: 'GET' }); }
-    catch (error) { return thrownRefusal(error); }
-    if (!res.ok) return refusal(res);
-    const body = (await bodyOf(res)) as { data?: unknown } | null;
-    const rows = Array.isArray(body?.data) ? body.data : [];
-    const releases = rows.flatMap((r): ReleaseOption[] => {
-        const row = r as Record<string, unknown>;
+    const read = await readReleaseRows(ports, projectId);
+    if (!read.ok) return read;
+    const releases = read.rows.flatMap((r): ReleaseOption[] => {
+        const row = (r ?? {}) as Record<string, unknown>;
         const id = typeof row.id === 'string' ? row.id : null;
         if (id === null) return [];
         const s = (v: unknown) => (typeof v === 'string' ? v : '');

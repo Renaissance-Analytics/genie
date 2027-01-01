@@ -19,8 +19,8 @@ export function useDockNotices(agents: readonly { readonly id: string; readonly 
         const t = setTimeout(() => over((n) => n === passing), DOCK_NOTICE_MS);
         return () => clearTimeout(t);
     }, [passing, over]);
-    // A held Start's notice (Tynn #1159) goes the moment its agent runs.
-    useEffect(() => { over((n) => n.kind === 'held' && agents.some((a) => a.id === n.agentId && a.state !== 'stopped')); }, [notice, agents, over]);
+    // A held Start's notice (Tynn #1159) goes the moment its agent runs, and so does that of an answer that waits for it (Tynn #1771).
+    useEffect(() => { over((n) => (n.kind === 'held' || n.kind === 'kept') && agents.some((a) => a.id === n.agentId && a.state !== 'stopped')); }, [notice, agents, over]);
     const before = useRef<ReadonlyMap<string, string>>(new Map());
     useEffect(() => {
         const began = agents.filter((a) => beganToRun(before.current.get(a.id), a.state)).map((a) => a.id);

@@ -31,7 +31,7 @@ async function window(local: boolean, service = true) {
         projectFor: id => id === 'work' ? 'host-project' : null,
         request: async (path, init) => {
             requests.push({ path, method: init.method });
-            return { ok: true, status: 200, json: async () => (path.endsWith('/releases') ? RELEASE_LIST : path.includes('/releases') ? RELEASES : path.includes('/home') ? HOME : path.includes('/features') ? FEATURES : null) };
+            return { ok: true, status: 200, json: async () => (path.includes('/releases?limit=') ? RELEASE_LIST : path.includes('/releases') ? RELEASES : path.includes('/home') ? HOME : path.includes('/features') ? FEATURES : null) };
         },
     };
     const tynnPages = { read: (id: string, page: unknown, query: unknown) => readTynnPage(ports, id, page as TynnPage, query as TynnPageQuery) };
@@ -76,7 +76,7 @@ describe('a page is read on genie-host (the page door)', () => {
         expect(await w.client.tynnPage('work', 'releases', { product: 'product-1' })).toMatchObject({ ok: true, page: 'releases', view: { totalSlices: 1 } });
         w.client.disconnect();
         expect(await w.client.tynnPage('work', 'releases', {})).toEqual({ ok: false, state: 'error', reason: NOT_CONNECTED });
-        expect(w.requests).toEqual([{ path: '/api/v1/projects/host-project/releases/overview?product=product-1', method: 'GET' }, { path: '/api/v1/projects/host-project/releases', method: 'GET' }]);
+        expect(w.requests).toEqual([{ path: '/api/v1/projects/host-project/releases/overview?product=product-1', method: 'GET' }, { path: '/api/v1/projects/host-project/releases?limit=100', method: 'GET' }]);
     });
 });
 
@@ -84,14 +84,14 @@ describe('Releases is read on genie-host, through the same page door', () => {
     it('a local window gets Releases for the host registry project, with only the contract\'s query', async () => {
         const w = await window(true);
         expect(await w.read('work', 'releases', { product: 'product-1', project_id: 'other', path: 'https://elsewhere.test' })).toMatchObject({ ok: true, value: { ok: true, page: 'releases', view: { totalSlices: 1, releases: [{ id: 'v1', number: '1.0.0', slicesAccepted: 1 }] } } });
-        expect(w.requests).toEqual([{ path: '/api/v1/projects/host-project/releases/overview?product=product-1', method: 'GET' }, { path: '/api/v1/projects/host-project/releases', method: 'GET' }]);
+        expect(w.requests).toEqual([{ path: '/api/v1/projects/host-project/releases/overview?product=product-1', method: 'GET' }, { path: '/api/v1/projects/host-project/releases?limit=100', method: 'GET' }]);
     });
 
     it('the window client returns the host\'s Releases; a non-local link and an unlinked workspace ask Tynn nothing', async () => {
         const w = await window(true);
         expect(await w.client.tynnPage('work', 'releases', {})).toMatchObject({ ok: true, page: 'releases', view: { totalSlices: 1 } });
         expect(await w.read('other', 'releases', {})).toMatchObject({ ok: true, value: { ok: false, state: 'not-linked' } });
-        expect(w.requests).toEqual([{ path: '/api/v1/projects/host-project/releases/overview', method: 'GET' }, { path: '/api/v1/projects/host-project/releases', method: 'GET' }]);
+        expect(w.requests).toEqual([{ path: '/api/v1/projects/host-project/releases/overview', method: 'GET' }, { path: '/api/v1/projects/host-project/releases?limit=100', method: 'GET' }]);
         const remote = await window(false);
         expect(await remote.read('work', 'releases', {})).toMatchObject({ ok: false, reason: expect.stringContaining('local window only') });
         expect(remote.requests).toEqual([]);

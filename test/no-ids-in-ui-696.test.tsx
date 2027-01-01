@@ -6,7 +6,7 @@ import { inboxThreads, pairKey, type ThreadMail } from '../src/core/inbox-thread
 import { contentCopyPayload, inlineCopyText } from '../src/core/chat-copy.js';
 import { idsIn, personLine, personText } from '../src/core/person-text.js';
 import { AlertToasts } from '../src/renderer/components/AlertToasts.js';
-import { ChatMailRow } from '../src/renderer/components/ChatFlyout.js';
+import { ChatMailLine, ChatMailRow } from '../src/renderer/components/ChatMail.js';
 import { ChatProse } from '../src/renderer/components/ChatProse.js';
 import { DeckOnDashboard } from './helpers/deck-on-dashboard.js';
 import { markupRoot, nodeText } from './helpers/markup-text.js';
@@ -110,11 +110,12 @@ describe('the surfaces, from fixtures full of ids (control: each fixture really 
     const answer = `Answer to your question ${QID}:\n- **E-sign** — Which provider?\n  → DocuSign`;
     const prose = `Asked ${AGENT} about it; see ${MSG}.\n\nThe flow ${FLOW} ran in workspace ${WS} (run ${UUID}).\n\n\`\`\`\ngenie agent restart ${AGENT}\n\`\`\`\n\n[agent:${AGENT}|atlas] is on it.`;
 
-    it('a chat mail card and its preview: "Answer to your question: E-sign — …"', () => {
+    it('the person’s own answer in the chat, and an agent’s mail in one line', () => {
         expect(idsIn(answer).length).toBeGreaterThan(0);
-        const html = renderToStaticMarkup(<ChatMailRow m={{ id: MSG, who: 'mail', from: 'you → atlas', text: answer, delivered: true, at: T, mailId: MSG } as never} onOpenMail={() => {}} />);
+        const html = renderToStaticMarkup(<><ChatMailRow m={{ id: MSG, who: 'mail', person: 'wrote', from: 'you → atlas', text: answer, delivered: true, at: T, mailId: MSG }} onOpenMail={() => {}} /><ChatMailLine id="after" mails={[{ id: MSG, who: 'mail', from: 'wren → atlas', text: `Asked ${AGENT} about it; see ${MSG}.`, delivered: true, at: T, mailId: MSG }]} /></>);
         expect(idsShown(html)).toEqual([]);
-        expect(personFacing(html)).toContain('Answer to your question: E-sign — Which provider? → DocuSign');
+        expect(personFacing(html)).toContain('E-sign: DocuSign');
+        expect(personFacing(html)).toContain('wren → atlas: Asked');
     });
 
     it('an agent’s reply in the chat and the stream (ChatProse), code blocks and pills included', () => {

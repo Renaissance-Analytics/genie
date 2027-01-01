@@ -1,6 +1,8 @@
 import { readFile } from 'node:fs/promises';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TynnAccount, type SessionFetch } from '../src/main/tynn-account.js';
+import { ProxyRouteError } from '../src/main/host-https-fetch.js';
+import { TynnUnreached } from '../src/main/tynn-unreached.js';
 import { fakeTynnStorage, PAIRING_SCOPES, PAIRING_TOKEN } from './helpers/tynn-storage.js';
 import { isTynnMetaCall, matchingTynnMeta } from './helpers/tynn-meta.js';
 
@@ -37,6 +39,23 @@ async function fixture() {
 // Observe settlement immediately so expected rejection never becomes an unhandled promise.
 const outcome = <T>(promise: Promise<T>) => promise.then((value) => ({ value, error: null }), (error: Error) => ({ value: null, error }));
 afterEach(() => { vi.useRealTimers(); });
+
+describe('why Tynn was not reached, for whoever words it', () => {
+    it.each([['is set up wrong', true, 'old.example:3128'], ['only lost the connection', false, null]] as const)('a proxy that %s', async (_, wrong, named) => {
+        const t = await fixture();
+        t.state.fetch = async () => { throw new ProxyRouteError('fixture.invalid could not be reached through the proxy old.example:3128 (WHY).', 'old.example:3128', wrong); };
+        const { error } = await outcome(t.account.request('/api/v1/projects', { method: 'GET' }));
+        expect(error).toBeInstanceOf(TynnUnreached);
+        expect([(error as TynnUnreached).wrongProxy, error?.message]).toEqual([named, 'fixture.invalid could not be reached through the proxy old.example:3128 (WHY).']);
+    });
+    it('without a proxy the sentence is a person’s, and what broke is kept beside it for the log', async () => {
+        const t = await fixture();
+        t.state.fetch = async () => { throw Object.assign(new Error('getaddrinfo ENOTFOUND fixture.invalid'), { code: 'ENOTFOUND' }); };
+        const { error } = await outcome(t.account.request('/api/v1/projects', { method: 'GET' }));
+        expect(error).toBeInstanceOf(TynnUnreached);
+        expect([error?.message, (error as TynnUnreached).technical()]).toEqual([UNREACHABLE, `${UNREACHABLE} (getaddrinfo ENOTFOUND fixture.invalid)`]);
+    });
+});
 
 describe('bounded Tynn account network requests', () => {
     it.each([401, 419])('confirmed auth refusal %s clears the account before a stalled response body completes', async (status) => {

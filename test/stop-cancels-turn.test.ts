@@ -317,7 +317,7 @@ describe('the wiring — every turn Stop reaches cancel; "Stop agent" still stop
         const turnStop = view.match(/<TurnStop [^\n]*/g) ?? [];
         expect(turnStop).toHaveLength(1);
         expect(turnStop[0]).toContain('onStop={() => onCancelTurn(agent.id)}');
-        expect(view).toMatch(/if \(id === 'stop-agent'\) return onStop\?\.\(agent\.id\);/);
+        expect(view).toMatch(/if \(id === 'stop-agent'\) return onStop \? stopAndSee\(\(\) => onStop\(agent\.id\)\) : undefined;/);
         // The old header Stop that called onStop is gone.
         expect(view).not.toMatch(/data-action="stop"/);
 
