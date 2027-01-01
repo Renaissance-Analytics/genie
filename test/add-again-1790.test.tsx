@@ -243,7 +243,10 @@ describe('the page', () => {
         expect(api.openSignIn).toHaveBeenCalledTimes(1);
         let answer!: (r: AccessReading) => void;
         api.read.mockImplementationOnce(() => new Promise((r) => { answer = r; }));
-        await draw('browser', null);
+        // Only who is signed in changes: another change would read a second time, and that answer is there at once.
+        const reads = api.read.mock.calls.length;
+        await draw('browser Tynn did not accept that code', null);
+        expect(api.read).toHaveBeenCalledTimes(reads + 1);
         expect(q(ADD)).not.toBeNull();
         await act(async () => { answer(WAITS); });
     });
