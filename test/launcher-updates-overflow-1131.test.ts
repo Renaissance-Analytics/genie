@@ -129,6 +129,20 @@ describe('a tool used by many processes (#1131)', () => {
         expect(why.classList.contains('bounded')).toBe(true);
     });
 
+    it('a reason that is whole in its three lines gets no button, however many letters it has; once it is not, it has one (#1833)', () => {
+        const p = load(), button = () => p.row('php')!.querySelector('[data-act-reason]');
+        let high = 51;
+        // No layout here: what the page reads of it is given.
+        const proto = Object.getPrototypeOf(Object.getPrototypeOf(p.document.createElement('div')));
+        for (const [name, of] of [['clientHeight', () => 51], ['scrollHeight', () => high]] as const) Object.defineProperty(proto, name, { configurable: true, get: of });
+        p.render(view({ warning: REASON }));
+        expect(button()).toBeNull();
+        expect(p.row('php')!.textContent).toContain(REASON);
+        // The page's own letters came after the first drawing, and are wider.
+        high = 85;
+        p.render(view({ warning: REASON }));
+        expect(button()!.textContent).toBe('Show the whole reason');
+    });
     it('a long reason is opened in full by its own button, stays open across the redraws, and closes; a short one has none (#1833)', () => {
         const p = load();
         const now = () => p.row('php')!.querySelector('.why') as HTMLElement, button = () => p.row('php')!.querySelector('[data-act-reason]') as HTMLElement | null;

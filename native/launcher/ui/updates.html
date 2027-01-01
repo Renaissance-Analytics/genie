@@ -165,8 +165,10 @@ html,body{height:100%;overflow:hidden;user-select:none}
     return '';
   }
   // A reason has three lines of the row; a longer one is opened in full by its button, and the list scrolls (Tynn #1833).
+  // Whether it is longer is seen once it is drawn: `fits` has those that are whole in three lines, and they get no button.
+  var fits = {};
   function reason(t) {
-    var out = document.createDocumentFragment(), key = 'why:' + t, long = !!t && t.length > 110, open = long && opened[key] === true;
+    var out = el('div', ''), key = 'why:' + t, long = !!t && t.length > 80 && fits[key] !== true, open = long && opened[key] === true;
     out.appendChild(el('div', open ? 'why' : 'why bounded', t));
     if (!long) return out;
     var more = el('button', 'link', open ? 'Hide' : 'Show the whole reason');
@@ -342,7 +344,17 @@ html,body{height:100%;overflow:hidden;user-select:none}
   }
   var drawnRows = {};
   function keyOf(r) { return r.getAttribute('data-key') || (r.getAttribute('data-track') ? 'track:' + r.getAttribute('data-track') : r.getAttribute('data-tool') ? 'tool:' + r.getAttribute('data-tool') : ''); }
-  function renderList(d) {
+  // True when a reason turned out other than it was drawn.
+  function seeWhatFits(list) {
+    var other = false;
+    Array.prototype.forEach.call(list.querySelectorAll('.why.bounded'), function (w) {
+      if (!w.clientHeight) return;
+      var key = 'why:' + w.textContent, whole = w.scrollHeight <= w.clientHeight + 1;
+      if (whole !== (fits[key] === true)) { other = true; if (whole) fits[key] = true; else delete fits[key]; }
+    });
+    return other;
+  }
+  function renderList(d, again) {
     var list = $('ulist');
     var tracks = d.tracks || [];
     var byTrack = {}; tracks.forEach(function (t) { byTrack[t.track] = t; });
@@ -373,6 +385,7 @@ html,body{height:100%;overflow:hidden;user-select:none}
     });
     while (list.childNodes.length > fresh.length) list.removeChild(list.lastChild);
     drawnRows = now;
+    if (!again && seeWhatFits(list)) renderList(d, true);
     var ready = tracks.filter(function (t) { return t.state === 'ready'; }).length;
     // Nothing to update: no update button (the owner: "I should not see update buttons if there is no update available").
     // "Up to date" is said only when every item is known to be.
