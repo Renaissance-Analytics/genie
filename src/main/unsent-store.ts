@@ -136,7 +136,8 @@ export class UnsentStore {
         } catch (error) {
             const aside = `${file}.unreadable-${Date.now()}`;
             this.#log(`[genie] unsent messages could not be read (${why(error)}); the file is kept as ${aside}`);
-            try { renameOverSync(file, aside); return 'aside'; }
+            // Where the move fails, the other use of it clears its own half-written file away; this one is the person's list.
+            try { renameOverSync(file, aside, { remove: () => {} }); return 'aside'; }
             catch (failed) { this.#log(`[genie] and it could not be set aside, so it stays and is tried again: ${why(failed)}`); return 'stays'; }
         }
     }

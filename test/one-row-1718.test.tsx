@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, forwardRef, type ComponentType } from 'react';
+import { act, forwardRef, useImperativeHandle, type ComponentType } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChatSendOutcome } from '../src/core/chat-send.js';
@@ -11,9 +11,11 @@ import type { ChatSendOutcome } from '../src/core/chat-send.js';
  * is one row from the press on: this window's copy, until the host's row with the same id is there and takes its place.
  */
 const seen = vi.hoisted(() => [] as Array<Record<string, unknown>>);
+/** The message box, for the tests in which something goes back into it. */
+const hands = vi.hoisted(() => ({ box: null as null | { getDraft: () => unknown; setDraft: (d: unknown) => void; focus: () => void } }));
 vi.mock('@particle-academy/react-fancy', async (original) => ({
     ...(await original<typeof import('@particle-academy/react-fancy')>()),
-    PromptInput: forwardRef((props: Record<string, unknown>, _ref) => { seen.push(props); return null; }),
+    PromptInput: forwardRef((props: Record<string, unknown>, ref) => { seen.push(props); useImperativeHandle(ref, () => hands.box); return null; }),
 }));
 const { ChatFlyout: Flyout } = await import('../src/renderer/components/ChatFlyout.js');
 const { MobileAgent: Mobile } = await import('../src/renderer/components/MobileShell.js');
@@ -32,7 +34,7 @@ const hostRow = (n: number, sendId?: string, text = TEXT): Row => ({ id: `r${n}`
 const g = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
 let box: HTMLDivElement, root: Root, messages: Row[], sent: unknown[][], answer: (o: Outcome) => void, over: Record<string, unknown>;
 beforeEach(() => {
-    g.IS_REACT_ACT_ENVIRONMENT = true; seen.length = 0; sent = []; over = {}; messages = [agentRow(1), agentRow(2)];
+    g.IS_REACT_ACT_ENVIRONMENT = true; seen.length = 0; hands.box = null; sent = []; over = {}; messages = [agentRow(1), agentRow(2)];
     box = document.createElement('div'); document.body.appendChild(box); root = createRoot(box);
 });
 afterEach(() => { act(() => root.unmount()); box.remove(); vi.useRealTimers(); });
@@ -152,12 +154,15 @@ describe('one that waits behind an earlier one with a file', () => {
         expect(sent.map((c) => c[0])).toEqual(['with a picture', 'and this about it']);
         expect(says('and this about it')?.getAttribute('data-chat-send-state')).toBe('sending');
     });
-    it('Undo takes it back before it went: it is never sent', async () => {
+    it('Undo takes it back into the box before it went: it is never sent', async () => {
+        let draft: unknown = { v: 1, text: '', pills: [], attachments: [] };
+        hands.box = { getDraft: () => draft, setDraft: (d) => { draft = d; }, focus: () => {} };
         desktop.show();
         await submit('with a picture', [file()]);
         await submit('and this about it', []);
         await click('undo-send');
         expect(mine('and this about it')).toHaveLength(0);
+        expect(JSON.stringify(draft)).toContain('and this about it');
         await tell({ kind: 'sent' });
         expect(sent.map((c) => c[0])).toEqual(['with a picture']);
     });
