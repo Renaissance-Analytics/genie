@@ -159,7 +159,10 @@ describe('one that waits behind an earlier one with a file', () => {
         hands.box = { getDraft: () => draft, setDraft: (d) => { draft = d; }, focus: () => {} };
         desktop.show();
         await submit('with a picture', [file()]);
+        // As the box does: it has what is typed while it sends it, and is empty after.
+        draft = { v: 1, text: 'and this about it', pills: [], attachments: [] };
         await submit('and this about it', []);
+        draft = { v: 1, text: '', pills: [], attachments: [] };
         await click('undo-send');
         expect(mine('and this about it')).toHaveLength(0);
         expect(JSON.stringify(draft)).toContain('and this about it');
