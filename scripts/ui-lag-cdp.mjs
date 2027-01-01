@@ -24,7 +24,7 @@ import { mainWindow } from './cdp-main-window.mjs';
 import { spawn, spawnSync, execFileSync } from 'node:child_process';
 import { closeSync, copyFileSync, existsSync, fstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, rmSync, writeFileSync } from 'node:fs';
 import { SourceMap } from 'node:module';
-import { tmpdir } from 'node:os';
+import { cpus, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
@@ -33,7 +33,7 @@ import { initFixtureRepo } from './fixture-git-repo.mjs';
 import { builtFramePath } from './built-frame-path.mjs';
 import { callFunction } from './cdp-call.mjs';
 import { onScreen, paneFor, placeStep, SPACER, UI_LAG_SIZES } from './perf-lag/ui-lag-size.mjs';
-import { machineOver, startMachineLoad } from './perf-lag/machine-load.mjs';
+import { machineOver, sharedClockMs, startMachineLoad } from './perf-lag/machine-load.mjs';
 import { installUiLagHostLaunch } from './perf-lag/ui-lag-host-launch.mjs';
 import { budgetVerdict, capVerdict, createGapGauge, floodEnded, heldVerdict, firstSampleWith, hostBudgetVerdict, hostGapCause, indexProfile, pagingVerdict, pushVerdict, sliceVerdict, summarize, throughputVerdict, traceSummary, windowProfile, worstGaps } from './perf-lag/ui-lag-analyze.mjs';
 
@@ -326,6 +326,29 @@ async function placeWindow() {
     await sleep(1000);
 }
 
+/**
+ * CONTROL: a machine with twice as many programs at work as it has processors is read as busy, and as not busy once they have ended (Tynn #1629).
+ * Before anything is measured, and it answers only when nothing of it is left.
+ */
+async function machineFullControl(load) {
+    const over = async (ms) => {
+        const from = sharedClockMs(); await sleep(ms); const to = sharedClockMs();
+        await until('a reading of the machine past that moment', async () => load.readings().some((r) => r.at >= to), 30000);
+        return machineOver(load.readings(), from, to);
+    };
+    await until('the first reading of the machine', async () => load.readings().length > 0, 30000);
+    const work = Array.from({ length: cpus().length * 2 }, () => spawn(process.execPath, ['-e', 'setTimeout(() => process.exit(), 20000); setImmediate(function f() { const t = Date.now(); while (Date.now() - t < 50); setImmediate(f); })'], { stdio: 'ignore', windowsHide: true }));
+    const ended = Promise.all(work.map((c) => new Promise((done) => { c.once('exit', done); c.once('error', done); })));
+    let full;
+    try { await sleep(2000); full = await over(500); } finally { for (const c of work) c.kill(); }
+    await ended;
+    let rest = await over(500);
+    for (const end = Date.now() + 30000; rest?.busy !== false && Date.now() < end;) rest = await over(500);
+    console.log(`UI_LAG_CONTROL_MACHINE ${JSON.stringify({ programs: work.length, full, rest })}`);
+    demand(full?.busy === true, `CONTROL: the machine is read as busy with ${work.length} programs at work on it (${JSON.stringify(full)})`);
+    demand(rest?.busy === false, `CONTROL: the machine is not read as busy once they have ended (${JSON.stringify(rest)})`);
+}
+
 let putBack = () => {};
 let machineLoad = null;
 let app, page, main, hostCdp, root, hostRecord, hostLaunch, failure = null, code = 1;
@@ -402,10 +425,11 @@ try {
 
     await sizeTerminal(page, 'main');
 
-    await main.evaluate(`(${installMainGauge.toString()})((${createGapGauge.toString()}))`);
-    await hostCdp.evaluate(`(${installHostGauge.toString()})((${createGapGauge.toString()}))`);
     // The machine's own counters, read by a process of their own; genie-host's clock against the one that process reads.
     machineLoad = startMachineLoad(join(OUT, 'machine-load.txt'));
+    await machineFullControl(machineLoad);
+    await main.evaluate(`(${installMainGauge.toString()})((${createGapGauge.toString()}))`);
+    await hostCdp.evaluate(`(${installHostGauge.toString()})((${createGapGauge.toString()}))`);
     const hostToShared = await hostCdp.evaluate('Number(process.hrtime.bigint()) / 1e6 - performance.now()');
     const pageGauge = await page.evaluate(`(${installPageGauge.toString()})((${createGapGauge.toString()}))`);
     const focusField = () => page.evaluate(`document.querySelector('[data-ui-lag-typing]').focus(); true`);
