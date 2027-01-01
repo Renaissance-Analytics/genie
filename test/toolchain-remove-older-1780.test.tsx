@@ -21,7 +21,8 @@ import { LAYOUTS, putVersion } from './helpers/toolchain-layouts.js';
  * previous versions"). An older one is an installed patch with a newer one of its line beside it. What uses one keeps it, and is named.
  */
 const site = (id: string, pin: string | null): PatchSite => ({ id, host: `${id}.gen`, pin, running: false });
-function world(over: Partial<PatchReplacePorts> & { have: string[]; marks?: PatchMarks; failures?: Record<string, string> }) {
+type Over = Omit<Partial<PatchReplacePorts>, 'marks' | 'failures'>;
+function world(over: Over & { have: string[]; marks?: PatchMarks; failures?: Record<string, string> }) {
     const w = { have: [...over.have], did: [] as string[], marks: over.marks ?? { own: [], replaced: [] } as PatchMarks };
     const { have: _have, marks: _marks, failures, ...ports } = over;
     const replacer = new PatchReplacer({
@@ -41,7 +42,7 @@ describe('which ones are offered', () => {
         expect((await replacer.look('php')).older).toMatchObject([{ version: '8.4.28', dir: '/t/8.4.28', bytes: 1000, uses: null }, { version: '8.4.27', dir: '/t/8.4.27', bytes: null, uses: null }]);
     });
 
-    it.each<[string, Partial<PatchReplacePorts>, 'php' | 'node' | 'python', string]>([
+    it.each<[string, Over, 'php' | 'node' | 'python', string]>([
         ['a site held to exactly it', { sites: () => [site('shop', '=8.4.28'), site('blog', '8.4')] }, 'php', 'shop.gen is set to exactly this version'],
         ['the sites are not known yet', { sites: () => null }, 'php', 'Genie does not know yet which sites use it'],
         ['the default', { defaultVersion: () => '8.4.28' }, 'node', 'it is the default'],
@@ -118,7 +119,7 @@ describe('on the disk', () => {
     let home: string;
     beforeEach(() => { home = mkdtempSync(join(tmpdir(), 'genie-1780-')); });
     afterEach(async () => { await toolchainTrash.idle(); rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
-    const native = (more: Partial<PatchReplacePorts> = {}) => nativeFeatureToolchain({ home, providerHealth: new ProviderHealthBook(async () => { throw new Error('nothing is probed here'); }), busy: () => {}, activity: async () => ({ sessions: [], processes: [], engines: [] }), patches: { sites: () => [], moveSite: async () => ({ ok: true as const }), inUse: async () => [], environments: async () => [], ...more } });
+    const native = (more: Partial<PatchReplacePorts> = {}) => nativeFeatureToolchain({ home, providerHealth: new ProviderHealthBook(async () => { throw new Error('nothing is probed here'); }), busy: () => {}, download: async () => { throw new Error('nothing is fetched here'); }, activity: async () => ({ sessions: [], processes: [], engines: [] }), patches: { sites: () => [], moveSite: async () => ({ ok: true as const }), inUse: async () => [], environments: async () => [], ...more } });
     const PATCHES: Readonly<Record<string, { readonly newer: string; readonly other: string }>> = { php: { newer: '8.4.29', other: '8.5.13' }, node: { newer: '24.23.0', other: '22.23.2' }, python: { newer: '3.14.10', other: '3.13.1' } };
 
     it.each(LAYOUTS.filter((l) => l.lang in PATCHES))('$name: the older one is offered with its size and goes; the newer and the other line stay', async (layout) => {
@@ -144,7 +145,7 @@ describe('on the disk', () => {
 
 describe('what the host keeps and answers', () => {
     const view = (have: readonly string[]) => ({ managed: have.map((version) => ({ version, dir: `/t/${version}` })), system: null, available: [] });
-    function host(over: Partial<PatchReplacePorts> = {}) {
+    function host(over: Over = {}) {
         const { w, replacer } = world({ have: ['24.23.0', '24.22.1', '24.22.0'], ...over });
         const ports = { toolchain: { probe: async () => [], update: async () => ({ kind: 'refused', reason: 'n/a' }), now: () => 1, node: { list: async () => view(w.have), install: async () => ({ kind: 'refused', reason: 'n/a' }), remove: () => ({ kind: 'refused', reason: 'n/a' }) },
             older: { kept: () => ({}), runs: () => null, tidy: async () => [], replace: async () => [], chose: async () => {}, left: async () => {}, look: (lang: 'node') => replacer.look(lang), removeOlder: (lang: 'node', versions: readonly string[]) => replacer.removeOlder(lang, versions) } } } as unknown as FeaturePorts;
@@ -181,13 +182,14 @@ describe('the language’s page', () => {
     const press = (selector: string) => act(async () => { box.querySelector<HTMLButtonElement>(selector)!.click(); });
 
     it.each(['php', 'node', 'python'] as const)('%s: one button; it names each with its folder and size, and one yes removes those', async (lang) => {
+        const name = { php: 'PHP', node: 'Node', python: 'Python' }[lang];
         await show(lang, ['9.3.3', '9.3.2', '9.3.1'], { older: [one('9.3.2'), one('9.3.1', { bytes: 50 * 1024 * 1024 })], failed: [] });
         expect(button()!.textContent).toBe('Remove 2 older versions');
         await press('[data-remove-older]');
         // Asked, not done.
         expect(sent).toEqual([]);
-        expect([...question()!.querySelectorAll('[data-older-version]')].map((li) => li.textContent)).toEqual([expect.stringMatching(/9[.]3[.]2100[.]0 MB[/]home[/]genie[/]node[/]9[.]3[.]2$/), expect.stringMatching(/9[.]3[.]150[.]0 MB[/]home[/]genie[/]node[/]9[.]3[.]1$/)]);
-        expect(question()!.textContent).toContain('This frees 150.0 MB.');
+        expect([...question()!.querySelectorAll('[data-older-version]')].map((li) => li.textContent)).toEqual([`${name} 9.3.2100 MB/home/genie/node/9.3.2`, `${name} 9.3.150 MB/home/genie/node/9.3.1`]);
+        expect(question()!.textContent).toContain('This frees 150 MB.');
         expect(/somewhere else would stop working/.test(question()!.textContent!)).toBe(lang === 'python');
         await press('[data-action="remove-older-confirm"]');
         expect(sent).toEqual([{ kind: 'toolchain.removeOlder', lang, versions: ['9.3.2', '9.3.1'] }]);
