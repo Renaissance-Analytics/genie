@@ -493,7 +493,7 @@ try {
         await offer('browser', await newPackage('browser'));
         // The host is offered too, for the tray's "Update host" (NEW in its tooltip) in its screenshot; this row never applies it.
         await offer('host', await newPackage('host'));
-    } else if (['host-update', 'host-update-slow-tools', 'version-skew'].includes(ROW)) {
+    } else if (['host-update', 'host-update-slow-tools', 'host-update-launcher-ends', 'version-skew'].includes(ROW)) {
         await offer('client', await newPackage('client'));
         await offer('host', await newPackage('host'));
     } else if (HOST_BREAKS[ROW]) {
