@@ -100,7 +100,7 @@ async function quickClicks() {
         const panel = trayHand('panel'); await sleep(2_000);
         const entry = trayHand('entry', { Name: 'Shut down everything', Quick: true });
         const asked = await until(() => /asking: Shut down everything[?]/.test(said()), 6_000) === true;
-        if (!check(panel.ok && asked, `tray: quick click ${n} on "Shut down everything" was taken`, `${panel.said}; ${entry.said}`)) throw new Error('a quick click in the tray panel was lost');
+        if (!check(panel.ok && asked, `tray: quick click ${n} on "Shut down everything" was taken`, `${panel.said}; ${entry.said}`)) { shot(`tray-quick-${n}.png`); throw new Error('a quick click in the tray panel was lost'); }
         await until(() => questionInFront(windowInFront(), pid), 10_000);
         pressInQuestion('{ESC}', pid);
         if (await until(() => /cancelled/.test(said()), 10_000) !== true) throw new Error('the question was not cancelled by Escape');
