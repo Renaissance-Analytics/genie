@@ -16,7 +16,7 @@ interface NativeTerminalBackend {
     writeReady?(id: string, data: string): Promise<boolean>;
     resizeReady?(id: string, cols: number, rows: number): Promise<boolean>;
     closeReady?(id: string): Promise<boolean>;
-    list(): readonly (NativeTerminalValue & { workspaceId: string | null; cwd?: string; number?: number })[];
+    list(): readonly (NativeTerminalValue & { workspaceId: string | null; cwd?: string; number?: number; spec?: { readonly cwd?: string } })[];
 }
 export interface NativeTerminalPort {
     invoke(method: string, args: unknown[]): Promise<unknown>;
@@ -65,7 +65,7 @@ export function createNativeTerminalPort(deps: NativeTerminalDeps): NativeTermin
                 case 'resize': return t && typeof id === 'string' && typeof args[1] === 'number' && typeof args[2] === 'number'
                     ? await (t.resizeReady?.(id, Math.floor(args[1]), Math.floor(args[2])) ?? t.resize(id, Math.floor(args[1]), Math.floor(args[2]))) : false;
                 case 'close': return t && typeof id === 'string' ? await (t.closeReady?.(id) ?? t.close(id)) : false;
-                case 'list': return t && typeof id === 'string' ? terminalPlaces(t.list(), id, (cwd) => cwd) : [];
+                case 'list': return t && typeof id === 'string' ? terminalPlaces(t.list(), id, deps.workspaces().find((w) => w.id === id)?.path ?? '', true) : [];
                 case 'attach': return (await snapshot(id, args[1]))?.value ?? null;
                 default: throw new Error('unknown local terminal operation');
             }

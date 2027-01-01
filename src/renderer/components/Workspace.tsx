@@ -21,7 +21,7 @@ import type { IssueWatchPanelView } from '../../core/issue-watch.js';
 import { FormRefused, useSend } from '../typed.js';
 import { useCallback, useContext, useEffect, useRef, useState, type ComponentType, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { DesignedTab } from './DesignedTab.js';
-import { programOf, terminalNames } from '../../core/terminal-names.js';
+import { programOf, terminalName } from '../../core/terminal-names.js';
 import { useTerminalFolders } from '../terminal-folders.js';
 import { WorkspaceTabs } from './WorkspaceTabs.js';
 import { SitePanel } from './SitePanel.js';
@@ -45,7 +45,7 @@ import {
     terminalOpened,
     type WorkspaceState,
 } from '../../core/workspace-view.js';
-import { closeCancelled, closeRequested, codeClosed, codeOpened, OUTPUT_CAP, pluginClosed, pluginOpened, terminalHidden, terminalShown, terminalSuspended } from '../../core/workspace-view.js';
+import { type TerminalTab, closeCancelled, closeRequested, codeClosed, codeOpened, OUTPUT_CAP, pluginClosed, pluginOpened, terminalHidden, terminalShown, terminalSuspended } from '../../core/workspace-view.js';
 import { outputBatch } from '../terminal-output-batch.js';
 import { Badge, Button, Dropdown, Icon, MultiSwitch, Select, Switch } from '@particle-academy/react-fancy';
 import { FILES_HOLD_WORDS, type AgentFilesReport } from '../../core/agent-files-health.js';
@@ -469,17 +469,16 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
         }));
         return () => { batch.close(); for (const stop of stops) stop(); };
     }, [terminals, workspace.id, terminalMembership]);
-    // The head of a terminal in a tab of one's own says its folder; the tabs over the terminals say which of one program it is (Tynn #1723).
+    // The head of a terminal in a tab of one's own says its folder; the tabs over the terminals say its program. Each has its number (Tynn #1855).
     const everyTerminal = [...state.terminals, ...(state.hidden ?? [])];
-    const inTab = onScreen.startsWith('tab:') ? JSON.parse(terminalMembership) as string[] : [];
-    const named = onScreen === 'terminals' ? everyTerminal.map((t) => t.id) : inTab;
-    const folders = useTerminalFolders(terminals, workspace.id, named.join(' '), named.reduce((n, id) => n + terminalOutput(state, id).end, 0));
-    // A host from before the numbers does not say the folders either: the head stays as it was.
-    const olderHost = Object.values(folders).some((place) => place.number === undefined);
-    const withPlace = everyTerminal.map((t) => ({ id: t.id, shell: t.shell, pid: t.pid, ...folders[t.id] }));
-    const inTabNames = terminalNames(withPlace.filter((t) => inTab.includes(t.id)), workspace.path), tabNames = terminalNames(withPlace, workspace.path);
-    /** A terminal as its tab, the hidden list and the question before it is closed say it. */
-    const saidAs = (t: { readonly id: string; readonly shell: string }) => { const said = tabNames.get(t.id); return said && folders[t.id]?.number !== undefined ? { name: said.short, title: said.title } : { name: programOf(t.shell), title: t.shell }; };
+    const named = onScreen === 'terminals' ? everyTerminal.map((t) => t.id) : onScreen.startsWith('tab:') ? JSON.parse(terminalMembership) as string[] : [];
+    const folders = useTerminalFolders(terminals, workspace.id, named.join(' '), named.map((id) => terminalOutput(state, id).end).join(' '));
+    /** Its names; `null` until the host has said its place, and from a host that says no numbers. */
+    const namesOf = (t: TerminalTab) => { const place = folders[t.id]; return place?.number === undefined ? null : terminalName({ id: t.id, shell: t.shell, pid: t.pid, ended: t.exited !== null }, place); };
+    /** A terminal as its tab, its buttons, the hidden list and the question before it is closed say it. */
+    const saidAs = (t: TerminalTab) => { const said = namesOf(t); return said ? { name: said.short, title: said.title } : { name: programOf(t.shell), title: t.shell }; };
+    /** The head of a terminal in a tab of one's own; `null`, as a panel of another kind, from a host that says no numbers. */
+    const headOf = (ref: string | null) => { const t = everyTerminal.find((one) => one.id === ref); return t === undefined ? { name: 'Terminal', title: ref ?? 'Terminal' } : namesOf(t) ?? (folders[t.id] === undefined ? saidAs(t) : null); };
     // SPLITS (§4.6): remembered per workspace and per arrangement; a stored split that does not fit is equal panes.
     const splits = splitsFrom(ops?.settings?.values ?? {}, layout, shown.length);
     const template = gridTemplate(layout, shown.length, splits);
@@ -544,7 +543,7 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
                                 size="xs"
                                 labelClassName="contents"
                                 type="button"
-                                aria-label={t.suspended ? 'Resume output' : 'Suspend output'}
+                                aria-label={`${t.suspended ? 'Resume' : 'Suspend'} the output of ${saidAs(t).name}`}
                                 title={t.suspended ? `Resume — ${formatHeld(t.droppedWhileSuspended ?? 0)} held while suspended` : 'Suspend — keep the shell running, hold its output back'}
                                 {...(t.suspended ? { 'data-terminal-suspended': t.id } : {})}
                                 data-terminal-suspend={t.id}
@@ -559,7 +558,7 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
                                 size="xs"
                                 labelClassName="contents"
                                 type="button"
-                                aria-label="Hide terminal (keeps running)"
+                                aria-label={`Hide ${saidAs(t).name} (keeps running)`}
                                 title="Hide — the shell keeps running; show it again from the hidden chip"
                                 data-terminal-hide={t.id}
                                 onClick={() => setState((s) => terminalHidden(s, t.id))}
@@ -573,7 +572,7 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
                                 size="xs"
                                 labelClassName="contents"
                                 type="button"
-                                aria-label="Close terminal"
+                                aria-label={`Close ${saidAs(t).name}`}
                                 data-terminal-close={t.id}
                                 onClick={() => requestClose(t.id)}
                                 className="h-auto shrink-0 gap-0 rounded px-1 py-0 font-normal text-[var(--fg-4)] hover:bg-[var(--bg-3)] hover:text-[var(--fg-1)]"
@@ -1083,7 +1082,7 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
                                 if (removed) { setLeavingTab(null); if (saved && viewNow.current === `tab:${tab.id}`) onViewChange?.('home'); }
                             }
                         }}
-                        nameOf={(p) => (p.kind === 'terminal' && !olderHost ? (p.ref === null ? undefined : inTabNames.get(p.ref)) ?? { name: 'Terminal', title: p.ref ?? 'Terminal' } : null)}
+                        nameOf={(p) => (p.kind === 'terminal' ? headOf(p.ref) : null)}
                         renderPanel={(p) => {
                             // A TERMINAL PANEL IS ONE TERMINAL (beta.33 item 9): the one its cell names, filling the cell.
                             if (p.kind === 'terminal') {

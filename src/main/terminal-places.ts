@@ -1,10 +1,19 @@
-/** A terminal as a window is told of it: its number in the workspace, and its folder if its shell reported one. */
-export interface TerminalPlaced { readonly id: string; readonly pid: number; readonly shell: string; readonly number: number; readonly folder?: string }
+import { folderFrom, type TerminalPlace } from '../core/terminal-names.js';
+import { userHome } from './paths.js';
 
-/** One workspace's terminals, the same for every window; only how much of a folder's path it may know differs, and `folder` says that (Tynn #1723). */
+/** A terminal as a window is told of it. */
+export interface TerminalPlaced extends TerminalPlace { readonly id: string; readonly pid: number; readonly shell: string; readonly number: number }
+
+/**
+ * One workspace's terminals, the same for every window (Tynn #1855). `root` is the workspace's folder; `whole`: for the person whose Genie this is, who
+ * is told the whole path too. The folder is the one its shell reported last, else the one it was started in, else none is said.
+ */
 export function terminalPlaces(
-    terminals: readonly { readonly id: string; readonly pid: number; readonly shell: string; readonly workspaceId: string | null; readonly cwd?: string; readonly number?: number }[],
-    workspaceId: string, folder: (cwd: string) => string,
+    terminals: readonly { readonly id: string; readonly pid: number; readonly shell: string; readonly workspaceId: string | null; readonly cwd?: string; readonly number?: number; readonly spec?: { readonly cwd?: string } }[],
+    workspaceId: string, root: string, whole: boolean,
 ): TerminalPlaced[] {
-    return terminals.filter((t) => t.workspaceId === workspaceId).map(({ id, pid, shell, cwd, number }) => ({ id, pid, shell, number: number ?? 1, ...(cwd === undefined ? {} : { folder: folder(cwd) }) }));
+    return terminals.filter((t) => t.workspaceId === workspaceId).map(({ id, pid, shell, cwd, number, spec }) => {
+        const at = cwd ?? spec?.cwd;
+        return { id, pid, shell, number: number ?? 1, ...(at === undefined ? {} : { folder: folderFrom(at, root, userHome()), ...(whole ? { path: at } : {}), ...(cwd === undefined ? { started: true as const } : {}) }) };
+    });
 }

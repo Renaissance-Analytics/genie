@@ -27,7 +27,7 @@ export interface DesignedTabProps {
     /** All of them, as the host has them: each change is saved whole. */
     readonly tabs: TabsState;
     readonly renderPanel: (panel: Panel) => ReactNode;
-    /** What a panel's head says instead of its kind and what it shows: a terminal's name is not its id (Tynn #1723). */
+    /** What a panel's head says instead of its kind and what it shows: a terminal's name is not its id (Tynn #1855). */
     readonly nameOf?: ((panel: Panel) => { readonly name: string; readonly title: string } | null) | undefined;
     /** Which piece of work a change is, here and in every other window. */
     readonly press: AtWork;
