@@ -10,6 +10,7 @@ import {
     parseBoardChanges,
     parseClaimants,
     parseDetail,
+    parseRepositoryOptions,
     proposeShape,
     verbBody,
     writeShape,
@@ -22,8 +23,10 @@ import {
     type BoardView,
     type Claimant,
     type ReleaseOption,
+    type RepositoryOption,
     type SliceRefusalDetail,
 } from '../core/tynn-board.js';
+import { tynnPagePath } from '../core/tynn-pages.js';
 
 /**
  * THE TYNN TAB TALKS TO TYNN AS AN APP (genie#1295; the owner, 2026-10-27: "the mcp is for agents, the api is for apps").
@@ -177,12 +180,18 @@ function bodyFor(action: string, raw: unknown): { body: unknown } | { refused: s
  */
 async function readReleases(ports: TynnBoardPorts, projectId: string): Promise<{ ok: true; releases: ReleaseOption[] } | TynnBoardRefusal> {
     if (!ports.signedIn()) return SIGNED_OUT;
-    let res;
-    try { res = await ports.request(`/api/v1/projects/${encodeURIComponent(projectId)}/releases`, { method: 'GET' }); }
-    catch (error) { return thrownRefusal(error); }
-    if (!res.ok) return refusal(res);
-    const body = (await bodyOf(res)) as { data?: unknown } | null;
-    const rows = Array.isArray(body?.data) ? body.data : [];
+    const rows: unknown[] = [], asked = new Set<string>();
+    // Tynn answers a page at a time and names the next one; a name it already gave ends it.
+    for (let next: string | null = ''; next !== null && !asked.has(next);) {
+        asked.add(next);
+        let res;
+        try { res = await ports.request(`/api/v1/projects/${encodeURIComponent(projectId)}/releases?limit=100${next === '' ? '' : `&cursor=${encodeURIComponent(next)}`}`, { method: 'GET' }); }
+        catch (error) { return thrownRefusal(error); }
+        if (!res.ok) return refusal(res);
+        const body = (await bodyOf(res)) as { data?: unknown; paging?: { next?: unknown } } | null;
+        if (Array.isArray(body?.data)) rows.push(...body.data);
+        next = typeof body?.paging?.next === 'string' && body.paging.next !== '' ? body.paging.next : null;
+    }
     const releases = rows.flatMap((r): ReleaseOption[] => {
         const row = r as Record<string, unknown>;
         const id = typeof row.id === 'string' ? row.id : null;
@@ -193,11 +202,23 @@ async function readReleases(ports: TynnBoardPorts, projectId: string): Promise<{
     return { ok: true, releases };
 }
 
+/** The project's repositories for the board's picker (Tynn #1815), from the Home's Details: the one door that names them all. */
+async function readRepositories(ports: TynnBoardPorts, projectId: string): Promise<{ ok: true; repositories: RepositoryOption[] } | TynnBoardRefusal> {
+    if (!ports.signedIn()) return SIGNED_OUT;
+    let res;
+    try { res = await ports.request(tynnPagePath(projectId, 'home', { section: 'details' }), { method: 'GET' }); }
+    catch (error) { return thrownRefusal(error); }
+    if (!res.ok) return refusal(res);
+    const repositories = parseRepositoryOptions(await bodyOf(res));
+    return repositories === null ? { ok: false, state: 'error', reason: 'Tynn answered with something that is not its Home.' } : { ok: true, repositories };
+}
+
 /** One action on the board, by the contract's id (`slice.run`, `release.review`, `task.done`…). */
-export async function runTynnBoardAction(ports: TynnBoardPorts, workspaceId: string, input: { action: string; ids: BoardIds; body?: unknown }): Promise<{ ok: true; claimants?: Claimant[]; releases?: ReleaseOption[] } | TynnBoardRefusal> {
+export async function runTynnBoardAction(ports: TynnBoardPorts, workspaceId: string, input: { action: string; ids: BoardIds; body?: unknown }): Promise<{ ok: true; claimants?: Claimant[]; releases?: ReleaseOption[]; repositories?: RepositoryOption[] } | TynnBoardRefusal> {
     const projectId = ports.projectFor(workspaceId);
     if (projectId === null) return NOT_LINKED;
     if (input.action === 'releases.list') return readReleases(ports, projectId);
+    if (input.action === 'repositories.list') return readRepositories(ports, projectId);
     const request = boardActionRequest(projectId, input.action, input.ids ?? {});
     if (request === null) return { ok: false, state: 'error', reason: `The Tynn tab does not offer ${input.action}.` };
     if (input.action === 'board.claimants') return readClaimants(ports, request.path);

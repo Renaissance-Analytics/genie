@@ -1,5 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import { releaseChoices } from '../src/core/release-picker.js';
 import { parseHome } from '../src/core/tynn-pages.js';
 import { TynnHomePanel } from '../src/renderer/components/TynnHomePanel.js';
 
@@ -11,7 +12,7 @@ import { TynnHomePanel } from '../src/renderer/components/TynnHomePanel.js';
  * `accepted` and `released` release, newest roadmap slot first (`orderByDesc('order')`), each with its `status`. It has
  * no filter parameter, and the web dashboard wants the released ones, so Genie filters: the active release first, then
  * the one in review (still in flight), then the upcoming (`accepted`) ones in roadmap order (ascending `order`, which is
- * Tynn's order reversed). Released, done, archived and draft releases are never offered. Titles arrive HTML-escaped
+ * Tynn's order reversed). Done, archived and draft releases are never offered, released ones only with "Include shipped". Titles arrive HTML-escaped
  * ("R&amp;D") and are decoded.
  */
 const noop = (): void => undefined;
@@ -41,12 +42,11 @@ const served = (release: { id: string; number: string; title: string; status: st
     },
 });
 
-const options = (html: string): Array<{ value: string; label: string; selected: boolean }> =>
-    [...html.matchAll(/<option([^>]*)>([^<]*)<\/option>/g)].map((m) => ({
-        value: /value="([^"]*)"/.exec(m[1]!)?.[1] ?? '',
-        label: m[2]!,
-        selected: /\sselected=""/.test(m[1]!),
-    }));
+/** What the picker's field says while nobody is in it: the release the page is about. */
+const named = (html: string): string | null => {
+    const field = [...html.matchAll(/<input[^>]*>/g)].map((m) => m[0]).find((tag) => tag.includes('role="combobox"'));
+    return field === undefined ? null : /value="([^"]*)"/.exec(field)?.[1] ?? null;
+};
 
 describe('#848 the Home release picker lists the current roadmap only', () => {
     it('keeps the active release first, then the one in review, then upcoming releases in roadmap order; nothing released, done, archived or draft', () => {
@@ -60,23 +60,19 @@ describe('#848 the Home release picker lists the current roadmap only', () => {
         expect(d.releases.map((v) => v.title)).toEqual(["Now & here", 'In review', 'A &amp; B', "R&D 'next' <b>", 'Later']);
     });
 
-    it('the picker offers those releases, labelled, with the active one selected by default', () => {
-        const html = renderToStaticMarkup(<TynnHomePanel state={{ state: 'ready', view: parseHome(served(ACTIVE))! }} onQuery={noop} onSave={noop} />);
-        const offered = options(html).filter((o) => o.value !== '');
-        expect(offered.map((o) => o.value)).toEqual(['now', 'rev', 'up-1', 'up-2']);
-        expect(offered.find((o) => o.selected)?.value).toBe('now');
+    it('the picker offers those releases, labelled, and names the active one the page is about', () => {
+        const view = parseHome(served(ACTIVE))!;
+        expect(releaseChoices(view.dashboard!.releases, false)).toEqual([{ value: 'now', label: 'v1.1.0 — Now & here' }, { value: 'rev', label: 'v1.1.1 — In review' }, { value: 'up-1', label: "v1.2.0 — R&D 'next' <b>" }, { value: 'up-2', label: 'v1.3.0 — Later' }]);
+        const html = renderToStaticMarkup(<TynnHomePanel state={{ state: 'ready', view }} onQuery={noop} onSave={noop} />);
         // React escapes the decoded "&" once; an undecoded title would show "&amp;amp;".
-        expect(html).not.toContain('&amp;amp;');
-        expect(html).not.toMatch(/Old beta|Hotfix|Gone|Platform|Shipped/);
+        expect(named(html)).toBe('v1.1.0 — Now &amp; here');
+        expect(html).not.toMatch(/Old beta|Hotfix|Gone|Platform/);
     });
 
-    it('a served release that is not on the roadmap (a released one asked for by id) selects nothing rather than mislabelling the dashboard', () => {
-        const html = renderToStaticMarkup(<TynnHomePanel state={{ state: 'ready', view: parseHome(served(RELEASED))! }} onQuery={noop} onSave={noop} />);
-        const offered = options(html).filter((o) => o.value !== '');
-        expect(offered.map((o) => o.value)).toEqual(['now', 'rev', 'up-1', 'up-2']);
-        expect(offered.some((o) => o.selected)).toBe(false);
-        // What is selected is the placeholder, never the off-roadmap release (a picker given rel-hot selects nothing at
-        // all). Control: the same render with the active release served selects it (the test above).
-        expect(options(html).filter((o) => o.selected)).toEqual([{ value: '', label: 'Pick a release', selected: true }]);
+    it('the shipped ones stand apart, for "Include shipped"; one the page is about is named though the list leaves it out (Tynn #1815)', () => {
+        const view = parseHome(served(RELEASED))!, d = view.dashboard!;
+        expect(d.shipped.map((v) => v.id)).toEqual(['rel-new', 'rel-hot']);
+        expect(releaseChoices([...d.releases, ...d.shipped], false).map((v) => v.value)).toEqual(['now', 'rev', 'up-1', 'up-2']);
+        expect(named(renderToStaticMarkup(<TynnHomePanel state={{ state: 'ready', view }} onQuery={noop} onSave={noop} />))).toBe('v1.0.1 — Hotfix');
     });
 });

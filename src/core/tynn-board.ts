@@ -280,8 +280,8 @@ export type BoardRefusal =
 /** What the tab needs from the host: the board at a scope, and one action — both for the WORKSPACE's own project. */
 export interface TynnBoardHost {
     read(workspaceId: string, scope: BoardScope): Promise<{ ok: true; view: BoardView; detail?: BoardDetail | null; detailRefused?: string | null } | BoardRefusal>;
-    /** One action; `board.claimants` answers the project's eligible claimants, `releases.list` its releases (PM GC-2). */
-    act(workspaceId: string, input: BoardActionInput): Promise<{ ok: true; claimants?: readonly Claimant[]; releases?: readonly ReleaseOption[] } | BoardRefusal>;
+    /** One action; `board.claimants` answers the project's eligible claimants, `releases.list` its releases (PM GC-2), `repositories.list` its repositories (Tynn #1815). */
+    act(workspaceId: string, input: BoardActionInput): Promise<{ ok: true; claimants?: readonly Claimant[]; releases?: readonly ReleaseOption[]; repositories?: readonly RepositoryOption[] } | BoardRefusal>;
     /** What changed on the board since a cursor (and the open card's Slice, when that card changed). */
     changes?(workspaceId: string, scope: BoardScope, cursor: string, ids: readonly string[]): Promise<{ ok: true; changes: BoardChanges; detail?: BoardDetail | null } | BoardRefusal>;
     /** Follow the workspace's board — its live state and its rings — until the answer is called. */
@@ -452,6 +452,33 @@ export function startPlan(item: { readonly holder?: BoardClaim | null; readonly 
 export interface Claimant { readonly type: 'user' | 'agent'; readonly id: string; readonly name: string }
 /** A release the board's pickers offer (release.list, PM GC-2): its id, number, title, status and kind. */
 export interface ReleaseOption { readonly id: string; readonly number: string; readonly title: string; readonly status: string; readonly kind: 'roadmap' | 'hotfix' }
+/** A repository of the project, as the board's picker offers it (Tynn #1815): `owner/name`. */
+export interface RepositoryOption { readonly id: string; readonly name: string }
+/** The project's repositories from the Home's Details (GET /home?section=details), named as the board names one (`owner/name`). */
+export function parseRepositoryOptions(json: unknown): RepositoryOption[] | null {
+    const details = isRow(json) && isRow(json.details) ? json.details : null;
+    if (details === null || !Array.isArray(details.repositories)) return null;
+    return details.repositories.filter(isRow).flatMap((r) => {
+        const id = str(r.id), url = (str(r.url) ?? '').trim().replace(/[/]+$/, '');
+        const named = /[/:]([^/:]+)[/]([^/]+?)(?:[.]git)?$/.exec(url);
+        return id === null ? [] : [{ id, name: named ? `${named[1]}/${named[2]}` : url || id }];
+    });
+}
+
+interface BoardStore { getItem(key: string): string | null; setItem(key: string, value: string): void }
+/** What the person chose on a workspace's board, kept on this device (Tynn #1815): the repository, the release, and whether shipped releases are offered. */
+export interface BoardChoice { readonly repo?: string; readonly release?: string; readonly shipped: boolean }
+const choiceKey = (workspaceId: string) => `genie.tynn.board:${workspaceId}`;
+export function readBoardChoice(storage: BoardStore | null, workspaceId: string): BoardChoice {
+    try {
+        const kept: unknown = JSON.parse(storage?.getItem(choiceKey(workspaceId)) ?? 'null');
+        if (!isRow(kept)) return { shipped: false };
+        return { ...(typeof kept.repo === 'string' && kept.repo !== '' ? { repo: kept.repo } : {}), ...(typeof kept.release === 'string' && kept.release !== '' ? { release: kept.release } : {}), shipped: kept.shipped === true };
+    } catch { return { shipped: false }; }
+}
+export function writeBoardChoice(storage: BoardStore | null, workspaceId: string, choice: BoardChoice): void {
+    try { storage?.setItem(choiceKey(workspaceId), JSON.stringify(choice)); } catch { /* a choice that cannot be kept still applies now */ }
+}
 export function parseClaimants(json: unknown): Claimant[] {
     const rows = isRow(json) && Array.isArray(json.claimants) ? json.claimants : [];
     return rows.filter(isRow).flatMap((r) => {

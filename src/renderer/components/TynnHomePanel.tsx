@@ -4,8 +4,9 @@ import { NewerValue, useFormHere, useKeptOver } from '../kept-forms.js';
 import { FormRefused, useSend } from '../typed.js';
 import type { LiveState } from '../../core/tynn-board.js';
 import { SLICE_STATE_LABEL } from '../../core/slice-state.js';
-import { HOME_FIELDS, HOME_RANGES, pickedRelease, type ChartData, type HomeDashboard, type HomeDetails, type HomeSection, type HomeView, type TynnPageActionInput, type TynnPageQuery, type TynnPageState } from '../../core/tynn-pages.js';
+import { HOME_FIELDS, HOME_RANGES, type ChartData, type HomeDashboard, type HomeDetails, type HomeSection, type HomeView, type TynnPageActionInput, type TynnPageQuery, type TynnPageState } from '../../core/tynn-pages.js';
 import { plainDay } from '../day.js';
+import { ReleasePicker } from './ReleasePicker.js';
 import { LiveMark, OpLine } from './TynnBoardPanel.js';
 
 /**
@@ -111,6 +112,7 @@ function verdictLine(f: NonNullable<HomeDashboard['release']>['forecast'], veloc
 
 function Dashboard({ d, onQuery }: { d: HomeDashboard; onQuery: TynnHomePanelProps['onQuery'] }) {
     const v = d.release;
+    const [shipped, setShipped] = useState(false);
     const f = v?.forecast;
     const velocity = Number(d.metrics.velocity_avg ?? d.metrics.velocity ?? 0);
     const trend = d.metrics.velocity_trend;
@@ -122,9 +124,9 @@ function Dashboard({ d, onQuery }: { d: HomeDashboard; onQuery: TynnHomePanelPro
             <div className="flex flex-wrap items-center gap-2">
                 <Pills label="Period" value={String(d.range)} items={HOME_RANGES.map((r) => ({ value: r, label: `${r} days` }))} attr="data-home-range" onPick={(r) => query({ range: r })} />
                 <span className="flex-1" />
-                {d.releases.length > 0 ? (
-                    <span data-home-release="" className="min-w-48">
-                        <Select aria-label="Release" placeholder="Pick a release" value={pickedRelease(d) ?? ''} onValueChange={(id) => query({ release: id })} list={d.releases.map((x) => ({ value: x.id, label: `v${x.number ?? ''} — ${x.title || 'Untitled'}` }))} />
+                {d.releases.length + d.shipped.length > 0 ? (
+                    <span data-home-release="" className="flex min-w-0 max-w-full">
+                        <ReleasePicker releases={[...d.releases, ...d.shipped]} chosen={v} shipped={shipped} onPick={(id) => { if (id !== null) query({ release: id }); }} onShipped={setShipped} />
                     </span>
                 ) : null}
             </div>

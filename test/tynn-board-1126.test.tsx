@@ -70,11 +70,13 @@ describe('Proposed is a column, not a loose toggle above the board', () => {
 });
 
 describe('the columns', () => {
-    it('each column\'s header is sticky, with its icon, its name and its count', () => {
+    it('each column\'s header stands over its cards, which scroll under it (Tynn #1810), with its icon, its name and its count', () => {
         const html = render(ready(MIXED));
         for (const key of FLOW) {
             const head = tagAt(columnOf(html, key), '<h3');
-            expect(classOf(head), `${key}: ${head}`).toEqual(expect.arrayContaining(['sticky', 'top-0']));
+            expect(classOf(head), `${key}: ${head}`).toContain('shrink-0');
+            expect(classOf(tagAt(columnOf(html, key), 'data-tynn-column-cards'))).toContain('overflow-y-auto');
+            expect(columnOf(html, key).indexOf('<h3')).toBeLessThan(columnOf(html, key).indexOf('data-tynn-column-cards'));
             expect(columnOf(html, key)).toMatch(new RegExp(`data-tynn-column-glyph="${key}"`));
         }
     });
@@ -85,7 +87,7 @@ describe('the columns', () => {
             const cls = classOf(tagAt(html, `data-tynn-card="${id}"`));
             for (const stretch of ['h-full', 'flex-1', 'grow', 'self-stretch', 'min-h-full']) expect(cls, `${id} ${stretch}`).not.toContain(stretch);
         }
-        expect(classOf(tagAt(html, 'data-tynn-lanes'))).toContain('items-start');
+        expect(classOf(tagAt(html, 'data-tynn-column-cards'))).toContain('justify-start');
     });
 });
 

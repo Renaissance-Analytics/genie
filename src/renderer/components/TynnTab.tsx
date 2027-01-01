@@ -5,6 +5,7 @@ import type { ReleaseKind } from '../../core/release-kind.js';
 import type { ActOutcome } from '../features.js';
 import { PageFollower, readTynnSection, writeTynnSection, TYNN_FIRST_SECTION, TYNN_SECTIONS, type HomeView, type ReleasesView, type TynnPageActionInput, type TynnPageQuery, type TynnPageState, type TynnSectionId, type TynnTabHost } from '../../core/tynn-pages.js';
 import { FormsOfWorkspace, wasSaved, whenDeleted } from '../kept-forms.js';
+import { deviceStore } from '../device-store.js';
 import { TynnBoardTab } from './TynnBoardPanel.js';
 import { TynnFeaturesPanel } from './TynnFeaturesPanel.js';
 import { TynnHomePanel } from './TynnHomePanel.js';
@@ -252,11 +253,6 @@ export function TynnRulesTab({ workspaceId, host }: { workspaceId: string; host:
 }
 
 /** The tab: the page nav, and the page that is open. */
-/** This device's store; `null` where there is none, or it refuses. */
-function deviceStore(): Storage | null {
-    try { return typeof window === 'undefined' ? null : window.localStorage; } catch { return null; }
-}
-
 export function TynnTab({ workspaceId, host: rawHost, issues: rawIssues, initialSection, updates }: { workspaceId: string; host: TynnTabHost; issues?: TynnIssuesHost | undefined; initialSection?: TynnSectionId; updates?: TynnUpdateControls | undefined }) {
     // A GENIE AND A TYNN THAT DO NOT MATCH (PM GC-1) are one notice in place of the page, whichever page found out.
     const [mismatch, setMismatch] = useState<TynnMismatchShown | null>(null);
