@@ -138,6 +138,10 @@ try {
         await until(() => on(tui, () => document.querySelector('[data-surface="takeover"] .xterm') !== null), 30_000);
         await sleep(8_000);
         await shot(tui, `2-take-over-${agent.name}-open`);
+        // The first start in a folder asks whether the workspace's own MCP servers are wanted, before it takes a word: no.
+        for (const type of ['keyDown', 'keyUp']) await tui.send('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 });
+        await sleep(6_000);
+        await shot(tui, `2-take-over-${agent.name}-ready`);
         const mark = `window-${agent.name}-${randomBytes(3).toString('hex')}`;
         await press(tui, '[data-surface="takeover"] .xterm');
         await tui.send('Input.insertText', { text: question(mark) });
@@ -163,9 +167,9 @@ try {
     step('3', 'the Skills page of atlas');
     for (const width of [1440, 480]) {
         await sized(width);
-        await on(cdp, (id) => { window.location.hash = `#genie://agent/${id}?tab=skills`; return true; }, atlas.id);
+        await on(cdp, (id) => { window.location.hash = `#genie://agent/${id}?tab=settings&section=skills`; return true; }, atlas.id);
         await sleep(1_500);
-        if (width === 1440) console.log(`  the page's note: ${await on(cdp, () => document.querySelector('[data-skills-note]')?.textContent ?? null)}`);
+        if (width === 1440) { const note = await on(cdp, () => document.querySelector('[data-skills-note]')?.textContent ?? null); check(/Take Over/.test(note ?? ''), '3. the Skills page says where the switch holds', note); }
         await shot(cdp, `3-skills-${width}`);
     }
     const pageText = await on(cdp, () => document.body.innerText);
