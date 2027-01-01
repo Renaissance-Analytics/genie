@@ -176,9 +176,19 @@ describe('it asks the person only for one of four reasons, and says which in one
         book.tick();
         expect(heard).toBe(1);
         expect(reason(toasts(book)[0])).toBe('Still open on GitHub.');
-        expect(toasts(book)[0]!.why).toContain('atlas has it (still open on GitHub)');
+        // It has said so in its first line; elsewhere the agent's line still does.
+        expect(toasts(book)[0]!.why?.split('\n').at(-1)).toBe('atlas has it');
+        expect(toasts(book)[0]!.handled).toBe('atlas has it (still open on GitHub)');
         book.tick();
         expect(heard).toBe(1);
+    });
+
+    it('CONTROL: where the first line does not say that it is still open, the last one does', () => {
+        const { book } = clocked();
+        book.add([{ ...alertOf(1), kind: 'secret-scanning' }]);
+        book.hand(hand(1, 'has'));
+        expect(reason(toasts(book)[0])).toBe('A secret was leaked. Revoke it where it was issued.');
+        expect(toasts(book)[0]!.why?.split('\n').at(-1)).toBe('atlas has it (still open on GitHub)');
     });
 
     it('closed on GitHub it asks nothing, a secret too; it leaves the list a week after it arrived', () => {

@@ -109,9 +109,9 @@ describe('acting', () => {
 
     it('a release\'s and a task\'s verbs reach their own doors', async () => {
         const { p, calls } = ports();
-        await runTynnBoardAction(p, 'ws1', { action: 'release.review', ids: { releaseId: 'r1' } });
+        await runTynnBoardAction(p, 'ws1', { action: 'release.edit', ids: { releaseId: 'r1' }, body: { title: 'Now' } });
         await runTynnBoardAction(p, 'ws1', { action: 'task.done', ids: { taskId: 't1' } });
-        expect(calls.map((c) => c.path)).toEqual(['/api/v1/projects/p1/releases/r1/review', '/api/v1/projects/p1/tasks/t1/done']);
+        expect(calls.map((c) => c.path)).toEqual(['/api/v1/projects/p1/releases/r1', '/api/v1/projects/p1/tasks/t1/done']);
     });
 
     it('a refused verb (422 slice.refusal) comes back in Tynn\'s words', async () => {

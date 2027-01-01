@@ -37,7 +37,7 @@ const NEVER_TRIED = 'it was a Linux row before #1530; it was not tried on Window
 
 /** A row of one system only. */
 const ONE_SYSTEM: Readonly<Record<string, readonly ['linux' | 'windows', string]>> = {
-    'agent-key-renew-cdp': ['linux', KEYCHAIN], 'agent-sync-cdp': ['linux', KEYCHAIN], 'tynn-tab-cdp': ['linux', KEYCHAIN], 'tynn-too-old-cdp': ['linux', KEYCHAIN], 'tynn-approvals-cdp': ['linux', KEYCHAIN], 'council-notices-cdp': ['linux', KEYCHAIN],
+    'agent-key-renew-cdp': ['linux', KEYCHAIN], 'agent-sync-cdp': ['linux', KEYCHAIN], 'tynn-too-old-cdp': ['linux', KEYCHAIN], 'tynn-approvals-cdp': ['linux', KEYCHAIN], 'council-notices-cdp': ['linux', KEYCHAIN],
     'councils-page-cdp': ['linux', `${OWN_CA}; and it gives the test account a password`], 'compliance-write-cdp': ['linux', OWN_CA],
     'helpers-cdp': ['linux', 'it ends what it started, and reads what runs, with the programs of Linux'],
     'genie-mail-cdp': ['linux', DOCKER], 'mail-html-cdp': ['linux', 'on Windows it downloads Mailpit\'s own build: asked for by name there'],

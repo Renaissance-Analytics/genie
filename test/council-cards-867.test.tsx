@@ -13,7 +13,7 @@ import { CouncilsSurface } from '../src/renderer/components/CouncilsPage.js';
 import { ToastColumn } from '../src/renderer/components/ToastColumn.js';
 import { EMPTY_FEATURES } from '../src/renderer/features.js';
 import { Shell } from '../src/renderer/Shell.js';
-import { useAlerts } from '../src/renderer/use-alerts.js';
+import { useSaidAlerts } from './helpers/small-notices.js';
 
 vi.mock('../src/renderer/alert-sound.js', async (real) => ({ ...await real<object>(), playAlertSound: vi.fn() }));
 const sounded = vi.mocked(playAlertSound);
@@ -61,7 +61,7 @@ const COMPLIANCE = {
 const news = () => act(async () => { for (const l of told) l(); window.dispatchEvent(new Event('focus')); });
 
 function Window({ route, snapshot, alerts }: { route: string; snapshot: GenieSnapshot; alerts: readonly DeckItem[] }) {
-    useAlerts(snapshot, null, () => {}, undefined);
+    useSaidAlerts(snapshot, null, () => {});
     return (
         <Shell
             route={route} snapshot={snapshot} features={EMPTY_FEATURES} servable={SERVABLE} agentDetail={null} agentResolved selectedRowId={null} councils={COUNCILS} compliance={COMPLIANCE} onAnswerCompliance={async () => ({ state: 'done' })}
@@ -309,9 +309,9 @@ describe('the page can be scrolled clear of the cards', () => {
         await show([]);
         expect(host.querySelector('[data-councils-scroll]')!.className).toMatch(/(^| )overflow-y-auto( |$)/);
         const column = (route: string, items = [START]) => window_(route, items).match(/<div[^>]*data-toast-column=""[^>]*>/)![0];
-        expect(column('genie://councils/ui-kit')).toContain('max-h-[round(down,50%,var(--toast-px,1px))]');
+        expect(column('genie://councils/ui-kit')).toContain('max-h-[round(down,calc(50%+var(--toast-alert,0px)),var(--toast-px,1px))]');
         // On any page while an approval waits (Tynn #1255); a notice alone keeps the column's own height, which ends below the Dashboard's row of numbers (Tynn #1435).
-        expect(column('genie://dashboard')).toContain('max-h-[round(down,50%,var(--toast-px,1px))]');
+        expect(column('genie://dashboard')).toContain('max-h-[round(down,calc(50%+var(--toast-alert,0px)),var(--toast-px,1px))]');
         expect(column('genie://dashboard', [FILES])).toContain('max-h-[round(down,calc(100%-9rem),var(--toast-px,1px))]');
     });
 });

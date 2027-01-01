@@ -119,7 +119,7 @@ describe('in a narrow page', () => {
         show(TELLS);
         expect(open()).toEqual(['genie:ask:1', 'genie:ask:2', 'genie:ask:3']);
         expect(lines()).toEqual([]);
-        expect(q('[data-toast-column]')!.className).not.toContain('max-h-[round(down,50%,var(--toast-px,1px))]');
+        expect(q('[data-toast-column]')!.className).not.toContain('max-h-[round(down,calc(50%+var(--toast-alert,0px)),var(--toast-px,1px))]');
     });
 
     it('it follows the window: made smaller, one card; made larger, all of them again', () => {
@@ -167,7 +167,7 @@ describe('in a narrow page', () => {
     it('the column takes half the page at most, on every page; a wide page keeps it below the row of numbers', () => {
         for (const route of ['genie://dashboard', 'genie://settings']) {
             show(THREE, { route });
-            expect(q('[data-toast-column]')!.className, route).toContain('max-h-[round(down,50%,var(--toast-px,1px))]');
+            expect(q('[data-toast-column]')!.className, route).toContain('max-h-[round(down,calc(50%+var(--toast-alert,0px)),var(--toast-px,1px))]');
         }
         resize(712, 864);
         expect(q('[data-toast-column]')!.className).toContain('max-h-[round(down,calc(100%-9rem),var(--toast-px,1px))]');
