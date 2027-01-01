@@ -32,6 +32,7 @@ import type { PtyOpened, TerminalOptions } from './terminal-host.js';
 import type { StartRefused } from '../core/start-refused.js';
 import type { StartForWork as StartForWorkAnswer } from './start-on-demand.js';
 import { attachmentKind, type Attachment } from '../core/prompt-content.js';
+import { sendIdOf } from '../core/send-id.js';
 import type { BytesResult, FileOpResult, OpenResult } from './files-host.js';
 import type { TreeNode } from '../core/files-panel.js';
 import { decideConnectLink } from '../core/connect-link.js';
@@ -123,6 +124,8 @@ export interface HostApiDeps {
     /** Inbox messages and receipts change the participants' chats without changing their session or saved record. */
     subscribeAgentChat?(listener: (agentId: string) => void): () => void;
     find(agentId: string): AgentRecord | null;
+    /** Deleted for good, by a list of agents that was read whole. Absent = it cannot tell. */
+    agentGone?(agentId: string): boolean;
     detailFor(agentId: string): AgentDetail | null;
     cwdFor(record: AgentRecord): string;
     /**
@@ -149,7 +152,7 @@ export interface HostApiDeps {
         /** `Resume now`: the login held for its rate limit opens (Tynn #794) — one account's when named (Tynn #478). */
         resumeLimit(provider: string, accountId?: string): void;
         /** Your message WITH files — the chat composer's attach (`SessionHost.promptWith`); absent = files are refused. */
-        promptWith?(agentId: AgentRecord['id'], text: string, attachments: readonly Attachment[], by: string | null): ({ ok: true } | { ok: false; reason: string | null }) | Promise<{ ok: true } | { ok: false; reason: string | null }>;
+        promptWith?(agentId: AgentRecord['id'], text: string, attachments: readonly Attachment[], by: string | null, sendId?: string): ({ ok: true } | { ok: false; reason: string | null }) | Promise<{ ok: true } | { ok: false; reason: string | null }>;
         subscribe(listener: (agentId: string) => void): () => void;
     };
     /**
@@ -415,6 +418,8 @@ export const SIGN_IN_UNAVAILABLE = 'this host cannot start a sign-in';
 /** To an older Genie, whose agents still offer that login (Tynn #1381). */
 const NO_DESIGN_LOGIN = 'Claude Code no longer has this login, so Genie does not open it. Update this Genie: when Claude refuses a tool, its chat then says why.';
 
+const PROMPTS_KEPT = 500;
+
 export function buildHostApi(deps: HostApiDeps): HostApi {
     const agent = (id: unknown): AgentRecord | null => deps.find(str(id));
     /** The typing relay's listeners: each event stream (onEvent) while it is open (Tynn #730). */
@@ -422,6 +427,47 @@ export function buildHostApi(deps: HostApiDeps): HostApi {
     const owner = (): LocalOwnerDeps => {
         if (!deps.localOwner) throw new Error('this host has no local owner operations');
         return deps.localOwner;
+    };
+
+    /** The newest messages taken under a window's id, with their answers. */
+    const prompts = new Map<string, Promise<unknown>>();
+    const prompt = async (args: unknown[]): Promise<unknown> => {
+        const r = agent(args[0]);
+        const text = str(args[1]);
+        // The id the window gave it (Tynn #1718), for its row.
+        const sendId = sendIdOf(args[3]), as: [string?] = sendId === undefined ? [] : [sendId];
+        // With files (a phone's photo, genie#1346): the chat's own attach path, by YOU — never sent without them.
+        let attachments: Attachment[] | null = null;
+        if (Array.isArray(args[2])) {
+            attachments = attachmentsOf(args[2]);
+            if (!r) return { ok: false, reason: 'unknown agent' };
+            if (attachments === null || attachments.length === 0) return { ok: false, reason: 'an attachment is not a file' };
+            // ANY FILE (Tynn #829): saved into the agent's workspace on THIS host first — one that is not an image
+            // or text goes as its path. A refused save is said, and nothing is started or sent.
+            if (attachments.some((a) => attachmentKind(a) === 'file')) {
+                if (!deps.saveUploads) return { ok: false, reason: `${attachments.find((a) => attachmentKind(a) === 'file')!.name} was not sent: this host cannot save a file that is not an image or text into a workspace` };
+                const saved = await deps.saveUploads(r, attachments);
+                if (!saved.ok) return { ok: false, reason: saved.reason };
+                attachments = saved.files;
+            }
+        }
+        // THE FIRST MESSAGE STARTS IT (q_04ce323c), as the composer's does; a refused start is said, nothing sent.
+        if (r && (deps.startForYourMessage || deps.startForWork) && (text.length > 0 || Array.isArray(args[2]))) {
+            const started = deps.startForYourMessage ? await deps.startForYourMessage(r) : await deps.startForWork!(r);
+            if (!started.ok) return { ok: false, reason: started.reason, ...(started.held ? { held: true } : {}) };
+        }
+        if (attachments !== null && r) {
+            if (!deps.host.promptWith) return { ok: false, reason: 'this host does not take files in a message' };
+            const sent = await deps.host.promptWith(r.id, text, attachments, 'you', ...as);
+            return sent.ok ? { ok: true } : { ok: false, ...(sent.reason ? { reason: sent.reason } : {}) };
+        }
+        // Text alone goes the composer's way too when the host has it, so a refusal (a slash command the agent
+        // does not offer, Tynn #440) comes back with its reason rather than a bare `false`.
+        if (r !== null && text.length > 0 && deps.host.promptWith) {
+            const sent = await deps.host.promptWith(r.id, text, [], 'you', ...as);
+            return sent.ok ? { ok: true } : { ok: false, ...(sent.reason ? { reason: sent.reason } : {}) };
+        }
+        return { ok: r !== null && text.length > 0 && (await deps.host.prompt(r.id, text, 'you')) };
     };
 
     const invoke = async (method: RemoteMethod, args: unknown[], context: CallContext = RESTRICTED_CALL_CONTEXT): Promise<unknown> => {
@@ -541,40 +587,16 @@ export function buildHostApi(deps: HostApiDeps): HostApi {
                 return deps.host.stopToolCall(r.id, args[1]);
             }
             case 'prompt': {
-                const r = agent(args[0]);
-                const text = str(args[1]);
-                // With files (a phone's photo, genie#1346): the chat's own attach path, by YOU — never sent without them.
-                let attachments: Attachment[] | null = null;
-                if (Array.isArray(args[2])) {
-                    attachments = attachmentsOf(args[2]);
-                    if (!r) return { ok: false, reason: 'unknown agent' };
-                    if (attachments === null || attachments.length === 0) return { ok: false, reason: 'an attachment is not a file' };
-                    // ANY FILE (Tynn #829): saved into the agent's workspace on THIS host first — one that is not an image
-                    // or text goes as its path. A refused save is said, and nothing is started or sent.
-                    if (attachments.some((a) => attachmentKind(a) === 'file')) {
-                        if (!deps.saveUploads) return { ok: false, reason: `${attachments.find((a) => attachmentKind(a) === 'file')!.name} was not sent: this host cannot save a file that is not an image or text into a workspace` };
-                        const saved = await deps.saveUploads(r, attachments);
-                        if (!saved.ok) return { ok: false, reason: saved.reason };
-                        attachments = saved.files;
-                    }
-                }
-                // THE FIRST MESSAGE STARTS IT (q_04ce323c), as the composer's does; a refused start is said, nothing sent.
-                if (r && (deps.startForYourMessage || deps.startForWork) && (text.length > 0 || Array.isArray(args[2]))) {
-                    const started = deps.startForYourMessage ? await deps.startForYourMessage(r) : await deps.startForWork!(r);
-                    if (!started.ok) return { ok: false, reason: started.reason, ...(started.held ? { held: true } : {}) };
-                }
-                if (attachments !== null && r) {
-                    if (!deps.host.promptWith) return { ok: false, reason: 'this host does not take files in a message' };
-                    const sent = await deps.host.promptWith(r.id, text, attachments, 'you');
-                    return sent.ok ? { ok: true } : { ok: false, ...(sent.reason ? { reason: sent.reason } : {}) };
-                }
-                // Text alone goes the composer's way too when the host has it, so a refusal (a slash command the agent
-                // does not offer, Tynn #440) comes back with its reason rather than a bare `false`.
-                if (r !== null && text.length > 0 && deps.host.promptWith) {
-                    const sent = await deps.host.promptWith(r.id, text, [], 'you');
-                    return sent.ok ? { ok: true } : { ok: false, ...(sent.reason ? { reason: sent.reason } : {}) };
-                }
-                return { ok: r !== null && text.length > 0 && (await deps.host.prompt(r.id, text, 'you')) };
+                // ONCE FOR EACH ID (Tynn #1718): sent again after a lost answer, its files are saved once too.
+                const sendId = sendIdOf(args[3]);
+                if (sendId === undefined) return prompt(args);
+                const key = `${str(args[0])} ${sendId}`, before = prompts.get(key);
+                if (before) return before;
+                const answer = prompt(args);
+                prompts.set(key, answer);
+                for (const old of prompts.keys()) { if (prompts.size <= PROMPTS_KEPT) break; prompts.delete(old); }
+                answer.then((r) => { if ((r as { ok?: unknown }).ok !== true) prompts.delete(key); }, () => { prompts.delete(key); });
+                return answer;
             }
             case 'resolvePrompt': {
                 const r = agent(args[0]);
@@ -688,6 +710,9 @@ export function buildHostApi(deps: HostApiDeps): HostApi {
             case 'agents.attachment':
                 if (typeof args[0] !== 'string' || typeof args[1] !== 'string' || args[1] === '') return { ok: false, reason: 'attachment names an agent and an image' };
                 return deps.agentOps.attachment ? deps.agentOps.attachment(args[0], args[1]) : { ok: false, reason: 'this host keeps no images' };
+            case 'agents.gone':
+                if (typeof args[0] !== 'string' || args[0] === '') return { ok: false, reason: 'gone names an agent' };
+                return deps.agentGone ? { ok: true, gone: deps.agentGone(args[0]) } : { ok: false, reason: 'this host cannot tell whether an agent was deleted' };
             case 'agents.olderMessages': {
                 const ask = olderAsk(args[1]);
                 if (typeof args[0] !== 'string' || ask === null) return { ok: false, reason: 'olderMessages names an agent and where to read before' };

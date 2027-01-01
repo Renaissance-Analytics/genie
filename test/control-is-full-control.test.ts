@@ -25,7 +25,7 @@ import { A, B, ROWS, STAGED } from './support/relay-bridge-rows.js';
  */
 const PLACED: Readonly<Record<string, readonly string[]>> = {
     'OCVRW': [
-        'snapshot', 'agentDetail', 'agents.previewDelete', 'agents.models', 'agents.diagnose', 'agents.toolOutput', 'agents.attachment', 'agents.appMcp',
+        'snapshot', 'agentDetail', 'agents.previewDelete', 'agents.models', 'agents.diagnose', 'agents.toolOutput', 'agents.attachment', 'agents.gone', 'agents.appMcp',
         'agents.olderMessages', 'activity', 'workspaces.listRepos', 'workspaces.commitsSince', 'workspaces.settings', 'terminals.list',
         'terminals.attach', 'files.children', 'files.open', 'files.readMedia', 'questions.files', 'questions.file', 'questions.visuals',
         'questions.visualPart', 'host.listDir', 'host.home', 'activityLog.list', 'activityLog.see', 'activityLog.clear', 'compliance.scope', 'compliance.record',
