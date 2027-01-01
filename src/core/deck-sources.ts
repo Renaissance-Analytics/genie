@@ -45,6 +45,8 @@ export interface DeckSourceInput {
      * question stale (Tynn #1085).
      */
     readonly asker?: (agentId: string) => AskerState | null | undefined;
+    /** The person stopped this agent (Tynn #1771): its answer waits for the person's Start. Absent = none is. */
+    readonly stoppedByPerson?: ((agentId: string) => boolean) | undefined;
 }
 
 /** The asking agent's session now: is it running, and since when (epoch ms; `null` = no start recorded). */
@@ -122,12 +124,13 @@ export function deckItemsFrom(input: DeckSourceInput): DeckItem[] {
         const stale = input.asker?.(q.agentId) === undefined ? null : questionStale(input.agents[q.agentId] !== undefined);
         const workspaceName = nameOf(q.workspaceId);
         const workspaceColor = colorOf(q.workspaceId);
-        const kept = keptItem(q, workspaceName, workspaceColor, stale, undefined);
+        const stoppedByYou = stale === null && input.stoppedByPerson?.(q.agentId) === true;
+        const kept = keptItem(q, workspaceName, workspaceColor, stale, stoppedByYou);
         if (kept) {
             items.push(kept);
             continue;
         }
-        items.push(keep(q, workspaceName, workspaceColor, stale, undefined, {
+        items.push(keep(q, workspaceName, workspaceColor, stale, stoppedByYou, {
             id: q.id,
             source: 'agent-question',
             agentId: q.agentId,
@@ -148,6 +151,7 @@ export function deckItemsFrom(input: DeckSourceInput): DeckItem[] {
             ...(q.asks ? { asks: q.asks } : {}),
             // Its agent no longer waits: kept, and marked (the Deck greys it and offers Dismiss / Dismiss all stale).
             ...(stale ? { stale } : {}),
+            ...(stoppedByYou ? { stoppedByYou: true as const } : {}),
         }));
     }
 

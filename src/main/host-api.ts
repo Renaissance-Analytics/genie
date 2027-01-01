@@ -515,7 +515,8 @@ export function buildHostApi(deps: HostApiDeps): HostApi {
             }
             case 'stopAgent': {
                 const r = agent(args[0]);
-                return { ok: r ? await deps.host.stop(r.id) : false };
+                if (!r) return { ok: false, reason: 'unknown agent' };
+                return await deps.host.stop(r.id) ? { ok: true } : { ok: false, reason: `${r.name} was not running.` };
             }
             case 'resumeLimit': {
                 const r = agent(args[0]);
