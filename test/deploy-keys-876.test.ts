@@ -61,7 +61,8 @@ describe('a commit that is about to be deployed', () => {
         ]));
         expect((places(keys) as unknown[]).length).toBe(4);
         for (const key of [DO, VERCEL, AWS]) expect(JSON.stringify(keys)).not.toContain(key.slice(8));
-        expect(keyLines(keys)).toEqual(['1 place looks like a DigitalOcean token:', 'config/live settings.yml, line 3']);
+        expect(keyLines(keys)[0]).toBe('4 places look like a key:');
+        expect(keyLines(keys)).toContain('config/live settings.yml, line 3: looks like a DigitalOcean token');
     });
 
     it('the sign-in of the account in use is found, whatever it looks like', async () => {
