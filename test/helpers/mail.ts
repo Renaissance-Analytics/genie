@@ -2,8 +2,34 @@ import { rmSync, type RmOptions } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { join, resolve, sep } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import type { Worker } from 'node:worker_threads';
+import { vi } from 'vitest';
 import type { InboxMessage } from '../../src/main/inbox-store.js';
+import { MAIL_COPY_BEGINS_MS } from '../../src/main/mail-copy.js';
 import { openMailDbs } from '../../src/main/mail-db.js';
+
+/**
+ * THE WORKER THAT COPIES THE MAIL MAY BEGIN LATE (Tynn #1858): on a busy Windows one start in some hundreds takes many seconds, and Genie
+ * waits for it as long as this says. A test that really starts it waits as long, and a little for the copy itself.
+ */
+export const COPY_WAIT_MS = MAIL_COPY_BEGINS_MS + 10_000;
+/** For a file whose tests, or what closes up after them, start that worker: each may wait for as many of its starts as one test has. */
+export function waitsForTheCopy(starts = 4): void { vi.setConfig({ testTimeout: starts * COPY_WAIT_MS, hookTimeout: starts * COPY_WAIT_MS }); }
+
+let heard: number | null = null;
+/** A worker of the copy, whose first word, or whose end, {@link tookSinceHeard} counts from. */
+export function heardOf(worker: Worker): Worker {
+    const now = (): void => { heard ??= Date.now(); };
+    return worker.once('message', now).once('exit', now);
+}
+/** How long `what` took: `all` of it, and `since` the copy's worker was first heard of. With none heard of, both are all of it. */
+export async function tookSinceHeard(what: () => Promise<unknown>): Promise<{ readonly all: number; readonly since: number }> {
+    const from = Date.now();
+    heard = null;
+    await what();
+    const end = Date.now();
+    return { all: end - from, since: end - (heard ?? from) };
+}
 
 /** The mail databases under `dir` that a test left open, closed: Windows removes no file that is open. */
 export function closeMail(dir: string): void {

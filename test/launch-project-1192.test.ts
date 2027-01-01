@@ -23,7 +23,10 @@ import { CUT_TURN, type ShellLines } from '../src/core/shell-lines.js';
 const own = vi.hoisted(() => ({ home: '' }));
 vi.mock('../src/main/paths.js', async (original) => ({ ...await original<typeof import('../src/main/paths.js')>(), userHome: () => own.home }));
 import { SessionHost, type DriverFor } from '../src/main/session-host.js';
-import { rmHomeSync } from './helpers/mail.js';
+import { rmHomeSync, waitsForTheCopy } from './helpers/mail.js';
+
+/** These tests start the worker that copies the mail. */
+waitsForTheCopy();
 
 const tick = (ms = 0): Promise<void> => new Promise((r) => setTimeout(r, ms));
 const noProcessTree: ProcessTree = { snapshot: () => [], killTree: (pids) => ({ killed: pids.length, refused: false }) };

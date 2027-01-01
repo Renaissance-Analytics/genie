@@ -13,6 +13,10 @@ import { type ComposedServices } from '../src/main/compose.js';
 import { handleFeatureAction } from '../src/main/feature-ipc.js';
 import { QuestionWindow } from '../src/main/question-window.js';
 import type { PtyPort } from '../src/main/terminal-host.js';
+import { waitsForTheCopy } from './helpers/mail.js';
+
+/** These tests start the worker that copies the mail. */
+waitsForTheCopy();
 
 /**
  * NOTES ON ANY AND ALL QUESTIONS, AND STALE ONES PUT ASIDE (the owner, 2026-10-15: "AND I NEED THE ABILITY TO ADD NOTES TO
