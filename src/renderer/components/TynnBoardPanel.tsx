@@ -468,7 +468,7 @@ function Column({ column, view, scope, onScope, onAction, claim, lane, refusal, 
             </h3>
             {/* A stop of its own for the keyboard, so that the arrows scroll it (Tynn #1810). */}
             <div data-tynn-column-cards="" role="group" aria-label={`${column.label}: ${column.count}`} tabIndex={0}
-                className="flex min-h-0 flex-1 flex-col justify-start gap-1.5 overflow-y-auto overscroll-contain rounded-b-md px-2 pb-2 pt-0.5 outline-none [scrollbar-width:thin] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)] [&>*]:shrink-0">
+                className="flex min-h-0 flex-1 flex-col justify-start gap-1.5 overflow-y-auto overscroll-y-contain rounded-b-md px-2 pb-2 pt-0.5 outline-none [scrollbar-width:thin] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)] [&>*]:shrink-0">
                 {column.cards.length === 0
                     ? <p data-tynn-empty={column.key} className="py-2 text-center text-[11px] text-[var(--fg-4)]">No Slices</p>
                     : column.cards.map((c) => <Card key={c.id} card={c} scope={scope} readOnly={view.readOnly} onScope={onScope} onAction={onAction} claim={claim} selected={selected === c.id} refusal={refusal?.on === c.id ? refusal.shown : null} />)}
@@ -628,8 +628,9 @@ function Board({ state, scope, onScope, onAction, onRefresh, onRetry, claimants,
         onAction(plan === 'claim-then-start' ? { action: 'slice.claim-start', ids: idsOf(next) } : { action: 'slice.run', ids: idsOf(next) });
     };
     return (
-        <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
-            <div data-tynn-board="pull" className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-y-auto overflow-x-hidden p-3">
+        // Too narrow for both, the open Slice stands over the board, which keeps its width and with it each column's place.
+        <div className="@container relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
+            <div data-tynn-board="pull" className={`${detail ? '@max-[36rem]:invisible ' : ''}flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-y-auto overflow-x-hidden p-3`}>
                 <div className="flex flex-wrap items-center gap-2 text-[12px]">
                     {repositories.length > 1 ? (
                         <RepoPicker repositories={repositories} chosen={scope.repo ?? view.repository?.id ?? null} onPick={(id) => onScope({ ...without(scope, 'repo', 'focus'), ...(id !== null ? { repo: id } : {}) })} />
@@ -768,7 +769,7 @@ export function TynnBoardTab({ workspaceId, host }: { workspaceId: string; host:
     const read = useCallback(async (at: BoardScope, refused: string | null = null, refusedRule: string | null = null, refusedOn: string | null = null) => {
         const r = await host.read(workspaceId, at);
         // The repository kept from last time may be gone, and Tynn says no more than it does to somebody signed out: if all of them can be read, that was it.
-        if (!r.ok && at.repo !== undefined && at.repo === kept.repo && scopeRef.current === at && (await host.read(workspaceId, without(at, 'repo', 'focus'))).ok) { setScope(without(at, 'repo', 'focus')); return; }
+        if (!r.ok && at.repo !== undefined && at.repo === kept.repo && scopeRef.current === at && (await host.read(workspaceId, without(at, 'repo', 'focus'))).ok) { setScope((s) => (s.repo === at.repo ? without(s, 'repo', 'focus') : s)); return; }
         // Another board was asked for while this one was on its way: it is not drawn over that one.
         if (`${scopeKey(at)} ${at.focus ?? ''}` !== `${scopeKey(scopeRef.current)} ${scopeRef.current.focus ?? ''}`) return;
         setShownKey(scopeKey(at));

@@ -358,7 +358,7 @@ export function TynnSlicePanel({ detail, op = null, releases, onLoadReleases, on
         setForm((f) => (f === 'delete' ? null : f));
     }, [refused?.action]);
     return (
-        <aside data-tynn-detail={detail.id} aria-label="Slice detail" className="flex w-[360px] shrink-0 flex-col gap-3 overflow-y-auto border-l border-[var(--border-1)] bg-[var(--bg-1)] p-3">
+        <aside data-tynn-detail={detail.id} aria-label="Slice detail" className="flex w-[360px] shrink-0 flex-col gap-3 overflow-y-auto border-l border-[var(--border-1)] bg-[var(--bg-1)] p-3 @max-[36rem]:absolute @max-[36rem]:inset-0 @max-[36rem]:w-full @max-[36rem]:border-l-0">
             <div className="flex items-start gap-1.5">
                 {detail.number !== null ? <span className="shrink-0 font-mono text-[11px] text-[var(--fg-3)]">{detail.number}</span> : null}
                 <h3 className="min-w-0 flex-1 text-[13px] font-medium text-[var(--fg-1)]">{detail.title}</h3>
