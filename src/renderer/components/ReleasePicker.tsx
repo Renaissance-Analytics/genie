@@ -1,5 +1,5 @@
 import { Autocomplete, Checkbox } from '@particle-academy/react-fancy';
-import { useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type MouseEvent, type TouchEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type FocusEvent } from 'react';
 import { ALL_RELEASES, emptyReleaseWords, releaseChoices, releaseLabel, type PickableRelease } from '../../core/release-picker.js';
 
 /**
@@ -42,16 +42,11 @@ export function ReleasePicker({ releases, chosen, all = false, shipped, loading 
         const id = value === ALL_RELEASES.value ? null : value;
         if (id !== (chosen?.id ?? null)) onPick(id);
     };
-    // The list is drawn at the end of the page, so Autocomplete takes a press in it for one outside and closes before the
-    // click arrives. A press in the list stays here, and the field keeps the focus.
-    const inList = (event: MouseEvent | TouchEvent) => event.target instanceof Element && event.target.closest('[role="listbox"]') !== null;
     return (
         <span className="flex min-w-0 max-w-full flex-wrap items-center gap-x-2 gap-y-1">
             <span data-release-picker="" title={searching || named === '' ? undefined : named} className="w-64 min-w-0 max-w-full [&_input]:h-7 [&_input]:text-ellipsis [&_input]:px-2 [&_input]:py-0 [&_input]:text-[12px] [&_input]:placeholder:text-ellipsis"
                 onFocus={() => { if (!searching) { setSearching(true); onOpen?.(); } }}
-                onBlur={(event: FocusEvent<HTMLSpanElement>) => { if (!event.currentTarget.contains(event.relatedTarget)) setSearching(false); }}
-                onMouseDown={(event) => { if (inList(event)) { event.preventDefault(); event.stopPropagation(); } }}
-                onTouchStart={(event) => { if (inList(event)) event.stopPropagation(); }}>
+                onBlur={(event: FocusEvent<HTMLSpanElement>) => { if (!event.currentTarget.contains(event.relatedTarget)) setSearching(false); }}>
                 <Autocomplete key={searching ? 'searching' : named} ref={take} value={searching ? '' : named} options={[...(all ? [ALL_RELEASES] : []), ...releaseChoices(releases, shipped)]}
                     onChange={pick} loading={loading} placeholder={named || 'Choose a release'} emptyMessage={emptyReleaseWords(releases, shipped)} />
             </span>
