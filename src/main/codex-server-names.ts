@@ -89,8 +89,11 @@ function standsAs(name: string, keys: ReadonlySet<string>): 'url' | 'command' | 
     return OF_AN_ADDRESS.some((key) => keys.has(key)) ? null : 'command';
 }
 
-/** `over`: a file set over the others (`codexManagedFile`), read only for whether it completes an entry. */
-export function codexGiven(handed: readonly McpServer[], files: readonly string[], read: (file: string) => string | null = textOf, over: string | null = null): CodexGiven {
+/**
+ * `over`: a file set over the others (`codexManagedFile`), read only for whether it completes an entry. `switchedOff`: what is off for
+ * this agent. No two that are given have one name, and none has the name of one that is off: the driver refuses a start over either.
+ */
+export function codexGiven(handed: readonly McpServer[], files: readonly string[], read: (file: string) => string | null = textOf, over: string | null = null, switchedOff: readonly string[] = []): CodexGiven {
     const taken = new Set<string>();
     const entries = new Map<string, { file: string; keys: Set<string>; said: string[] }>(), noTable = new Set<string>();
     let unread = false;
@@ -119,14 +122,16 @@ export function codexGiven(handed: readonly McpServer[], files: readonly string[
     // A file nobody here can read may complete any of them: then none is left out.
     const leftOut = new Map(unsure ? [] : [...broken.keys()].flatMap((name) => { const as = noTable.has(name) ? null : standsAs(name, entries.get(name)!.keys); return as === null ? [] : [[name, as] as const]; }));
     const servers: McpServer[] = [], ours = new Map<string, string>(), off = GENIE_MANAGED_MCP.filter((name) => taken.has(name));
+    const used = new Set(switchedOff), give = (server: McpServer): void => { used.add(server.name); servers.push(server); };
     for (const server of handed) {
         // A file nobody here can read may hold any name.
-        if (!taken.has(server.name) && !unread) { servers.push(server); continue; }
-        // One Genie only provides (Tynn #1017): the file's own of that name serves, unless it is left out.
-        if (!GENIE_MANAGED_MCP.includes(server.name) && !leftOut.has(server.name)) { if (!taken.has(server.name) || !BUILT_IN_MCP_SERVERS.some((b) => b.name === server.name)) servers.push(server); continue; }
+        if (!taken.has(server.name) && !unread && !used.has(server.name)) { give(server); continue; }
+        // One Genie only provides (Tynn #1017): the file's own of that name serves, unless it is left out. An app's of the workspace
+        // (Tynn #1033) is another server than the file's: it goes beside it.
+        if (!GENIE_MANAGED_MCP.includes(server.name) && !leftOut.has(server.name) && ((!taken.has(server.name) && !used.has(server.name)) || BUILT_IN_MCP_SERVERS.some((b) => b.name === server.name))) { if (!taken.has(server.name)) give(server); continue; }
         let name = `${server.name}-own`;
-        for (let n = 2; taken.has(name); n += 1) name = `${server.name}-own-${n}`;
-        servers.push({ ...server, name }); ours.set(name, server.name);
+        for (let n = 2; taken.has(name) || used.has(name); n += 1) name = `${server.name}-own-${n}`;
+        give({ ...server, name }); ours.set(name, server.name);
     }
     const programs = new Set([...entries].filter(([, { keys }]) => keys.has('command')).map(([name]) => name));
     const left = [...leftOut.keys()].map((name) => ({ name, file: broken.get(name)!, mark: createHash('sha256').update(entries.get(name)!.said.join('\n')).digest('hex').slice(0, 12) }));

@@ -70,6 +70,19 @@ describe('the output tail', () => {
         expect(t.read().text.split('\n')).toEqual(['INFO ready', 'compiling 100%']);
     });
 
+    it('what was said since the last run began, also after the bound cut into it; all of it when no run was begun here', () => {
+        const t = new OutputTail(4);
+        t.append('first run\nhalf');
+        expect(t.readRun()).toBe('first run\nhalf');
+        t.beginRun();
+        expect(t.readRun()).toBe('');
+        t.append('a\nb');
+        expect(t.readRun()).toBe('a\nb');
+        t.append('\nc\nd\ne\nf');
+        expect(t.readRun()).toBe('c\nd\ne\nf');
+        expect(t.read().text).toBe('c\nd\ne\nf');
+    });
+
     it('Genie’s own lines are always on a line of their own, never glued to a half-written one', () => {
         const t = new OutputTail();
         t.append('half a line');

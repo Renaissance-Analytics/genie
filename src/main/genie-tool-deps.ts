@@ -4,6 +4,7 @@ import { PLAYWRIGHT_INSTALL_ACTION, type PlaywrightToolPort } from './mcp-tools-
 import type { Liveness } from '../core/liveness.js';
 import { agentAddress, reachable, resolveAddress } from '../core/inbox.js';
 import { CREATE_AGENT_ACTION, type AgentToolsDeps } from './mcp-tools-agents.js';
+import { AGENT_MCP_ACTION, type AgentMcpToolDeps } from './mcp-tools-agent-mcp.js';
 import { WORKSPACE_TABS_ACTION } from './mcp-tools-workspace-tabs.js';
 import type { AgentRecord, PlanStepRecord } from '../core/identity.js';
 import type { AttentionStore } from './attention-store.js';
@@ -34,7 +35,7 @@ export interface GenieToolParts {
     readonly knowledge: KnowledgeStore;
     readonly settings: Pick<SettingsStore, 'snapshot' | 'snapshotFor'>;
     /** The person's approval of a gated action (a terminal created or written, a gated plugin tool, a service added or removed, a site removed, a background process added or removed). */
-    readonly approve: (caller: Caller, action: 'create' | 'write' | 'plugin' | HostingApproval | ProcessApproval | typeof CREATE_AGENT_ACTION | typeof WORKSPACE_TABS_ACTION | PageAction | typeof PLAYWRIGHT_INSTALL_ACTION, detail: string, call: McpCall | undefined) => Promise<'allowed' | 'denied' | 'expired'>;
+    readonly approve: (caller: Caller, action: 'create' | 'write' | 'plugin' | HostingApproval | ProcessApproval | typeof CREATE_AGENT_ACTION | typeof WORKSPACE_TABS_ACTION | PageAction | typeof PLAYWRIGHT_INSTALL_ACTION | typeof AGENT_MCP_ACTION, detail: string, call: McpCall | undefined) => Promise<'allowed' | 'denied' | 'expired'>;
     /** Every agent Genie knows, now. */
     readonly roster: () => readonly AgentRecord[];
     /** Each workspace's address slug (registry.workspaceSlugs): an agent is `name@slug`. */
@@ -84,6 +85,8 @@ export interface GenieToolParts {
     /** Runs `services exec` commands (main/service-exec.ts). Absent = none (doctor mode), and the tool says so. */
     readonly serviceExec?: ServiceExec;
     readonly plugins: PluginToolsDeps['plugins'] & { readonly run: PluginToolsDeps['run'] };
+    /** `agentMcp` (Tynn #1033): the host's own sites and operations. Absent = no such tool (the window, doctor mode). */
+    readonly agentMcp?: Pick<AgentMcpToolDeps, 'sites' | 'workspaceMcpOff' | 'look' | 'setAppMcp' | 'setMcpServer' | 'tell'>;
     /** A workspace's default agent and registering a new agent (`createAgent`, the default agent's only). Absent = no such tool (doctor mode). */
     readonly agents?: { defaultAgentOf(workspaceId: string): string | null; create: AgentToolsDeps['create']; approvedInTynn?: AgentToolsDeps['approvedInTynn'] };
     /** `workspaceTabs` (beta.35 item 36): writing a workspace's tabs, and the sites a site panel may show. Absent = no such tool (doctor mode). */
@@ -210,6 +213,16 @@ export function genieToolDeps(p: GenieToolParts): AllToolsDeps {
                 sites: (ws: string) => p.workspaceTabs!.sites(ws),
                 pages: () => p.pages!.open(),
                 approve: (caller: Caller, action: PageAction, detail: string, call: McpCall | undefined) => p.approve(caller, action, detail, call),
+            },
+        } : {}),
+        ...(p.agents && p.agentMcp ? {
+            agentMcp: {
+                resolveCaller: p.resolveCaller,
+                roster: p.roster,
+                defaultAgentOf: (ws: string) => p.agents!.defaultAgentOf(ws),
+                approve: (caller: Caller, action: typeof AGENT_MCP_ACTION, detail: string, call: McpCall | undefined) => p.approve(caller, action, detail, call),
+                ...(p.log ? { log: p.log } : {}),
+                ...p.agentMcp,
             },
         } : {}),
         ...(p.pins ? { pin: { resolveCaller: p.resolveCaller, pins: p.pins } } : {}),
