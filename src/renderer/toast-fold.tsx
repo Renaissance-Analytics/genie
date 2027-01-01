@@ -109,8 +109,11 @@ export function ToastFold({ id, title, who = null, needs = false, children }: { 
         if (folded || !asked || asked.current !== cardOf(id)) return;
         asked.current = null;
         const at = card.current?.getBoundingClientRect(), column = card.current?.closest('[data-toast-column]')?.getBoundingClientRect();
-        // One higher than its room was put at its top already (read-down.ts).
-        if (at && column && at.height > 0 && at.top >= column.top && at.top < column.bottom) return;
+        if (at && column && at.height > 0) {
+            const line = Math.max(0, ...[...card.current!.closest('[data-toast-column]')!.querySelectorAll('[data-urgent]')].map((el) => el.getBoundingClientRect().height)), from = column.top + line;
+            // One higher than its room was put at its top already (read-down.ts); one that fits is to be seen whole.
+            if (at.height > column.bottom - from ? at.top >= column.top && at.top < column.bottom : at.top >= from - 1 && at.bottom <= column.bottom + 1) return;
+        }
         card.current?.scrollIntoView?.({ block: 'nearest' });
     }, [room, folded, asked, id]);
     // Folded, or taken away, while it is typed in: another card is there now, and what is typed on is not for it.

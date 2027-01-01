@@ -132,6 +132,10 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, o
             ))}
         </ul>
     ) : null;
+    /** Its buttons stand in the card's foot. */
+    const inFoot = stacked && item.answer.kind === 'inline' && item.source !== 'agent-question' && item.answer.options.length > 0 && !looking;
+    /* A refused action on this row is said here (Tynn #600); an open form says it beside its own buttons. */
+    const refusal = formRefusal?.itemId === item.id && !showForm ? <p data-deck-refusal={item.id} role="alert" className={`text-xs text-[var(--danger)] ${inFoot ? 'mb-2' : 'mt-2'}`}>{formRefusal.reason}</p> : null;
     /* The whole text, opened (its line breaks kept): instructions read step by step, not as one run-on line. */
     const whole = expanded && !questions && !onCard ? <DeckItemBody item={item} /> : null;
     return (
@@ -220,8 +224,9 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, o
             {/* In a pop-up all of its words come before its buttons, which stay at the lower edge while the column scrolls (Tynn #1744). */}
             {stacked ? <div data-deck-words="">{why}{listed}{whole}</div> : <>{why}{listed}</>}
             {/* A toast card's buttons: their own row, under what they answer (`stacked`). */}
-            {stacked && item.answer.kind === 'inline' && item.source !== 'agent-question' && item.answer.options.length > 0 && !looking ? (
-                <CardFoot><InlineOptions item={item} options={item.answer.options} answering={answeringHere} onAnswer={(optionId) => onAnswer(item, optionId)} inFoot /></CardFoot>
+            {inFoot && item.answer.kind === 'inline' ? (
+                // What was refused stands over them: the foot ends at the card's edge, so none of them moves.
+                <CardFoot>{refusal}<InlineOptions item={item} options={item.answer.options} answering={answeringHere} onAnswer={(optionId) => onAnswer(item, optionId)} inFoot /></CardFoot>
             ) : null}
 
             {stacked ? null : whole}
@@ -246,10 +251,7 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, o
              * note, Answer and Dismiss (which carries the notes too). Keyed by the question, never its revision: one its
              * agent updated keeps the form and what is typed in it (Tynn #1250). A stale one is folded behind "Answer anyway".
              */}
-            {/* A refused action on this row is said here (Tynn #600); an open form says it beside its own buttons. */}
-            {formRefusal?.itemId === item.id && !showForm ? (
-                <p data-deck-refusal={item.id} role="alert" className="mt-2 text-xs text-[var(--danger)]">{formRefusal.reason}</p>
-            ) : null}
+            {inFoot ? null : refusal}
             {showForm && questions ? (
                 // The same element maximized or not — only its class changes — so the form in it keeps what is typed.
                 <div data-deck-question-max={item.id} data-maximized={max.full ? 'on' : 'off'}

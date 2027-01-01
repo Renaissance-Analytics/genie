@@ -11,12 +11,12 @@ export const FOOT_STAYS = 'sticky bottom-0 z-[5] border-t border-transparent bg-
  */
 export const CARD_EDGE = 'relative rounded-lg after:pointer-events-none after:absolute after:inset-0 after:z-[6] after:rounded-lg after:border';
 
-/** Over the answers while they are held, and the first thing the keyboard comes to before them. It takes no room, so nothing moves when it goes. */
+/** Over the answers while they are held, and the first thing the keyboard comes to before them; it keeps its place under the keyboard once all is read. It takes no room, so nothing moves when it goes. */
 export function ReadOn() {
     const { unread, onward } = useContext(CardReadContext), [focused, setFocused] = useState(false);
     if (!unread && !focused) return null;
     return (
-        <Button type="button" size="xs" icon="chevron-down" data-action="card-read-on" onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} onClick={onward}
+        <Button type="button" size="xs" icon="chevron-down" data-action="card-read-on" onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} onClick={(e) => { onward(); if (e.detail > 0) setFocused(false); }}
             className="absolute bottom-full right-3 mb-1 rounded-full border border-[var(--border-1)] bg-[var(--bg-2)] px-2.5 text-xs shadow-lg">More to read</Button>
     );
 }
