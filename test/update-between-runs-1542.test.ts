@@ -1130,6 +1130,21 @@ describe('called off, and its new start waits', { timeout: 30_000 }, () => {
         await waiting();
         await backAndTold(await next(), 1);
     });
+    it('the host has what it is to be told before it is off the lists of who comes back', async () => {
+        const g = genie();
+        lives(g);
+        g.begins();
+        void g.drain.begin('upgrade', () => undefined);
+        g.drain.acknowledge(atlas.id);
+        await expect.poll(() => g.host.startedIds().includes(atlas.id), { timeout: 5_000 }).toBe(false);
+        await g.host.ended(atlas.id);
+        let off!: () => void;
+        const drop = vi.spyOn(g.store, 'dropFromAtQuit').mockImplementation(() => new Promise((resolve) => { off = resolve; }));
+        g.drain.release();
+        await expect.poll(() => times('GO ON', g.all()), { timeout: 5_000 }).toBe(1);
+        off();
+        drop.mockRestore();
+    });
     it('stopped by the person there: it stays stopped', async () => {
         const { g } = await waiting();
         g.host.stop(atlas.id);
