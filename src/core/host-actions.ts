@@ -62,7 +62,6 @@ export const HOST_ACTIONS = {
     'access.take-away': check,
     // Each asked again finds it done, and says so: a locked machine stays locked, a removed one is not added twice (Tynn #1293).
     'access.lockMachine': check,
-    'access.let-in': check,
     'access.remove': check,
     'access.add-again': check,
     // The contacts (Tynn #1555). Made twice it is two invitations; accepted twice the second is refused by Tynn, and it is there all the same.

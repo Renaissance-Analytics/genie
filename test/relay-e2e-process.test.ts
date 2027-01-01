@@ -35,7 +35,7 @@ const thumbprint = (jwk: { crv: string; kty: string; x: string }) => createHash(
 function mintGrant(claims: Record<string, unknown>): string {
     const b64 = (v: unknown) => Buffer.from(JSON.stringify(v)).toString('base64url');
     const head = b64({ alg: 'EdDSA', typ: 'wsgrant+jwt', kid: 'tynn-1' });
-    const body = b64({ aud: WS_ID, exp: Math.floor(Date.now() / 1000) + 300, jti: `g${Date.now()}`, sub: 'user_1', name: 'Pat', aud_role: 'pilot', src: 'owner', cap: 'control', scope: ['host:all'], ...claims });
+    const body = b64({ aud: WS_ID, exp: Math.floor(Date.now() / 1000) + 300, jti: `g${Date.now()}`, sub: 'user_1', name: 'Pat', src: 'owner', cap: 'control', scope: ['host:all'], ...claims });
     return `${head}.${body}.${sign(null, Buffer.from(`${head}.${body}`), tynnKey.privateKey).toString('base64url')}`;
 }
 

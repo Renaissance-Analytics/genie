@@ -80,6 +80,8 @@ export interface HostContactsPorts extends Omit<WorkstationCallPorts, 'workstati
     readonly onChange: () => void;
     /** A contact no longer stands, or is another workstation: whatever it has open here ends now. */
     readonly onLost?: () => void;
+    /** Who has access to this workstation may have changed at Tynn. */
+    readonly onAccess?: () => void;
     /** Every agent of this workstation, or null while that cannot be said for sure. */
     readonly agents?: () => readonly OwnAgent[] | null;
     readonly now?: () => number;
@@ -134,7 +136,9 @@ export class HostContacts {
         });
         this.channel = new WorkstationChannel({ workstation, request: call, socket: ports.socket, schedule: ports.schedule, ...(ports.log ? { log: ports.log } : {}) });
         this.channel.on('relationship.changed', () => { void this.book.refresh(); });
-        this.channel.onLive(() => { void this.book.refresh(); });
+        // Who has access to this workstation changed (Tynn #1117). What was rung while it was off the channel was not heard.
+        this.channel.on('workstation.access.changed', () => { ports.onAccess?.(); });
+        this.channel.onLive(() => { void this.book.refresh(); ports.onAccess?.(); });
         this.channel.onDown(() => { this.#missed(); void this.book.refresh(); });
         this.#lookAwake();
     }

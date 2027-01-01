@@ -33,12 +33,9 @@ function protocol(link: Partial<DeviceLinkProtocolPorts['link']>) {
     return deviceLinkProtocol(ports);
 }
 
-describe('a drone connects out like any machine', () => {
-    it('the Command Window offers a drone its own workstations as well as a share link', () => {
-        expect(connectPaletteActions('drone')).toEqual([OPEN_SHARE_LINK_ACTION, CONNECT_WORKSTATIONS_ACTION]);
-        // Control: a pilot and a signed-out Genie are offered the same.
-        expect(connectPaletteActions('pilot')).toEqual([OPEN_SHARE_LINK_ACTION, CONNECT_WORKSTATIONS_ACTION]);
-        expect(connectPaletteActions(null)).toEqual([OPEN_SHARE_LINK_ACTION, CONNECT_WORKSTATIONS_ACTION]);
+describe('the account’s second machine connects out like any other', () => {
+    it('the Command Window offers the person’s own workstations as well as a share link', () => {
+        expect(connectPaletteActions()).toEqual([OPEN_SHARE_LINK_ACTION, CONNECT_WORKSTATIONS_ACTION]);
     });
 
     it('a drone dials another machine on the tailnet: the host opens the socket, nothing refuses it first', async () => {
