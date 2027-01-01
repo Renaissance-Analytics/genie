@@ -23,6 +23,7 @@ import { messageLines } from './chat-window.js';
 import { ledgerCut, type OlderPages } from './older-chat.js';
 import { UNNAMED_AGENT } from './inbox.js';
 import { readPeer } from './cross-station.js';
+import { awayEnd, type MailEnd } from './mail-line.js';
 import { outsideSender } from './outside-comms.js';
 import { continuesReply, joinThoughts } from './whole-replies.js';
 import { unaskedNothing } from './no-reply.js';
@@ -71,6 +72,8 @@ export interface ChatMessage {
     id: string;
     /** Mail with the person, on this side or the other (Tynn #1772): in full view. Other mail is in the line of its stretch (core/mail-line.ts). */
     person?: 'wrote' | 'got';
+    /** A mail's two ends in parts, where the one is an agent of another workstation (Tynn #1802). */
+    ends?: { from: MailEnd; to: MailEnd };
     /** What a mail of Genie's or of an app says it is about. */
     subject?: string;
     /** The oldest mail the host still sends. */
@@ -845,9 +848,11 @@ function mailRows(messages: readonly MailLike[], self: string, selfName: string,
         .map((m, i, all) => {
             const at = Date.parse(m.sentAt);
             const delivered = m.readAt != null;
-            return { id: m.id, who: 'mail' as const, from: `${name(m.from, m.fromName)} → ${name(m.to, m.toName)}`, text: m.text, delivered, at: Number.isNaN(at) ? null : at, mailId: m.id,
+            const from = name(m.from, m.fromName), to = name(m.to, m.toName), end = (id: string, said: string): MailEnd => (readPeer(id) ? awayEnd(said) : { name: said });
+            return { id: m.id, who: 'mail' as const, from: `${from} → ${to}`, text: m.text, delivered, at: Number.isNaN(at) ? null : at, mailId: m.id,
                 ...(!delivered && m.deliveryRefusal ? { reason: m.deliveryRefusal.reason } : {}),
                 ...(m.from === 'human' ? { person: 'wrote' as const } : m.to === 'human' ? { person: 'got' as const } : {}),
+                ...(readPeer(m.from) || readPeer(m.to) ? { ends: { from: end(m.from, from), to: end(m.to, to) } } : {}),
                 ...(m.subject ? { subject: m.subject } : {}),
                 ...(i === 0 && all.length === MAILS_SENT ? { oldest: true as const } : {}),
             };
