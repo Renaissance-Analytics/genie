@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ActivityFeed } from '../src/core/activity-feed.js';
 import { agentRecord, mintAgentId, type AgentRecord } from '../src/core/identity.js';
 import type { ProcessTree } from '../src/core/process-tree.js';
@@ -131,11 +131,14 @@ describe('the feed is PUSHED when the session changes', () => {
         const { feeds, pushed } = feedsOf();
         feeds.feedFor(a.id);
         // The history is read from disk once and ANNOUNCED when it lands; the feed follows it.
-        await new Promise((r) => setTimeout(r, 50));
-        flush();
-        const f = pushed.filter((x) => x.agentId === a.id).at(-1) ?? feeds.feedFor(a.id);
+        // How long that takes is the disk's business: waited for is the pushed feed itself, never a fixed time.
+        const f = await vi.waitFor(() => {
+            flush();
+            const last = pushed.filter((x) => x.agentId === a.id).at(-1);
+            expect(last?.items.map((i) => i.kind)).toEqual(['finished', 'reply', 'prompt']);
+            return last!;
+        }, { timeout: 10_000, interval: 20 });
         expect(f.running).toBe(false);
-        expect(f.items.map((i) => i.kind)).toEqual(['finished', 'reply', 'prompt']);
         // Its last activity is the recorded history's own last time (the thread's stamp, read back from disk).
         const last = host.ledgerFor(a.id).filter((r) => r.at !== null && r.event.kind !== 'run' && r.event.kind !== 'earlier').at(-1)?.at ?? null;
         expect(last).not.toBeNull();

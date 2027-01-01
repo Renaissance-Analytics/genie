@@ -215,7 +215,7 @@ async function counted(name, { news = 0, asks = 0, pins = 0, alert = false }, sa
         await p.evaluate(() => { window.location.hash = '#genie://dashboard'; });
         const TOP = `${BOARD} [data-dashboard-top]`;
         const read = () => p.evaluate((top) => [...['activity-new', 'activity-needs', 'pins-count'].map((x) => document.querySelector(`${top} [data-${x}]`)?.textContent.match(/^[0-9]+[+]?/)?.[0] ?? null), document.querySelectorAll(`${top} [data-dashboard-tab]`).length], TOP);
-        const right = await until(async () => JSON.stringify(await read()) === JSON.stringify([...said, 3]), 60_000, 300);
+        const right = await until(async () => JSON.stringify(await read()) === JSON.stringify([...said, 4]), 60_000, 300);
         check(Boolean(right), `${as}-CONTROL-the-numbers-are-said`, await read());
         const hands = await p.evaluate((top) => ['new', 'needs'].map((x) => (document.querySelector(`${top} [data-activity-${x}] svg`)?.getBoundingClientRect().width ?? 0) > 5), TOP);
         check(hands[0] === false && hands[1] === (said[1] !== null), `${as}-what-needs-the-person-has-a-hand-and-what-is-new-has-none`, hands);
@@ -254,7 +254,7 @@ await counted('both', { news: 7, asks: 2 }, ['7', '2', null], true);
 for (const [n, word] of [[9, '9'], [10, '10'], [99, '99'], [100, '99+']]) await counted(`${n}-of-each`, { news: n, asks: n, pins: n }, [word, word, word], n === 100);
 for (const where of ['1440', '1100', '480', '480-chat-opened']) {
     const all = stood.filter((x) => x.where === where), said = all.map((x) => [x.name, ...x.left]);
-    check(all.length === 8 && all.every((x) => x.left.length === 3 && x.left.every((v, i) => Math.abs(v - all[0].left[i]) < 0.15)), `6-no-number-moves-a-tab-at-${where}`, said);
+    check(all.length === 8 && all.every((x) => x.left.length === 4 && x.left.every((v, i) => Math.abs(v - all[0].left[i]) < 0.15)), `6-no-number-moves-a-tab-at-${where}`, said);
     check(all.length === 8 && all.every((x) => x.whole), `6b-every-tab-is-whole-at-${where}`);
 }
 console.log(`### dashboard-still=${failures.length === 0 ? 'PASS' : `FAIL  failed: ${failures.join(', ')}`}`);

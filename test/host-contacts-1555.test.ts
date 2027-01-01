@@ -1,7 +1,7 @@
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TYNN_VERSION_HEADER } from '../src/core/tynn-api-version.js';
 import { CONTACTS_RECHECK_MS, CONTACTS_WAKE_LOOK_MS, HostContacts, workstationCalls } from '../src/main/host-contacts.js';
 import type { SocketLike } from '../src/main/issue-watch-client.js';
@@ -101,13 +101,14 @@ describe('the contacts of a running host', () => {
     async function host(first: string | null = 'ws-1') {
         const home = await mkdtemp(join(tmpdir(), 'host-contacts-'));
         homes.push(home);
-        const world = { now: 1_000_000, id: first as string | null, broken: false, refuses: false, silent: false, lists: { 'ws-1': [row('r1')], 'ws-2': [row('r2')] } as Record<string, unknown[]>, hold: null as Promise<void> | null };
+        const world = { now: 1_000_000, id: first as string | null, broken: false, refuses: false, silent: false, /** Tynn keeps the list it is told, as the real one does. */ takes: false, lists: { 'ws-1': [row('r1')], 'ws-2': [row('r2')] } as Record<string, unknown[]>, hold: null as Promise<void> | null };
         const asked: string[] = [];
         const told: Array<{ path: string; agents: unknown }> = [];
         const here = { agents: null as OwnAgent[] | null };
         const sockets: Socket[] = [];
         const timers: Array<{ fn: () => void; ms: number; off: boolean }> = [];
         let changes = 0;
+        const lost: string[][] = [];
         const contacts = await HostContacts.open({
             home,
             tynnHost: 'https://tynn.example',
@@ -119,7 +120,12 @@ describe('the contacts of a running host', () => {
                 if (path.endsWith('/broadcasting-config')) return answer(200, '{"broadcaster":"reverb","key":"k","host":"ws.example"}');
                 if (path.endsWith('/broadcasting-auth')) return answer(200, '{"auth":"signed"}');
                 if (init.method === 'DELETE') return answer(200, '{"cut":true}');
-                if (init.method === 'PUT') { told.push({ path, agents: (JSON.parse(init.body as string) as { agents: unknown }).agents }); return answer(world.refuses ? 503 : 200, '{}'); }
+                if (init.method === 'PUT') {
+                    const { agents } = JSON.parse(init.body as string) as { agents: unknown }, [station, , id] = path.split('/');
+                    told.push({ path, agents });
+                    if (world.takes) world.lists[station!] = world.lists[station!]!.map((r) => ((r as { id: string }).id === id ? { ...(r as object), agents } : r));
+                    return answer(world.refuses ? 503 : 200, '{}');
+                }
                 const list = world.lists[path.split('/')[0]!] ?? [];
                 if (world.silent) throw new Error('no network');
                 if (world.hold !== null) await world.hold;
@@ -131,6 +137,7 @@ describe('the contacts of a running host', () => {
             socket: () => { const s = new Socket(); sockets.push(s); return s; },
             schedule: (fn, ms) => { const t = { fn, ms, off: false }; timers.push(t); return () => { t.off = true; }; },
             onChange: () => { changes += 1; },
+            onLost: () => { lost.push(contacts.book.contacts().filter((c) => c.stands).map((c) => c.id)); },
         });
         running.push(contacts);
         const live = async () => {
@@ -146,7 +153,7 @@ describe('the contacts of a running host', () => {
         // The host's own look, set as it opens and again by each look. By its length alone it is not known: a socket's deadline is as long.
         let own = timers[0]!;
         const look = () => { own.off = true; own.fn(); own = timers.at(-1)!; expect(own).toMatchObject({ ms: CONTACTS_WAKE_LOOK_MS, off: false }); };
-        return { contacts, world, asked, told, here, sockets, timers, live, look, reads, ids, changes: () => changes };
+        return { contacts, world, asked, told, here, sockets, timers, live, look, reads, ids, lost, changes: () => changes };
     }
 
     it('reads them at once, and again when it is live and at each push', async () => {
@@ -318,6 +325,43 @@ describe('the contacts of a running host', () => {
         expect(h.asked).toContain('DELETE ws-1/relationships/r1');
     });
 
+    // What a contact has open here ends with the relationship: whoever holds its connections is told at once, not at their next look.
+    it('says at once that a contact no longer stands, whoever ended it, and only then', async () => {
+        const h = await host();
+        h.world.lists['ws-1'] = [row('r1'), row('r3'), row('r4')];
+        await h.contacts.look();
+        await settle();
+        const s = await h.live();
+        const push = async (...list: unknown[]) => { h.world.lists['ws-1'] = list; s.says('relationship.changed', {}, 'private-workstation.ws-1'); await settle(); };
+        await push(row('r1'), { ...row('r3'), paused: 'ours' }, row('r4'));
+        expect(h.lost).toEqual([]);
+        // Cut here: said before Tynn has heard it.
+        h.world.silent = true;
+        const cut = h.contacts.book.cut('r1');
+        expect(h.lost).toEqual([['r3', 'r4']]);
+        await cut;
+        h.world.silent = false;
+        // Cut by them, then one that stays in the list and no longer stands.
+        await push(row('r4'));
+        await vi.waitFor(() => expect(h.lost.at(-1)).toEqual(['r4']));
+        await push({ ...row('r4'), stands: false });
+        expect(h.lost).toEqual([['r3', 'r4'], ['r4'], []]);
+        await push({ ...row('r4'), stands: false });
+        await push(row('r4'));
+        expect(h.lost).toHaveLength(3);
+    });
+
+    it('a contact on another workstation than before is not the one that was let in', async () => {
+        const h = await host();
+        await h.contacts.look();
+        await settle();
+        const s = await h.live();
+        h.world.lists['ws-1'] = [{ ...row('r1'), contact: { ...row('r1').contact, workstation_id: 'ws-loft' } }];
+        s.says('relationship.changed', {}, 'private-workstation.ws-1');
+        await settle();
+        expect(h.lost).toEqual([['r1']]);
+    });
+
     // WHICH AGENTS HERE A CONTACT SEES (Tynn #1555): Tynn ends the connection of one that leaves the list, so nothing leaves it by a guess.
     const mine = (name: string, workspace: string, ids: string[] = [workspace]): OwnAgent => ({ id: `agent-${name}`, name, workspace, ids });
     const plain = (...of: Array<[string, string | null]>) => of.map(([name, workspace]) => ({ id: `agent-${name}`, name, workspace }));
@@ -394,11 +438,102 @@ describe('the contacts of a running host', () => {
         h.world.lists['ws-1'] = [{ ...row('r1'), agents: [] }, { ...row('r2'), rights: rights(true), agents: plain(['front-desk', 'shop'], ['writer', 'atlas']) }];
         await h.contacts.look();
         await settle();
-        expect(await h.contacts.show('r1', ['agent-writer', 'agent-nobody'])).toEqual({ ok: true });
+        expect(await h.contacts.show('r1', ['agent-writer', 'agent-nobody'], [])).toEqual({ ok: true });
         expect(h.told).toEqual([{ path: 'ws-1/relationships/r1/agents', agents: plain(['writer', null]) }]);
         // Where the contact visits, what was given says it.
-        expect(await h.contacts.show('r2', [])).toMatchObject({ ok: false });
+        expect(await h.contacts.show('r2', [], [])).toMatchObject({ ok: false });
         expect(h.told).toHaveLength(1);
+    });
+
+    describe('one that cannot be seen here for a moment, while the person changes another', () => {
+        /** `till` is on the contact's list and not found here; `front-desk` and `writer` are. */
+        async function away() {
+            const h = await host();
+            h.world.takes = true;
+            h.here.agents = [mine('front-desk', 'shop'), mine('writer', 'atlas')];
+            h.world.lists['ws-1'] = [{ ...row('r1'), agents: plain(['front-desk', null], ['till', null]) }];
+            await h.contacts.look();
+            await settle();
+            expect(h.told).toEqual([]);
+            return h;
+        }
+        const names = (h: Awaited<ReturnType<typeof host>>) => (h.told.at(-1)!.agents as Array<{ name: string }>).map((a) => a.name).sort();
+
+        it('stays: nobody took it off', async () => {
+            const h = await away();
+            expect(await h.contacts.show('r1', ['agent-front-desk', 'agent-writer'], [])).toEqual({ ok: true });
+            expect(names(h)).toEqual(['front-desk', 'till', 'writer']);
+            // The others are here and were taken off: they go at once.
+            expect(await h.contacts.show('r1', [], ['agent-front-desk', 'agent-writer'])).toEqual({ ok: true });
+            expect(names(h)).toEqual(['till']);
+        });
+        it('one that is here, and that the page neither ticked nor took off, stays: the person was not asked about it', async () => {
+            const h = await away();
+            await h.contacts.show('r1', ['agent-writer'], []);
+            expect(names(h)).toEqual(['front-desk', 'till', 'writer']);
+            // Back since the page was drawn: it stays, under the name it has now.
+            h.here.agents = [mine('front-desk', 'shop'), mine('writer', 'atlas'), { ...mine('counter', 'shop'), id: 'agent-till' }];
+            const before = h.told.length;
+            await h.contacts.show('r1', ['agent-writer'], ['agent-front-desk']);
+            // Said by the press itself, not put right by a later look.
+            expect((h.told[before]!.agents as Array<{ name: string }>).map((a) => a.name).sort()).toEqual(['counter', 'writer']);
+            expect(names(h)).toEqual(['counter', 'writer']);
+        });
+        it('still gone after five minutes: it leaves', async () => {
+            const h = await away();
+            h.world.now += CONTACTS_RECHECK_MS - 1;
+            await h.contacts.show('r1', ['agent-front-desk'], []);
+            expect(names(h)).toEqual(['front-desk', 'till']);
+            h.world.now += 1;
+            await h.contacts.show('r1', ['agent-front-desk'], []);
+            expect(names(h)).toEqual(['front-desk']);
+        });
+        it('one that is ticked, but called now what Tynn would not take, waits too', async () => {
+            const h = await away();
+            h.here.agents = [{ ...mine('<b>', 'shop'), id: 'agent-front-desk' }, mine('writer', 'atlas')];
+            await h.contacts.show('r1', ['agent-front-desk', 'agent-writer'], []);
+            expect(names(h)).toEqual(['front-desk', 'till', 'writer']);
+            await h.contacts.show('r1', ['agent-writer'], ['agent-front-desk']);
+            expect(names(h)).toEqual(['till', 'writer']);
+        });
+        it('first missed by the change itself: the five minutes begin there', async () => {
+            const h = await away();
+            h.here.agents = [mine('writer', 'atlas')];
+            await h.contacts.show('r1', ['agent-writer'], []);
+            expect(names(h)).toEqual(['front-desk', 'till', 'writer']);
+            h.world.now += CONTACTS_RECHECK_MS;
+            await h.contacts.show('r1', ['agent-writer'], []);
+            expect(names(h)).toEqual(['writer']);
+        });
+        it('taken off by the person just as it went: it goes at once, and does not come back with it', async () => {
+            const h = await away();
+            await h.contacts.show('r1', ['agent-front-desk'], ['agent-till']);
+            expect(names(h)).toEqual(['front-desk']);
+        });
+    });
+
+    it('an agent taken off while another contact is being told is not brought back by the list from before', async () => {
+        const h = await host();
+        h.here.agents = [mine('front-desk', 'shop'), mine('writer', 'atlas')];
+        h.world.lists['ws-1'] = [{ ...row('r1'), agents: plain(['front-desk', null]) }, { ...row('r2'), agents: plain(['front-desk', null], ['writer', null]) }];
+        await h.contacts.look();
+        await settle();
+        const named = [{ id: 'agent-front-desk', name: 'reception', workspace: null }];
+        let go = () => {};
+        h.world.hold = new Promise<void>((done) => { go = done; });
+        // Renamed: both contacts are to be told, and Tynn is slow over the first.
+        h.here.agents = [{ ...mine('reception', 'shop'), id: 'agent-front-desk' }, mine('writer', 'atlas')];
+        h.contacts.agentsChanged();
+        await settle();
+        expect(h.told.map((t) => t.path)).toEqual(['ws-1/relationships/r1/agents']);
+        const off = h.contacts.show('r2', ['agent-front-desk'], ['agent-writer']);
+        await settle();
+        h.world.lists['ws-1'] = [{ ...row('r1'), agents: named }, { ...row('r2'), agents: named }];
+        h.world.hold = null;
+        go();
+        expect(await off).toEqual({ ok: true });
+        await settle();
+        expect(h.told.filter((t) => t.path.includes('/r2/')).map((t) => t.agents)).toEqual([named]);
     });
 
     it('one that was away for a moment keeps its place', async () => {

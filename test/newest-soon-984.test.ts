@@ -54,6 +54,37 @@ describe('what is newest, while a page waits (Tynn #984)', () => {
         expect(answers).toHaveLength(2);
     });
 
+    it('asked anew while the first question is still open: only the newer answer counts, whichever comes last (Tynn #1769)', async () => {
+        const { newest, answers, came } = asked();
+        void newest.soon('codex');
+        await vi.advanceTimersByTimeAsync(3_001);
+        expect(newest.drop('codex')).toBe(true);
+        const anew = newest.soon('codex');
+        expect(answers).toHaveLength(2);
+        answers[1]!(NEW);
+        expect(await anew).toEqual(NEW);
+        // The first one comes after it: nobody is told, and nobody gets it.
+        answers[0]!({ version: '1.0.0', source: 'npm' });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(came).toEqual([]);
+        expect(newest.late('codex')).toBeNull();
+        expect(newest.drop('codex')).toBe(false);
+    });
+
+    it('asked anew: the first question is ended, and whoever still waits for it gets the newer answer (Tynn #1769)', async () => {
+        const answers: Array<(v: Latest | null) => void> = [], signals: AbortSignal[] = [];
+        const newest = new Soon<Latest>((_tool, _installed, signal) => new Promise((resolve) => { answers.push(resolve); signals.push(signal); }), () => {});
+        const waits = newest.fully('codex');
+        void newest.soon('codex');
+        expect(answers).toHaveLength(1);
+        newest.drop('codex');
+        void newest.soon('codex');
+        expect(signals.map((s) => s.aborted)).toEqual([true, false]);
+        await vi.advanceTimersByTimeAsync(0);
+        answers[1]!(NEW);
+        expect(await waits).toEqual(NEW);
+    });
+
     it('an answer for one version is not another’s', async () => {
         const { newest, answers } = asked();
         void newest.soon('php', '8.4.1');

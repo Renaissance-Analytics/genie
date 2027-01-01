@@ -11,6 +11,7 @@ import type { InboxStore } from './inbox-store.js';
 import type { ComplianceFiles } from './compliance-files.js';
 import type { TynnApprovals } from './tynn-approvals.js';
 import type { CouncilNotices } from './council-notices.js';
+import type { DeployDeck } from './deploy-deck.js';
 import { TYNN_APPROVE } from '../core/tynn-approvals.js';
 import { runReachSetup } from './site-reach-open.js';
 
@@ -39,6 +40,8 @@ export interface DeckAnswerPorts {
     readonly guest?: boolean;
     /** What a council asks its owner (Tynn #866). Absent or undefined = this caller may not decide one. */
     readonly councilNotices?: (Pick<CouncilNotices, 'answer'> & Partial<Pick<CouncilNotices, 'changed'>>) | undefined;
+    /** The deployment plans that wait (Tynn #874). Absent or undefined = this caller may not decide one. */
+    readonly deployments?: Pick<DeployDeck, 'answer'> | undefined;
     readonly inbox: Pick<InboxStore, 'unread' | 'receive'>;
     readonly deliverToAgent?: ((agentId: string, text: string) => boolean | Promise<boolean>) | undefined;
     readonly trustCertificate?: () => Promise<{ ok: true } | { ok: false; reason: string }>;
@@ -110,6 +113,12 @@ function asRead(item: DeckItem, action: DeckAnswerAction, ports: DeckAnswerPorts
     return questions ? { ...item, answer: { kind: 'form', fields: questions.length, questions } } : item;
 }
 
+/** Under which question each image was sent. Whether it is one is checked before anything is answered (`questionImagesOf`). */
+const imagesSaid = (raw: unknown): Array<{ question: number }> => (Array.isArray(raw) ? raw : []).flatMap((x: unknown) => {
+    const question = (x as { question?: unknown } | null | undefined)?.question;
+    return typeof question === 'number' ? [{ question }] : [];
+});
+
 export async function answerDeck(action: DeckAnswerAction, ports: DeckAnswerPorts): Promise<void> {
     // THE ANSWER ONLY (Tynn #861): the id, the option or the picks, the notes. A note over the cap is refused, never cut.
     const refusal = deckNoteRefusal(deckAnswerNotes(action));
@@ -121,7 +130,7 @@ export async function answerDeck(action: DeckAnswerAction, ports: DeckAnswerPort
     const item = asRead(held, action, ports);
     const command = action.kind === 'deck.answer'
         ? resolveDeckAnswer(item, String(action.optionId), typeof action.note === 'string' ? action.note : '')
-        : resolveDeckForm(item, Array.isArray(action.selections) ? action.selections : [], Array.isArray(action.notes) ? action.notes : [], typeof action.note === 'string' ? action.note : '');
+        : resolveDeckForm(item, Array.isArray(action.selections) ? action.selections : [], Array.isArray(action.notes) ? action.notes : [], typeof action.note === 'string' ? action.note : '', imagesSaid((action as { images?: unknown }).images));
     // Images go only with an agent's question (Tynn #1105): on anything else they would be dropped without a word.
     const sent = (action as { images?: unknown }).images;
     if (command.kind !== 'answer-question' && command.kind !== 'refused' && sent !== undefined && sent !== null && (!Array.isArray(sent) || sent.length > 0)) {
@@ -183,6 +192,13 @@ export async function answerDeck(action: DeckAnswerAction, ports: DeckAnswerPort
             if (!ports.councilNotices) throw new Error('only someone with full control of this Genie can answer this');
             await ports.councilNotices.answer(command.id, command.optionId, command.note);
             break;
+        // THE PERSON APPROVES A DEPLOYMENT PLAN (Tynn #874), and this is the only way one is approved from the Deck.
+        case 'answer-deploy': {
+            if (!ports.deployments) throw new Error('only someone with full control of this Genie can answer this');
+            const { typed } = action.item as { typed?: unknown };
+            await ports.deployments.answer(command.id, command.optionId, Array.isArray(typed) ? typed.filter((name): name is string => typeof name === 'string') : []);
+            break;
+        }
         // An approval nobody answered in time (Tynn #1006): its notice goes; there is no verdict to give any more.
         case 'dismiss-expired-approval': {
             if (!ports.approvals.dismissExpired || !(await ports.approvals.dismissExpired(command.approvalId))) throw new Error(DECK_ITEM_GONE);

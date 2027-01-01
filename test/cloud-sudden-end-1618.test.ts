@@ -345,7 +345,7 @@ describe('wired in genie-host', () => {
     const host = readFileSync('src/main/genie-host.ts', 'utf8');
     it('only a cloud workstation is unattended, and only it says who is mid-turn', () => {
         expect(host).toMatch(/SafeMode\.open\(runtime, \{[^\n]*unattended: managed !== null/);
-        expect(host).toMatch(/startBeat\(\{[^\n]*\.\.\.\(managed \? \{ midTurn: \(\) => host\.startedIds\(\)\.filter\(\(id\) => host\.inTurn\(id\)\) \} : \{\}\)/);
+        expect(host).toContain('startBeat({ ...lifeOf(host, managed !== null), onChange');
     });
     it('one that was mid-turn is told of the sudden end, also when its start did not go through', () => {
         const at = host.indexOf('const goOn = safeMode.comingBack()?.midTurn.includes(record.id) === true ? RESUME_AFTER_SUDDEN_END : RESUME_AFTER_RESTART;');

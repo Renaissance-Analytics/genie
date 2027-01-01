@@ -1,23 +1,27 @@
 import { createHash } from 'node:crypto';
+import type { KeysRead } from '../core/deploy-keys.js';
+import { costsMore, moneyWords, type BillChange, type StepPrice } from '../core/deploy-estimate.js';
+import { leaveFor, type Deed, type DeployRules } from '../core/deploy-rules.js';
 
 /**
- * DEPLOYMENT: THE PLAN (Tynn #871; spec .ai/plans/specs/deployment.md §4, decision D3).
+ * DEPLOYMENT: THE PLAN (Tynn #871; spec .ai/plans/specs/deployment.md §4).
  *
  * Every change Genie makes to a cloud account is a Plan first: a pure, serialisable object made from READS only (the
  * provider's dry-run where it has one, otherwise Genie's diff against live GETs). Planning is always allowed.
  *
- * THE HASH BINDS AN APPROVAL TO WHAT WAS SEEN. It covers the target (and so the account), the ordered steps, the cost delta
- * AND the live state the plan was made against. If anything at the provider moves between Approve and apply, re-planning
- * gives a different hash and the approval no longer applies (deploy-approval.ts). Key order never matters: the same state
- * read twice hashes the same.
+ * THE HASH BINDS AN APPROVAL TO WHAT WAS SEEN. It covers the target (and so the account), the ordered steps with their prices
+ * (but not the date a price was read: the same price read a day later is the same plan) AND the live state the plan was made against.
+ * If anything at the provider moves between Approve and apply, re-planning gives a different hash and the approval no longer applies
+ * (deploy-approval.ts). Key order never matters: the same state read twice hashes the same.
  *
- * APPROVAL CLASSES (D3, approved 2026-11-18):
+ * WHO DECIDES (the owner, 2026-12-30; before it was fixed, D3). `approvalClass` is the one place, and it goes by the rules the person set
+ * (core/deploy-rules.ts):
  * - free: no steps (a read, a plan).
- * - approval: anything that creates, destroys, or can change the bill or the app's config (create, update, destroy, set-env,
- *   set-budget), the first deploy to a new target, any deploy on an "always ask" target, and any deploy or rollback whose
- *   cost delta is not exactly $0, including an unknown one.
- * - alone: a redeploy or rollback of an already-approved target at a $0 delta. An agent may do that without the person.
- * - refused: any change to an ADOPTED target Genie has not been allowed to manage. Adopted = read-only (§4.5).
+ * - alone: the rules let an agent do all of it without the person.
+ * - approval: it waits for the person.
+ * - refused: the rules say never, or the target was found at the provider and the person has not let Genie manage it (section 4.5).
+ * What the person asks for is never refused by the rules. What Genie itself proposes is only the cleaning up after a failed deploy, which has
+ * a rule of its own (`tidy`).
  */
 
 export type CloudProvider = 'laravel-cloud' | 'digitalocean' | 'vercel' | 'azure' | 'aws' | 'render' | 'linode';
@@ -26,8 +30,11 @@ export type ResourceKind = 'app' | 'environment' | 'service' | 'database' | 'cac
 
 export interface PlanStep {
     readonly kind: StepKind;
+    /** `providerId`: always there for what is at the provider already. A step without one is about what this plan makes. */
     readonly resource: { readonly kind: ResourceKind; readonly name: string; readonly providerId?: string };
     readonly detail?: string;
+    /** Of a `destroy`: whether data goes with it, as a disk or a database inside an app. Left out counts as yes, and its name must be typed. */
+    readonly data?: boolean;
 }
 
 /** One (repo, branch, provider account, provider environment) Genie manages, as far as approval needs it. */
@@ -35,33 +42,30 @@ export interface DeployTarget {
     readonly id: string;
     readonly accountId: string;
     readonly provider: CloudProvider;
-    /** The person has approved a deploy to this target before: it is no longer new. */
-    readonly firstDeployApproved: boolean;
-    /** Production targets can be marked so: every deploy asks, even at $0. */
-    readonly alwaysAsk: boolean;
+    /** A deploy to it has gone through: the next one is not the first. */
+    readonly deployedBefore: boolean;
     /** Found at the provider, not created by Genie. */
     readonly adopted: boolean;
     /** The person flipped "Genie may manage this" (itself an approval item). Always true for a target Genie created. */
     readonly managed: boolean;
 }
 
-export interface PlanInput {
+export interface PlanInput<S extends PlanStep = PlanStep> {
     readonly target: DeployTarget;
-    readonly steps: readonly PlanStep[];
+    readonly steps: readonly S[];
     /** The live state the plan was made against, as read from the provider. */
     readonly live: unknown;
-    /** The plan's change to the monthly bill, in cents; null when Genie cannot price it ("unknown", never $0). */
-    readonly monthlyDeltaCents: number | null;
+    /** What it does to the bill (core/deploy-estimate.ts `billChange`). */
+    readonly bill: BillChange;
+    /** What looks like a key in the commit, or that Genie could not look. Absent: it looked and found none, or nothing is built. */
+    readonly keys?: KeysRead | undefined;
 }
 
-export interface Plan extends PlanInput {
+export interface Plan<S extends PlanStep = PlanStep> extends PlanInput<S> {
     readonly hash: string;
 }
 
 export type ApprovalClass = 'free' | 'approval' | 'alone' | 'refused';
-
-/** Steps that create, destroy, or can change the bill or the app's config: these always wait for the person. */
-const ALWAYS_ASK: ReadonlySet<StepKind> = new Set(['create', 'update', 'destroy', 'set-env', 'set-budget']);
 
 function sorted(value: unknown): unknown {
     if (Array.isArray(value)) return value.map(sorted);
@@ -85,31 +89,50 @@ export function sha256Hex(text: string): string {
     return createHash('sha256').update(text, 'utf8').digest('hex');
 }
 
+/** The step without the date its price was read at. */
+function undated(step: PlanStep & { readonly price?: object }): unknown {
+    return step.price === undefined ? step : { ...step, price: { ...step.price, asOf: undefined } };
+}
+
 /** The hash of exactly what the plan would do, to which account, against which live state. */
 export function planHash(input: PlanInput): string {
-    const { target, steps, live, monthlyDeltaCents } = input;
-    return sha256Hex(canonicalJson({ v: 1, target, steps, live, monthlyDeltaCents }));
+    const { target, steps, live, bill, keys } = input;
+    return sha256Hex(canonicalJson({ v: 2, target, steps: steps.map(undated), live, bill, keys }));
 }
 
-export function makePlan(input: PlanInput): Plan {
-    const { target, steps, live, monthlyDeltaCents } = input;
-    return { target, steps, live, monthlyDeltaCents, hash: planHash(input) };
+export function makePlan<S extends PlanStep>(input: PlanInput<S>): Plan<S> {
+    const { target, steps, live, bill, keys } = input;
+    return { target, steps, live, bill, ...(keys === undefined ? {} : { keys }), hash: planHash(input) };
 }
 
-const describeStep = (step: PlanStep): string => `${step.kind} ${step.resource.kind} ${step.resource.name}`;
-
-export function approvalClass(plan: Plan): { readonly cls: ApprovalClass; readonly why: string } {
-    if (plan.steps.length === 0) return { cls: 'free', why: 'It only reads.' };
-    const { target } = plan;
-    if (target.adopted && !target.managed) {
-        return { cls: 'refused', why: 'This target was adopted read-only: Genie may not change it until the person lets Genie manage it.' };
+function deedOf(step: PlanStep, target: DeployTarget): Deed {
+    switch (step.kind) {
+        case 'deploy': return target.deployedBefore ? 'again' : 'first';
+        case 'rollback': return 'back';
+        case 'create': return 'make';
+        case 'set-env': return 'set';
+        case 'destroy': return 'destroy';
+        case 'update': case 'set-budget': return 'change';
     }
-    const asking = plan.steps.find((step) => ALWAYS_ASK.has(step.kind));
-    if (asking) return { cls: 'approval', why: `It would ${describeStep(asking)}.` };
-    // Only deploys and rollbacks are left.
-    if (!target.firstDeployApproved) return { cls: 'approval', why: 'It is the first deploy to a new target.' };
-    if (target.alwaysAsk) return { cls: 'approval', why: 'This target is set to always ask.' };
-    if (plan.monthlyDeltaCents === null) return { cls: 'approval', why: 'Its cost change is unknown.' };
-    if (plan.monthlyDeltaCents !== 0) return { cls: 'approval', why: 'It changes the monthly bill.' };
-    return { cls: 'alone', why: 'A redeploy or rollback of an approved target at no change in cost.' };
+}
+
+const DOING: Readonly<Record<Deed | 'notKnown', string>> = { again: 'deploying again', back: 'going back to an older version', first: 'the first deploy', make: 'making services', change: 'changing services', set: 'setting variables', destroy: 'destroying services', tidy: 'cleaning up after a failed deploy', notKnown: 'anything whose price is not known or may be stale' };
+
+/** Of a cleanup. `ownOnly`: all that it destroys is known to be made by the deploy that failed. `unsafe`: something is known that the person must see first. */
+export function approvalClass(plan: Plan, rules: DeployRules, by: 'person' | 'agent' | 'genie', ownOnly = false, unsafe = false): { readonly cls: ApprovalClass; readonly why: string } {
+    if (plan.steps.length === 0) return { cls: 'free', why: 'It only reads.' };
+    if (plan.target.adopted && !plan.target.managed) return { cls: 'refused', why: 'This service was found at the provider and is read-only: Genie may not change it until the person lets Genie manage it.' };
+    if (by === 'genie') {
+        if (unsafe) return { cls: 'approval', why: 'Genie always asks before this one.' };
+        // The rules on prices do not hold it back: the bill is as it was before that deploy. What the deletion itself costs does.
+        if (rules.deeds.tidy !== 'alone') return { cls: 'approval', why: `The rules here: ask before ${DOING.tidy}.` };
+        if (plan.steps.some((step: PlanStep & { readonly price?: StepPrice }) => step.price !== undefined && costsMore(step.price))) return { cls: 'approval', why: 'Cleaning this up costs something itself.' };
+        return ownOnly && plan.steps.every((step) => step.kind === 'destroy') ? { cls: 'alone', why: 'The rules let this go without asking.' } : { cls: 'approval', why: 'Not all of this is known to be made by the deploy that failed.' };
+    }
+    const { leave, by: rule } = leaveFor(rules, plan.steps.map((step) => deedOf(step, plan.target)), plan.bill);
+    // No rule lets a key go out alone: what was read by others cannot be taken back.
+    if (leave === 'alone' && plan.keys !== undefined) return { cls: 'approval', why: !plan.keys.looked ? 'Genie could not look for keys in it.' : plan.keys.found.length > 0 ? 'It holds what looks like a key.' : 'Genie could not look through all of it.' };
+    if (leave === 'alone') return { cls: 'alone', why: 'The rules let this go without asking.' };
+    const doing = rule === 'over' ? `changing the bill by more than ${moneyWords(rules.over.amount)}` : DOING[rule ?? 'notKnown'];
+    return leave === 'never' && by === 'agent' ? { cls: 'refused', why: `The rules here do not let an agent do this: ${doing}.` } : { cls: 'approval', why: `The rules here: ask before ${doing}.` };
 }

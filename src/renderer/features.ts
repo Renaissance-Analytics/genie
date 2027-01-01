@@ -1,4 +1,3 @@
-import type { TynnRole } from '../core/tynn-role.js';
 import type { MachineLockView } from '../core/machine-lock.js';
 import type { GenieMailSection } from '../core/genie-mail-inbox.js';
 import type { MailShow } from '../core/genie-mail-keep.js';
@@ -232,7 +231,7 @@ export interface RemoteSection {
     /** Why the list of paired devices cannot be read now (Tynn #1733); absent = it is known. */
     readonly devicesUnread?: string | undefined;
     readonly devices: readonly Device[];
-    /** "Pair this device?" waiting for Allow on this screen (q_8c07b142); always empty for a remote window. */
+    /** "Pair this device?" waiting for Allow on this screen (q_8c07b142); for a remote window only a cloud workstation's, and only its owner's (Tynn #1117). */
     readonly pairRequests?: readonly PairRequest[] | undefined;
     readonly connections: readonly { id: string; label: string; isOwner: boolean; workspaceId: string | null; driving: boolean; /** Absent = its link carries no agent mail (Tynn #1268). */ agentMail?: boolean }[];
     /** The `remote_access` switch (Tynn #820): off = nothing listens, whatever Tailscale says. */
@@ -262,9 +261,9 @@ export type TynnRelayState =
 
 /** Whether this machine is registered with Tynn as a workstation, and with which Tynn; or why not. */
 export type TynnWorkstationState =
-    | { readonly registered: true; readonly host: string; readonly workstationId: string; readonly relay?: TynnRelayState | undefined; readonly role?: TynnRole | null | undefined }
+    | { readonly registered: true; readonly host: string; readonly workstationId: string; readonly relay?: TynnRelayState | undefined; /** People on its list who are not let in yet (Tynn #1117); absent = nobody, or not read yet. */ readonly notLetIn?: number | undefined }
     /** `removed`: taken off Tynn, and not put back by itself (Tynn #1293). */
-    | { readonly registered: false; readonly reason: string; readonly removed?: true | undefined; readonly role?: TynnRole | null | undefined };
+    | { readonly registered: false; readonly reason: string; readonly removed?: true | undefined; /** Tynn was not reached; `proxy` where the computer's own proxy setting is why. */ readonly unreached?: { readonly proxy: string | null } | undefined };
 
 /** §6.9 as the Settings surface sees it. `lastSync` is the most recent config sync's four results. */
 export interface IntegrationsSection {
@@ -608,10 +607,10 @@ export type FeatureAction =
     /**
      * The site in the person's NORMAL browser (Tynn #1103): the #743 setup first when the certificate or the hosts entry is
      * still due (one prompt), then https://<name>.gen in this window's system browser. By id from a site row; by name from
-     * a site panel's bar.
+     * a site panel's bar. `page`: where on the site the person is (Tynn #1763); an older host opens the site's first page.
      */
-    | { kind: 'hosting.openInYourBrowser'; siteId: string }
-    | { kind: 'hosting.openInYourBrowser'; host: string }
+    | { kind: 'hosting.openInYourBrowser'; siteId: string; page?: string }
+    | { kind: 'hosting.openInYourBrowser'; host: string; page?: string }
     /** Open the Edit form for a site, prefilled with how it is declared now. `hosting.cancelForm` closes it. */
     | { kind: 'hosting.editSite'; siteId: string }
     /** The Edit form, submitted: the Add form's validation, then written back to the workspace's project.json. */

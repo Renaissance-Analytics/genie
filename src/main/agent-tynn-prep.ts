@@ -364,7 +364,10 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
             const result = await keyOf(held, tynn);
             heard(id, result);
             if (result.status === 'failed') without.set(id, result.code ?? 'refused');
-            else if (result.status !== 'unlinked' && !result.unverified) named.add(id);
+            // Found, and nobody could check it: it waits for that now, no longer for the keychain, and the next sign-in asks again.
+            else if (result.status !== 'unlinked' && result.unverified) { if (code === 'storage') without.set(id, signedIn ? 'offline' : 'refused'); }
+            // Kept, with whose key it is: one that came from an older Genie is asked about only this once.
+            else if (result.status !== 'unlinked') { restart.set(id, { held, who }); named.add(id); }
             if (!comesByItself(result)) finished(id);
         }
         await settleOwed();

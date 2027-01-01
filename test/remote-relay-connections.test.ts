@@ -13,7 +13,7 @@ import { hostRemoteApi, RemoteAccessHost } from '../src/main/remote-access-host.
 
 const AGENTS = [{ id: 'agent_a', name: 'atlas', workspaceId: 'tynn' }, { id: 'agent_b', name: 'bolt', workspaceId: 'fancy' }];
 const SNAPSHOT = { agents: AGENTS, workspaces: [{ id: 'tynn', path: '/w/tynn', agentsKnown: true }, { id: 'fancy', path: '/w/fancy', agentsKnown: true }], deckItems: [], signals: {} };
-const OWNER: PreAuth = { label: 'glenn', isOwner: true, workspaceId: null, readonly: false };
+const OWNER: PreAuth = { label: 'glenn', isOwner: true, station: 'ws_laptop', workspaceId: null, readonly: false };
 const GUEST: PreAuth = { label: 'wren', isOwner: false, workspaceId: 'tynn', readonly: false };
 
 let home = '';

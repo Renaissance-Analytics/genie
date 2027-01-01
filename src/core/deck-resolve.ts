@@ -15,6 +15,7 @@ import { NOT_STARTED_DECK_ID } from './not-started.js';
 import { PHP_PATCH_DECK_PREFIX, PHP_PATCH_RUNTIME_OPTION } from './php-releases.js';
 import { COMPLIANCE_DECK_PREFIX } from './compliance/consent.js';
 import { TYNN_APPROVAL_DECK_PREFIX } from './tynn-approvals.js';
+import { DEPLOY_DECK_PREFIX } from './deploy-view.js';
 import { COUNCIL_DECK_PREFIX, COUNCILS_STOPPED_ID, isCouncilChange } from './council-deck.js';
 import { STALLED_DECK_PREFIX } from './hung-call.js';
 import { MAIL_CLOSED_DECK_ID, MAIL_EMPTY_OPTION } from './mail-closed.js';
@@ -43,6 +44,8 @@ export type DeckCommand =
     | { kind: 'answer-tynn-approval'; id: string; optionId: string; note: string }
     /** What a council asks its owner (`council_`, core/council-deck.ts): the person's decision. */
     | { kind: 'answer-council'; id: string; optionId: string; note: string }
+    /** A deployment plan that waits (`deploy_`, core/deploy-view.ts). */
+    | { kind: 'answer-deploy'; id: string; optionId: string }
     /** An approval nobody answered in time (`apprx_`, Tynn #1006): the person dismisses its notice. */
     | { kind: 'dismiss-expired-approval'; approvalId: string }
     | { kind: 'answer-provider-approval'; agentId: string; optionId: string; note: string }
@@ -113,7 +116,7 @@ const refuse = (reason: string): DeckCommand => ({ kind: 'refused', reason });
 /**
  * HOW MANY QUESTIONS STILL NEED AN ANSWER — Genie 1's rule (genie renderer/lib/ask-state.ts `isDraftReady`), carried over
  * because the owner asked for it back (2026-10-14: "I should have a note section for every question asked"): a question is
- * answered by at least one option OR a non-blank note of its own. One rule, used by the form (its Answer button and the
+ * answered by at least one option OR a non-blank note of its own, or an image under it (Tynn #1763). One rule, used by the form (its Answer button and the
  * count beside it) and by `resolveDeckForm` (the refusal), so the two can never disagree about what "ready" means.
  */
 /**
@@ -126,12 +129,12 @@ export function toggleChoice(current: readonly string[], label: string, multi: b
     return current[0] === label ? [] : [label];
 }
 
-export function unansweredCount(questionCount: number, selections: readonly (readonly string[])[], notes: readonly string[]): number {
+export function unansweredCount(questionCount: number, selections: readonly (readonly string[])[], notes: readonly string[], images: ReadonlyArray<{ readonly question: number }> = []): number {
     let missing = 0;
     for (let i = 0; i < questionCount; i++) {
         const picked = (selections[i] ?? []).length > 0;
         const noted = (notes[i] ?? '').trim() !== '';
-        if (!picked && !noted) missing++;
+        if (!picked && !noted && !images.some((x) => x.question === i)) missing++;
     }
     return missing;
 }
@@ -139,11 +142,11 @@ export function unansweredCount(questionCount: number, selections: readonly (rea
 /**
  * THE FORM, filled in place (§4.5): one array of chosen labels per question, in order, and one note per question (the
  * form offers a note under every question, as Genie 1's did). Checked here, not guessed: a question is answered by at
- * least one of its options OR a non-blank note; a single-select takes at most one label; every label must be one of that
+ * least one of its options, a non-blank note or an image under it; a single-select takes at most one label; every label must be one of that
  * question's options; a forwarded question is never answered here. `note` is the overall note a caller other than the
  * form may still send (the form itself no longer shows one).
  */
-export function resolveDeckForm(item: DeckItem, selections: readonly (readonly string[])[], notes: readonly string[], note = ''): DeckCommand {
+export function resolveDeckForm(item: DeckItem, selections: readonly (readonly string[])[], notes: readonly string[], note = '', images: ReadonlyArray<{ readonly question: number }> = []): DeckCommand {
     if (item.forwardedFrom !== null || item.answer.kind === 'elsewhere') {
         const host = item.answer.kind === 'elsewhere' ? item.answer.host : item.forwardedFrom;
         return refuse(`this question was raised on ${host} and must be answered there`);
@@ -161,7 +164,7 @@ export function resolveDeckForm(item: DeckItem, selections: readonly (readonly s
         const stray = picked.find((p) => !labels.includes(p));
         if (stray !== undefined) return refuse(`"${stray}" is not one of the options for ${q.header}`);
         if (q.multiSelect !== true && picked.length > 1) return refuse(`${q.header} takes one answer`);
-        if (unansweredCount(1, [picked], [notes[i] ?? '']) > 0) return refuse(`${q.header} needs an option or a note`);
+        if (unansweredCount(1, [picked], [notes[i] ?? ''], images.some((x) => x.question === i) ? [{ question: 0 }] : []) > 0) return refuse(`${q.header} needs an option, a note or an image`);
     }
     return {
         kind: 'answer-question',
@@ -224,6 +227,7 @@ export function resolveDeckAnswer(item: DeckItem, optionId: string, note = ''): 
             if (item.id.startsWith('q_')) return { kind: 'answer-question', questionId: item.id, selections: [[optionId]], notes: [''], note: note.trim() };
             if (item.id.startsWith(TYNN_APPROVAL_DECK_PREFIX)) return { kind: 'answer-tynn-approval', id: item.id, optionId, note: note.trim() };
             if (item.id.startsWith(COUNCIL_DECK_PREFIX)) return { kind: 'answer-council', id: item.id, optionId, note: note.trim() };
+            if (item.id.startsWith(DEPLOY_DECK_PREFIX)) return { kind: 'answer-deploy', id: item.id, optionId };
             if (item.id.startsWith('apprx_')) return { kind: 'dismiss-expired-approval', approvalId: item.id };
             if (item.id.startsWith('appr_')) return { kind: 'resolve-approval', approvalId: item.id, choice: optionId === 'allow' ? 'allow' : 'deny', note: note.trim() };
             if (item.id.startsWith('approval:') && item.agentId) return { kind: 'answer-provider-approval', agentId: item.agentId, optionId, note: note.trim() };

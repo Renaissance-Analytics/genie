@@ -95,9 +95,13 @@ describe('the control', () => {
     it('a run that asks nothing: the control says first that a stricter setting stops it and starts it again, and only for such a run', () => {
         const says = 'A stricter setting stops what atlas is doing and starts it again, on the same conversation.';
         const live = (more: object) => ({ running: true, turnState: 'working', failure: null, pendingApproval: null, startedAt: 1, ...more }) as never;
-        // In front, since a narrow row cuts the end off.
+        // In front: it is what a press can cost. The room for it is kept while it is not said (data-room), so no row under it moves.
         expect(render('claude', ops(), live({ asksNothing: true }))).toContain(`>${says}`);
-        for (const session of [live({}), live({ asksNothing: true, running: false }), null]) expect(render('claude', ops(), session)).not.toContain(says);
+        for (const session of [live({}), live({ asksNothing: true, running: false }), null]) {
+            const html = render('claude', ops(), session);
+            expect(html).toContain('>A change applies at once.');
+            expect(html.replace(/ data-room="[^"]*"/, '')).not.toContain(says);
+        }
     });
 
     it('a Codex agent has no such control (positive control: the same ops on a Claude agent draw it)', () => {

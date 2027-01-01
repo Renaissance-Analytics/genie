@@ -80,9 +80,16 @@ export type ComplianceMethod = (typeof COMPLIANCE_METHODS)[number];
  * tool does; Tynn takes the machine from this Genie's pairing, so none of them names one (main/who-has-access.ts).
  */
 export const ACCESS_METHODS = ['access.read', 'access.newLink', 'access.endLink', 'access.takeAway',
-    // Lock it, narrow whom it lets in, take it off Tynn and put it back (Tynn #1293). There is no unlock and no way to widen: those are Tynn's.
-    'access.lockMachine', 'access.letIn', 'access.remove', 'access.addAgain'] as const;
+    // Lock it, take it off Tynn and put it back (Tynn #1293). There is no unlock: that is Tynn's.
+    'access.lockMachine', 'access.remove', 'access.addAgain'] as const;
 export type AccessMethod = (typeof ACCESS_METHODS)[number];
+
+/**
+ * THE CONTACTS PAGE (Tynn #1555): the other people this machine is in contact with, inviting and accepting. `local`, as `access.*`
+ * is: this machine's own window, no other machine's, no phone, no guest and no agent tool (main/contacts-page.ts).
+ */
+export const CONTACTS_METHODS = ['contacts.read', 'contacts.invite', 'contacts.withdraw', 'contacts.open', 'contacts.accept', 'contacts.decline', 'contacts.change', 'contacts.show', 'contacts.cut'] as const;
+export type ContactsMethod = (typeof CONTACTS_METHODS)[number];
 
 export const REMOTE_METHODS = [
     'snapshot',
@@ -120,6 +127,8 @@ export const REMOTE_METHODS = [
     'agents.setManageTabs',
     'agents.setDrivePages',
     'agents.setMcpServer',
+    'agents.setAppMcp',
+    'agents.appMcp',
     'agents.setSkill',
     'activity',
     'accountRetry',
@@ -239,7 +248,7 @@ export const REMOTE_METHODS = [
     'crashReport.send',
     // A provider's program (Tynn #577; #897 2c-3): the .exe the owner picked on the host's disk for a batch-wrapped provider.
     'providers.chooseProgram',
-    // "Open a share link…" (Tynn #896, 2b-4): what a pasted link is, against the host's Tynn account and role.
+    // "Open a share link…" (Tynn #896, 2b-4): what a pasted link is, against the host's Tynn account.
     'tynnNetwork.classifyLink',
     'tynnNetwork.shares.list',
     'tynnNetwork.shares.mint',
@@ -304,6 +313,7 @@ export const REMOTE_METHODS = [
     ...MODEL_SERVERS_METHODS,
     ...COMPLIANCE_METHODS,
     ...ACCESS_METHODS,
+    ...CONTACTS_METHODS,
 ] as const;
 export type RemoteMethod = (typeof REMOTE_METHODS)[number];
 
@@ -370,7 +380,9 @@ export const LOCAL_EVENTS = { updates: 'local-updates', activity: 'local-activit
     // That a model server changed, or what is seen of it (Tynn #1610): every window reads them again.
     modelServers: 'local-model-servers',
     // That a review of a workspace started, went on or ended (Tynn #520): the window that shows it reads it again.
-    compliance: 'local-compliance' } as const;
+    compliance: 'local-compliance',
+    // That the contacts of this machine changed (Tynn #1555): its own window reads them again.
+    contacts: 'local-contacts' } as const;
 
 /** That genie-host's activity log changed (Tynn #1139), to another machine's window: it reads it again. A signal, no rows. */
 export const ACTIVITY_LOG_EVENT = 'activity-log';
@@ -436,6 +448,9 @@ const CAPABILITIES: Readonly<Record<RemoteMethod, RemoteCapability>> = {
     'agents.setDrivePages': 'write',
     // One MCP server switched on or off for one agent (Tynn #628): a write, agent-scoped; it applies at its next session start.
     'agents.setMcpServer': 'write',
+    // An app's MCP server given to one agent or taken away (Tynn #1033), and what the apps of its workspace serve now.
+    'agents.setAppMcp': 'write',
+    'agents.appMcp': 'read',
     'agents.setSkill': 'write',
     // The Dashboard's lanes (beta.33 item 10): every agent's activity feed in one workspace — a read, workspace-scoped.
     activity: 'read',
@@ -635,12 +650,12 @@ const CAPABILITIES: Readonly<Record<RemoteMethod, RemoteCapability>> = {
     'compliance.guides': 'read',
     'compliance.run': 'write',
     'compliance.stop': 'write',
+    ...Object.fromEntries(CONTACTS_METHODS.map(method => [method, 'local'])) as Record<ContactsMethod, 'local'>,
     'access.read': 'local',
     'access.newLink': 'local',
     'access.endLink': 'local',
     'access.takeAway': 'local',
     'access.lockMachine': 'local',
-    'access.letIn': 'local',
     'access.remove': 'local',
     'access.addAgain': 'local',
 };
@@ -659,7 +674,7 @@ export function capabilityOf(method: RemoteMethod): RemoteCapability {
 }
 
 /** Methods whose FIRST argument is an agent id — what a guest's workspace scope is checked against. */
-export const AGENT_SCOPED_METHODS: readonly RemoteMethod[] = ['agentDetail', 'openAgent', 'stopAgent', 'cancelTurn', 'stopToolCall', 'resumeLimit', 'providerLogin', 'prompt', 'resolvePrompt', 'answerApproval', 'takeOver', 'agents.toolOutput', 'agents.attachment', 'agents.olderMessages', 'agents.typing', 'agents.restart', 'agents.repairClaudeConfig', 'agents.switchOffCodexEntry', 'agents.putBackCodexEntry', 'agents.previewDelete', 'agents.delete', 'agents.switchDriver', 'agents.setBudget', 'agents.setAppWakeCap', 'agents.setMode', 'agents.setAccessScope', 'agents.setAccessAgents', 'agents.setAutoApprove', 'agents.setManageTabs', 'agents.setDrivePages', 'agents.setMcpServer', 'agents.setSkill', 'agents.setIssueWatch', 'agents.setPermissions', 'agents.setModel', 'agents.models', 'agents.renewTynnKey', 'agents.settleTynnSync', 'agents.diagnose'];
+export const AGENT_SCOPED_METHODS: readonly RemoteMethod[] = ['agentDetail', 'openAgent', 'stopAgent', 'cancelTurn', 'stopToolCall', 'resumeLimit', 'providerLogin', 'prompt', 'resolvePrompt', 'answerApproval', 'takeOver', 'agents.toolOutput', 'agents.attachment', 'agents.olderMessages', 'agents.typing', 'agents.restart', 'agents.repairClaudeConfig', 'agents.switchOffCodexEntry', 'agents.putBackCodexEntry', 'agents.previewDelete', 'agents.delete', 'agents.switchDriver', 'agents.setBudget', 'agents.setAppWakeCap', 'agents.setMode', 'agents.setAccessScope', 'agents.setAccessAgents', 'agents.setAutoApprove', 'agents.setManageTabs', 'agents.setDrivePages', 'agents.setMcpServer', 'agents.setAppMcp', 'agents.appMcp', 'agents.setSkill', 'agents.setIssueWatch', 'agents.setPermissions', 'agents.setModel', 'agents.models', 'agents.renewTynnKey', 'agents.settleTynnSync', 'agents.diagnose'];
 /** Methods whose FIRST argument is a workspace id. */
 export const WORKSPACE_SCOPED_METHODS: readonly RemoteMethod[] = [...COMPLIANCE_METHODS, 'workspaces.savePreview', 'workspaces.save', 'workspaces.cloneOffers', 'workspaces.applyOffer', 'workspaces.setMcpServer', 'addAgent', 'activity', 'terminals.open', 'terminals.scratch', 'terminals.attach', 'terminals.list', 'workspaces.hibernate', 'workspaces.wake', 'workspaces.remove', 'workspaces.listRepos', 'workspaces.addRepo', 'workspaces.removeRepo', 'workspaces.removeRepoLock', 'workspaces.settings', 'workspaces.setSetting', 'workspaces.resetSetting', 'workspaces.setGoverns', 'workspaces.setDefaultAgent', 'workspaces.setColor', 'workspaces.commitsSince', 'workspaces.locateRepo', 'workspaces.relocate', 'workspaces.movePreview', 'workspaces.move', 'workspaces.moveStatus', 'workspaces.moveCancel', 'workspaces.tynnBoard', 'workspaces.tynnBoardAction', 'workspaces.tynnIssues', 'workspaces.tynnIssueAction', 'workspaces.tynnPage', 'workspaces.tynnPageAction', 'files.children', 'files.open', 'files.readMedia', 'files.upload', 'files.openExternal', 'files.reveal'];
 
@@ -692,7 +707,8 @@ export interface PreAuth {
     readonly readonly: boolean;
     /**
      * WHICH OF THE OWNER'S WORKSTATIONS this is (P9): the grant's `src_ws`, Tynn's word from its device binding, set only on
-     * the owner's own grant. What a host takes agent mail by (core/cross-station.ts `deliveryAdmission`). Absent otherwise.
+     * the owner's own grant. What a host takes agent mail by (core/cross-station.ts `deliveryAdmission`), and what lets their
+     * registered computers in without asking (core/pair-confirm.ts `waitsForAllow`). Absent otherwise.
      */
     readonly station?: string;
     /** A mail grant (Tynn #426): the connection carries agent mail from `station` and nothing else, whatever its hello says. Never with `isOwner`. */
@@ -701,6 +717,13 @@ export interface PreAuth {
     readonly relationship?: string;
     /** WHICH PERSON a guest is (Tynn #1268): `guest-<hash>` of the account their grant names. Absent for the owner. */
     readonly guest?: string;
+    /**
+     * The key an own device that is no registered computer proved (the grant's `cnf.jkt`), by which a connection that was lost for a
+     * moment is known again (Tynn #1117). Made for the connection, so it says nothing of the device later. Absent for everyone else.
+     */
+    readonly key?: string;
+    /** A guest who was given access, not one who holds a share link (Tynn #1117): what the card that asks about them says. */
+    readonly given?: true;
     /** Only with `kind: 'local'`: which window the door admitted. Absent = not known to be this machine's own (Tynn #578). */
     readonly window?: 'main' | 'remote';
 }
@@ -772,9 +795,10 @@ export type WireMessage =
     | { kind: 'refused'; reason: string; code?: RefusalCode; unlockAt?: string }
     /**
      * The PIN was right; the host's own screen is asking "Pair this device?" until `expiresAt` (q_8c07b142). `guest`: a
-     * share-link guest waits for the person there to let it in instead (Tynn #731).
+     * guest, or an own device that is not a registered computer, waits to be let in instead (Tynn #731, #1117). `nobodyThere`:
+     * a cloud workstation, and nobody who could answer is connected to it now.
      */
-    | { kind: 'pairing'; host: string; expiresAt: number; guest?: true }
+    | { kind: 'pairing'; host: string; expiresAt: number; guest?: true; nobodyThere?: true }
     | { kind: 'call'; id: number; method: RemoteMethod | ControlMethod; args: unknown[] }
     | { kind: 'result'; id: number; ok: true; value: unknown }
     /**
@@ -858,7 +882,7 @@ export function parseFrame<M extends string>(text: string, isMethodOf: (m: unkno
             return { ok: true, message: { kind: 'refused', reason: typeof raw.reason === 'string' ? raw.reason : 'refused', ...(raw.code === 'version' ? { code: 'version' as const } : raw.code === 'locked' ? { code: 'locked' as const, ...(webPage(raw.unlockAt) === null ? {} : { unlockAt: webPage(raw.unlockAt)! }) } : {}) } };
         case 'pairing':
             if (typeof raw.host !== 'string' || typeof raw.expiresAt !== 'number') return { ok: false, reason: 'a pairing frame needs host and expiresAt' };
-            return { ok: true, message: { kind: 'pairing', host: raw.host, expiresAt: raw.expiresAt, ...(raw.guest === true ? { guest: true as const } : {}) } };
+            return { ok: true, message: { kind: 'pairing', host: raw.host, expiresAt: raw.expiresAt, ...(raw.guest === true ? { guest: true as const } : {}), ...(raw.nobodyThere === true ? { nobodyThere: true as const } : {}) } };
         default:
             return { ok: false, reason: `unknown message kind "${String(kind)}"` };
     }
@@ -902,6 +926,8 @@ export interface ClientTransport {
 }
 
 export interface ServerConnection extends ClientTransport {
+    /** `ended`: its way in was taken back or refused, where nothing said means it was lost, or its own side left (Tynn #1117). */
+    onClose(listener: (ended?: true) => void): () => void;
     readonly remoteAddress: string;
     /** Set by the admitting transport. A local proof accepts only `local`; a relay proof accepts only `relay`. */
     readonly preAuth?: PreAuth;

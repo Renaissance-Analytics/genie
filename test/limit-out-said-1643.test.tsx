@@ -137,6 +137,21 @@ describe('the chat of an agent on it', () => {
         draw({ activeOut: { ...OUT, back: true } });
         expect([button().textContent, button().getAttribute('aria-label')]).toEqual(['Switch back', 'Switch back']);
     });
+    it('held for a limit it is one running text with the account after it, two lines at most, also with the day in it; the whole is in the tooltip', () => {
+        const title = 'Resumes Wednesday, December 30, 2026 at 10:30 PM', text = 'Paused · rate limit · resumes Wed, Dec 30, 10:30 PM';
+        draw({ context: { text, tone: 'warn', title } } as Partial<ChatThread>);
+        const account = host.querySelector<HTMLElement>('[data-chat-account]')!, words = account.parentElement!;
+        expect([...words.classList]).toEqual(expect.arrayContaining(['line-clamp-2', 'min-w-0']));
+        expect(words.classList.contains('flex')).toBe(false);
+        expect(words.textContent).toBe(`${text} · on ${STORE}`);
+        expect([account.style.minWidth, account.className.includes('truncate'), account.title.includes(STORE)]).toEqual(['', false, true]);
+        expect(words.closest('[data-chat-context]')!.getAttribute('title')).toBe(title);
+        // CONTROL: what cannot be read whole on hover is never cut, and why it stays is said whole.
+        draw({ context: { text: 'Paused · rate limit · needs you: open your account page', tone: 'warn' } });
+        expect(host.querySelector('.line-clamp-2 > [data-chat-account]')).toBeNull();
+        draw({ context: { text, tone: 'warn', title }, account: { id: A, label: STORE, stays: 'its chat could not be looked for' } } as Partial<ChatThread>);
+        expect(host.querySelector('.line-clamp-2 > [data-chat-account]')).toBeNull();
+    });
     it('in the line over it the account’s name gives way, not what the agent does; the whole is in the tooltip', () => {
         draw();
         const account = host.querySelector<HTMLElement>('[data-chat-account]')!;

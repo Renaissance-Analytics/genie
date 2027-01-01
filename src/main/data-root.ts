@@ -93,6 +93,7 @@ export const DATA_ROOT_RULES: readonly DataRootRule[] = [
     // What the person stopped stays stopped: a rebuilt machine must not start it (ruled 2026-11-23).
     state('runtime/engine-run-state.json', true, 'the service engines the person stopped'),
     state('runtime/site-run-state.json', true, 'the sites the person stopped'),
+    state('stopped-by-person.json', true, 'the agents the person stopped: only the person starts them again'),
     state('plugins/', true, 'the installed plugins and whether each is on', { names: ['plugins-state.json', 'plugins-network.json'] }),
     state('gapps/', true, 'the installed GApps, what each was granted and what each stored', { names: ['book.json', 'previews.json'] }),
     state('marketplace-grants.json', true, 'what the person granted to plugins'),
@@ -138,6 +139,7 @@ export const DATA_ROOT_RULES: readonly DataRootRule[] = [
     state('compliance-waiting.json', false, 'which agents Genie owes a mail about a compliance file that waits for the person'),
     state('compliance-runs.json', false, 'the reviews this Genie ran, and how each ended, also those that left no report'),
     state('compliance-choices.json', false, 'where the person let Genie save compliance files that git commits, on this machine'),
+    state('deploy/', false, 'deployment on this machine: its cloud accounts without their sign-ins, the places, the person’s rules, the plans and the record of all that was done', { names: ['accounts.json', 'targets.json', 'rules.json', 'plans.json', 'audit.jsonl', 'keys-let-pass.json'], transient: [TEMPS] }),
     state('runtime/accounts.json', false, 'the provider accounts and which is active', { atStart: true }),
     state('runtime/claude-cloud-accounts.json', false, 'the Claude accounts on somebody\u2019s cloud, by the names of the place, those with an API key (the key is in the keychain), and whether one is active'),
     // `.genie-follow.json` is what Genie last put in that folder from the main one (Tynn #1182): kept WITH the settings beside

@@ -10,8 +10,7 @@ import { hostOwnerOps, type HostOwnerSources } from '../src/main/host-owner-ops.
 
 /*
  * CLIENT/HOST SPLIT STEP 2b-4, "OPEN A SHARE LINK…" (Tynn #898, story #896, task #1429). A pasted link is CLASSIFIED by
- * the host, against the Tynn account it is signed in to and the role Tynn gave this machine: never a host or a role a
- * window sends. That is a protocol call, `tynnNetwork.classifyLink`, beside `tynnNetwork.workstations`. OPENING what it
+ * the host, against the Tynn account it is signed in to: never a host a window sends. That is a protocol call, `tynnNetwork.classifyLink`, beside `tynnNetwork.workstations`. OPENING what it
  * decided stays the window's own (the coordinator's ruling): the person's browser for an invite, a workstation's window
  * over the relay. So `genie:connect-link` is a window capability (os-shell), and main asks the host through its own
  * protocol client. Names and hosts are fixtures, never real ones.
@@ -26,20 +25,18 @@ const METHOD = 'tynnNetwork.classifyLink' as RemoteMethod;
 
 type Decision = { ok: false; note: string } | { ok: true; link: { kind: 'invite'; url: string } | { kind: 'workstation'; workstationId: string; name?: string } };
 const core = connectLink as unknown as {
-    decideConnectLink?: (pasted: string, tynnHost: string | null, role: 'pilot' | 'drone' | null) => Decision;
+    decideConnectLink?: (pasted: string, tynnHost: string | null) => Decision;
     connectLinkDecisionOf?: (raw: unknown) => Decision | null;
     actOnConnectLink?: (decision: Decision, deps: { openExternal(url: string): Promise<boolean>; openWorkstation(id: string, name?: string | null): void }) => Promise<{ ok: boolean; note: string }>;
 };
 
-/** The host API with genie-host's own owner operations over a fixture Tynn account and role. */
-function hostWith(tynn: { signedIn: boolean; host: string; role: 'pilot' | 'drone' | null } | null) {
+/** The host API with genie-host's own owner operations over a fixture Tynn account. */
+function hostWith(tynn: { signedIn: boolean; host: string } | null) {
     const sources = {
         appInbox: { door: { dump: () => ({}), call: async () => null }, enabled: () => false, workspaceExists: () => false, restart: {} },
         deviceLink: { call: async () => null },
         tynn: {
             account: () => (tynn ? { request: async () => { throw new Error('not asked'); }, host: () => tynn.host, status: () => ({ signedIn: tynn.signedIn }) } : null),
-            role: () => tynn?.role ?? null,
-            readRole: async () => {},
             registered: () => null,
             stored: async () => null,
             v1Settings: () => null,
@@ -59,29 +56,24 @@ describe('tynnNetwork.classifyLink: the host decides what a pasted link is', () 
     });
 
     it('an invite on the host’s own Tynn: the link to open in the browser', async () => {
-        const api = hostWith({ signedIn: true, host: TYNN, role: 'pilot' });
+        const api = hostWith({ signedIn: true, host: TYNN });
         expect(await api.invoke(METHOD, [`${TYNN}/invites/accept/tok_1`], LOCAL)).toEqual({ ok: true, link: { kind: 'invite', url: `${TYNN}/invites/accept/tok_1` } });
     });
 
     it('a workstation link: the workstation to open, with its name', async () => {
-        const api = hostWith({ signedIn: true, host: TYNN, role: null });
+        const api = hostWith({ signedIn: true, host: TYNN });
         expect(await api.invoke(METHOD, ['genie://workstation/open?id=ws_1&name=Box'], LOCAL)).toEqual({ ok: true, link: { kind: 'workstation', workstationId: 'ws_1', name: 'Box' } });
     });
 
     it('another Tynn’s link is refused in words, naming both', async () => {
-        const api = hostWith({ signedIn: true, host: TYNN, role: 'pilot' });
+        const api = hostWith({ signedIn: true, host: TYNN });
         const out = await api.invoke(METHOD, ['https://elsewhere.example/invites/accept/tok_1'], LOCAL) as Decision;
         expect(out.ok).toBe(false);
         expect((out as { note: string }).note).toMatch(/elsewhere\.example[\s\S]*tynn\.example/);
     });
 
-    it('a drone host decides a share link as a pilot does: Tynn, not the role, decides the grant (Tynn #963)', async () => {
-        const api = hostWith({ signedIn: true, host: TYNN, role: 'drone' });
-        expect(await api.invoke(METHOD, [`${TYNN}/invites/accept/tok_1`], LOCAL)).toEqual({ ok: true, link: { kind: 'invite', url: `${TYNN}/invites/accept/tok_1` } });
-    });
-
     it('signed out of Tynn, or no Tynn account: it says to sign in, and opens nothing', async () => {
-        for (const api of [hostWith({ signedIn: false, host: TYNN, role: null }), hostWith(null)]) {
+        for (const api of [hostWith({ signedIn: false, host: TYNN }), hostWith(null)]) {
             const out = await api.invoke(METHOD, [`${TYNN}/invites/accept/tok_1`], LOCAL) as Decision;
             expect(out).toMatchObject({ ok: false, note: expect.stringMatching(/Sign in to Tynn/) });
         }
@@ -93,10 +85,10 @@ describe('the decision, and acting on it (core/connect-link.ts)', () => {
         expect(typeof core.decideConnectLink).toBe('function');
         expect(typeof core.actOnConnectLink).toBe('function');
         const deps = { openExternal: vi.fn(async () => true), openWorkstation: vi.fn() };
-        const decided = core.decideConnectLink!(`${TYNN}/invites/accept/tok_1`, TYNN, 'pilot');
+        const decided = core.decideConnectLink!(`${TYNN}/invites/accept/tok_1`, TYNN);
         const out = await core.actOnConnectLink!(decided, deps);
         expect(deps.openExternal).toHaveBeenCalledWith(`${TYNN}/invites/accept/tok_1`);
-        expect(out).toEqual(await connectLink.dispatchConnectLink(`${TYNN}/invites/accept/tok_1`, TYNN, 'pilot', { openExternal: async () => true, openWorkstation: () => {} }));
+        expect(out).toEqual(await connectLink.dispatchConnectLink(`${TYNN}/invites/accept/tok_1`, TYNN, { openExternal: async () => true, openWorkstation: () => {} }));
     });
 
     it('the window reads the host’s answer strictly: only an http(s) invite or a valid workstation id is acted on', () => {
@@ -128,9 +120,9 @@ describe('main asks the host and opens what it decided (source guards)', () => {
         expect(handler).toMatch(/actOnConnectLink\(/);
     });
 
-    it('it reads no Tynn host and no role of its own', () => {
+    it('it reads no Tynn host of its own', () => {
         expect(handler.length).toBeGreaterThan(0);
-        expect(handler).not.toMatch(/tynnAccount|workstationRoleNow|dispatchConnectLink/);
+        expect(handler).not.toMatch(/tynnAccount|dispatchConnectLink/);
     });
 
     it('the channel is a window capability now, and has left the frozen still-to-move list', () => {

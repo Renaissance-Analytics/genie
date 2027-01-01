@@ -5,6 +5,9 @@ h1{font:var(--h-weight) 24px/1.2 var(--display);margin:6px 0 6px;letter-spacing:
 h1.big{font-size:30px}
 p{margin:0 0 12px}
 button{font:inherit;cursor:pointer}
+/* Every action of these windows is a button (Tynn #1777): Tab reaches it, Enter and Space press it, and this shows where the
+   focus is. What only scrolls takes the focus too (tabindex), for the arrow keys. */
+button:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 svg{display:block}
 .muted{color:var(--muted)}.small{font-size:12.5px}.tiny{font-size:11.5px}.block{display:block}
 .center{text-align:center;display:block}.grow{flex:1;min-width:0}.right{margin-left:auto}
@@ -26,7 +29,8 @@ svg{display:block}
 .win{width:520px;height:640px;border-radius:var(--radius);background:var(--win);border:1px solid var(--line);box-shadow:var(--shadow);overflow:hidden;display:flex;flex-direction:column;position:relative}
 .tb{height:38px;display:flex;align-items:center;gap:8px;padding:0 6px 0 14px;font-size:12.5px;color:var(--muted);border-bottom:1px solid var(--line-soft);flex:none;position:relative;z-index:2}
 .tb-lamp{width:22px;height:14px}
-.tb-ctl{margin-left:auto;display:flex}.tb-ctl i{font-style:normal;width:34px;text-align:center;opacity:.7}
+.tb-ctl{margin-left:auto;display:flex}.tb-ctl button{width:34px;height:26px;padding:0;border:0;border-radius:6px;background:none;color:inherit;opacity:.7}
+.tb-ctl button:focus-visible{opacity:1;outline-offset:-2px}
 .body{flex:1;display:flex;flex-direction:column;padding:18px 34px 24px;position:relative;z-index:1;min-height:0}
 .foot{margin-top:auto;display:flex;flex-direction:column;gap:10px;padding-top:12px}
 .foot.split{flex-direction:row;align-items:center;justify-content:space-between}
@@ -74,7 +78,8 @@ svg{display:block}
 .btn.wide{width:100%;padding:13px}
 .btn.primary{background:var(--primary);color:var(--on-primary);border-color:transparent;box-shadow:var(--primary-shadow)}
 .btn.ghost{background:transparent}
-.link{color:var(--accent);font-size:13px;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+.link{color:var(--accent);font-size:13px;cursor:pointer;display:inline-flex;align-items:center;gap:6px;border:0;border-radius:6px;padding:0;background:none}
+.link.center{justify-content:center}
 .pill{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:600;border-radius:99px;padding:2px 9px;vertical-align:1px;background:var(--chip);color:var(--muted);border:1px solid var(--line-soft);margin-left:4px}
 .pill i{width:7px;height:7px;border-radius:50%;background:currentColor;box-shadow:0 0 8px currentColor}
 .pill.ok{color:var(--ok)}
@@ -178,7 +183,9 @@ svg{display:block}
 .tray-ico.ghost::after{content:"";width:14px;height:14px;border-radius:4px;background:var(--line)}
 .menu{position:absolute;right:16px;bottom:56px;width:300px;border-radius:14px;background:var(--menu);border:1px solid var(--line);box-shadow:var(--shadow);padding:6px;font-size:13px;animation:menuin .18s ease-out both}
 @keyframes menuin{from{opacity:0;transform:translateY(6px)}}
-.m-head{display:flex;gap:10px;align-items:center;padding:10px 10px 12px}
+.m-head,.m-item{width:100%;border:0;background:none;text-align:left}
+.m-head:focus-visible,.m-item:focus-visible,[tabindex]:focus-visible{outline-offset:-2px}
+.m-head{color:inherit;display:flex;gap:10px;align-items:center;padding:10px 10px 12px}
 .m-head .tb-lamp{width:30px;height:19px}
 .m-item{display:flex;align-items:center;gap:10px;padding:7px 10px;border-radius:8px;color:var(--ink)}
 .m-item svg{width:16px;height:16px;color:var(--muted)}
