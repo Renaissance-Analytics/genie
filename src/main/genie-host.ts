@@ -1492,7 +1492,7 @@ async function main(): Promise<void> {
     const recordAtStop = (givenUp?: () => boolean) => registryStore.atQuitStep((lists) => recordShutdown({ agents: () => hostRegistry.listAgents(), probe: probeAtStop, ...lists, ...(givenUp ? { givenUp } : {}) }));
     /** The launcher, when it ended between its yes to an update and this host's end (Tynn #1146): it serves, and starts no host by itself. */
     const startLauncher = (): boolean => {
-        const program = launcherProgram({ runtimeDir: runtime, execPath: process.execPath, platform: process.platform, env: process.env, home: homedir(), read: readOrNull, exists: existsSync, alive: pidAlive });
+        const program = launcherProgram({ runtimeDir: runtime, execPath: process.execPath, platform: process.platform, env: process.env, home: userHome(), read: readOrNull, exists: existsSync, alive: pidAlive });
         if (program === null) { lifecycleLog('updater: the launcher is gone, and its program is not here'); return false; }
         lifecycleLog(`updater: the launcher is gone; starting ${program}`);
         const env = { ...process.env };

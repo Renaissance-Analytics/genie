@@ -152,7 +152,7 @@ describe('right before the host ends', () => {
     it('genie-host does it on an update’s way out only, while its record still says that it runs', () => {
         const host = readFileSync(new URL('../src/main/genie-host.ts', import.meta.url), 'utf8');
         const shutdown = host.slice(host.indexOf('async function shutdown('));
-        const at = shutdown.indexOf('if (why === 'an update is installing') await updatesService.beforeExit();');
+        const at = shutdown.indexOf("if (why === 'an update is installing') await updatesService.beforeExit();");
         expect(at).toBeGreaterThan(0);
         expect(at).toBeGreaterThan(shutdown.indexOf("stopping.step('saves')"));
         expect(at).toBeLessThan(shutdown.indexOf('server.close();'));

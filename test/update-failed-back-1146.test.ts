@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { MainErrors, mainErrorTitle } from '../src/core/main-errors.js';
+import { MainErrorBook, mainErrorTitle } from '../src/core/main-errors.js';
 import { RestoreStates, backWords } from '../src/core/restore-states.js';
 import { withWhatCameBack, type UpdateFailedRecord } from '../src/core/update-failed.js';
 import { launcherFailedFile } from '../src/main/launcher-failed-file.js';
@@ -45,11 +45,11 @@ describe('the notice', () => {
         return { running, states, source };
     };
     /** The title's lines: what failed, then what is so now. */
-    const lines = (errors: MainErrors): string[] => mainErrorTitle(errors.list()[0]!).split(String.fromCharCode(10));
+    const lines = (errors: MainErrorBook): string[] => mainErrorTitle(errors.list()[0]!).split(String.fromCharCode(10));
 
     it('says who runs again, and again as each comes back or does not', () => {
         const r = rig(['draining', 'stopping', 'failed']);
-        const errors = new MainErrors();
+        const errors = new MainErrorBook();
         const say = (): void => { errors.updateFailed(r.source.read()); };
         const off = r.source.onChange!(say);
         say();
@@ -68,7 +68,7 @@ describe('the notice', () => {
     });
 
     it('CONTROL: the same words again change nothing in a window', () => {
-        const errors = new MainErrors();
+        const errors = new MainErrorBook();
         const record: UpdateFailedRecord = { at: 1, reason: 'x', log: 'l', from: OLD, to: NEW, back: 'All 2 agents run again.' };
         errors.updateFailed(record);
         const before = errors.list();
