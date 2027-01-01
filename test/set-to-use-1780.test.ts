@@ -23,7 +23,7 @@ const NODE = '/t/node-versions/26.14.0';
 describe('the sites of every workspace', () => {
     it('the PHP each is set to, from the workspace’s own file; also of one Genie cannot serve as it is', async () => {
         put('shop/project.json', { sites: { a: php('shop', '=8.4.28'), b: php('blog'), c: { ...php('old', '=8.4.27'), runMode: 'explicit' } } });
-        expect(await look()).toMatchObject({ sites: [{ host: 'shop.gen', pin: '=8.4.28' }, { host: 'old.gen', pin: '=8.4.27' }], unread: [] });
+        expect(await look()).toMatchObject({ sites: [{ host: 'shop.gen', pin: '=8.4.28', workspace: 'shop' }, { host: 'old.gen', pin: '=8.4.27', workspace: 'shop' }], unread: [] });
     });
 
     it('the command of a stopped dev server that names the folder', async () => {
@@ -57,6 +57,11 @@ describe('the processes, the flows and the MCP settings', () => {
     it.each(['.mcp.json', '.cursor/mcp.json', '.codex/config.toml', '.claude/settings.json', '.claude/settings.local.json'])('a server or a hook in %s of a workspace', async (file) => {
         put(`shop/${file}`, file.endsWith('.toml') ? `[mcp_servers.prices]\ncommand = "${NODE}/bin/node"\n` : { mcpServers: { prices: { command: `${NODE}/bin/node` } } });
         expect(namedUnder(NODE, (await look()).commands, 'linux')).toEqual([`${file} in shop`]);
+    });
+
+    it('a server whose PATH ends its word with the folder', async () => {
+        put('shop/.mcp.json', { mcpServers: { prices: { command: 'node', env: { PATH: `${NODE};C:/Windows` } } } });
+        expect(namedUnder(NODE, (await look()).commands, 'linux')).toEqual(['.mcp.json in shop']);
     });
 
     it('a path of Windows as JSON writes it', async () => {

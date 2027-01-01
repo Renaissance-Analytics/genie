@@ -5,11 +5,12 @@
  * Python as their makers' Windows builds, and on Linux built here from their sources, as Genie builds them there. (Genie itself installs only the
  * newest patch of a line, so the older ones are put in their place by this row.)
  *
- *   0. PHP, HELD BY A SITE OF A SLEEPING WORKSPACE: that patch is not offered, and its row names the site.
+ *   0. PHP, HELD BY A SITE OF A SLEEPING WORKSPACE: that patch is not offered, its row names the site and the workspace, and its own Remove is not live.
  *   1. PHP: that site is set to the line instead, and one button is there for the two older patches. It asks once, and names both with folder
  *      and size; one yes, and both are gone from the list and the disk. The newest stays. A patch that did not serve is said on the page, with the reason.
  *   2. NODE: one older patch is in use (a program runs from it) and a scheduled task that has not run is set to another: their rows say so, and neither
- *      is offered. The last one comes into use while the question is open: it stays, and the page says why (Tynn #1238).
+ *      is offered. The task's command names the folder by the home folder's short name. The last one comes into use while the question is open: it
+ *      stays, and the page says why (Tynn #1238). Then a workspace's settings cannot be read: its own Remove asks first, and takes it on a yes.
  *   3. PYTHON: an older one a workspace's environment was made from is named with that environment, and is not offered.
  *
  *   node scripts/toolchain-older-cdp.mjs [out-dir]
@@ -120,7 +121,7 @@ for (const [lang, versions, args] of [['php', PHP, ['-n', '-v']], ['python', PYT
 }
 docs(`=${PHP[1]}`);
 // Kept from an earlier Genie, and not run since this one started.
-writeFileSync(join(runtime, 'processes.json'), JSON.stringify({ processes: [{ id: 'proc_nightly', workspaceId: spaces[0].id, name: 'nightly', command: `"${program.node(NODE[3])}" report.js`, cwd: workspace, restart: 'never', wanted: true, changedAt: Date.now(), schedule: { cron: '0 3 29 2 *', kind: 'command' } }] }));
+writeFileSync(join(runtime, 'processes.json'), JSON.stringify({ processes: [{ id: 'proc_nightly', workspaceId: spaces[0].id, name: 'nightly', command: `${program.node(NODE[3]).replace(home, WIN ? '%USERPROFILE%' : '~')} report.js`, cwd: workspace, restart: 'never', wanted: true, changedAt: Date.now(), schedule: { cron: '0 3 29 2 *', kind: 'command' } }] }));
 console.log(`node ${NODE.join(' ')} (nodejs.org)  php ${PHP.join(' ')} (${WIN ? 'windows.php.net' : 'built from php.net'})  python ${PYTHON.join(' ')} (${WIN ? 'python.org' : 'built from python.org'})`);
 
 const out = openSync(log, 'a'), args = ['.', `--remote-debugging-port=${PORT}`, ...(WIN ? [] : ['--no-sandbox'])];
@@ -154,6 +155,7 @@ async function pictures(name, what) {
     await p.size(1440, 900); await theme('light'); await sleep(400);
     check(wide.length === 0, `${name}-whole-at-1440-and-480`, wide.join(' | '));
 }
+const off = (v) => p.evaluate((s) => { const b = document.querySelector(s); return b === null ? 'no button' : b.disabled; }, `button[aria-label="Remove ${v}"]`);
 const row = (lang, v) => `[data-${lang}-version="${v}"]`, said = (lang, v) => text(p, `[data-patch-kept="${lang}:${v}"]`);
 const BUTTON = '[data-remove-older]', QUESTION = '[data-remove-older-question]', YES = '[data-action="remove-older-confirm"]';
 async function panel(lang) {
@@ -174,7 +176,8 @@ try {
     // 0. PHP: A SITE OF A SLEEPING WORKSPACE HOLDS ONE.
     await panel('php');
     check(await has(p, BUTTON, 120_000) && await text(p, BUTTON) === 'Remove 1 older version', '0a-the-one-a-sleeping-site-is-set-to-is-not-offered', await text(p, BUTTON));
-    check(await said('php', PHP[1]) === 'Still here: docs.gen is set to exactly this version.', '0b-its-row-names-the-site', await said('php', PHP[1]));
+    check(await said('php', PHP[1]) === 'Still here: docs.gen in harbour-docs is set to exactly this version.', '0b-its-row-names-the-site-and-its-workspace', await said('php', PHP[1]));
+    check(await off(`PHP ${PHP[1]}`) === true && await off(`PHP ${PHP[2]}`) === false, '0c-its-own-remove-is-not-live-and-that-of-the-free-one-is');
     await pictures('0-php-held-by-a-sleeping-site', '[data-toolchain-panel="php"]');
 
     // 1. PHP: TWO GO WITH ONE YES.
@@ -198,6 +201,7 @@ try {
     await panel('node');
     check(await has(p, BUTTON, 30_000) && await text(p, BUTTON) === 'Remove 1 older version', '2a-the-one-in-use-is-not-offered', await text(p, BUTTON));
     check(await said('node', NODE[1]) === `Still here: ${RUNS}.`, '2b-its-row-says-what-uses-it', await said('node', NODE[1]));
+    check(await off(`Node ${NODE[1]}`) === true && await off(`Node ${NODE[3]}`) === true && await off(`Node ${NODE[2]}`) === false, '2h-the-remove-of-both-is-not-live');
     check(await said('node', NODE[3]) === 'Still here: nightly in riverside-studio is set to use it.', '2g-a-task-that-has-not-run-keeps-its-version', await said('node', NODE[3]));
     await pictures('4-node-in-use', '[data-toolchain-panel="node"]');
     await click(p, BUTTON); await has(p, QUESTION, 5_000);
@@ -209,6 +213,16 @@ try {
     check(existsSync(program.node(NODE[2])) && existsSync(program.node(NODE[1])) && existsSync(program.node(NODE[3])) && await said('node', NODE[2]) === `Still here: ${RUNS_TOO}.`, '2e-its-files-are-whole-and-its-row-says-it-too', await said('node', NODE[2]));
     check(await gone(p, BUTTON, 5_000), '2f-nothing-is-left-to-offer');
     await pictures('5-node-stayed', '[data-toolchain-panel="node"]');
+    // Nothing runs from it any more, and one workspace's settings cannot be read: nobody knows, so its own Remove asks.
+    using[1].kill(); writeFileSync(join(asleep, 'project.json'), '{ "sites": ');
+    await p.evaluate(() => window.genieTest.features.act({ kind: 'toolchain.check', force: true }).then(() => true));
+    const UNREAD = 'Still here: Genie could not read project.json in harbour-docs, so it does not know what is set to use it.', ONE = `button[aria-label="Remove Node ${NODE[2]}"]`, ASKS = `[data-remove-anyway="node:${NODE[2]}"]`;
+    check(await until(async () => await said('node', NODE[2]) === UNREAD, 120_000, 500) === true && await gone(p, BUTTON, 5_000), '2i-what-could-not-be-read-is-said-and-it-is-not-offered', await said('node', NODE[2]));
+    check(await click(p, ONE) && await has(p, ASKS, 5_000) && existsSync(program.node(NODE[2])), '2j-its-own-remove-asks-first', await text(p, ASKS));
+    await pictures('5b-node-all-the-same', '[data-toolchain-panel="node"]');
+    check(await click(p, '[data-action="remove-anyway-yes"]') && await gone(p, row('node', NODE[2]), 60_000) && !existsSync(dirOf('node', NODE[2])) && existsSync(program.node(NODE[3])), '2k-yes-takes-that-one-only');
+    docs('8.1');
+    await p.evaluate(() => window.genieTest.features.act({ kind: 'toolchain.check', force: true }).then(() => true));
 
     // 3. PYTHON: AN ENVIRONMENT.
     await panel('python');

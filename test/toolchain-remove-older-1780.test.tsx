@@ -49,8 +49,8 @@ describe('which ones are offered', () => {
         ['the sites are not known yet', { sites: () => null }, 'php', 'Genie does not know yet which sites use it'],
         ['the default', { defaultVersion: () => '8.4.28' }, 'node', 'it is the default'],
         ['the one found first, with no default', { runs: () => '8.4.28' }, 'node', 'it is the one in use now'],
-        ['a site of a sleeping workspace held to exactly it', { set: set({ sites: [{ host: 'shop.gen', pin: '=8.4.28' }, { host: 'blog.gen', pin: '8.4' }] }) }, 'php', 'shop.gen is set to exactly this version'],
-        ['a site known both ways, named once', { sites: () => [site('shop', '=8.4.28')], set: set({ sites: [{ host: 'shop.gen', pin: '=8.4.28' }] }) }, 'php', 'shop.gen is set to exactly this version'],
+        ['a site of a sleeping workspace held to exactly it', { set: set({ sites: [{ host: 'shop.gen', pin: '=8.4.28', workspace: 'harbour' }, { host: 'blog.gen', pin: '8.4', workspace: 'harbour' }] }) }, 'php', 'shop.gen in harbour is set to exactly this version'],
+        ['a site known both ways, named once', { sites: () => [site('shop', '=8.4.28')], set: set({ sites: [{ host: 'shop.gen', pin: '=8.4.28', workspace: 'harbour' }] }) }, 'php', 'shop.gen is set to exactly this version'],
         ['a process, a flow or a server that names it, running or not', { set: set({ commands: [{ name: 'nightly in shop', command: '/t/8.4.28/bin/node r.js' }, { name: 'queue in shop', command: 'node w.js' }] }) }, 'node', 'nightly in shop is set to use it'],
         ['something that could not be read', { set: set({ unread: ['project.json in shop', 'the flows'] }) }, 'node', 'Genie could not read project.json in shop and the flows, so it does not know what is set to use it'],
         ['the look itself failed', { set: async () => { throw new Error('gone'); } }, 'node', 'gone'],
@@ -130,6 +130,29 @@ describe('the folder and the commands', () => {
         expect(namedUnder('C:\\Genie\\node\\24.22.1', all, 'win32')).toEqual(['queue', 'web']);
         expect(namedUnder('/g/node/24.22.1', [{ name: 'queue', command: 'cd /x && /g/node/24.22.1/bin/node w.js' }], 'linux')).toEqual(['queue']);
     });
+
+    const DIR = '/home/sam/.genie/genie2-toolchain/node-versions/26.14.0', WINDOWS = 'C:\\Users\\sam\\.genie\\genie2-toolchain\\node-versions\\26.14.0';
+    it.each<[string, string, NodeJS.Platform]>([
+        ['~', '~/.genie/genie2-toolchain/node-versions/26.14.0/bin/node report.js', 'linux'],
+        ['$HOME', '"$HOME/.genie/genie2-toolchain/node-versions/26.14.0/bin/node" report.js', 'linux'],
+        ['${HOME}', '${HOME}/.genie/genie2-toolchain/node-versions/26.14.0/bin/node report.js', 'linux'],
+        ['%USERPROFILE%', '%USERPROFILE%\\.genie\\genie2-toolchain\\Node-Versions\\26.14.0\\node.exe report.js', 'win32'],
+        ['the first word of a PATH of Windows', '{"PATH":"C:/Users/sam/.genie/genie2-toolchain/node-versions/26.14.0;C:/Windows"}', 'win32'],
+        ['a word of a PATH', 'PATH=/usr/bin:/home/sam/.genie/genie2-toolchain/node-versions/26.14.0:$PATH node x.js', 'linux'],
+        ['the folder a command goes to', 'cd /home/sam/.genie/genie2-toolchain/node-versions/26.14.0&& bin/node x.js', 'linux'],
+        ['the last thing said', 'node x.js --with /home/sam/.genie/genie2-toolchain/node-versions/26.14.0', 'linux'],
+        ['the end of a sentence', 'Use ~/.genie/genie2-toolchain/node-versions/26.14.0.', 'linux'],
+    ])('one that means the folder without writing all of it: %s', (_how, command, platform) => {
+        expect(namedUnder(platform === 'win32' ? WINDOWS : DIR, [{ name: 'nightly', command }], platform)).toEqual(['nightly']);
+    });
+
+    it.each(['26.14.01/bin/node', '26.14.0.1/bin/node', '26.14.0+8/bin/java', '26.14.0-rc1/bin/node', '26.14/bin/node'])('a longer or shorter version is another one: %s', (version) => {
+        expect(namedUnder(DIR, [{ name: 'nightly', command: `~/.genie/genie2-toolchain/node-versions/${version} x` }], 'linux')).toEqual([]);
+    });
+
+    it('the same version of another language is another one', () => {
+        expect(namedUnder(DIR, [{ name: 'nightly', command: '~/.genie/genie2-toolchain/go-versions/26.14.0/bin/go run .' }], 'linux')).toEqual([]);
+    });
 });
 
 describe('whose program it is', () => {
@@ -178,8 +201,8 @@ describe('what the host keeps and answers', () => {
     const view = (have: readonly string[]) => ({ managed: have.map((version) => ({ version, dir: `/t/${version}` })), system: null, available: [] });
     function host(over: Over = {}) {
         const { w, replacer } = world({ have: ['24.23.0', '24.22.1', '24.22.0'], ...over });
-        const ports = { toolchain: { probe: async () => [], update: async () => ({ kind: 'refused', reason: 'n/a' }), now: () => 1, node: { list: async () => view(w.have), install: async () => ({ kind: 'refused', reason: 'n/a' }), remove: () => ({ kind: 'refused', reason: 'n/a' }) },
-            older: { kept: () => ({}), runs: () => null, tidy: async () => [], replace: async () => [], chose: async () => {}, left: async () => {}, look: (lang: 'node') => replacer.look(lang), removeOlder: (lang: 'node', versions: readonly string[]) => replacer.removeOlder(lang, versions) } } } as unknown as FeaturePorts;
+        const ports = { toolchain: { probe: async () => [], update: async () => ({ kind: 'refused', reason: 'n/a' }), now: () => 1, node: { list: async () => view(w.have), install: async () => ({ kind: 'refused', reason: 'n/a' }), remove: (version: string) => { w.did.push(`one ${version}`); w.have = w.have.filter((v) => v !== version); return { kind: 'removed', version }; } },
+            older: { kept: () => ({}), runs: () => null, tidy: async () => [], replace: async () => [], chose: async () => {}, left: async () => {}, look: (lang: 'node') => replacer.look(lang), holds: (lang: 'node', version: string, anyway: boolean) => replacer.holds(lang, version, anyway), removeOlder: (lang: 'node', versions: readonly string[]) => replacer.removeOlder(lang, versions) } } } as unknown as FeaturePorts;
         return { w, ports };
     }
     const fresh = (): FeatureState => ({ toolStatuses: [], knowledgeQuery: '', toolchainCheckedAt: 1 });
@@ -197,6 +220,33 @@ describe('what the host keeps and answers', () => {
         expect(next.toolchainRefusals).toEqual([{ tool: 'node', version: '24.22.1', reason: 'node still runs from it' }]);
         expect(next.toolchainNode!.managed.map((m) => m.version)).toEqual(['24.23.0', '24.22.1']);
         expect(next.toolchainPatches!.node!.older.map((o) => [o.version, o.uses])).toEqual([['24.22.1', 'node still runs from it']]);
+    });
+
+    describe('the Remove of one version looks the same way right before', () => {
+        const press = async (over: Over, version = '24.22.1', anyway?: true) => {
+            const { w, ports } = host(over), next = fresh();
+            await applyToolchainCoreFeatureAction({ sites: { list: () => [] } } as never, { kind: 'toolchain.removeNode', version, ...(anyway ? { anyway } : {}) }, fresh(), next, ports);
+            return { did: w.did, refused: next.toolchainRefusals ?? [] };
+        };
+        const nightly = { set: set({ commands: [{ name: 'nightly in shop', command: '~/t/24.22.1/bin/node r.js' }] }) };
+        it('what something is set to use, or runs from, does not go, whatever was pressed', async () => {
+            const why = { did: [], refused: [{ tool: 'node', version: '24.22.1', reason: 'nightly in shop is set to use it' }] };
+            expect(await press(nightly)).toEqual(why);
+            expect(await press(nightly, '24.22.1', true)).toEqual(why);
+            expect((await press({ inUse: async () => ['node'] }, '24.22.1', true)).did).toEqual([]);
+        });
+        it.each<[string, Over, string]>([
+            ['the person’s own packages', { added: () => ['eslint'] }, 'eslint is installed in it, and not in 24.23.0 beside it'],
+            ['something Genie could not read', { set: set({ unread: ['the folder of away'] }) }, 'Genie could not read the folder of away, so it does not know what is set to use it'],
+            ['something Genie could not see', { inUse: async () => null }, 'Genie could not see whether something still runs from it'],
+        ])('%s holds it until the person says yes to that', async (_what, over, reason) => {
+            expect(await press(over)).toEqual({ did: [], refused: [{ tool: 'node', version: '24.22.1', reason }] });
+            expect(await press(over, '24.22.1', true)).toEqual({ did: ['one 24.22.1'], refused: [] });
+        });
+        it('one nothing uses goes at once, and so does one that is no older patch', async () => {
+            expect((await press({})).did).toEqual(['one 24.22.1']);
+            expect((await press({ added: () => ['eslint'] }, '24.23.0')).did).toEqual(['one 24.23.0']);
+        });
     });
 });
 
@@ -245,6 +295,30 @@ describe('the language’s page', () => {
         expect(box.querySelector('[data-patch-kept="node:9.3.1"]')!.textContent).toBe('Still here: you installed it yourself, so Genie removes it only when you ask.');
         await show('node', ['9.3.3', '9.3.2'], { older: [one('9.3.2', { uses: 'it is the default' })], failed: [] });
         expect(button()).toBeNull();
+    });
+
+    const removes = (version: string) => box.querySelector<HTMLButtonElement>(`button[aria-label="Remove Node ${version}"]`)!;
+    it('the Remove of a row that something uses is not live, and says so beside it', async () => {
+        await show('node', ['9.3.3', '9.3.2', '9.3.1'], { older: [one('9.3.2', { uses: 'nightly in shop is set to use it' }), one('9.3.1')], failed: [] });
+        expect([removes('9.3.2').disabled, removes('9.3.1').disabled, removes('9.3.3').disabled]).toEqual([true, false, false]);
+        const held = box.querySelector('[data-node-version="9.3.2"] [data-remove-held]')!;
+        expect([held.textContent, held.getAttribute('title')]).toEqual(['In use', 'nightly in shop is set to use it']);
+        expect(box.querySelector('[data-node-version="9.3.1"] [data-remove-held]')).toBeNull();
+    });
+
+    it('one Genie only does not know about asks first; yes says it was asked, no removes nothing', async () => {
+        await show('node', ['9.3.3', '9.3.2'], { older: [one('9.3.2', { uses: 'eslint is installed in it, and not in 9.3.3 beside it', unsure: true })], failed: [] });
+        const asks = () => box.querySelector('[data-remove-anyway="node:9.3.2"]');
+        expect([removes('9.3.2').disabled, asks()]).toEqual([false, null]);
+        await act(async () => { removes('9.3.2').click(); });
+        expect(sent).toEqual([]);
+        expect(asks()!.textContent).toContain('Remove Node 9.3.2 all the same?');
+        await press('[data-action="remove-anyway-no"]');
+        expect([sent.length, asks()]).toEqual([0, null]);
+        await act(async () => { removes('9.3.2').click(); });
+        await press('[data-action="remove-anyway-yes"]');
+        expect(sent).toEqual([{ kind: 'toolchain.removeNode', version: '9.3.2', anyway: true }]);
+        expect(asks()).toBeNull();
     });
 
     it('a new patch that did not serve is said there, with the reason', async () => {

@@ -134,6 +134,20 @@ describe('after an update of a line, only the new patch is left', () => {
         expect(w.def).toBe('3.14.9');
     });
 
+    it.each<[string, Partial<SetToUse>, string]>([
+        ['something is set to use it', { commands: [{ name: 'nightly in shop', command: '~/t/3.14.9/bin/python3 r.py' }] }, 'nightly in shop is set to use it'],
+        ['something could not be read', { unread: ['the folder of away'] }, 'Genie could not read the folder of away, so it does not know what is set to use it'],
+    ])('packages keep it the default also when %s: both reasons are said, and the newer one is offered', async (_what, over, why) => {
+        const { w, replacer } = world({ managed: ['3.14.10', '3.14.9'], def: '3.14.9', added: ['black'], set: () => over });
+        const kept = { why: `${why}; black is installed in it, and not in 3.14.10 beside it`, use: '3.14.10' };
+        expect((await replacer.replace('python', { installed: '3.14.10', replaces: '3.14.9' }))[0]!.kept).toEqual([{ version: '3.14.9', ...kept }]);
+        expect([w.def, replacer.why('python', '3.14.9')]).toEqual(['3.14.9', kept]);
+        // The card's Update moves the default before this; it goes back.
+        w.def = '3.14.10';
+        await replacer.replace('python', { installed: '3.14.10', replaces: '3.14.9' });
+        expect(w.def).toBe('3.14.9');
+    });
+
     const keeps: Array<[string, Partial<Parameters<typeof world>[0]>, PatchOutcome['kept']]> = [
         ['the sites are not known yet', { sites: null }, []],
         ['a look that failed', { inUse: () => null }, [{ version: '8.4.28', why: 'Genie could not see whether something still runs from it' }]],
@@ -525,7 +539,7 @@ describe('the action takes the older one away and says so', () => {
 // WHAT IS SET TO USE THE OLDER ONE AND DOES NOT RUN (Tynn #1780): the removal after an update sees it as the button does.
 describe('an older patch that something is set to use', () => {
     it.each<[string, 'php' | 'node', Partial<SetToUse>, string]>([
-        ['a site of a sleeping workspace, held to exactly it', 'php', { sites: [{ host: 'shop.gen', pin: '=8.4.28' }] }, 'shop.gen is set to exactly this version'],
+        ['a site of a sleeping workspace, held to exactly it', 'php', { sites: [{ host: 'shop.gen', pin: '=8.4.28', workspace: 'harbour' }] }, 'shop.gen in harbour is set to exactly this version'],
         ['a scheduled task that names its folder', 'node', { commands: [{ name: 'nightly in shop', command: '/t/8.4.28/bin/node r.js' }] }, 'nightly in shop is set to use it'],
         ['a project.json that cannot be read', 'php', { unread: ['project.json in shop'] }, 'Genie could not read project.json in shop, so it does not know what is set to use it'],
     ])('%s: it stays after the update and at later checks, and goes once nothing is', async (_what, lang, set, why) => {
