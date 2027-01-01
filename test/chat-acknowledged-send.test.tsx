@@ -103,7 +103,7 @@ describe('a failed send stays in the chat', () => {
     });
 
     it('says once that it was not sent, also where the reason says it', () => {
-        const words = (error: string, unknown = false) => renderToStaticMarkup(<flyout.ComposerSendError chat="a_lark" error={error} unknown={unknown} />).replace(/<[^>]*>/g, '');
+        const words = (error: string, unknown = false) => [...renderToStaticMarkup(<flyout.ComposerSendError chat="a_lark" error={error} unknown={unknown} />).matchAll(/>([^<]*)/g)].map((m) => m[1]).join('');
         expect(words('/nosuch was not sent: this agent offers no slash commands.')).toBe('/nosuch was not sent: this agent offers no slash commands.');
         expect(words('Genie is about to stop, so this command was not sent. Send it again then.')).toBe('Genie is about to stop, so this command was not sent. Send it again then.');
         expect(words('no room there')).toBe('Not sent: no room there');
