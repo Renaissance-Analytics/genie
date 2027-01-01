@@ -1741,7 +1741,10 @@ async function main(): Promise<void> {
     let hostContactsNow: HostContacts | null = null;
     /** Mail with their agents (Tynn #1556), told of each change of the contacts; set below. */
     let contactMailNow: ContactMail | null = null;
+    /** Said once remote access, this machine's lock and its shared sites stand, below: Tynn may answer before that (Tynn #1732). */
+    let letsPeopleIn!: () => void;
     const relayHostService: RelayHostService = new RelayHostService({
+        ready: new Promise<void>((resolve) => { letsPeopleIn = resolve; }),
         managed: managed !== null,
         account: () => tynnAccountNow,
         workstation: workstationService,
@@ -2066,6 +2069,7 @@ async function main(): Promise<void> {
     }, () => {});
     // What a share link's guest may open, and is shown (Tynn #1261): this host's own registry and front door, nothing else.
     if (hostingStack) remoteAccessHost.remote.setSharedSites({ sites: () => hostingStack.sites.list(), routes: () => hostingStack.routes(), onChange: (listener) => hostingStack.sites.onChange(listener) });
+    letsPeopleIn();
     /*
      * WHO IS AT THIS MACHINE, AS MAIN'S OWN CLIENT WATCHES IT (Tynn #997, 2g-4a): who is connected and who asks to, for its
      * desktop notifications, said on remote.watch when it changes (its pin and devices are not in it). hostRemoteApi's
