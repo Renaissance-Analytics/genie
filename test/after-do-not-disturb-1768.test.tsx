@@ -483,6 +483,28 @@ describe('what still needs the person comes up once when Do Not Disturb ends', (
         expect(outside).toEqual([]);
     });
 
+    it('it asks at the end itself, with the time it has shown that computer, and with nothing to say too: another one is not to say then what is old', async () => {
+        const began = Date.now(), host = await during(), shown = Date.now();
+        const asked: number[] = [];
+        Object.assign(host.bridge, { oneNotice: async (_at: string, _inFront: boolean, since: number) => { asked.push(since); return true; } });
+        front = false;
+        await host.turned(false);
+        expect(asked).toHaveLength(1);
+        expect(asked[0]).toBeGreaterThanOrEqual(began);
+        expect(asked[0]).toBeLessThanOrEqual(shown);
+        expect(outside).toEqual([]);
+        // A terminal still has to be asked about: this one has said already that it is here.
+        await host.turned(true);
+        let answer = (): void => {};
+        host.silent(() => new Promise((_done, no) => { answer = () => { no(new Error('the line closed')); }; }));
+        await host.terminalAsks('t_1', 'elm');
+        await host.turned(false);
+        expect(asked).toEqual([asked[0], asked[0]]);
+        expect(outside).toEqual([]);
+        await act(async () => { answer(); });
+        expect(outside).toHaveLength(1);
+    });
+
     it('it says nothing when the window is in front, when nothing came, or for a question, whose window comes to the front by itself', async () => {
         const host = await during();
         await host.items([asks(1)]);

@@ -58,7 +58,7 @@ interface Now {
     readonly agents: readonly { readonly id: string; readonly state: string }[];
     readonly show: (toast: AlertShown) => void;
     /** Whether the system says it for this window, where more than one shows this computer (main/one-notice.ts). Absent, it does. */
-    readonly alone?: ((at: string, inFront: boolean) => Promise<boolean>) | undefined;
+    readonly alone?: ((at: string, inFront: boolean, since: number) => Promise<boolean>) | undefined;
 }
 
 const keyOf = (r: Raised): string | undefined => r.key ?? r.toast?.about;
@@ -124,6 +124,10 @@ export function useSmallNotices(given: Now): Raise {
         else if (r.toast) n.show(r.toast);
     }, [at, of]);
 
+    // Since when this window shows this computer: of several, the one that has the longest knows the most of what came.
+    const since = useRef(0);
+    useEffect(() => { since.current = Date.now(); }, [at]);
+
     useEffect(() => {
         if (is === 'unknown') return;
         const kept = of(at), waited = kept.waiting;
@@ -138,6 +142,8 @@ export function useSmallNotices(given: Now): Raise {
         const ended = kept.on, rows = new Set(now.current.agents.map((a) => a.id)), cards = deckItems.filter((i) => ended && isCard(i, rows) && !kept.before.has(i.id));
         const list = ended ? waited.reduce(withNeeded, kept.needed) : waited, before = kept.before;
         kept.on = false; kept.waiting = []; kept.needed = []; kept.before = new Set(deckItems.map((i) => i.id));
+        // Asked at the end itself, also with nothing to say: another window is not to say then what this one knows to be old.
+        const mine = ended ? now.current.alone?.(at, document.hasFocus(), since.current).catch(() => true) : undefined;
         const say = (asked: readonly boolean[]): void => {
             const n = now.current, so = list.filter((_, i) => asked[i]);
             // It came on again, or the window went on, while a terminal was asked: what needs the person waits there, its cards too.
@@ -147,7 +153,7 @@ export function useSmallNotices(given: Now): Raise {
             for (const t of [...toasts.filter((x) => !x.brokenAgents), ...brokeLine(toasts.filter((x) => x.brokenAgents))]) n.show({ ...t, stays: true, windowOnly: true });
             if (cards.length + toasts.length === 0) return;
             const said = forAll(cards, toasts);
-            if (n.alone) void n.alone(at, document.hasFocus()).then((mine) => { if (mine) n.show(said); }, () => { n.show(said); }); else n.show(said);
+            if (mine) void mine.then((yes) => { if (yes) n.show(said); }); else n.show(said);
         };
         const asked = list.map((r) => stillSo(r, now.current));
         if (asked.every((a): a is boolean => typeof a === 'boolean')) say(asked); else void Promise.all(asked).then(say);

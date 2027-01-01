@@ -1551,7 +1551,7 @@ async function boot(): Promise<void> {
     });
     // Do Not Disturb ended: of all the windows that show that computer, one has the system say it (Tynn #1768).
     const oneNotice = new OneNotice({ now: () => Date.now(), after: (ms, run) => { setTimeout(run, ms); } });
-    ipcMain.handle('genie:one-notice', (_event, at: unknown, inFront: unknown) => (typeof at === 'string' ? oneNotice.asks(at, inFront === true) : false));
+    ipcMain.handle('genie:one-notice', (_event, at: unknown, inFront: unknown, since: unknown) => (typeof at === 'string' ? oneNotice.asks(at, inFront === true, typeof since === 'number' ? since : Date.now()) : false));
 
 
     /*

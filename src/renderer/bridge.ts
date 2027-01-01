@@ -738,8 +738,8 @@ export interface GenieBridge {
         /** Which window this is, as Windows knows it; `null` elsewhere (main/window-number.ts). */
         number?(): Promise<string | null>;
     } | undefined;
-    /** Whether the system's notice of what needs the person, after Do Not Disturb, is this window's to show: one for all windows (main/one-notice.ts). */
-    oneNotice?(at: string, inFront: boolean): Promise<boolean>;
+    /** Whether the system's notice of what needs the person, after Do Not Disturb, is this window's to show: one for all windows (main/one-notice.ts). `since`: when it began to show that computer. */
+    oneNotice?(at: string, inFront: boolean, since: number): Promise<boolean>;
     /** This WINDOW's own track build, whichever Genie it reads; null when no launcher started it (Tynn #1129). */
     readonly clientBuild?: string | null | undefined;
     /** Ask Tynn again who is signed in (`tynn.recheck`): the way out of "Genie is too old for Tynn" (Tynn #1106). */

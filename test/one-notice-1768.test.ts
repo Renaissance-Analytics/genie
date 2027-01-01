@@ -8,23 +8,29 @@ const later = (ms: number): void => { now += ms; for (const d of due.filter((x) 
 const all = async (...asked: Promise<boolean>[]): Promise<boolean[]> => { later(GATHER_MS); return Promise.all(asked); };
 
 it('two windows of one computer, both behind: one of them says it', async () => {
-    expect(await all(notice.asks('', false), notice.asks('', false))).toEqual([true, false]);
+    expect(await all(notice.asks('', false, 5), notice.asks('', false, 5))).toEqual([true, false]);
+});
+
+it('it is the one that has shown that computer the longest, whichever asks first: it has heard of all that came', async () => {
+    expect(await all(notice.asks('', false, 9), notice.asks('', false, 5), notice.asks('', false, 7))).toEqual([false, true, false]);
+    later(SAME_END_MS);
+    expect(await all(notice.asks('', false, 5), notice.asks('', false, 9))).toEqual([true, false]);
 });
 
 it('one of them in front, whichever asks first: none says it', async () => {
-    expect(await all(notice.asks('', false), notice.asks('', true))).toEqual([false, false]);
+    expect(await all(notice.asks('', false, 5), notice.asks('', true, 9))).toEqual([false, false]);
     later(SAME_END_MS);
-    expect(await all(notice.asks('', true), notice.asks('', false))).toEqual([false, false]);
+    expect(await all(notice.asks('', true, 9), notice.asks('', false, 5))).toEqual([false, false]);
 });
 
-it('one that had to wait for its computer asks after the other: it is not said again', async () => {
-    expect(await all(notice.asks('', false))).toEqual([true]);
-    later(3_000);
-    expect(await all(notice.asks('', false))).toEqual([false]);
+it('one that hears of the same end after the others were answered: it is not said again', async () => {
+    expect(await all(notice.asks('', false, 9))).toEqual([true]);
+    later(1_000);
+    expect(await all(notice.asks('', false, 5))).toEqual([false]);
 });
 
 it('another computer, and the next end, are said for themselves', async () => {
-    expect(await all(notice.asks('', false), notice.asks('wss://studio.example/genie', false))).toEqual([true, true]);
+    expect(await all(notice.asks('', false, 5), notice.asks('wss://studio.example/genie', false, 9))).toEqual([true, true]);
     later(SAME_END_MS);
-    expect(await all(notice.asks('', false))).toEqual([true]);
+    expect(await all(notice.asks('', false, 5))).toEqual([true]);
 });
