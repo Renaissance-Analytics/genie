@@ -21,7 +21,7 @@ function machine() {
         delete: async (n: SecretName): Promise<KeychainResult> => { held.delete(n); return { ok: true }; },
     };
     const start = async () => {
-        const host = deployHost({ home, adapters: [], fetch: async () => { throw new Error('nothing is asked here'); }, repos: async () => [], agentId: () => null, tell: async () => undefined, log: (line) => { log.push(line); }, keychain });
+        const host = deployHost({ home, adapters: [], fetch: async () => { throw new Error('nothing is asked here'); }, repos: async () => ({ ok: true, repos: [] }), agentId: () => null, tell: async () => undefined, log: (line) => { log.push(line); }, keychain });
         await host.sessions.ready();
         const mark = host.sessions.mark('acc-1', 'PORT', '80');
         host.stop();
