@@ -113,6 +113,11 @@ const settle = (book: ProviderHealthBook) => vi.waitFor(() => { expect(book.late
 
 const DOES_NOT_RUN = /^Claude Code is installed but does not run: `claude --version` failed \(.+\)\.$/;
 
+/** Said only where Genie's own check of the program had no answer when the wait for it was over. */
+const CHECK_SILENT = 'Genie checked whether its program runs at all, and that check gave no answer in time.';
+/** Windows does not start a file that is no program: the driver's own words for it. */
+const WINDOWS_SAID = 'failed to spawn: failed to start the provider (216) (exit code 127).';
+
 describe('an agent started where Claude Code is there and does not run', () => {
     it('says that it does not run and why, and offers Repair', async () => {
         await claudeIs(QUITS);
@@ -154,7 +159,7 @@ describe('an agent started where Claude Code is there and does not run', () => {
         expect(m.book.latest('claude')?.version).toBe('2.1.300');
         expect(m.button()).toBe('Try again');
         expect(m.card()?.words).toBe('Claude Code quit as it started and gave no reason.');
-        await vi.waitFor(() => { expect(m.stream()).toEqual([expect.stringContaining('The run failed: Claude Code quit as it started and gave no reason.')]); }, { timeout: 20_000, interval: 50 });
+        await vi.waitFor(() => { expect(m.stream()).toEqual(['The run failed: Claude Code quit as it started and gave no reason. (exit code 1).']); }, { timeout: 20_000, interval: 50 });
     }, 60_000);
 
     it('ended while it is being checked, its stream still says that it failed (Tynn #1530)', async () => {
@@ -175,7 +180,7 @@ describe('an agent started where Claude Code is there and does not run', () => {
         const held = new Promise<void>((done) => { open = done; }), m = machine({ checked: () => held });
         await m.start();
         expect(m.stream()).toEqual([]);
-        await vi.waitFor(() => { expect(m.stream()).toEqual([expect.stringMatching(/^The run failed: /)]); }, { timeout: 15_000, interval: 50 });
+        await vi.waitFor(() => { expect(m.stream()).toEqual([`The run failed: ${WIN ? WINDOWS_SAID : 'Claude Code quit as it started and gave no reason. (exit code 1).'} ${CHECK_SILENT}`]); }, { timeout: 15_000, interval: 50 });
         open(); await settle(m.book);
         expect(m.stream()).toHaveLength(1);
     }, 60_000);
