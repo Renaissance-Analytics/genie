@@ -16,7 +16,7 @@ import { ProviderSessions } from './deploy-session.js';
 import { targetBook, type TargetBook } from './deploy-targets.js';
 import type { DeployForAgents } from './mcp-tools-deploy.js';
 import type { Keychain } from './keychain.js';
-import type { WorkspaceRepo } from './workspace-repos.js';
+import type { ReposRead } from './workspace-repos.js';
 
 /** DEPLOYMENT ON THIS HOST (Tynn #874): its accounts, places, rules, record and plans, put together once. All of its files are in one folder. */
 export interface DeployHostPorts {
@@ -27,7 +27,7 @@ export interface DeployHostPorts {
     /** The way to them: deploy-fetch.ts. */
     readonly fetch: typeof fetch;
     /** The repositories of a workspace: workspace-repos.ts. */
-    repos(workspaceId: string): Promise<readonly WorkspaceRepo[]>;
+    repos(workspaceId: string): Promise<ReposRead>;
     agentId(name: string, workspaceId: string): string | null;
     /** To the agent that asked: how its plan ended. */
     tell(agentId: string, mail: { readonly key: string; readonly subject: string; readonly level: AppLevel; readonly text: string }): Promise<void>;

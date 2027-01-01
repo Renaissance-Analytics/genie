@@ -74,7 +74,8 @@ function refusal(action: Action, args: Readonly<Record<string, unknown>>): strin
 const isSecret = (name: string, value: string): boolean => /secret|token|passw|pass$|pwd|credential|_key$|^key$|dsn/i.test(name) || secretIn(`${name}=${value}`) !== null || secretIn(value) !== null || redactSecrets(value, []) !== value;
 
 /** A command names its variables itself: `KEY=value node x`. What only points at one (`$KEY`) is none. */
-const holdsSecret = (name: string, text: string): boolean => isSecret(name, text.replace(/[$](?:[A-Za-z_][A-Za-z0-9_]*|[{][A-Za-z_][A-Za-z0-9_]*[}])/g, 'null')) || [...text.matchAll(/(-{0,2}[A-Za-z_][A-Za-z0-9_-]*)[= ](?=["']?([^\s"'$][^\s"']*))/g)].some(([, key, value]) => /^[A-Z0-9_]+$|^--/.test(key!) && isSecret(key!, value!));
+const pointed = (text: string, to: string): string => text.replace(/[$](?:[A-Za-z_][A-Za-z0-9_]*|[{][A-Za-z_][A-Za-z0-9_]*[}])/g, () => to);
+const holdsSecret = (name: string, text: string): boolean => isSecret(name, pointed(text, 'null')) || [...pointed(text, '$').matchAll(/(-{0,2}[A-Za-z_][A-Za-z0-9_-]*)[= ](?=["']?([^\s"'$][^\s"']*))/g)].some(([, key, value]) => /^[A-Z0-9_]+$|^--/.test(key!) && isSecret(key!, value!));
 
 type Wanted = { readonly want: Want; readonly values: Readonly<Record<string, string>> };
 /** `want`: `{destroy: [ids]}`, `{commit}` or what the service is to be. */

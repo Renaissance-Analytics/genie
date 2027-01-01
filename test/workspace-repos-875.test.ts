@@ -33,7 +33,7 @@ describe('the repositories of a workspace', () => {
         const dir = envelope(modules({ 'repos/web': WEB, 'repos/api': API }));
         repository(join(dir, 'repos', 'web'), WEB); repository(join(dir, 'repos', 'api'), API, 'trunk');
         const repos = await read(dir);
-        expect(repos).toEqual([{ name: 'web', url: WEB, branch: 'main' }, { name: 'api', url: API, branch: 'trunk' }]);
+        expect(repos).toEqual([{ name: 'api', url: API, branch: 'trunk' }, { name: 'web', url: WEB, branch: 'main' }]);
         expect([repoAt(repos, ENVELOPE), repoAt(repos, 'git@git.example:team/web.git')?.name]).toEqual([null, 'web']);
     });
     it('one repository: itself', async () => {
@@ -63,7 +63,7 @@ describe('the repositories of a workspace', () => {
         expect(JSON.stringify([own, inside])).not.toContain('canary');
     });
     it('an address that is relative goes from the remote of the envelope, as git has it', async () => {
-        expect((await read(envelope(modules({ web: '../web.git', docs: './docs' })))).map((r) => r.url)).toEqual([WEB, `${ENVELOPE}/docs`]);
+        expect((await read(envelope(modules({ web: '../web.git', docs: './docs' })))).map((r) => r.url)).toEqual([`${ENVELOPE}/docs`, WEB]);
         expect((await read(envelope(modules({ web: '../web.git' }), 'git@git.example:team/envelope.git')))[0]!.url).toBe('git@git.example:team/web.git');
         expect((await read(envelope(modules({ web: '../web.git' }), null)))[0]!.url).toBeNull();
     });
