@@ -1,3 +1,4 @@
+import { realpathSync } from 'node:fs';
 import { readdir, readFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -10,7 +11,8 @@ import { installedPlugins, worktreeFolders, type SkillPlaces } from './skill-ste
  * THE CLAUDE PLUGINS A PROJECT BRINGS (Tynn #1192). They load under "all tools"; under "ask before shell commands" and "edits only"
  * a session has the person's own. This only looks; what follows is session-host.ts's.
  *
- * The person's own are those their settings switch on or their skills folder holds, and that really are outside the workspace.
+ * The person's own are those their settings switch on, their skills folder holds or their claude.ai account has (Tynn #1541), and that
+ * really are outside the workspace.
  */
 export type PluginLook = { readonly kind: 'none' } | PluginSeen;
 type Places = Pick<SkillPlaces, 'cwd' | 'configDir'> & { readonly home: string };
@@ -33,7 +35,8 @@ const seen = async (where: string, act: () => Promise<PluginLook>): Promise<Plug
     try { return await act(); } catch (e) { return { kind: 'unread', where: e instanceof Unread ? e.where : where }; }
 };
 
-const fileOf = (path: string): Promise<Fields> => read<Fields>(path, {}, async () => fieldsOf(JSON.parse((await readFile(path, 'utf8')).replace(/^\uFEFF/, ''))));
+/** One with nothing in it says nothing (Tynn #1541); an administrator's is not read here (admin-policy.ts). */
+const fileOf = (path: string): Promise<Fields> => read<Fields>(path, {}, async () => { const text = (await readFile(path, 'utf8')).replace(/^\uFEFF/, ''); return text.trim() === '' ? {} : fieldsOf(JSON.parse(text)); });
 const entriesOf = (folder: string): Promise<string[]> => read<string[]>(folder, [], async () => (await readdir(folder)).sort());
 const realOf = async (path: string): Promise<string> => { try { return await realPlace(path); } catch { throw new Unread(path); } };
 const placeOf = async (path: string): Promise<string[]> => partsOf(await realOf(path));
@@ -49,6 +52,31 @@ async function skillPlugins(folder: string): Promise<{ name: string; where: stri
 /** What the driver knows such a plugin by: the name in its manifest, not its folder's. `null`: there is none to be read. */
 async function skillSource(where: string): Promise<string | null> {
     try { const { name } = await fileOf(join(where, '.claude-plugin', 'plugin.json')); return typeof name === 'string' && name.trim() !== '' ? `${name}@skills-dir` : null; } catch { return null; }
+}
+
+/** What Claude Code calls each plugin of the person's claude.ai account: `name@synced`. */
+const SYNCED = 'synced';
+const syncedFolder = (configDir: string): string => join(configDir, 'plugins', SYNCED);
+const isFolder = (path: string): Promise<boolean> => read(path, false, async () => (await statOf(path))?.isDirectory() === true);
+
+/**
+ * The plugins of the person's claude.ai account (Tynn #1541). Claude Code fetches each into `plugins/synced/<organisation>_<account>/<name>`
+ * of the account's folder, and a newer copy beside it as `<name>~g2`; the older one stays.
+ */
+async function syncedPlugins(configDir: string): Promise<{ name: string; where: string }[]> {
+    const top = syncedFolder(configDir), ids = await entriesOf(top);
+    const at = (await Promise.all(ids.map(async (id) => (await isFolder(join(top, id)) ? (await entriesOf(join(top, id))).map((name) => join(top, id, name)) : [])))).flat();
+    return (await Promise.all(at.map(async (where) => {
+        const folder = basename(where);
+        if (folder.startsWith('.') || !await isFolder(where)) return [];
+        const { name } = await fileOf(join(where, '.claude-plugin', 'plugin.json')).catch((): Fields => ({}));
+        return [{ name: `${typeof name === 'string' && /^[^@\s]+$/.test(name) ? name : folder.replace(/~g[0-9]+$/, '')}@${SYNCED}`, where }];
+    }))).flat();
+}
+
+/** Whether what is at that path is one of them: by its place, whatever it calls itself. */
+export function isSynced(configDir: string, path: string): boolean {
+    try { return under(partsOf(realpathSync.native(path)), partsOf(realpathSync.native(syncedFolder(configDir)))) !== null; } catch { return false; }
 }
 
 const isOn = (settings: Fields): string[] => Object.entries(fieldsOf(settings['enabledPlugins'])).filter(([, value]) => value !== false).map(([id]) => id);
@@ -99,6 +127,8 @@ export interface PersonsPlugins {
     readonly allowed: readonly { readonly path: string; readonly source: string }[];
     /** The plugins that are switched on and in neither, by name. */
     readonly leftOut: readonly string[];
+    /** Theirs, and not used where this agent works (`notUsedHere`), as `allowed` names them. Absent: none. */
+    readonly notHere?: readonly string[];
     /** Their settings file, if it switches off the mode without questions. */
     readonly bypass?: string;
 }
@@ -111,6 +141,34 @@ function localPlace({ source, path, repo, url }: Fields, configDir: string): str
     if ((source !== 'git' && source !== 'url') || typeof url !== 'string') return undefined;
     if (REMOTE.test(url)) return null;
     return /^file:/i.test(url) ? fileURLToPath(url) : resolve(configDir, url);
+}
+
+/**
+ * THE PERSON'S OWN PLUGINS THAT ARE NOT USED WHERE THE AGENT WORKS (Tynn #1541): whose folder lies in the folder it works in, or holds it.
+ * That is every plugin Claude Code keeps for them when the agent works in their home folder or above it. The driver takes no such folder, says
+ * nothing of it, and ends the session when the plugin is loaded; so each is left out by its name. This is the only place that decides it.
+ */
+function notUsedHere(cwd: readonly string[], folders: PersonsPlugins['allowed']): string[] {
+    const here = folders.filter(({ path }) => { const at = partsOf(path); return under(at, cwd) !== null || under(cwd, at) !== null; });
+    return [...new Set(here.map(({ source }) => source))];
+}
+
+/** The account's own, as `personsPlugins` has them: for a start under "all tools" whose settings could not be read. */
+export async function accountPlugins(places: Places): Promise<Pick<PersonsPlugins, 'allowed' | 'notHere'>> {
+    try {
+        const { allowed } = await fromTheAccount(places, await workspaceOf(places)), notHere = notUsedHere(await placeOf(places.cwd), allowed);
+        return { allowed: allowed.filter(({ source }) => !notHere.includes(source)), notHere };
+    } catch { return { allowed: [] }; }
+}
+
+/** Only what really lies in that folder of theirs. */
+async function fromTheAccount({ configDir }: Places, inWorkspace: (path: string) => Promise<boolean>): Promise<Pick<PersonsPlugins, 'allowed' | 'leftOut'>> {
+    const allowed: { path: string; source: string }[] = [], leftOut = new Set<string>();
+    for (const { name, where } of await syncedPlugins(configDir)) {
+        const real = await (async () => { try { return await inWorkspace(where) ? null : await realOf(where); } catch { return null; } })();
+        if (real !== null && isSynced(configDir, real)) allowed.push({ path: real, source: name }); else leftOut.add(name);
+    }
+    return { allowed, leftOut: [...leftOut] };
 }
 
 /**
@@ -131,15 +189,23 @@ export async function personsPlugins(places: Places): Promise<PersonsPlugins> {
     const folders: { path: string; source: string }[] = [], leftOut: string[] = [];
     const add = (name: string, real: readonly string[] | null, source: string | null = name): void => { if (real === null || source === null) leftOut.push(name); else folders.push(...real.map((path) => ({ path, source }))); };
     for (const { name, where } of await skillPlugins(configDir)) add(name, await allOutside([where]), await skillSource(where));
+    const theirs = await fromTheAccount(places, inWorkspace);
+    folders.push(...theirs.allowed);
+    leftOut.push(...theirs.leftOut);
     const installed = await read(join(configDir, 'plugins', 'installed_plugins.json'), [], () => installedPlugins(places));
     for (const id of isOn(settings)) {
+        // One of those, named in their settings: the folder says which there are.
+        if (marketOf(id) === SYNCED && !allowed.has(SYNCED) && placesOf(SYNCED).length === 0) continue;
         const market = marketOf(id), copies = installed.filter(([name]) => name === id).map(([, at]) => resolve(configDir, at));
         // Its place as their settings have it, which the list need not have yet.
         const own = allowed.get(market), folder = own?.['source'] === 'directory' || own?.['source'] === 'file' ? own['path'] : undefined;
         const real = allowed.has(market) ? await allOutside([...copies, ...await inMarketplace([...placesOf(market), ...(typeof folder === 'string' ? [folder] : [])], id.slice(0, -market.length - 1))]) : null;
         add(id, real === null ? null : [...new Set(real)]);
     }
-    return { marketplaces: [...allowed].map(([name, source]) => ({ name, source })), allowed: folders, leftOut, ...(noBypass(settings) ? { bypass: join(configDir, 'settings.json') } : {}) };
+    // One they switched off is loaded nowhere; nor, in a session that asks, is one among their skills: the driver's list of marketplaces keeps
+    // Claude Code from looking there (measured on 2.1.310 and 2.1.358). So neither is told of as not used here.
+    const out = notUsedHere(await placeOf(places.cwd), folders), notHere = out.filter((name) => !name.endsWith('@skills-dir') && fieldsOf(settings['enabledPlugins'])[name] !== false);
+    return { marketplaces: [...allowed].map(([name, source]) => ({ name, source })), allowed: folders.filter(({ source }) => !out.includes(source)), leftOut, ...(notHere.length > 0 ? { notHere } : {}), ...(noBypass(settings) ? { bypass: join(configDir, 'settings.json') } : {}) };
 }
 
 type Unreadable = Extract<PluginSeen, { kind: 'unread' }>;
@@ -195,17 +261,23 @@ const waysOf = (all: readonly { readonly way: PluginWay }[]): PluginWay[] => (['
 interface SettingsIn { readonly folder: string; readonly where: string; readonly file: Fields }
 const settingsIn = (folders: readonly string[]): Promise<SettingsIn[]> => Promise.all(folders.flatMap((folder) => SETTINGS.map(async (n) => ({ folder, where: join(folder, n), file: await fileOf(join(folder, n)) }))));
 
+/** Those of the person's claude.ai account that their settings do not switch off. */
+async function syncedOn({ configDir }: Places): Promise<Set<string>> {
+    const theirs = fieldsOf((await fileOf(join(configDir, 'settings.json')))['enabledPlugins']);
+    return new Set((await syncedPlugins(configDir)).map(({ name }) => name).filter((name) => theirs[name] !== false));
+}
+
 /** The plugins those settings switch on that are the project's doing. `theirs`: the person has one of that name on too. */
 interface SwitchedOn { readonly name: string; readonly where: string; readonly way: PluginWay; readonly theirs: boolean }
 async function switchedOn(places: Places, settings: readonly SettingsIn[]): Promise<SwitchedOn[]> {
     const on = settings.flatMap(({ folder, where, file }) => isOn(file).map((id) => ({ id, where, project: resolve(folder, '..') })));
     if (on.length === 0) return [];
-    const named = new Set(settings.flatMap(({ file }) => Object.keys(fieldsOf(file['extraKnownMarketplaces'])))), persons = await personsOn(places), placesOf = await marketplaces(places);
+    const named = new Set(settings.flatMap(({ file }) => Object.keys(fieldsOf(file['extraKnownMarketplaces'])))), persons = await personsOn(places), synced = await syncedOn(places), placesOf = await marketplaces(places);
     const found: SwitchedOn[] = [];
     for (const { id, where, project } of on) {
         const market = marketOf(id), inside = await Promise.all(placesOf(market).map(async (p) => under(await placeOf(p), await placeOf(project)) !== null));
         if (named.has(market) || inside.includes(true)) found.push({ name: id, where, way: 'marketplace', theirs: persons.has(id) });
-        else if (!persons.has(id)) found.push({ name: id, where, way: 'switched-on', theirs: false });
+        else if (!persons.has(id) && !synced.has(id)) found.push({ name: id, where, way: 'switched-on', theirs: false });
     }
     return found;
 }
@@ -231,6 +303,7 @@ export async function keptPlugin(places: Places, sessionId: string | null): Prom
             ...(await Promise.all([...new Set(personsFolders(places))].map(skillPlugins))).flat(),
             ...[...persons].flatMap((name) => placesOf(marketOf(name)).map((where) => ({ name, where }))),
             ...installed.filter(({ name }) => persons.has(name)),
+            ...await syncedPlugins(places.configDir),
         ];
         const lead = await Promise.all(theirs.map(({ where }) => inWorkspace(where))), one = theirs[lead.indexOf(true)];
         return one ? { kind: 'found', ...one, yours: true } : NONE;

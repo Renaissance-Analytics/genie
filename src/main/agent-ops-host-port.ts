@@ -3,7 +3,7 @@ import type { AgentEngine } from './agent-engine.js';
 import type { SessionHost } from './session-host.js';
 
 /** The session host's calls this port makes: a window's link to it, or genie-host's own. */
-export type AgentOpsHostEngine = Pick<AgentEngine, 'start' | 'stop' | 'ended' | 'probe' | 'modelState' | 'switchModel' | 'settleParked' | 'deliverOwed' | 'forgetShown'> & Partial<Pick<SessionHost, 'againTry'>>;
+export type AgentOpsHostEngine = Pick<AgentEngine, 'start' | 'stop' | 'ended' | 'probe' | 'modelState' | 'switchModel' | 'settleParked' | 'deliverOwed' | 'forgetShown'> & Partial<Pick<SessionHost, 'againTry' | 'cutsTurn'>>;
 
 /**
  * THE SESSION HOST AS AGENT OPERATIONS SEE IT — the one place the real `SessionHost` is wired into `AgentOpsPorts.host`.
@@ -17,7 +17,8 @@ export function sessionHostPort(host: () => AgentOpsHostEngine | null): AgentOps
         start: (record, cwd, how) => host()!.start(record, cwd, how),
         stop: (id, how) => host()!.stop(id, how),
         // Genie's own host alone restarts agents; a window's link has no part in it (Tynn #1542).
-        againTry: (id) => host()?.againTry?.(id) ?? (() => undefined),
+        againTry: (id) => host()?.againTry?.(id) ?? { over: () => undefined, wanted: () => true },
+        cutsTurn: (id) => host()?.cutsTurn?.(id),
         // How the last stop ended, once it has: restart and switch wait on it. Missing here, the wait was a no-op and a
         // Claude restart inside its stop grace was refused "still stopping", with nothing to retry it (2026-10-22).
         ended: (id) => host()!.ended(id),

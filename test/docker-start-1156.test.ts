@@ -36,8 +36,8 @@ function machine(over: { canStart?: boolean } = {}) {
     const gone = () => { m.up = false; m.container = 'exited'; m.ends.at(-1)!('the connection closed'); };
     return { m, hosting, gone };
 }
-async function host(x: ReturnType<typeof machine>, more: Record<string, unknown> = {}, home?: string) {
-    const r = await hostingRig({ ...(home ? { home } : {}), docker: x.hosting.docker, hosting: { ...x.hosting, ...more } });
+async function host(x: ReturnType<typeof machine>, more: Record<string, unknown> = {}, home?: string, rig: Pick<NonNullable<Parameters<typeof hostingRig>[0]>, 'toolchain'> = {}) {
+    const r = await hostingRig({ ...rig, ...(home ? { home } : {}), docker: x.hosting.docker, hosting: { ...x.hosting, ...more } });
     rigs.push(r);
     return r;
 }
@@ -88,6 +88,28 @@ describe('a host starts with Docker installed and not running', () => {
         await vi.waitFor(() => expect(x.m.containerStarts).toBe(1), { timeout: 12_000 });
         expect(x.m.appStarts).toBe(0);
     }, 20_000);
+});
+
+describe('Start Docker pressed in the Toolchain or the Inbox, on Linux (Tynn #1629)', () => {
+    it('the Services tab says it is starting while the password is asked and Docker comes up, and the engine starts at once after', async () => {
+        const { x, home } = await homeWithEngine({ canStart: false });
+        x.m.up = false; x.m.container = 'exited';
+        let allow!: () => void;
+        const allowed = new Promise<void>((r) => { allow = r; });
+        const startDocker = vi.fn(async () => { await allowed; x.m.up = true; return { kind: 'started' as const }; });
+        const next = await host(x, {}, home, { toolchain: { probe: async () => [], update: async () => ({ kind: 'refused', reason: 'no' }), now: () => 1, startDocker } as never });
+        await next.stack.engineReconcile;
+        expect(next.stack.dockerView()).toMatchObject({ state: 'down' });
+        const features = await next.features();
+        const press = features.act({ kind: 'toolchain.startDocker' });
+        await vi.waitFor(() => expect(startDocker).toHaveBeenCalledTimes(1));
+        expect(next.stack.dockerView()).toMatchObject({ state: 'starting' });
+        allow();
+        await press;
+        expect(next.stack.dockerView()).toBeNull();
+        // No event stream said that Docker is back: the press itself did.
+        await vi.waitFor(() => expect(x.m.containerStarts).toBe(1), { timeout: 1_000 });
+    });
 });
 
 describe('Docker goes away while Genie runs', () => {

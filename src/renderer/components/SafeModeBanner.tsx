@@ -4,7 +4,7 @@ import { Button, Icon, Modal, Progress } from '@particle-academy/react-fancy';
 import { clockAmPm, fullDateTime } from '../../core/clock-words.js';
 import { UNKNOWN_CAUSE, type SafeModeView } from '../../core/safe-mode.js';
 import {
-    SafeModeStarter, bannerWords, safeModeGroups, safeModeItems, safeModeLive, statusOfItem,
+    SafeModeStarter, bannerWords, safeModeGroups, safeModeItems, safeModeLive, statusOfItem, whatStopped,
     type ItemStatus, type SafeModeEstate, type SafeModeItemRow, type SafeModeKind, type Sleep, type StartAnswer,
 } from '../../core/safe-mode-start.js';
 
@@ -24,6 +24,8 @@ export interface CrashReportPort {
 
 export interface SafeModeBannerProps {
     view: SafeModeView | null | undefined;
+    /** The name of the machine this window is on; absent = this one. */
+    machine?: string | null | undefined;
     /** Where each thing belongs and how it is now, from the window's own snapshot. */
     estate: SafeModeEstate;
     /** How the time reads (`11:12 PM`); the viewer's own clock by default. */
@@ -58,7 +60,7 @@ export function SafeModeBanner({ view, ...rest }: SafeModeBannerProps) {
 
 type LeaveStep = { phase: 'busy' } | { phase: 'done' } | { phase: 'failed'; reason: string };
 
-function HeldBanner({ view, active, estate, clock = clockAmPm, sleep = timer, onStart, onLeave, crashReport }: Omit<SafeModeBannerProps, 'view'> & { view: SafeModeView; active: boolean }) {
+function HeldBanner({ view, active, machine = null, estate, clock = clockAmPm, sleep = timer, onStart, onLeave, crashReport }: Omit<SafeModeBannerProps, 'view'> & { view: SafeModeView; active: boolean }) {
     const [, redraw] = useReducer((n: number) => n + 1, 0);
     const [leaving, setLeaving] = useState<LeaveStep | null>(null);
     const [dismissed, setDismissed] = useState(false);
@@ -121,7 +123,7 @@ function HeldBanner({ view, active, estate, clock = clockAmPm, sleep = timer, on
     const pending = idle + failed;
     const touched = started + failed > 0;
     const words = running ? `Starting ${run.begun} of ${run.total}`
-        : !touched ? bannerWords(view, clock)
+        : !touched ? bannerWords(view, clock, machine)
         : failed === 0 && idle === 0 && started === items.length ? `${started} started.`
         : failed > 0 && started + failed === items.length ? `${started} started, ${failed} not started.`
         : `${started} of ${items.length} started${failed > 0 ? `, ${failed} failed` : ''}.`;
@@ -133,7 +135,7 @@ function HeldBanner({ view, active, estate, clock = clockAmPm, sleep = timer, on
         <div data-safe-mode={view.crashLoop ? 'crash-loop' : 'on'} className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-[var(--border-1)] bg-[var(--bg-1)] px-4 py-1.5 text-[12px] text-[var(--fg-2)]">
             <span className="flex min-w-0 flex-[1_1_18rem] items-center gap-2" title={hover}>
                 {icon ? <Icon name={icon} size="xs" className={`shrink-0 ${tone}`} /> : null}
-                <span role={running ? 'status' : 'alert'} data-safe-mode-words="" className="min-w-0">{words}{!active && !running ? ' Safe mode is off.' : ''}</span>
+                <span role={running ? 'status' : 'alert'} data-safe-mode-words="" className="min-w-0 [overflow-wrap:anywhere]">{words}{!active && !running ? ' Safe mode is off.' : ''}</span>
                 {running ? <Progress value={run.begun} max={run.total} size="sm" className="w-28 shrink-0" aria-label={words} /> : null}
             </span>
             <Acts><div className="flex flex-wrap items-center gap-1.5">
@@ -163,7 +165,7 @@ function HeldBanner({ view, active, estate, clock = clockAmPm, sleep = timer, on
                 <Modal open onClose={() => setConfirming(false)} size="sm">
                     <Modal.Header>Start everything?</Modal.Header>
                     <Modal.Body>
-                        <p data-safe-mode-confirm="" className="text-sm">Genie stopped twice within 10 minutes. Something it starts may make it stop again. Start a few with Choose… to find which.</p>
+                        <p data-safe-mode-confirm="" className="text-sm [overflow-wrap:anywhere]">{whatStopped(view, machine)} stopped twice within 10 minutes. Something it starts may make it stop again. Start a few with Choose… to find which.</p>
                     </Modal.Body>
                     <Modal.Footer className="flex-wrap">
                         <Button type="button" size="sm" variant="ghost" data-action="safe-mode-start-all-cancel" onClick={() => setConfirming(false)}>Cancel</Button>

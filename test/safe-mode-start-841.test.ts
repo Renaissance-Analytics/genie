@@ -222,4 +222,8 @@ describe('the one line', () => {
     it('a crash loop says so', () => {
         expect(bannerWords(view({ crashLoop: true }), clock)).toBe('Genie stopped twice within 10 minutes, last at 11:12 PM. Nothing was started.');
     });
+    it('on another machine it names it: a cloud workstation stopped itself, on a person’s computer Genie did (Tynn #1618)', () => {
+        expect(bannerWords(view({ crashLoop: true, unattended: true }), clock, 'render-box')).toBe('render-box stopped twice within 10 minutes, last at 11:12 PM. Nothing was started.');
+        expect(bannerWords(view(), clock, 'Office PC')).toBe('Genie on Office PC stopped unexpectedly at 11:12 PM. Nothing was started.');
+    });
 });

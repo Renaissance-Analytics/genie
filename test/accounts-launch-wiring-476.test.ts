@@ -27,12 +27,13 @@ describe('S3: the persisted home reaches the existing login without opening an a
         expect(source('session-accounts')).toMatch(/activeAccount: \(provider\) => \(isAcpProvider\(provider\) \? accounts\.activeFor\(provider\) : null\)/);
         expect(host).not.toMatch(/providerAccount: provider =>/); // retired in 2b-3 (Tynn #896)
         expect(host).toMatch(/realListModels\(provider, accounts\.activeFor\(provider\)\)/);
-        expect(host).toMatch(/checkProviderHealth\(provider, realProviderHealthPorts\(execFileRunner\), accounts\.activeFor\(provider\)\)/);
+        // Every program it runs ends with the check, when the person asks anew (Tynn #1769).
+        expect(host).toContain('checkProviderHealth(provider, realProviderHealthPorts(signal === undefined ? execFileRunner : (binary, args, options) => execFileRunner(binary, args, { ...options, signal })), accounts.activeFor(provider))');
         // Tynn #753: ONE HOME PER PROVIDER, so nothing here builds an environment for an account.
         expect(host).not.toContain('providerAccountEnv');
         // S6 (Tynn #479): the sign-in runs in the host, per account, from the host book; the window opens no book and runs no status.
         expect(host).toMatch(/accountFor: \(provider, accountId\) => \{[\s\S]{0,200}accounts\.get\(accountId\)/);
-        expect(host).toMatch(/runStatus: \(command, cwd\) => execFileRunner\(/);
+        expect(host).toMatch(/runStatus: \(run, cwd\) => execFileRunner\(run\.file, run\.args, \{ shell: run\.shell,/);
         expect(window).not.toMatch(/new LoginHost/);
         expect(window).not.toMatch(/AccountsHost\.open/);
     });

@@ -52,11 +52,11 @@ body.framed{background:#100c28!important}
   </defs>
 </svg>
 <div class="menu" id="menu">
-  <div class="m-head" id="head" data-id="pad" title="Open the launch pad">
+  <button class="m-head" id="head" data-id="pad" title="Open the launch pad">
     <svg class="tb-lamp"><use href="#lamp"/></svg>
     <div class="grow"><b id="head-title">Genie</b><div class="muted tiny" id="head-line"></div></div>
     <span class="pill ok" id="head-pill"><i></i></span>
-  </div>
+  </button>
   <div id="items"></div>
 </div>
 <script>
@@ -72,7 +72,8 @@ body.framed{background:#100c28!important}
     if (kind === 'sep') return el('div', 'm-sep');
     if (kind === 'label') return el('div', 'm-label', it.label);
     var cls = 'm-item' + (it.strong ? ' strong' : '') + (it.danger ? ' danger' : '') + (it.enabled === false ? ' off' : '');
-    var d = el('div', cls);
+    var d = el('button', cls);
+    d.disabled = it.enabled === false;
     d.setAttribute('data-id', it.id);
     if (it.title) d.title = it.title;
     if (kind === 'host') {
@@ -85,6 +86,7 @@ body.framed{background:#100c28!important}
       if (it.on) t.appendChild(icon('i-check'));
       d.appendChild(t);
       d.appendChild(document.createTextNode(it.label));
+      d.setAttribute('role', 'switch');
       d.setAttribute('aria-checked', it.on ? 'true' : 'false');
     } else {
       if (it.icon) d.appendChild(icon(it.icon));
@@ -119,6 +121,7 @@ body.framed{background:#100c28!important}
     var i, at;
     for (i = a.attributes.length - 1; i >= 0; i--) { at = a.attributes[i].name; if (!b.hasAttribute(at)) a.removeAttribute(at); }
     for (i = 0; i < b.attributes.length; i++) setAttr(a, b.attributes[i].name, b.attributes[i].value);
+    if (a.nodeName === 'BUTTON' && a.disabled !== b.disabled) a.disabled = b.disabled;
     a.onclick = b.onclick || null;
     var want = Array.prototype.slice.call(b.childNodes);
     for (i = 0; i < want.length; i++) {
@@ -161,6 +164,8 @@ body.framed{background:#100c28!important}
   };
   // A VM row's click (launcher.uiProbe {click}): the element's own handler, as the person's click runs it.
   window.genieReport = report;
+  // Which action has the focus, for a VM row that works the window by keyboard (launcher.uiProbe).
+  document.addEventListener('focusin', function (e) { var t = e.target; say({ kind: 'focus', id: t.getAttribute('data-id') || t.id || t.getAttribute('data-act') }); });
   window.genieClick = function (id) {
     var found = null;
     document.querySelectorAll('[data-id]').forEach(function (e) { if (e.getAttribute('data-id') === id) found = e; });

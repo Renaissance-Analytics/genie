@@ -349,8 +349,8 @@ export function FilesPanel({ workspace, tree, state, tabs, open, pinned, onSelec
                 if (!isSaveShortcut(e)) return;
                 if (activePlugin || (edit && open?.ok)) { e.preventDefault(); saveButton.current?.click(); }
             }}>
-            {/* The board's 38px header: Files · All | Changed N · "one per workspace" · the controls. */}
-            <header className="flex h-[38px] shrink-0 items-center gap-2.5 border-b border-[var(--border-1)] bg-[var(--bg-1)] px-3 text-sm">
+            {/* The board's 38px header: Files · All | Changed N · "one per workspace" · the controls. With little room (Tynn #1676) the words go, whole: first that it is one per workspace, then whose it is. */}
+            <header className="@container flex h-[38px] shrink-0 items-center gap-2.5 border-b border-[var(--border-1)] bg-[var(--bg-1)] px-3 text-sm">
                 <span className="text-xs font-semibold">Files</span>
                 {single ? null : (
                     // A react-fancy MultiSwitch: a radio group, the filter in use checked (the owner, 2026-11-01: a choice between
@@ -360,7 +360,7 @@ export function FilesPanel({ workspace, tree, state, tabs, open, pinned, onSelec
                         list={[{ value: 'all', label: 'All' }, { value: 'changed', label: changed > 0 ? `Changed ${changed}` : 'Changed' }]}
                         onValueChange={(f) => { bring(); onFilter?.(f); }} />
                 )}
-                <span className="truncate font-mono text-[11px] text-[var(--fg-4)]">{workspace.name ?? workspace.id} · {workspace.path}</span>
+                <span data-files-of="" title={`${workspace.name ?? workspace.id} · ${workspace.path}`} className="hidden min-w-0 truncate font-mono text-[11px] text-[var(--fg-4)] @min-[28rem]:inline">{workspace.name ?? workspace.id} · {workspace.path}</span>
                 {prefs?.lockedRoot ? (
                     <span data-locked-root={prefs.lockedRoot} title={`The tree is locked to ${prefs.lockedRoot}`} className="inline-flex min-w-0 items-center gap-1 rounded-md border border-[var(--border-1)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--fg-2)]">
                         <Icon name="lock" size="xs" /><span className="truncate">{prefs.lockedRoot}</span>
@@ -375,7 +375,7 @@ export function FilesPanel({ workspace, tree, state, tabs, open, pinned, onSelec
                         <Button size="xs" labelClassName="contents" type="button" data-action="word-wrap" aria-pressed={wordWrap} className={`${button} ${wordWrap ? 'bg-[var(--bg-3)]' : ''}`} title={wordWrap ? 'Word wrap: on' : 'Word wrap: off'} onClick={() => onPrefs({ wordWrap: !wordWrap })}><Icon name="wrap-text" size="xs" /></Button>
                     </>
                 ) : null}
-                {single ? null : <span className="truncate text-[11px] text-[var(--fg-4)]">one per workspace</span>}
+                {single ? null : <span className="hidden shrink-0 whitespace-nowrap text-[11px] text-[var(--fg-4)] @min-[38rem]:inline">one per workspace</span>}
                 {popped ? (
                     <Button size="xs" type="button" data-action="bring-back-files" className={`${button} shrink-0 whitespace-nowrap`} title="Dock the panel back into the main window" onClick={onClose}>Dock it back</Button>
                 ) : (

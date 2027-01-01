@@ -8,6 +8,7 @@ import type { LiveSession } from '../src/core/roster.js';
 import { AgentView, type AgentOpsProps } from '../src/renderer/components/AgentView.js';
 import { ChatFlyout, type ChatThread } from '../src/renderer/components/ChatFlyout.js';
 import { control } from './helpers/control-markup.js';
+import { fancyPaint, paintOf } from './helpers/fancy-paint.js';
 
 /**
  * ONE RESTART PER SURFACE (genie#1238; the owner, 2026-10-26: "We have so many restart buttons across so many views and
@@ -60,6 +61,13 @@ describe('the Agent view: one Restart (or Start) in every state', () => {
             }
         });
     }
+
+    it('Restart of a Broken agent has the colour of Genie’s main buttons, and nothing over it (Tynn #1720)', () => {
+        const paint = (name: string) => paintOf(control(render(STATES.find((s) => s.name === name)!.session), 'data-action="restart"')!.open);
+        expect(paint('Broken')).toEqual(fancyPaint('blue', 'xs'));
+        // CONTROL: beside an agent that runs it is one quiet icon among the others.
+        expect(paint('idle').filter((c) => /^bg-(?!transparent)/.test(c))).toEqual([]);
+    });
 
     it('the operations menu and Settings → Run keep only the different operation: Restart fresh', () => {
         const ids = agentOpsMenu(agent, undefined, { running: true }).map((i) => i.id);

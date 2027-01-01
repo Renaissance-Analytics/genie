@@ -99,7 +99,7 @@ describe('R2: probes, Take Over and sign-in use the normal home too', () => {
             const login = new LoginHost({ accountFor: () => managed(provider), scratch: () => scratch, openWindow: () => {}, onSignedIn: () => {},
                 terminals: { open: (o: (typeof opened)[number]) => { opened.push(o); return { id: 't1', pid: 1, shell: 'sh' }; }, close: () => true,
                     onExit: (l: (id: string, code: number) => void) => { listeners.push(l); return () => {}; } } as never,
-                runStatus: async (_command: string, _cwd: string, env?: Readonly<Record<string, string>>) => { statuses.push(env); return 0; } });
+                runStatus: async (_run: unknown, _cwd: string, env?: Readonly<Record<string, string>>) => { statuses.push(env); return 0; } });
             expect(login.start(provider)).toMatchObject({ ok: true });
             for (const l of listeners) l('t1', 0);
             await vi.waitFor(() => expect(statuses).toHaveLength(1));

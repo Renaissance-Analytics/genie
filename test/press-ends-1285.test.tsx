@@ -101,6 +101,7 @@ describe('a press the host never answered ends when the host shows its outcome',
     // Every action that is not safe to repeat: what the host said before, and what it says when the press is over.
     const row = (r: object): HostSays => ({ rows: [{ id: 'a', ...r }] });
     const ENDS: Partial<Record<HostActionName, readonly [HostSays, HostSays]>> = {
+        'contacts.invite': [{ invitations: { of: 'a', ids: ['1'] } }, { invitations: { of: 'a', ids: ['1', '2'] } }],
         'agent.mount': [{ rows: [] }, { rows: [{ id: 'agent_1', workspaceId: 'ws', name: 'a' }] }],
         'agent.unmount': [row({}), { rows: [] }],
         'agent.delete': [row({}), { rows: [] }],

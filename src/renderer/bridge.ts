@@ -46,6 +46,7 @@ export interface LocalOwnerBridge {
 }
 import type { LiveSession } from '../core/roster.js';
 import type { WhoHasAccessApi } from '../core/who-has-access.js';
+import type { ContactsBridge } from '../core/contacts-page.js';
 import type { MarketplaceApi } from '../core/marketplace.js';
 import type { GAppsApi } from '../core/gapps.js';
 import type { TakeOverProbe } from '../core/observed.js';
@@ -146,6 +147,8 @@ export interface AgentDetail {
      * the rows it last showed for this agent, or draws loading — never its mail rows alone. Absent = whole (an older host).
      */
     rowsPending?: boolean | undefined;
+    /** Said by this page alone (Tynn #1748): `rows` are the newest of a chat it had no room for (renderer/agent-detail.ts); the rest is on its way. */
+    rowsKept?: boolean | undefined;
     /** How many of the ledger's rows are before `rows`: a phone is sent a window on it (Tynn #1260). Absent = not said. */
     rowsBefore?: number | undefined;
     /** The agent's recent AgentInbox mail with other agents (its chat shows each as a system row); absent = not read. */
@@ -223,6 +226,8 @@ export interface GenieBridge {
     pins?: PinsBridge;
     /** Who has access to this machine (Tynn #1292): this machine's own window only. */
     access?: WhoHasAccessApi;
+    /** Whom this machine is in contact with (Tynn #1555): its own window only. */
+    contacts?: ContactsBridge;
     /** The host's activity history (Tynn #1139). */
     activityLog?: ActivityLogBridge;
     /** What applies in a workspace, its answers and its open questions (Tynn #518): the host's, on every machine. */
@@ -253,6 +258,8 @@ export interface GenieBridge {
     questionAnswers?: import('./kept-answers.js').AnswersPort;
     /** What is typed in a form and not saved, kept on this device (Tynn #1287). A preload before it has none. */
     formDrafts?: import('./kept-forms.js').FormsPort;
+    /** Workbooks read in a process of their own (Tynn #1660; main/workbook-reads.ts). Absent in a browser. */
+    workbooks?: import('../core/workbook-read.js').WorkbookReader;
     /** What is typed in a file and not saved, kept on this device (Tynn #1360; main/unsaved-file-store.ts). */
     unsavedFiles?: import('./kept-files.js').UnsavedFilesPort;
     /**
@@ -926,7 +933,7 @@ export function pageBridge(preload: PreloadBridge): GenieBridge {
     const local = localSession(typeof window === 'undefined' ? undefined : window.genieLocalProtocol);
     const views = new AgentDetailViews<Omit<AgentDetail, 'rows'>, TimedEvent>(local.agentWire);
     const bridge: GenieBridge = { ...preload, workspaces: { ...preload.workspaces, ...local.workspaces }, agents: local.agents, localProtocol: local.control,
-        updates: local.updates, tynnRecheck: local.tynnRecheck, activity: local.activity, activityLog: local.activityLog, councils: local.councils, pins: local.pins, compliance: local.compliance, access: local.access, onHeadroom: local.onHeadroom, accountRetry: local.accountRetry,
+        updates: local.updates, tynnRecheck: local.tynnRecheck, activity: local.activity, activityLog: local.activityLog, councils: local.councils, pins: local.pins, compliance: local.compliance, access: local.access, contacts: local.contacts, onHeadroom: local.onHeadroom, accountRetry: local.accountRetry,
         accounts: local.accounts, accountsAct: local.accountsAct, keepAccountKey: local.keepAccountKey, dismissSwitchOffer: local.dismissSwitchOffer,
         crashReport: local.crashReport,
         chooseProviderProgram: local.chooseProviderProgram,

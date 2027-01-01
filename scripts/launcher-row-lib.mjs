@@ -337,6 +337,34 @@ export function pressKey(key) {
     if (WIN) spawnSync('powershell', ['-NoProfile', '-Command', `Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait('${key === 'Escape' ? '{ESC}' : key}')`], { timeout: SYNC_MS, windowsHide: true });
     else spawnSync('wtype', ['-k', key], { timeout: SYNC_MS });
 }
+/** The keys that work a window without a mouse, as this system's keyboard names them; `Back` is Shift and Tab together. */
+const PERSON_KEYS = WIN ? { Tab: '{TAB}', Back: '+{TAB}', Enter: '{ENTER}', Space: ' ' } : { Tab: 'Tab', Enter: 'Return', Space: 'space' };
+export function personKey(name) {
+    if (name === 'Back' && !WIN) spawnSync('wtype', ['-M', 'shift', '-k', 'Tab', '-m', 'shift'], { timeout: SYNC_MS });
+    else pressKey(PERSON_KEYS[name]);
+}
+/** Windows: the person's hand on the tray and on the launcher's question (scripts/tray-hand.ps1): `{ ok, front, said }`. */
+export function trayHand(what, args = {}) {
+    const r = spawnSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', resolve('scripts', 'tray-hand.ps1'), '-Do', what, ...Object.entries(args).flatMap(([name, value]) => value === true ? [`-${name}`] : [`-${name}`, String(value)])], { encoding: 'utf8', timeout: 60_000, windowsHide: true });
+    try { return JSON.parse(String(r.stdout).trim().split('\n').pop()); } catch { return { ok: false, front: null, said: `the hand did not answer: ${`${r.error?.message ?? ''} ${r.stderr ?? ''} ${r.stdout ?? ''}`.trim().slice(0, 300)}` }; }
+}
+/** The window in front: `{ title, process, pid }`, or null when it cannot be read. */
+export function windowInFront() {
+    if (WIN) return trayHand('front').front;
+    try {
+        const w = JSON.parse(spawnSync('hyprctl', ['activewindow', '-j'], { encoding: 'utf8', timeout: SYNC_MS }).stdout);
+        return { title: w.title ?? '', process: w.class ?? '', pid: w.pid ?? 0 };
+    } catch { return null; }
+}
+/** Whether that is the question of the launcher `pid`. */
+export const questionInFront = (front, pid) => front?.pid === pid && front.title === 'Genie';
+/** A key for the launcher's question and for nothing else: with another window in front, which would get it, it is not pressed. `{ ok, front }`. */
+export function pressInQuestion(key, pid) {
+    if (WIN) return trayHand('keys', { Of: pid, Keys: key });
+    const front = windowInFront(), ok = questionInFront(front, pid);
+    if (ok) pressKey(key);
+    return { ok, front };
+}
 /**
  * THE LINUX TRAY'S MENU, OPENED AS A PERSON OPENS IT (best effort, for a screenshot; quit-keeps-host-cdp.mjs's way):
  * Waybar draws a StatusNotifierItem's menu and only a pointer opens it. Omarchy keeps the tray's icons in a drawer behind

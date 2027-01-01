@@ -144,6 +144,10 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
      * says what was here then: such a row is read again, and never takes the place of the newer one.
      */
     let changes = 0;
+    /** Genie's own look after its Composer, by itself: it changes that row alone. A silent Codex was asked for a second minute over it (Tynn #1769). */
+    let composerPasses = 0;
+    const changesFor = (tool: string): number => changes + (tool === 'composer' ? composerPasses : 0);
+    const composerPass = async () => { try { return await composer.pass(); } finally { composerPasses += 1; } };
     const afterwards = async <T>(work: () => Promise<T>): Promise<T> => { try { return await work(); } finally { changes += 1; } };
     const packageManager = rememberedPackageManager(() => detectPackageManager(process.platform as Platform, execFileRunner));
     // Arch's sync databases, Genie's own copy (Tynn #968): one for the cards' "latest" and the installs' check.
@@ -330,7 +334,7 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
         const outcome = setDefault(lang, version, { ...linkPorts, managed: (l) => managedOf(l).map((m) => m.version) });
         if (outcome.kind !== 'refused') restoreDefaultsEnv({ ...linkPorts, env: processEnv });
         // A machine's first PHP brings its Composer, and one that moved to another line the one that line can run (Tynn #1396).
-        if (outcome.kind !== 'refused' && lang === 'php' && deps.composerChanged) void afterwards(() => composer.pass()).then((r) => { if (r.changed) deps.composerChanged?.(); });
+        if (outcome.kind !== 'refused' && lang === 'php' && deps.composerChanged) void composerPass().then((r) => { if (r.changed) deps.composerChanged?.(); });
         return outcome;
     };
     const busyLine = (step: string | null) => deps.busy(step);
@@ -442,18 +446,21 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
     const agentRows = async (statuses: ToolStatus[]): Promise<ToolStatus[]> => withDocker(withUpdateFailures(withProviderHealth(statuses, await Promise.all(statuses.flatMap((s) => AGENT_CLI_PROVIDER[s.tool] ?? []).map((p) => providerHealth.told(p)))), cliFailures));
     // ONE ROW, whole: its program's answer, an agent CLI's health, and how the list stands that says what is newest.
     const listOf = (tool: string): ListState | null => (tool === 'php' ? (process.platform === 'darwin' ? null : phpFeed.state()) : tool === 'rustc' || tool === 'cargo' ? languageFeed.state('rust') : isFeedLang(tool) ? languageFeed.state(tool) : null);
-    const rowOf = async (name: string, latest: LatestIndex): Promise<ToolStatus> => {
+    const rowOf = async (name: string, latest: LatestIndex, signal?: AbortSignal): Promise<ToolStatus> => {
+        const run: typeof probeRunner = signal === undefined ? probeRunner : (binary, args, options) => probeRunner(binary, args, { ...options, signal });
         for (;;) {
-            const before = changes;
-            const status = await onSavedPath(() => probeToolLive(name, latest, probeRunner), (found) => found?.installed === null);
+            const before = changesFor(name);
+            const status = await onSavedPath(() => probeToolLive(name, latest, run), (found) => found?.installed === null);
+            signal?.throwIfAborted();
             if (status === null) throw new Error('Genie does not manage this tool');
             const row = byItsList((await agentRows([status]))[0]!, listOf(name));
-            if (before === changes) return row;
+            if (before === changesFor(name)) return row;
         }
     };
     // A LOOK AT ALL OF THEM WAITS A FEW SECONDS FOR EACH (Tynn #984). At its start Genie looks for updates of the agent CLIs, up to 30
     // seconds on a dead line, and nothing else runs them meanwhile: that held the whole page. Such a row comes by itself later.
-    const looks = new Soon<ToolStatus>((name) => rowOf(name, newest.soon).catch((error: unknown): ToolStatus => ({ tool: name, installed: null, latest: null, tone: 'unknown', source: null, unanswered: true, unchecked: true, problem: error instanceof Error ? error.message : String(error) })), (tool) => deps.newestCame?.(tool), LOOK_MS, () => changes);
+    const rowOrWhy = (name: string, latest: LatestIndex, signal: AbortSignal): Promise<ToolStatus> => rowOf(name, latest, signal).catch((error: unknown): ToolStatus => ({ tool: name, installed: null, latest: null, tone: 'unknown', source: null, unanswered: true, unchecked: true, problem: error instanceof Error ? error.message : String(error) }));
+    const looks = new Soon<ToolStatus>((name, _installed, signal) => rowOrWhy(name, newest.soon, signal), (tool) => deps.newestCame?.(tool), LOOK_MS, changesFor);
     const toolchain: NonNullable<FeaturePorts['toolchain']> = {
             // A Broken agent CLI's Repair (Tynn #698): the vendor's installer, step by step, judged by checking it again.
             repairCli: (provider, progress) => afterwards(() => runCliRepair(provider, cliPorts(progress))),
@@ -462,6 +469,12 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
             probe: () => Promise.all(HOST_TOOLS.map(async ({ name }) => await looks.soon(name) ?? stillChecking(name))),
             // Tynn #714: one tool, for the one-at-a-time "Check for updates".
             probeTool: async (name) => looks.late(name) ?? rowOf(name, newest.fully),
+            // Asked by a person now: what is still open from before counts no more, the health check of an agent CLI in it neither (Tynn #1769).
+            checkTool: (name) => {
+                const provider = AGENT_CLI_PROVIDER[name];
+                if (looks.drop(name) && provider !== undefined) providerHealth.askAnew(provider);
+                return looks.soon(name, undefined, (signal) => rowOrWhy(name, newest.fully, signal));
+            },
             update: (tool, version, progress, elevate, options) => afterwards(async () => {
                 // Which versions it can go to, before one is chosen (Tynn #984).
                 if (isFeedLang(tool)) await languageFeed.ready(tool);
@@ -567,7 +580,7 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
                 },
                 remove: (version) => { removing('Node', version); return removeNodeVersion(version, nodeVersionsPorts()); },
             },
-            ...(process.platform === 'darwin' ? {} : { composer: { view: () => composer.view(), removeAlias: (file: string, text: string, consent: boolean) => composer.removeAlias(file, text, consent), pass: () => afterwards(() => composer.pass()) } }),
+            ...(process.platform === 'darwin' ? {} : { composer: { view: () => composer.view(), removeAlias: (file: string, text: string, consent: boolean) => composer.removeAlias(file, text, consent), pass: composerPass } }),
             // The machine's own PATH (the owner's decision 3): the fixed `current` entries, once, with consent.
             machinePath: (() => {
                 const composerBin = (): string[] => (process.platform === 'darwin' ? [] : [composerDirs(toolchainDataDir(), process.platform).bin]);

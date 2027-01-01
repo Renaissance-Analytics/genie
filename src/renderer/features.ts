@@ -149,9 +149,10 @@ export interface ServiceAdding {
 
 /**
  * Docker's state for the container, `docker-not-running` when Docker itself is not there to ask, or `unknown` when Genie
- * could not ask it (Tynn #922: the spawn host lost, a timeout); neither is ever read as `absent`.
+ * could not ask it (Tynn #922: the spawn host lost, a timeout); neither is ever read as `absent`. `reading`: something changed since
+ * Docker answered last, and its next answer is not here yet (Tynn #1629).
  */
-export type ServiceStatus = 'running' | 'exited' | 'absent' | 'unknown' | 'docker-not-running';
+export type ServiceStatus = 'running' | 'exited' | 'absent' | 'unknown' | 'docker-not-running' | 'reading';
 
 /** The end of one engine's own output, as `docker logs --tail` gave it when the person asked (H6). */
 export interface ServiceLogs {
@@ -167,6 +168,8 @@ export interface ServiceView {
     readonly status: ServiceStatus;
     /** With `docker-not-running`: Docker's own reason (the daemon is down, or not installed); with `unknown`: why it could not be asked. */
     readonly note?: string;
+    /** With `reading`: what it was before. */
+    readonly before?: ServiceStatus;
 }
 
 /** An Add-a-memory form open in the Knowledge surface. */
@@ -259,7 +262,7 @@ export type TynnRelayState =
 export type TynnWorkstationState =
     | { readonly registered: true; readonly host: string; readonly workstationId: string; readonly relay?: TynnRelayState | undefined; readonly role?: TynnRole | null | undefined }
     /** `removed`: taken off Tynn, and not put back by itself (Tynn #1293). */
-    | { readonly registered: false; readonly reason: string; readonly removed?: true | undefined; readonly role?: TynnRole | null | undefined };
+    | { readonly registered: false; readonly reason: string; readonly removed?: true | undefined; /** Tynn was not reached; `proxy` where the computer's own proxy setting is why. */ readonly unreached?: { readonly proxy: string | null } | undefined; readonly role?: TynnRole | null | undefined };
 
 /** §6.9 as the Settings surface sees it. `lastSync` is the most recent config sync's four results. */
 export interface IntegrationsSection {

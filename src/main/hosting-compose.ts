@@ -913,6 +913,7 @@ export async function composeHosting(input: HostingComposeInput): Promise<Hostin
         }),
         hostingProblems: () => [...(input.problems ?? []), ...(input.liveStatusLink && !input.liveStatusLink.up() ? [LIVE_STATUS_PAUSED] : [])],
         startDocker: (by = 'person') => keeper.ensure(by),
+        dockerStartedBy: (start) => keeper.startedBy(start),
         dockerView: () => keeper.view(),
         onDockerChange: (listener) => keeper.onChange(listener),
         processEnded: () => { keeper.ended(); },

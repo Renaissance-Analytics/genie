@@ -330,6 +330,7 @@ export async function composeWith(input: ComposeInput): Promise<WindowServices> 
         engineDependents: (id) => hosting.engineDependents(id),
         startEngine: (id) => hosting.startEngine(id),
         startDocker: (by) => hosting.startDocker(by),
+        dockerStartedBy: (start) => hosting.dockerStartedBy(start),
         dockerView: () => hosting.dockerView(),
         onDockerChange: (listener) => hosting.onDockerChange(listener),
         stopEngine: (id) => hosting.stopEngine(id),

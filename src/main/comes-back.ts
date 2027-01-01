@@ -1,8 +1,9 @@
 import type { AgentShutdownDrain, EndedAgent } from '../core/agent-shutdown-drain.js';
 import type { AgentId, AgentRecord } from '../core/identity.js';
 import type { StartRefused } from '../core/start-refused.js';
-import type { StartWhy } from '../core/start-why.js';
+import { askedFor, type StartWhy } from '../core/start-why.js';
 import type { SessionHost } from './session-host.js';
+import { STOPPED_BY_PERSON, type StoppedByPerson } from './stopped-by-person.js';
 import type { Store } from './store.js';
 
 /**
@@ -21,12 +22,13 @@ export interface ComesBackPorts {
     readonly say: (line: string) => void;
     readonly log: (line: string) => void;
     readonly changed: () => void;
+    /** Who the person stopped (Tynn #1771). */
+    readonly marks?: Pick<StoppedByPerson, 'has' | 'mark' | 'clear'>;
+    /** Told of each Stop of the person's. */
+    readonly stopped?: (id: AgentId) => void;
 }
 
 const wordsOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
-
-/** A start, a Restart, or a message that starts it. */
-const BY_HAND: ReadonlySet<StartWhy> = new Set<StartWhy>(['start', 'restart', 'fresh', 'new-driver']);
 
 export class ComesBack {
     readonly #ports: ComesBackPorts;
@@ -34,9 +36,10 @@ export class ComesBack {
 
     constructor(ports: ComesBackPorts) {
         this.#ports = ports;
-        ports.host.setReturns((id, comes, cut = false) => {
-            // Stopped by the person: no turn of it is to go on. `cut` by a move: called off, this Genie tells it so with what the move ended.
-            if (comes) { ports.drain().add({ id, interrupted: false }); this.#write(() => ports.lists.addToAtQuit(id, cut)); }
+        ports.host.setReturns((id, comes, cut = false, untold = false) => {
+            // Stopped by the person: no turn of it is to go on. `cut` by a move or a setting: called off, this Genie tells it so with what those
+            // ended; one nobody tells yet (`untold`) is told to go on.
+            if (comes) { ports.drain().add({ id, interrupted: cut && untold }); this.#write(() => ports.lists.addToAtQuit(id, cut)); }
             else { ports.drain().drop(id); this.#write(() => ports.lists.dropFromAtQuit(id)); }
             ports.changed();
         });
@@ -50,18 +53,25 @@ export class ComesBack {
     /** What was put on the lists so far is on disk. */
     async written(): Promise<void> { await this.#written; }
 
-    /** The person's own Stop, whatever the agent does now: no restart brings it back. */
+    /** The person's own Stop, whatever the agent does now: no restart brings it back, and nothing else does but the person (Tynn #1771). */
     stopForPerson(id: AgentId): boolean {
+        // Marked first: nothing that comes for it meanwhile starts it, and its row says who stopped it from the moment it is down.
+        this.#ports.marks?.mark(id);
         const stopped = this.#ports.host.stop(id);
+        this.#ports.stopped?.(id);
         this.#write(() => this.#ports.lists.dropFromAtQuit(id));
         return stopped;
     }
 
     /** A start of its session, by whoever asked. One by hand takes it off the lists once it runs; a restart's own start does that itself. */
-    startedHere<T extends { readonly ok: boolean }>(id: AgentId, why: StartWhy | undefined, start: () => T): T {
-        const { host, lists } = this.#ports, ran = host.startedIds().includes(id), answer = start();
+    startedHere(id: AgentId, why: StartWhy | undefined, start: () => { ok: true } | StartRefused): { ok: true } | StartRefused {
+        const { host, lists, marks } = this.#ports, ran = host.startedIds().includes(id);
+        // Genie's own reasons do not bring back one that the person stopped. Work that came for it was told no before it got here.
+        if (!ran && !askedFor(why) && marks?.has(id) === true) return { ok: false, reason: STOPPED_BY_PERSON };
+        const answer = start();
+        if (answer.ok && askedFor(why)) marks?.clear(id);
         // Answered well and not running: it waits for an update, and comes back with the others.
-        if (!ran && answer.ok && BY_HAND.has(why ?? 'start') && host.startedIds().includes(id)) this.#write(() => lists.startedByHand(id));
+        if (!ran && answer.ok && askedFor(why) && host.startedIds().includes(id)) this.#write(() => lists.startedByHand(id));
         return answer;
     }
 
@@ -87,6 +97,8 @@ export class ComesBack {
         const record = find(id);
         if (!record) return;
         const then = interrupted ? { text: goOn, by: 'genie', turn: true as const } : undefined;
+        // The host has the words before it is off the lists: a sudden end in between loses neither (Tynn #1745).
+        const told = () => Promise.all([host.deliverKept(record.id, then), lists.dropFromAtQuit(id)]);
         await host.ended(record.id);
         // Stopped by the person meanwhile.
         if (!host.endedForShutdown(record.id) && !host.startedIds().includes(record.id)) return;
@@ -97,12 +109,11 @@ export class ComesBack {
             // Another update began before it was up: it comes back with that one.
             if (started.ok) { drain().add({ id, interrupted }); return; }
             // It waits for something short, and starts by itself then, with what waited (`launchUnblocked`).
-            if (started.held) { await lists.dropFromAtQuit(id); await host.deliverKept(record.id, then); return; }
+            if (started.held) { await told(); return; }
             host.notComingBack(record.id, started.reason);
             throw new Error(started.reason);
         }
-        await lists.dropFromAtQuit(id);
-        await host.deliverKept(record.id, then);
+        await told();
     }
 
     #name(id: string): string { return this.#ports.find(id)?.name ?? id; }

@@ -44,6 +44,14 @@ export const overrideWords = (where: string): string =>
     `An administrator’s settings on this computer (${where}) let Claude plugins come before an agent’s tool setting, or Genie could not read them. So while this project brings a plugin, the agent works without this project’s Claude settings.`;
 export const ownInsideWords = (where: string): string =>
     `Genie’s own plugin folder ${where} is in this workspace, or cannot be followed. Under this agent’s tool setting the agent is not started. Set the agent to “all tools”, or have it work in another folder.`;
+/** The driver ended the session over one that Claude Code had fetched since the start (Tynn #1541). */
+export const SYNCED_AGAIN = 'Claude Code fetched newer plugins from your claude.ai account, so Genie started this agent again on the same conversation, with them.';
+/** Once more before it had answered: without that one. */
+export const syncedWithoutWords = (name: string): string =>
+    `Claude Code fetched newer plugins from your claude.ai account again before this agent had answered, so Genie started it on the same conversation without “${name}”. Its next start after an answer has it again.`;
+/** Under "all tools", where a settings file could not be read: the session has Genie answer instead. */
+export const fileNotReadWords = (where: string): string =>
+    `Genie could not read the settings file ${where}. The agent works, and Genie answers its questions itself under “all tools”. Correct or remove that file, then restart the agent.`;
 /** A session that was started under "all tools". */
 export const CHANGE_WAITS = 'The stricter tool setting needs a new start. Genie starts this agent again, on the same conversation, as soon as it is idle. Until then new messages wait.';
 
