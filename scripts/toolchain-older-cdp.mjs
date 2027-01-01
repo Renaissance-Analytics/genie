@@ -2,7 +2,7 @@
 /**
  * THE OLDER VERSIONS OF A LANGUAGE, REMOVED WITH ONE BUTTON (Tynn #1780), IN THE REAL APP with its genie-host on a home of their own, on a
  * test machine, with a real mouse. Node is the real one of nodejs.org, three patches of one line, each held to its published sha256; on
- * Windows PHP 7.4 and Python are the real ones of their vendors too. Elsewhere those two are folders with a program of their name.
+ * Windows PHP 8.1 and Python are the real ones of their vendors too. Elsewhere those two are folders with a program of their name.
  *
  *   1. PHP: one button for the two older patches. It asks once, and names both with folder and size; one yes, and both are gone from the
  *      list and the disk. The newest stays. A patch that did not serve is said on the page, with the reason.
@@ -46,12 +46,12 @@ for (const name of ['ANTHROPIC_API_KEY', 'CLAUDE_CONFIG_DIR', 'CLAUDE_CODE_OAUTH
 execFileSync(process.execPath, [resolve('scripts/smoke-seed.mjs')], { cwd: workspace, env, stdio: 'pipe', timeout: 15_000, windowsHide: true });
 seedWhatsNewSeen(join(home, '.genie'));
 
-/** What the vendor serves, held to the sha256 the vendor says (`sha`), unpacked to `to`. */
+/** What the vendor serves, held to its sha256 (`sha`), unpacked to `to`. */
 async function bring(url, sha, to, strip) {
     const answer = await fetch(url, { signal: AbortSignal.timeout(300_000) });
     if (!answer.ok) throw new Error(`${url}: ${answer.status}`);
     const bytes = Buffer.from(await answer.arrayBuffer()), is = createHash('sha256').update(bytes).digest('hex');
-    if (sha !== null && is !== sha.toLowerCase()) throw new Error(`${url}: its sha256 is ${is}, and the vendor says ${sha}`);
+    if (is !== sha.toLowerCase()) throw new Error(`${url}: its sha256 is ${is}, and it has to be ${sha}`);
     const file = join(root, 'archive'); writeFileSync(file, bytes); mkdirSync(to, { recursive: true });
     // Windows' own tar reads a zip; the one of Git, which may come first, does not.
     execFileSync(WIN ? join(process.env.SystemRoot ?? 'C:/Windows', 'System32', 'tar.exe') : 'tar', ['-xf', file, '-C', to, ...(strip ? ['--strip-components=1'] : [])], { stdio: 'pipe', timeout: 300_000 });
@@ -73,10 +73,12 @@ for (const v of NODE) {
     if (!sha) throw new Error(`nodejs.org names no sha256 for ${file}`);
     await bring(`https://nodejs.org/dist/v${v}/${file}`, sha, dirOf('node', v), true);
 }
-// PHP 7.4 gets no more patches, so Genie's own look brings none beside these.
-const PHP = ['7.4.33', '7.4.32', '7.4.30'];
-for (const v of PHP) { if (WIN) await bring(`https://windows.php.net/downloads/releases/archives/php-${v}-nts-Win32-vc15-x64.zip`, null, dirOf('php', v), false); else pretend('php', v); }
-writeFileSync(join(data, 'patch-failures.json'), JSON.stringify({ 'php:7.4.34': 'harbour.gen did not work on it (its PHP did not answer)' }));
+// PHP 8.1 gets no more patches, so Genie's own look brings none beside these. Its maker keeps the old ones with no sha256 beside them, so
+// each is held to the one it had when this was written (that of 8.1.34 is its maker's own).
+const PHP_SHA = { '8.1.34': '9cfe246cb144076c16f5913a3ef88a474c3dd7e60f0f0c8bb95faf68674016cc', '8.1.33': 'da7b4209072731b6099858030f7db98bc040ed670758a288a0a6208bc691feb2', '8.1.32': 'd664428e1dee993c5e484f947d93dc9f5346e7d874b0964a498128f22a467b51' };
+const PHP = Object.keys(PHP_SHA);
+for (const v of PHP) { if (WIN) await bring(`https://downloads.php.net/~windows/releases/archives/php-${v}-nts-Win32-vs16-x64.zip`, PHP_SHA[v], dirOf('php', v), false); else pretend('php', v); }
+writeFileSync(join(data, 'patch-failures.json'), JSON.stringify({ 'php:8.1.35': 'harbour.gen did not work on it (its PHP did not answer)' }));
 let PYTHON = ['3.14.3', '3.14.2', '3.14.1'];
 if (WIN) {
     const all = [];
@@ -143,7 +145,7 @@ try {
     // 1. PHP: TWO GO WITH ONE YES.
     await panel('php');
     check(await has(p, BUTTON, 120_000) && await text(p, BUTTON) === 'Remove 2 older versions', '1a-one-button-for-both', await text(p, BUTTON));
-    check(await text(p, '[data-patch-failed="php:7.4.34"]') === 'PHP 7.4.34 was taken away again: harbour.gen did not work on it (its PHP did not answer). PHP 7.4.33 stays in use.', '1b-a-patch-that-did-not-serve-is-said-with-the-reason', await text(p, '[data-patch-failed="php:7.4.34"]'));
+    check(await text(p, '[data-patch-failed="php:8.1.35"]') === 'PHP 8.1.35 was taken away again: harbour.gen did not work on it (its PHP did not answer). PHP 8.1.34 stays in use.', '1b-a-patch-that-did-not-serve-is-said-with-the-reason', await text(p, '[data-patch-failed="php:8.1.35"]'));
     await pictures('1-php-older', '[data-toolchain-panel="php"]');
     check(await click(p, BUTTON) && await has(p, QUESTION, 5_000), '1c-it-asks-first');
     const asked = await p.evaluate((q) => [...document.querySelectorAll(`${q} [data-older-version]`)].map((e) => e.innerText.replace(/\s+/g, ' ')), QUESTION);
