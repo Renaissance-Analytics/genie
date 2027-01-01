@@ -9,6 +9,9 @@ import { mintAgentId } from '../src/core/identity.js';
 import { LimitNoticeBook } from '../src/core/limit-alerts.js';
 import { devicesLostDeckItem } from '../src/core/paired-devices-notice.js';
 import { SecurityNoticeBook } from '../src/core/security-notices.js';
+import { DEPLOY_REJECT } from '../src/core/deploy-view.js';
+import { deployHost } from '../src/main/deploy-host.js';
+import { makePlan } from '../src/main/deploy-plan.js';
 import { NotStarted } from '../src/main/not-started.js';
 import { PhpPatchNotices } from '../src/main/php-patch-keeper.js';
 import { PlaywrightInstaller } from '../src/main/playwright-auto.js';
@@ -24,6 +27,7 @@ import { hostRemoteApi, RemoteAccessHost } from '../src/main/remote-access-host.
 const PUSHED: Readonly<Record<string, string>> = {
     'approvals.deckItems()': 'approvals.onChange(phoneTouch)',
     'tynnApprovals.items()': 'tynnApprovals.onChange(() => phoneRegistry.touch())',
+    'deployment.deck.items()': 'deployment.onChange(() => phoneRegistry.touch())',
     'councilNotices.items()': 'councilNotices.onChange(() => phoneRegistry.touch())',
     '(hostingStack?.trustDeckItems() ?? [])': 'hostingStack?.onFrontDoorChange(() => { phoneTouch(); })',
     'hostingElevation.deckItems()': 'hostingElevation.onChange(() => { phoneTouch(); })',
@@ -97,6 +101,15 @@ describe('an owner says that one is gone, and by then it is', () => {
             const book = new SecurityNoticeBook({ now: () => at });
             book.add([{ key: 'acme/app:code-scanning:7', kind: 'code-scanning', number: 7, ref: 'acme/app#7', title: 'A title', repo: 'acme/app', severity: 'high', url: 'https://github.com/acme/app/security/code-scanning/7', at, handled: null, github: null }]);
             return dismissed(book);
+        },
+        'a deployment plan an agent asked for, rejected': () => {
+            const home = join(dir, 'deploy-home'), target = { id: 'tgt-1', accountId: 'acc-1', provider: 'digitalocean', deployedBefore: true, adopted: false, managed: true } as const;
+            const plan = makePlan({ target, steps: [{ kind: 'deploy', resource: { kind: 'app', name: 'web' }, with: {}, price: { known: false, why: 'x', pricesUrl: 'https://cloud.example/prices' } }], live: null, bill: { notKnown: false, monthly: [], once: [] } });
+            const item = { id: 'i-1', at, by: { kind: 'agent', name: 'atlas', workspace: 'w' }, workspaceId: 'w', targetId: 'tgt-1', want: { kind: 'deploy', commit: 'c' }, plan, why: 'The rules here ask', trial: false, first: [], state: 'waiting', said: null, steps: [{ state: 'not-started', reason: null, made: null, stays: [] }], cleans: null, own: [], unsure: false, uses: [], marks: 'm', endedAt: null };
+            mkdirSync(join(home, 'deploy'), { recursive: true });
+            writeFileSync(join(home, 'deploy', 'plans.json'), JSON.stringify({ version: 1, items: [item] }));
+            const host = deployHost({ home, adapters: [], fetch: async () => { throw new Error('nothing is asked here'); }, agentId: () => null, tell: async () => undefined, log: () => undefined, keychain: { get: async () => ({ kind: 'missing' }), set: async () => ({ ok: true }), delete: async () => ({ ok: true }) } });
+            return { items: () => host.deck.items(), onChange: (l) => host.onChange(l), go: (id) => host.deck.answer(id, DEPLOY_REJECT, []) };
         },
         'a damaged list of paired devices, dismissed': async () => {
             const home = join(dir, 'home');
