@@ -199,6 +199,7 @@ const bridge: PreloadBridge = {
         current: () => ipcRenderer.invoke('genie:window-overlay-colors-current') as Promise<{ color: string; symbolColor: string } | null>,
         number: () => ipcRenderer.invoke('genie:window-number') as Promise<string | null>,
     },
+    oneNotice: (at, inFront) => ipcRenderer.invoke('genie:one-notice', at, inFront) as Promise<boolean>,
     // This window's own track build (main/main.ts createWindow); null when no launcher started it.
     clientBuild: process.argv.find((a) => a.startsWith('--genie-client-build='))?.slice('--genie-client-build='.length) ?? null,
 

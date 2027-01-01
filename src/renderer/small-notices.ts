@@ -57,6 +57,8 @@ interface Now {
     readonly deckItems: readonly DeckItem[] | null;
     readonly agents: readonly { readonly id: string; readonly state: string }[];
     readonly show: (toast: AlertShown) => void;
+    /** Whether the system says it for this window, where more than one shows this computer (main/one-notice.ts). Absent, it does. */
+    readonly alone?: ((at: string, inFront: boolean) => Promise<boolean>) | undefined;
 }
 
 const keyOf = (r: Raised): string | undefined => r.key ?? r.toast?.about;
@@ -143,7 +145,9 @@ export function useSmallNotices(given: Now): Raise {
             const toasts = so.flatMap((r) => r.toast ?? []);
             if (!ended) { hear(so, n.settings.values ?? {}); for (const t of toasts) n.show(t); return; }
             for (const t of [...toasts.filter((x) => !x.brokenAgents), ...brokeLine(toasts.filter((x) => x.brokenAgents))]) n.show({ ...t, stays: true, windowOnly: true });
-            if (cards.length + toasts.length > 0) n.show(forAll(cards, toasts));
+            if (cards.length + toasts.length === 0) return;
+            const said = forAll(cards, toasts);
+            if (n.alone) void n.alone(at, document.hasFocus()).then((mine) => { if (mine) n.show(said); }, () => { n.show(said); }); else n.show(said);
         };
         const asked = list.map((r) => stillSo(r, now.current));
         if (asked.every((a): a is boolean => typeof a === 'boolean')) say(asked); else void Promise.all(asked).then(say);

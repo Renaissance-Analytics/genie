@@ -1527,7 +1527,7 @@ function DesktopApp({ bridge }: AppProps) {
     const seeActivity = activityLog.see;
     useEffect(() => { activityLog.see({ route }); }, [route, seeActivity]);
     // Every small notice that comes by itself goes through here: Do Not Disturb holds them in this one place (Tynn #1768).
-    const raise = useSmallNotices({ at: shownAt, settings: features.settings, settingsHere: featuresHere(features), listHere: listIsHere, deckItems: hostSnapshot.deckItems, agents: hostSnapshot.agents, show: showAlert });
+    const raise = useSmallNotices({ at: shownAt, settings: features.settings, settingsHere: featuresHere(features), listHere: listIsHere, deckItems: hostSnapshot.deckItems, agents: hostSnapshot.agents, show: showAlert, alone: ownBridge?.oneNotice });
     useAlerts(listIsHere ? hostSnapshot : null, raise, resolvedBridge?.activityLog, shownAt);
     useTerminalAsks(resolvedBridge, raise);
     useToolchainSecurityAlerts(features.toolchain?.tools ?? null, raise);

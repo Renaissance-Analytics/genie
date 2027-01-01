@@ -458,6 +458,29 @@ describe('what still needs the person comes up once when Do Not Disturb ends', (
         expect(page.querySelector('[data-alert-toasts]')?.className).toMatch(/(^| )sticky top-0 .*max-h-/);
     });
 
+    it('beside another window of the same computer it asks whose notice the system shows, and keeps quiet when it is the other’s', async () => {
+        const asked: [string, boolean][] = [];
+        for (const yes of [true, false]) {
+            outside = []; front = true;
+            const host = await during();
+            Object.assign(host.bridge, { oneNotice: async (at: string, inFront: boolean) => { asked.push([at, inFront]); return yes; } });
+            front = false;
+            await host.items([asks(1)]);
+            await host.turned(false);
+            expect(outside).toHaveLength(yes ? 1 : 0);
+            expect(column().approvals).toBe(1);
+            act(() => { root.unmount(); }); root = createRoot(page);
+        }
+        // In front it says so too: then no other window has the system say it.
+        front = true; outside = [];
+        const host = await during();
+        Object.assign(host.bridge, { oneNotice: async (at: string, inFront: boolean) => { asked.push([at, inFront]); return true; } });
+        await host.items([asks(1)]);
+        await host.turned(false);
+        expect(asked).toEqual([['', false], ['', false], ['', true]]);
+        expect(outside).toEqual([]);
+    });
+
     it('it says nothing when the window is in front, when nothing came, or for a question, whose window comes to the front by itself', async () => {
         const host = await during();
         await host.items([asks(1)]);
