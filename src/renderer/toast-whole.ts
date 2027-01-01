@@ -19,7 +19,12 @@ const boxesOf = (el: Element): HTMLElement[] => [...el.children].flatMap((child)
 
 export function wholePixels(column: HTMLElement): () => void {
     const given = (el: HTMLElement): number => Number.parseFloat(el.style.paddingTop) || 0;
+    let waits = false;
     const look = (): void => {
+        // While no card stands nothing is measured, and what comes or goes is not watched: the first one gives the column its height.
+        const any = column.querySelector(FOLD) !== null;
+        if (any !== waits) { waits = any; if (any) comes.observe(column, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-toast-fold'] }); else comes.disconnect(); }
+        if (!any) return;
         const ratio = window.devicePixelRatio || 1, px = `${1 / ratio}px`;
         if (column.style.getPropertyValue('--toast-px') !== px) column.style.setProperty('--toast-px', px);
         const high = boxesOf(column).map((el) => el.getBoundingClientRect().height - (el.matches(FOLD) ? given(el) : 0)).filter((h) => h > 0);
@@ -35,7 +40,6 @@ export function wholePixels(column: HTMLElement): () => void {
     };
     const watched = new WeakSet<Element>(), sizes = new ResizeObserver(look), comes = new MutationObserver(look);
     sizes.observe(column);
-    comes.observe(column, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-toast-fold'] });
     window.addEventListener('resize', look);
     look();
     return () => { sizes.disconnect(); comes.disconnect(); window.removeEventListener('resize', look); };

@@ -51,8 +51,15 @@ describe('in the column', () => {
         stop = wholePixels(column);
         expect(pad(card)).toBe(0);
     });
+    it('while no card stands nothing is measured; the first one gives the column its height, and it is', () => {
+        const asked = vi.mocked(Element.prototype.getBoundingClientRect);
+        stop = wholePixels(column);
+        expect(asked).not.toHaveBeenCalled();
+        const card = fold('card', 831.5); column.appendChild(card); sizes();
+        expect(pad(card)).toBe(0.5 + 2 / 64);
+    });
     it('the column is told how high a pixel of the screen is', () => {
-        vi.stubGlobal('devicePixelRatio', 1.25);
+        vi.stubGlobal('devicePixelRatio', 1.25); column.appendChild(fold('card', 100));
         stop = wholePixels(column);
         expect(column.style.getPropertyValue('--toast-px')).toBe('0.8px');
     });
