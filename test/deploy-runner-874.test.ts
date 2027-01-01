@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -30,7 +30,7 @@ const spec = (env: TargetSpec['env'] = []): Want => ({ kind: 'be', spec: { name:
 
 /** This person lets agents deploy again and go back; at the start everything asks. */
 const AGAIN: OwnRules = { deeds: { again: 'alone', back: 'alone' } };
-interface Setup { how?: ConnectHow; target?: Partial<KeptTarget>; rules?: OwnRules; steps?: (want: Want) => ProviderStep[]; /** What the provider destroys besides. */ alsoDestroys?: ProviderRef; ports?: Partial<RunnerPorts>; dir?: string; /** This start's key for the marks. */ markKey?: string }
+interface Setup { how?: ConnectHow; target?: Partial<KeptTarget>; rules?: OwnRules; steps?: (want: Want) => ProviderStep[]; /** What the provider destroys besides. */ alsoDestroys?: ProviderRef; ports?: Partial<RunnerPorts>; dir?: string; /** This start's key for the marks. */ markKey?: string; /** What the keychain has from the start before. */ held?: Map<string, string> }
 
 function world(setup: Setup = {}) {
     const dir = setup.dir ?? mkdtempSync(join(tmpdir(), 'deploy-runner-'));
@@ -38,10 +38,10 @@ function world(setup: Setup = {}) {
     const clock = { now: NOW };
     /** What is there, and what was sent. `answer`: the status of a change, by its path. */
     const cloud = { live: { commit: 'c-1' } as Record<string, string>, /** The variables it has: a state holds their marks. */ vars: {} as Record<string, string>, who: 'team-1', sent: [] as string[], bodies: [] as string[], answer: (_path: string): number => 200, first: [] as { what: string; pageUrl: string }[], trial: null as string | null, follow: [] as ('working' | 'done' | 'failed' | 'signed out')[], begun: false, down: false, signedOut: false };
-    const held = new Map<string, string>();
+    const held = setup.held ?? new Map<string, string>(), lock = { closed: false };
     const keychain = {
-        get: async (n: SecretName): Promise<KeychainRead> => (held.has(n) ? { kind: 'value', value: held.get(n)! } : { kind: 'missing' }),
-        set: async (n: SecretName, v: string): Promise<KeychainResult> => { held.set(n, v); return { ok: true }; },
+        get: async (n: SecretName): Promise<KeychainRead> => (lock.closed ? { kind: 'unavailable', reason: 'It is locked.' } : held.has(n) ? { kind: 'value', value: held.get(n)! } : { kind: 'missing' }),
+        set: async (n: SecretName, v: string): Promise<KeychainResult> => { if (lock.closed) return { ok: false, reason: 'It is locked.' }; held.set(n, v); return { ok: true }; },
         delete: async (n: SecretName): Promise<KeychainResult> => { held.delete(n); return { ok: true }; },
     };
     const sessions = new ProviderSessions({
@@ -84,7 +84,7 @@ function world(setup: Setup = {}) {
     const audit = new DeployAudit(auditFile, { knownSecrets: () => [], now: () => clock.now });
     const ended: [string, DeployItem][] = [], log: string[] = [];
     const ports: RunnerPorts = {
-        sessions, accounts, targets, audit, adapter: () => adapter, newestCommit: async () => ({ ok: true, commit: 'c-2' }), onBranch: async () => 'branch', keys: { look: async () => undefined, letPass: () => undefined }, rules: { rulesFor: () => rulesFrom([AGAIN, setup.rules]) },
+        sessions, accounts, targets, audit, adapter: () => adapter, newestCommit: async () => ({ ok: true, commit: 'c-2' }), onBranch: async () => 'branch', keys: { look: async () => undefined, letPass: () => undefined }, keychain, rules: { rulesFor: () => rulesFrom([AGAIN, setup.rules]) },
         file: join(dir, 'items.json'), changed: () => undefined, ended: (item, how) => { ended.push([how, item]); }, log: (line) => { log.push(line); }, now: () => clock.now,
         wait: async (ms) => { clock.now += ms; }, ...setup.ports,
     };
@@ -96,7 +96,7 @@ function world(setup: Setup = {}) {
         return new DeployRunner(ports);
     };
     const records = () => readFileSync(auditFile, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as { action: string; result: string; actor: { kind: string }; approvalId?: string });
-    return { dir, clock, cloud, sessions, accounts, targets, audit, ended, log, start, records };
+    return { dir, held, lock, clock, cloud, sessions, accounts, targets, audit, ended, log, start, records };
 }
 const ask = (want: Want, by: AuditActor = atlas, values?: Record<string, string>) => ({ workspaceId: 'ws-1', targetId: 'tgt-1', want, by, ...(values ? { values } : {}) });
 const make = (name: string, kind: ProviderStep['resource']['kind'] = 'database') => step('create', { kind, name });
@@ -725,6 +725,73 @@ describe('what was asked for is on the plan, in the host\'s own words (Tynn #875
         for (const kept of [JSON.stringify(runner.items()), readFileSync(join(w.dir, 'items.json'), 'utf8')]) for (const value of [theirKey, SECRET]) expect(kept).not.toContain(value);
         const theirs = await shown(world({ steps: () => [step('update', service)] }), be({ env: [{ name: 'MINE', mark: '', secret: true }] }), { MINE: SECRET });
         expect(theirs.shows).toEqual([[{ what: 'variable', name: 'MINE', value: null, hidden: 'secret', from: 'atlas' }]]);
+    });
+
+    /** A command with a key in it, as its step sends it: alone and inside a longer text. What the service is set to now has one too. */
+    const KEY = ['dop', '_v1_', 'a1B2c3D4e5F6g7H8i9J0'].join(''), OTHER = ['dop', '_v1_', 'Z9y8X7w6V5u4T3s2R1q0'].join(''), START = `node x --token ${KEY}`;
+    const withKey = (): Setup => ({ steps: (want) => [step('update', service, { with: { run: want.kind === 'be' ? want.spec.start ?? '' : '', script: `cd app; ${want.kind === 'be' ? want.spec.start ?? '' : ''}` }, gives: [{ of: 'start' }] })] });
+    const apartOf = (w: ReturnType<typeof world>): string[] => [...w.held.keys()].filter((n) => n.startsWith('deploy/plan/'));
+    const everywhere = (w: ReturnType<typeof world>, runner: { items(): readonly DeployItem[] }): string => [JSON.stringify(runner.items()), readFileSync(join(w.dir, 'items.json'), 'utf8'), readFileSync(join(w.dir, 'audit.jsonl'), 'utf8'), ...w.log].join();
+    const sends = (w: ReturnType<typeof world>): string[] => { const got: string[] = []; const was = w.sessions.apply.bind(w.sessions); w.sessions.apply = (async (...args: Parameters<typeof was>) => { got.push(JSON.stringify(args[2].with)); return was(...args); }) as typeof was; return got; };
+
+    it('a command with a key in it is in the keychain, and no file has it: not while it waits, nor while it runs, nor after', async () => {
+        const w = world(withKey()); w.cloud.live = { commit: 'c-1', start: `node x --token ${OTHER}` };
+        const runner = await w.start(), got = sends(w);
+        await runner.propose(ask(be({ start: START }), person));
+        const id = runner.items()[0]!.id, seen = [everywhere(w, runner)];
+        expect([w.held.get(`deploy/plan/${id}`)?.includes(START), runner.items()[0]!.plan.steps[0]!.shows]).toEqual([true, [{ what: 'start', value: null, hidden: 'looks', from: null }]]);
+        w.cloud.answer = () => { seen.push(everywhere(w, runner)); return 200; };
+        runner.approve(id, person); await runner.quiet('tgt-1');
+        seen.push(everywhere(w, runner));
+        expect([runner.items()[0]!.state, got]).toEqual(['done', [JSON.stringify({ run: START, script: `cd app; ${START}` })]]);
+        expect(seen).toHaveLength(3);
+        for (const text of seen) { expect(text).not.toContain(KEY); expect(text).not.toContain(OTHER); }
+        // Nothing can be asked about it any more.
+        expect(apartOf(w)).toEqual([]);
+    });
+    it('after a restart it is approved as it was, and is sent whole', async () => {
+        const w = world(withKey()); await (await w.start()).propose(ask(be({ start: START }), person));
+        const next = world({ ...withKey(), dir: w.dir, held: w.held }), runner = await next.start(), got = sends(next);
+        expect(runner.approve(runner.items()[0]!.id, person)).toEqual({ ok: true }); await runner.quiet('tgt-1');
+        expect([runner.items().map((i) => i.state), got]).toEqual([['done'], [JSON.stringify({ run: START, script: `cd app; ${START}` })]]);
+    });
+    it('with another key in the command it is another plan', async () => {
+        const w = world(withKey()), runner = await w.start(), marks: string[] = [];
+        for (const key of [KEY, OTHER]) { await runner.propose(ask(be({ start: `node x --token ${key}` }), person)); marks.push(runner.items().at(-1)!.plan.hash); }
+        expect(new Set(marks).size).toBe(2);
+        // The newer one stands for the older one, whose text goes with it.
+        expect([runner.items().length, apartOf(w)]).toEqual([1, [`deploy/plan/${runner.items()[0]!.id}`]]);
+    });
+    it('the person says no: the keychain has nothing of it any more', async () => {
+        const w = world(withKey()), runner = await w.start(); await runner.propose(ask(be({ start: START }), person));
+        await runner.reject(runner.items()[0]!.id, person);
+        expect([runner.items(), apartOf(w)]).toEqual([[], []]);
+    });
+    it('the keychain takes nothing: there is no such plan, and it says why in plain words', async () => {
+        const w = world(withKey()), runner = await w.start(); await w.sessions.ready(); w.lock.closed = true;
+        const open = w.accounts.forWorkspace('ws-1').length, done = await runner.propose(ask(be({ start: START }), person));
+        expect([open, done, runner.items()]).toEqual([1, { kind: 'refused', reason: 'A command or field here has a key in it. Genie keeps keys only in this computer’s keychain, and that does not take it now. Nothing was done.' }, []]);
+        // CONTROL: one without a key in it waits as ever.
+        expect((await runner.propose(ask(be({ start: 'node server.js' }), person))).kind).toBe('waiting');
+        expect(existsSync(join(w.dir, 'items.json')) && readFileSync(join(w.dir, 'items.json'), 'utf8').includes(KEY)).toBe(false);
+    });
+    it.each([['does not answer', (w: ReturnType<typeof world>) => { w.lock.closed = true; }, 'does not give it now. Try again.'], ['has it no more', (w: ReturnType<typeof world>) => { for (const n of apartOf(w)) w.held.delete(n); }, 'is not in this computer’s keychain any more.']])('approved while the keychain %s: nothing is sent, and it waits and says so', async (_what, goes, words) => {
+        const w = world(withKey()), runner = await w.start(); await runner.propose(ask(be({ start: START }), person)); goes(w);
+        runner.approve(runner.items()[0]!.id, person); await runner.quiet('tgt-1');
+        expect([w.cloud.sent, runner.items()[0]]).toMatchObject([[], { state: 'waiting', said: expect.stringContaining(words) as string }]);
+    });
+    it('a field of a wanted database that holds a key is kept apart too', async () => {
+        const w = world({ steps: () => [step('create', { kind: 'database', name: 'orders' }, { with: { admin: KEY }, gives: [{ of: 'field', field: 'admin', resource: 'orders' }] })] }), runner = await w.start();
+        await runner.propose(ask(be({ resources: [{ kind: 'database', name: 'orders', fields: { admin: KEY } }] }), person));
+        expect(everywhere(w, runner)).not.toContain(KEY);
+        expect(apartOf(w)).toHaveLength(1);
+    });
+    it('what the provider says of it is without the command', async () => {
+        const w = world(withKey()), runner = await w.start(); await runner.propose(ask(be({ start: 'run --password hunter-seven' }), person));
+        w.sessions.apply = (async () => ({ ok: false, why: 'refused', reason: 'Cannot start: run --password hunter-seven', made: 'nothing' })) as unknown as typeof w.sessions.apply;
+        runner.approve(runner.items()[0]!.id, person); await runner.quiet('tgt-1');
+        expect(runner.items()[0]!.state).toBe('failed');
+        expect(everywhere(w, runner)).not.toContain('hunter-seven');
     });
 
     it.each<[string, Partial<TargetSpec>, ProviderStep['with']]>([
