@@ -99,7 +99,7 @@ export interface ThreadSearchState {
 }
 
 /** What the expand shows of a decided question: the record's fields the person reads. */
-export type QuestionRecordView = Pick<AskedRecord, 'id' | 'agentName' | 'askedAt' | 'at' | 'outcome' | 'questions' | 'selections' | 'notes' | 'note'>;
+export type QuestionRecordView = Pick<AskedRecord, 'id' | 'agentName' | 'askedAt' | 'at' | 'outcome' | 'questions' | 'selections' | 'notes' | 'note' | 'images'>;
 
 /** One question id's expand: loading, read, no record kept, or failed. */
 export type QuestionState =
@@ -189,7 +189,7 @@ function marked(text: string, query: string): ReactNode[] {
 }
 
 /** A decided question, as it was asked: every question, every option (chosen ones marked), the notes. */
-function questionPanel(id: string, state: QuestionState | undefined, onRetry: ((id: string) => void) | undefined): ReactNode {
+export function questionPanel(id: string, state: QuestionState | undefined, onRetry: ((id: string) => void) | undefined): ReactNode {
     return (
         <div data-question-panel={id} className="flex flex-col gap-3 rounded-md border border-[var(--border-1)] bg-[var(--bg-2)] px-3 py-2">
             {state === undefined || state.status === 'loading' ? (
@@ -213,6 +213,7 @@ function questionPanel(id: string, state: QuestionState | undefined, onRetry: ((
                     {state.record.questions.map((q, i) => {
                         const chosen = state.record.selections[i] ?? [];
                         const note = (state.record.notes[i] ?? '').trim();
+                        const images = state.record.images?.[i] ?? 0;
                         const multi = q.multiSelect === true;
                         return (
                             <div key={i} data-question-item={i} className="flex flex-col gap-1">
@@ -241,6 +242,12 @@ function questionPanel(id: string, state: QuestionState | undefined, onRetry: ((
                                     <div data-question-note="" className="flex items-start gap-1.5 text-[12px] text-[var(--fg-2)]">
                                         <span className="mt-0.5 inline-flex text-[var(--fg-4)]"><Icon name="sticky-note" size="xs" /></span>
                                         <span className="whitespace-pre-wrap break-words">{note}</span>
+                                    </div>
+                                ) : null}
+                                {images > 0 ? (
+                                    <div data-question-images={images} className="flex items-start gap-1.5 text-[12px] text-[var(--fg-2)]">
+                                        <span className="mt-0.5 inline-flex text-[var(--fg-4)]"><Icon name="image" size="xs" /></span>
+                                        <span>{`${chosen.length > 0 || note ? 'With' : 'Answered with'} ${images === 1 ? 'an image' : `${images} images`}, sent to the agent`}</span>
                                     </div>
                                 ) : null}
                             </div>
