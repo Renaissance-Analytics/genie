@@ -2,6 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import type { AgentRow } from '../src/core/dashboard-view.js';
 import type { DeckItem } from '../src/core/deck.js';
 import { hostsApprovalDeckItem } from '../src/core/hosts-approval.js';
 import { remoteOffer } from '../src/core/protocol-version.js';
