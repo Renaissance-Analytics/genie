@@ -24,7 +24,7 @@ const rows = [
 ] as const;
 type Row = (typeof rows)[number];
 type Peer = 'remote owner' | 'relay owner' | 'phone owner' | 'workspace guest' | 'readonly guest';
-const owner: PreAuth = { kind: 'relay', label: 'relay owner', isOwner: true, workspaceId: null, readonly: false };
+const owner: PreAuth = { kind: 'relay', label: 'relay owner', isOwner: true, station: 'ws_laptop', workspaceId: null, readonly: false };
 let dir: string, devices: DeviceStore;
 const clients: RemoteClient[] = [];
 const ports: Array<() => void> = [];
