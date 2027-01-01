@@ -363,7 +363,7 @@ probe "the-trust-set-is-the-machines" src/main/host-https-fetch.ts \
     test/host-https-fetch.test.ts "a CA in the OS store answers"
 
 probe "a-redirect-is-refused" src/main/host-https-fetch.ts \
-    "            if (status >= 300 && status < 400) {" "            if (status === 999) {" \
+    "            if (status >= 300 && status < 400 && !options.redirectAsAnswer) {" "            if (status === 999) {" \
     test/host-https-fetch.test.ts "a redirect is REFUSED"
 
 probe "only-https" src/main/host-https-fetch.ts \
@@ -695,7 +695,7 @@ probe "an-answer-ends-the-count" src/main/windows-helper.ts \
 
 # What may reach a shell line
 probe "a-hostile-path-is-refused" src/main/login-host.ts \
-    "        if (binary !== null && !quotable(binary)) return" "        if (false) return" \
+    "    if (binary !== null && !quotable(binary, ports.platform)) return" "    if (false) return" \
     test/shell-line-callers.test.ts "a quote that closes them"
 
 probe "a-hostile-provider-is-refused" src/main/login-host.ts \

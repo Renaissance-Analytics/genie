@@ -12,6 +12,7 @@ import { placesTaken, type AgentStart } from './agent-start.js';
 import type { SessionHost } from './session-host.js';
 import type { SettingsStore } from './settings-store.js';
 import { startForWork } from './start-on-demand.js';
+import { STOPPED_BY_PERSON } from './stopped-by-person.js';
 import { startRefusal } from './workspace-ops-host.js';
 import type { HeldWakes } from './update-hold.js';
 
@@ -26,7 +27,7 @@ import type { HeldWakes } from './update-hold.js';
  * since the host began, a woken agent has the host's environment only.
  */
 /** What the host's wake did for one agent (Tynn #860): started it, found it running, or why it would not. */
-export type HostWake = { readonly ok: true; readonly started: boolean } | { readonly ok: false; readonly reason: string; readonly name?: string };
+export type HostWake = { readonly ok: true; readonly started: boolean } | { readonly ok: false; readonly reason: string; readonly name?: string; /** Only the person starts it again (Tynn #1771): what came waits for that. */ readonly stoppedByPerson?: true };
 
 /** The ports the host's one wake needs. */
 export interface HostWakePorts {
@@ -35,6 +36,8 @@ export interface HostWakePorts {
     readonly settings: Pick<SettingsStore, 'snapshotFor'>;
     readonly osaDir: string;
     readonly safeMode?: () => boolean;
+    /** The person stopped it (Tynn #1771): nothing but the person starts it. */
+    readonly stoppedByPerson?: (agentId: string) => boolean;
     /** About to start: it holds a place under the workspace's limit too (Tynn #1277). */
     readonly starting?: (agentId: string) => boolean;
 }
@@ -57,6 +60,8 @@ export function hostAgentWake(p: HostWakePorts): (agentId: string) => Promise<Ho
         if (!p.registry.mailParticipantVisible(agentId)) return { ok: false, reason: 'its workspace is hibernating, so nothing is started' };
         const record = p.registry.find(agentId);
         if (!record) return { ok: false, reason: 'no such agent' };
+        // Stopped by the person (Tynn #1771): what came for it waits until the person starts it.
+        if (p.stoppedByPerson?.(record.id) === true && p.host.probe(record.id as AgentId)?.running !== true) return { ok: false, name: record.name, reason: STOPPED_BY_PERSON, stoppedByPerson: true };
         // SAFE MODE (Tynn #386): no stopped agent is started by itself. A running one (the person started it) is reached as ever.
         if (p.safeMode?.() === true && p.host.probe(record.id as AgentId)?.running !== true) {
             return { ok: false, name: record.name, reason: 'Genie is in safe mode, so nothing is started by itself' };
@@ -87,6 +92,8 @@ export function wireHostMailWake(p: {
     readonly issueWatch?: IssueWatchQueue;
     /** SAFE MODE (Tynn #386): while on, no stopped agent is started for its mail or IssueWatch's push; the notice waits. */
     readonly safeMode?: () => boolean;
+    /** The person stopped it (Tynn #1771): its mail waits until the person starts it. */
+    readonly stoppedByPerson?: (agentId: string) => boolean;
     /** An update waits: nothing is started for mail, and who it came for is started after it (Tynn #1535). */
     readonly held?: HeldWakes;
 }): () => void {

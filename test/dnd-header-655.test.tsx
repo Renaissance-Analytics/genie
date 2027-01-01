@@ -12,6 +12,7 @@ import { EMPTY_FEATURES, type FeatureAction, type FeatureData } from '../src/ren
 import { ICON_NAMES, registerAppIcons } from '../src/renderer/icons.js';
 import { Shell } from '../src/renderer/Shell.js';
 import { control } from './helpers/control-markup.js';
+import { fancyPaint, paintOf } from './helpers/fancy-paint.js';
 
 /**
  * DO NOT DISTURB IS A TOGGLE IN THE APP HEADER, AND IT'S OBVIOUS WHEN IT'S ON (Tynn #655). The owner: "it should be obvious
@@ -90,7 +91,8 @@ describe('the header control', () => {
         expect(c!.open).toContain('data-dnd="on"');
         expect(c!.open).toContain('aria-pressed="true"');
         expect(c!.open).toContain('aria-label="Do not disturb is on"');
-        expect(c!.open).toMatch(/bg-\[var\(--warning\)\]/);
+        // Fancy's own amber, its dark glyph with it: a class over a ghost kept the ghost's soft glyph (Tynn #1720).
+        expect(paintOf(c!.open)).toEqual(fancyPaint('amber', 'xs'));
         expect(c!.inner).toContain('<svg');
         expect(c!.inner).toContain('data-dnd-icon="bell-off"');
     });
@@ -101,7 +103,7 @@ describe('the header control', () => {
         expect(c).not.toBeNull();
         expect(c!.open).toContain('data-dnd="off"');
         expect(c!.open).toContain('aria-pressed="false"');
-        expect(c!.open).not.toMatch(/bg-\[var\(--warning\)\]/);
+        expect(c!.open).not.toMatch(/bg-(?:amber|\[var\(--warning\)\])/);
         expect(c!.inner).toContain('data-dnd-icon="bell"');
         expect(c!.inner).toContain('<svg');
     });

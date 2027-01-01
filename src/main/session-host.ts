@@ -23,6 +23,7 @@ import { askedLine, askWords, BringBack, GO_ON, leftOpen, lostWords, mergeCut, n
 import { cutWork, cutWorkWords, onlyTheTurn, type CutWork, type MoveCut, waitedFor } from '../core/cut-work.js';
 import { agentActionOf, type AgentActionKind } from '../core/agent-actions.js';
 import { RateLimitGate, type GateView, type LimitReading } from '../core/rate-limit-gate.js';
+import { timeOrDate } from '../core/clock-words.js';
 import { resetsIn, type Headroom, type LimitWindow, type ReadingStamp, type RefusedWindow } from '../core/headroom.js';
 import type { SaveNote } from '../core/save-note.js';
 import type { McpServerReport } from '../core/mcp-missing.js';
@@ -1489,8 +1490,7 @@ export class SessionHost {
         const name = provider.charAt(0).toUpperCase() + provider.slice(1);
         const at = view.state === 'paused' ? view.resumeAtMs : view.state === 'retrying' ? view.nextTryAtMs : null;
         if (at === null) return `Held: the ${name} login needs you before it can go on${view.state === 'needs-person' && view.message ? ` (${view.message})` : ''}. Genie starts this agent once it is sorted.`;
-        const clock = new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-        return `Held: the ${name} login is at its rate limit. Genie resumes this agent at ${clock} (${resetsIn(at, now).replace(/^resets/, 'resumes')}); Resume now starts it at once.`;
+        return `Held: the ${name} login is at its rate limit. Genie resumes this agent at ${timeOrDate(at, now)} (${resetsIn(at, now).replace(/^resets/, 'resumes')}); Resume now starts it at once.`;
     }
 
     #holdLogin(login: Login): void {
@@ -1640,6 +1640,14 @@ export class SessionHost {
     goesOn(): { readonly ids: AgentId[]; readonly midTurn: AgentId[] } {
         const ids = [...new Set([...this.#running.keys(), ...this.#startsAgain.keys()])];
         return { ids, midTurn: ids.filter((id) => this.#running.has(id) ? this.inTurn(id) : this.#startsAgain.get(id)?.cut === true) };
+    }
+
+    /** Of an agent that was stopped (Tynn #1771): its run is not over yet, or it left programs running, by name; `null` = it is over. */
+    endingOf(agentId: AgentId): { readonly left?: string } | null {
+        if (this.#running.has(agentId)) return null;
+        if (this.#ending.has(agentId)) return {};
+        const left = this.#leftovers.get(agentId);
+        return left ? { left: `${left.slice(0, 3).map((p) => `${p.name} (${p.pid})`).join(', ')}${left.length > 3 ? ` and ${left.length - 3} more` : ''}` } : null;
     }
 
     /** Whether this agent has a run: one that is up, ending, or that left processes (Tynn #1526). */
@@ -4887,7 +4895,8 @@ export class SessionHost {
             if (between) this.#stopBetween(agentId, between, cutting);
             // Both may hold: ended for a new setting, and an update began before its new run.
             const waited = this.#stopInWait(agentId), taken = !between && this.#takenOver(agentId);
-            return waited || taken || (this.#waitingStarts?.stop(agentId) ?? false) || between !== undefined;
+            const left = options.again !== true && options.ending !== true && this.#endLeft(agentId);
+            return waited || taken || (this.#waitingStarts?.stop(agentId) ?? false) || between !== undefined || left;
         }
         // Started again after an update that was called off, and stopped before it was handed what was kept.
         if (options.ending !== true && options.ready !== true && !(options.again === true && this.#shutdownPending) && !this.#moving.has(agentId) && this.#endedReady.delete(agentId)) void this.#keptBecomes(agentId, 'undelivered').catch(() => undefined);
@@ -4949,6 +4958,37 @@ export class SessionHost {
         }
         if (this.#shutdownPending) this.#againAfterUpdate(agentId);
         this.#emit(agentId);
+        return true;
+    }
+
+    /** Stop pressed again on one whose last stop left programs running (Tynn #1771): those are ended again, each only if it is still the same one. */
+    #endLeft(agentId: AgentId): boolean {
+        const left = this.#leftovers.get(agentId);
+        if (!left || this.#ending.has(agentId)) return false;
+        const tree = this.#processTree ?? systemProcessTree;
+        const look = async (): Promise<readonly ProcessInfo[] | null> => (tree.read ? tree.read().catch(() => null) : tree.snapshot());
+        const ending = (async (): Promise<StopVerdict> => {
+            let still: readonly ProcessInfo[] = left;
+            for (let attempt = 0; attempt < 4; attempt += 1) {
+                const now = await look();
+                if (now === null) break;
+                still = stillRunning(left, now);
+                if (still.length === 0) return { verified: true, ended: left.length };
+                if (attempt === 3) break;
+                if (tree.reap) await tree.reap(still, now); else tree.killTree(still, now);
+                await new Promise((r) => setTimeout(r, 250));
+            }
+            return { verified: false, reason: `Still running after the stop: ${describeProcesses(still)}.`, survivors: still };
+        })().catch((): StopVerdict => ({ verified: false, reason: 'They could not be ended.', survivors: left }));
+        this.#ending.set(agentId, ending);
+        this.#emit(agentId);
+        void ending.then((verdict) => {
+            this.#ending.delete(agentId);
+            this.#verdicts.set(agentId, verdict);
+            if (verdict.verified) { this.#leftovers.delete(agentId); this.#stoppingIn.delete(agentId); }
+            else this.#leftovers.set(agentId, verdict.survivors);
+            this.#emit(agentId);
+        });
         return true;
     }
 
