@@ -268,7 +268,7 @@ export interface ShellProps {
     /** How often the page already shown was asked for again: a link to a file at its line goes there once more (Tynn #1543). */
     pageAsked?: number | undefined;
     /** What became of the message (core/chat-send.ts): the chat's composer keeps a failed one (react-fancy 5.70). */
-    onSend: (agentId: string, text: string, attachments?: readonly Attachment[], sendId?: string) => void | Promise<ChatSendOutcome>;
+    onSend: (agentId: string, text: string, attachments?: readonly Attachment[], sendId?: string, machine?: string) => void | Promise<ChatSendOutcome>;
     /** What this window sent and the host's rows do not have yet (Tynn #1718). */
     chatSends?: import('../core/send-grace.js').SendGrace | undefined;
     /**
@@ -1731,7 +1731,7 @@ function ShellBody({
                         scope={scope}
                         // The chat the message was TYPED in (genie#1261): each chat keeps its own composer.
                         sends={chatSends}
-                        onSend={(text, attachments, agentId, sendId) => (scope.kind !== 'blocked' ? onSend(agentId || chatThread?.agentId || '', text, attachments, sendId) : Promise.resolve<ChatSendOutcome>({ kind: 'failed', reason: scope.reason }))}
+                        onSend={(text, attachments, agentId, sendId, machine) => (scope.kind !== 'blocked' ? onSend(agentId || chatThread?.agentId || '', text, attachments, sendId, machine) : Promise.resolve<ChatSendOutcome>({ kind: 'failed', reason: scope.reason }))}
                         // A file the chat names opens in ITS agent's workspace, the tree revealed (core/chat-file-links.ts).
                         {...(chatWorkspaceId ? { onOpenFile: (path: string, line: number | null) => onNavigate(openFileRoute(chatWorkspaceId, path, line)) } : {})}
                         // An agent or workspace pill opens it — on the person's click only (genie#1263, genie#1265).

@@ -258,6 +258,8 @@ export interface GenieBridge {
     questionAnswers?: import('./kept-answers.js').AnswersPort;
     /** What is typed in a form and not saved, kept on this device (Tynn #1287). A preload before it has none. */
     formDrafts?: import('./kept-forms.js').FormsPort;
+    /** What was sent and its host does not have yet, kept on this device (Tynn #1718; main/unsent-store.ts). A preload before it has none. */
+    unsentMessages?: import('../core/unsent.js').UnsentPort;
     /** Workbooks read in a process of their own (Tynn #1660; main/workbook-reads.ts). Absent in a browser. */
     workbooks?: import('../core/workbook-read.js').WorkbookReader;
     /** What is typed in a file and not saved, kept on this device (Tynn #1360; main/unsaved-file-store.ts). */

@@ -931,6 +931,8 @@ export function chatSendFor(agent: { fidelity: Fidelity; workspaceId: string; pr
 /** A message the renderer could not deliver: the agent was not running. Kept, never dropped (§4.4). */
 export interface Draft {
     id: string;
+    /** The machine its agent is on ('' or absent = this one). */
+    machine?: string;
     agentId: string;
     text: string;
     /** When you sent it — a real time, the renderer's own clock. */
@@ -949,7 +951,8 @@ export interface Draft {
  * they wrote — so it stays until it is sent or discarded.
  */
 export function withDrafts<T extends { agentId: string; messages: readonly ChatMessage[] }>(thread: T, drafts: readonly Draft[], opts: { running?: boolean } = {}): T {
-    const mine = drafts.filter((d) => d.agentId === thread.agentId).sort((a, b) => a.at - b.at);
+    // One the host has after all is its row.
+    const mine = drafts.filter((d) => d.agentId === thread.agentId && !thread.messages.some((m) => m.sendId === d.id)).sort((a, b) => a.at - b.at);
     if (mine.length === 0) return thread;
     const pending = mine.map((d): ChatMessage => ({
         id: d.id, who: 'you', from: 'you', text: d.text, delivered: false, at: d.at, resend: opts.running === true ? 'send' : 'restart',

@@ -19,8 +19,12 @@ import { newSendId } from './send-id.js';
  *
  * AND KEPT UNTIL THE CHAT HAS IT (Tynn #1718). An answer that it was sent does not end it: the host's row is in the next picture of the
  * agent, which may take a while. It stays here, drawn in the thread (core/sent-rows.ts), until that row is seen (`arrived`). One that was
- * refused stays with the reason, to be sent again or taken back; one that waits (`waiting`) says what for. A send that tells no outcome
- * is over when it ends; one that fails with an error was refused.
+ * refused stays with the reason, to be sent again or taken back. A send that tells no outcome is over when it ends; one that fails with an
+ * error was refused. All that time it is on this device's disk too (`keep`, core/unsent.ts).
+ *
+ * IN THE ORDER PRESSED (Tynn #1718). A message with files takes as long as its files take, so what was pressed after it waits until the host
+ * has answered it: `behind`, which can still be taken back. Words alone need no such wait: they leave at once, one after the other. One
+ * pressed while an earlier one can still be taken back waits out the same seconds.
  *
  * PURE: timers and the clock are injected.
  */
@@ -35,9 +39,13 @@ export interface HeldSend {
     readonly until: number;
     /** It has gone to the host and the answer is not back: drawn, with nothing left to undo. */
     readonly sending: boolean;
-    /** What the host said: it has it, it waits for something there, or it was not sent. Absent = nothing yet. */
-    readonly stage?: 'sent' | 'waiting' | 'refused' | undefined;
-    /** Why it waits, or was not sent. */
+    /** It goes once the one with files before it has been answered: nothing of it has left. */
+    readonly behind?: true | undefined;
+    /** It has been handed over: from here on it may have arrived. Until then its files are read. */
+    readonly left?: true | undefined;
+    /** What the host said: it has it, or it was not sent. Absent = nothing yet. */
+    readonly stage?: 'sent' | 'refused' | undefined;
+    /** Why it was not sent. */
     readonly reason?: string | undefined;
     /** Not sent because its agent is held, and starts by itself (core/start-refused.ts). */
     readonly startHeld?: true | undefined;
@@ -49,6 +57,8 @@ export interface HeldSend {
     readonly pressedAt?: number | undefined;
     /** The composer's draft as it was sent (text, pills, attachments): what an unsend puts back. Absent: the text alone. */
     readonly draft?: ChatDraft | null | undefined;
+    /** The machine its agent is on ('' = this one): it goes to no other. */
+    readonly machine?: string | undefined;
     /** The files picked with it (react-fancy `PromptAttachment`s): what goes when the window ends. */
     readonly attachments?: readonly HeldFile[] | undefined;
 }
@@ -60,7 +70,15 @@ export interface SendSeen {
     readonly same: readonly string[];
 }
 
-type Deliver = (h: HeldSend) => void | Promise<unknown>;
+/** Sends it. `leaves` is called as it is handed over: what ends before that has not been sent. */
+type Deliver = (h: HeldSend, leaves: () => void) => void | Promise<unknown>;
+
+/** Where messages are written down until their host has them (core/unsent.ts). */
+export interface SendKeep {
+    saved(h: HeldSend): void;
+    keptBack(id: string): void;
+    gone(id: string): void;
+}
 
 /** One file held with a message: react-fancy's `PromptAttachment`, by shape. */
 export interface HeldFile {
@@ -83,6 +101,9 @@ export interface SendGraceOptions {
     setTimer?: (fn: () => void, ms: number) => unknown;
     clearTimer?: (t: unknown) => void;
     newId?: () => string;
+    /** The machine all of these go to. */
+    machine?: string;
+    keep?: SendKeep;
 }
 
 /** A provider's command makes no message in the chat: from a host that does not say it ran, its copy goes after this. */
@@ -107,9 +128,18 @@ export class SendGrace {
     #items: HeldSend[] = [];
     readonly #timers = new Map<string, unknown>();
     readonly #listeners = new Set<() => void>();
+    readonly #machine: string | undefined;
+    readonly #keep: SendKeep | undefined;
+    /** As each was last written down. */
+    readonly #written = new Map<string, HeldSend>();
+    /** What goes, in that order, until it is answered; and which of them are on their way. */
+    #line: string[] = [];
+    readonly #out = new Set<string>();
 
     constructor(send: Deliver, options: SendGraceOptions = {}) {
         this.#send = send;
+        this.#machine = options.machine;
+        this.#keep = options.keep;
         this.#newId = options.newId ?? newSendId;
         this.#ms = options.ms ?? UNDO_SEND_MS;
         this.#now = options.now ?? Date.now;
@@ -118,29 +148,58 @@ export class SendGrace {
     }
 
     hold(chat: string, text: string, more: HoldMore = {}): HeldSend {
-        const h = this.#add(chat, text, more, this.#ms);
-        this.#timers.set(h.id, this.#setTimer(() => this.#go(h.id), this.#ms));
-        this.#changed();
-        return h;
+        return this.#wait(this.#add(chat, text, more, this.#ms), this.#ms);
     }
 
-    /** Send it at once: what an idle agent is sent, drawn from the press on as a held one is. */
+    /** Send it at once: what an idle agent is sent, drawn from the press on as a held one is. After one that still waits, with that one. */
     send(chat: string, text: string, more: HoldMore = {}): HeldSend {
-        const h = this.#add(chat, text, more, 0);
+        const before = this.#items.findLast((x) => x.chat === chat && waits(x));
+        const ms = before ? Math.max(0, before.until - this.#now()) : 0;
+        const h = this.#add(chat, text, more, ms);
+        if (before) return this.#wait(h, ms);
         this.#go(h.id);
         return h;
     }
 
+    #wait(h: HeldSend, ms: number): HeldSend {
+        this.#timers.set(h.id, this.#setTimer(() => {
+            // Those before it whose time is up too, whichever timer comes first.
+            for (const x of this.#items.filter((o) => o.chat === h.chat && waits(o) && o.until <= h.until)) this.#go(x.id);
+        }, ms));
+        this.#changed();
+        return h;
+    }
+
+    /** What was unsent when the page went (core/unsent.ts), before what is here. */
+    restore(sends: readonly HeldSend[]): void {
+        const back = sends.filter((x) => !this.#items.some((o) => o.id === x.id));
+        if (back.length === 0) return;
+        this.#items = [...back.map((x) => (this.#machine === undefined ? x : { ...x, machine: this.#machine })), ...this.#items];
+        this.#changed();
+    }
+
+    /** The host has it, by another way than from here (a kept one sent by the chat's Restart): drawn until its row is there. */
+    hostHas(id: string, chat: string, text: string, more: Pick<HoldMore, 'seen' | 'attachments'> = {}): void {
+        if (this.#items.some((x) => x.id === id)) return;
+        this.#items = [...this.#items, { ...this.#made(id, chat, text, more, 0), stage: 'sent' }];
+        this.#changed();
+    }
+
     #add(chat: string, text: string, more: HoldMore, ms: number): HeldSend {
-        const h: HeldSend = {
-            id: this.#newId(), chat, text, until: this.#now() + ms, sending: false, pressedAt: this.#now(),
+        const h = this.#made(this.#newId(), chat, text, more, ms);
+        if (more.deliver) this.#delivers.set(h.id, more.deliver);
+        this.#items = [...this.#items, h];
+        return h;
+    }
+
+    #made(id: string, chat: string, text: string, more: HoldMore, ms: number): HeldSend {
+        return {
+            id, chat, text, until: this.#now() + ms, sending: false, pressedAt: this.#now(),
+            ...(this.#machine === undefined ? {} : { machine: this.#machine }),
             ...(more.seen ? { seen: more.seen } : {}),
             ...(more.draft ? { draft: more.draft } : {}),
             ...(more.attachments && more.attachments.length > 0 ? { attachments: more.attachments } : {}),
         };
-        if (more.deliver) this.#delivers.set(h.id, more.deliver);
-        this.#items = [...this.#items, h];
-        return h;
     }
 
     /**
@@ -156,36 +215,35 @@ export class SendGrace {
 
     /** Esc (Tynn #1029): take back the NEWEST message of this chat still waiting, or `null` when none is. */
     unsendLatest(chat: string): HeldSend | null {
-        const h = this.#items.filter((x) => x.chat === chat && !x.sending && x.stage === undefined).at(-1);
+        const h = this.#items.findLast((x) => x.chat === chat && !x.sending && x.stage === undefined);
         return h ? this.undo(h.id) : null;
     }
 
     /** Send it now, without waiting out the window; one that was refused, once more. `false` when it is not held. */
     sendNow(id: string, deliver?: Deliver): boolean {
-        if (!this.#items.some((x) => x.id === id && !x.sending && (x.stage === undefined || x.stage === 'refused'))) return false;
+        if (!this.#items.some((x) => x.id === id && !x.behind && !x.sending && (x.stage === undefined || x.stage === 'refused'))) return false;
         if (deliver) this.#delivers.set(id, deliver);
+        const at = this.#items.findIndex((x) => x.id === id), h = this.#items[at]!;
+        // What was pressed before it goes before it.
+        if (waits(h)) for (const x of this.#items.slice(0, at).filter((o) => o.chat === h.chat && waits(o))) this.#go(x.id);
         this.#go(id);
         return true;
     }
 
     /** Send everything still held, in order (the chat is going away: nothing typed is lost). */
     flush(): void {
-        for (const h of this.#items.filter((x) => !x.sending && x.stage === undefined)) this.#go(h.id);
+        for (const h of this.#items.filter(waits)) this.#go(h.id);
     }
 
     /** What the chat showed as it went (`send` functions call this first: it may have changed since the press). */
     note(id: string, seen: SendSeen): void {
         this.#items = this.#items.map((x) => (x.id === id ? { ...x, seen } : x));
+        this.#write();
     }
 
     /** The host's rows of these are in the chat: the copies go. */
     arrived(ids: Iterable<string>): void {
         this.#drop(ids);
-    }
-
-    /** What the host says of one later: it waits there, for this reason; `null` = no longer, it has it. */
-    waits(id: string, reason: string | null): void {
-        this.#set(id, reason === null ? { stage: 'sent', reason: undefined } : { stage: 'waiting', reason });
     }
 
     held(chat?: string): readonly HeldSend[] {
@@ -197,32 +255,58 @@ export class SendGrace {
         return () => { this.#listeners.delete(fn); };
     }
 
+    /** It goes now, or as soon as the one with files before it is answered. */
     #go(id: string): void {
-        const h = this.#items.find((x) => x.id === id && !x.sending);
+        const h = this.#items.find((x) => x.id === id && !x.sending && !x.behind);
         if (!h) return;
         this.#stopTimer(id);
-        const { stage: _stage, reason: _reason, startHeld: _held, unknown: _unknown, ...plain } = h;
-        const going: HeldSend = { ...plain, sending: true };
+        const { stage: _stage, reason: _reason, startHeld: _held, unknown: _unknown, left: _left, ...plain } = h;
+        this.#items = this.#items.map((x) => (x.id === id ? { ...plain, behind: true } : x));
+        this.#line.push(id);
+        this.#pass(h.chat);
+        this.#changed();
+    }
+
+    /** Lets go what may go of this chat. */
+    #pass(chat: string): void {
+        for (const id of [...this.#line]) {
+            const h = this.#items.find((x) => x.id === id);
+            if (h?.chat !== chat || !this.#line.includes(id)) continue;
+            if (!this.#out.has(id)) this.#leave(h);
+            if ((h.attachments?.length ?? 0) > 0 && this.#line.includes(id)) return;
+        }
+    }
+
+    #leave(h: HeldSend): void {
+        const id = h.id, { behind: _behind, ...plain } = h, going: HeldSend = { ...plain, sending: true };
+        this.#out.add(id);
         this.#items = this.#items.map((x) => (x.id === id ? going : x));
         this.#changed();
+        const answered = (): void => { this.#out.delete(id); this.#line = this.#line.filter((x) => x !== id); };
         const done = (outcome?: unknown): void => {
-            const o = (outcome ?? {}) as Partial<{ kind: ChatSendOutcome['kind']; reason: string; held: true; unknown: true }>;
-            if (o.kind === 'failed') { this.#set(id, { sending: false, stage: 'refused', reason: o.reason ?? '', ...(o.held ? { startHeld: true } : {}), ...(o.unknown ? { unknown: true } : {}) }); return; }
-            if (o.kind === 'waiting') { this.#set(id, { sending: false, stage: 'waiting', reason: o.reason ?? '' }); return; }
-            // `kept`: the thread has it as not delivered. No outcome: nothing more will be heard of it.
-            if (o.kind !== 'sent') { this.#drop([id]); return; }
-            this.#set(id, { sending: false, stage: 'sent' });
-            if (h.text.trim().startsWith('/')) this.#timers.set(id, this.#setTimer(() => this.#drop([id]), COMMAND_SHOWN_MS));
+            answered();
+            this.#settle(h, (outcome ?? {}) as Outcome);
+            this.#pass(h.chat);
         };
         let result: void | Promise<unknown>;
         try {
-            result = (this.#delivers.get(id) ?? this.#send)(going);
+            result = (this.#delivers.get(id) ?? this.#send)(going, () => this.#set(id, { left: true }));
         } catch (error) {
             done({ kind: 'failed', reason: errorWords(error) });
             return;
         }
         if (result && typeof (result as Promise<unknown>).then === 'function') (result as Promise<unknown>).then(done, (error: unknown) => done({ kind: 'failed', reason: errorWords(error) }));
         else done();
+    }
+
+    #settle({ id, text }: HeldSend, o: Outcome): void {
+        if (o.kind === 'failed') { this.#set(id, { sending: false, stage: 'refused', reason: o.reason ?? '', ...(o.held ? { startHeld: true } : {}), ...(o.unknown ? { unknown: true } : {}) }); return; }
+        // The thread has it as not delivered, and so has the disk.
+        if (o.kind === 'kept') { this.#written.delete(id); this.#keep?.keptBack(id); }
+        // No outcome: nothing more will be heard of it.
+        if (o.kind !== 'sent') { this.#drop([id]); return; }
+        this.#set(id, { sending: false, stage: 'sent' });
+        if (text.trim().startsWith('/')) this.#timers.set(id, this.#setTimer(() => this.#drop([id]), COMMAND_SHOWN_MS));
     }
 
     #set(id: string, change: Partial<HeldSend>): void {
@@ -234,8 +318,11 @@ export class SendGrace {
     #drop(ids: Iterable<string>): void {
         const gone = new Set(ids), left = this.#items.filter((x) => !gone.has(x.id));
         if (left.length === this.#items.length) return;
-        for (const id of gone) { this.#stopTimer(id); this.#delivers.delete(id); }
+        const chats = new Set(this.#items.filter((x) => gone.has(x.id)).map((x) => x.chat));
+        for (const id of gone) { this.#stopTimer(id); this.#delivers.delete(id); this.#out.delete(id); }
+        this.#line = this.#line.filter((id) => !gone.has(id));
         this.#items = left;
+        for (const chat of chats) this.#pass(chat);
         this.#changed();
     }
 
@@ -245,10 +332,24 @@ export class SendGrace {
         this.#timers.delete(id);
     }
 
+    /** What changed since it was last written down. One the host has is not unsent any more. */
+    #write(): void {
+        if (!this.#keep) return;
+        const unsent = this.#items.filter((x) => x.stage !== 'sent'), here = new Set(unsent.map((x) => x.id));
+        for (const id of [...this.#written.keys()]) if (!here.has(id)) { this.#written.delete(id); this.#keep.gone(id); }
+        for (const h of unsent) if (this.#written.get(h.id) !== h) { this.#written.set(h.id, h); this.#keep.saved(h); }
+    }
+
     #changed(): void {
+        this.#write();
         for (const fn of this.#listeners) fn();
     }
 }
+
+/** What a send came to, as far as it is read here (core/chat-send.ts `ChatSendOutcome`, or nothing). */
+type Outcome = Partial<{ kind: ChatSendOutcome['kind']; reason: string; held: true; unknown: true }>;
+/** In the seconds it can be taken back. */
+const waits = (x: HeldSend): boolean => !x.sending && x.behind === undefined && x.stage === undefined;
 
 /** A key press, as React or the DOM hands it over. */
 export interface UnsendKey {
@@ -312,12 +413,4 @@ export function putBackUndone(
     handle?.setDraft(next, { focus });
     keep?.change(chat, next);
     return next;
-}
-
-/**
- * The window goes (a reload, a quit): what was refused and not sent again is back in its chat's kept draft, for the next one. What was sent
- * is not: the host has it, or may.
- */
-export function keepRefused(grace: Pick<SendGrace, 'held'>, keep: { initial: (chat: string) => ChatDraft | null | undefined; change: (chat: string, draft: ChatDraft) => void }): void {
-    for (const h of [...grace.held()].reverse()) if (h.stage === 'refused') putBackUndone(new Map(), h.chat, h.draft ?? h.text, false, { initial: (c) => keep.initial(c) ?? null, change: (c, d) => { keep.change(c, d); } });
 }

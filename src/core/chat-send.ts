@@ -6,7 +6,6 @@ import type { Attachment } from './prompt-content.js';
  *
  * - `sent`: the host took it — delivered, or queued for the current turn or a provider's resume (genie#1143/#1144,
  *   which the thread shows from the host's own record). The window's copy stays until that record is in the thread.
- * - `waiting`: the host has it and it waits there, for this reason. The copy says so.
  * - `kept`: the agent is not running. The window keeps it in the thread as not delivered, with the chat's Restart, which
  *   sends every such message in order (genie#1238).
  * - `failed`: nobody holds it — a refusal with a reason (a file the provider cannot take), an error, a window not
@@ -14,7 +13,7 @@ import type { Attachment } from './prompt-content.js';
  *
  * PURE: the host is reached through the ports.
  */
-export type ChatSendOutcome = { kind: 'sent' } | { kind: 'waiting'; reason: string } | { kind: 'kept' } | { kind: 'failed'; reason: string; /** Its agent is held and starts by itself (core/start-refused.ts). */ held?: true; /** Its answer was lost: it may have arrived. */ unknown?: true };
+export type ChatSendOutcome = { kind: 'sent' } | { kind: 'kept' } | { kind: 'failed'; reason: string; /** Its agent is held and starts by itself (core/start-refused.ts). */ held?: true; /** Its answer was lost: it may have arrived. */ unknown?: true };
 
 /** Where the composer sends (core/chat-view.ts `chatSendFor`). */
 export type ChatRoute = { kind: 'prompt' } | { kind: 'inbox'; to: string };

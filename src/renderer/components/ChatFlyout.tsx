@@ -311,7 +311,7 @@ export interface ChatFlyoutProps {
      * `agentId`: the chat the message was typed in (genie#1261) — each chat has its own composer, and reading the
      * attachments is async, so the chat on screen by the time it is sent may be another.
      */
-    onSend: (text: string, attachments?: readonly Attachment[], agentId?: string, sendId?: string) => void | Promise<ChatSendOutcome>;
+    onSend: (text: string, attachments?: readonly Attachment[], agentId?: string, sendId?: string, /** The machine its agent is on (core/send-grace.ts). */ machine?: string) => void | Promise<ChatSendOutcome>;
     /** What this window sent and the host's rows do not have yet (Tynn #1718). Its owner keeps it, so it outlives a chat that is closed or drawn elsewhere. */
     sends?: SendGrace | undefined;
     /** Absent = no close button (the doctor window: the chat is the page, not a panel). */
@@ -420,21 +420,19 @@ const browserStorage = (): Pick<Storage, 'getItem' | 'setItem'> | null => {
 /**
  * The composer's picks as bytes: react-fancy's `PromptAttachment` carries the `File` the person attached (5.10.0,
  * react-fancy#16). One restored from a kept draft before its File came back carries only its `ref` (genie#1261): its bytes
- * are read from Genie's draft store. One with neither cannot be sent, so it is named in the text that goes, rather than
- * vanishing.
+ * are read from Genie's draft store. One whose bytes are nowhere stops the message, which then says so: it never goes without it.
  */
 async function readAttachments(picked: readonly { name: string; file?: File; type?: string; ref?: string }[], readRef?: (ref: string | undefined) => Promise<Uint8Array | null>): Promise<Attachment[]> {
     return Promise.all(picked.map(async (a) => {
-        const bytes = a.file ? new Uint8Array(await a.file.arrayBuffer()) : ((await readRef?.(a.ref)) ?? new Uint8Array(0));
+        const bytes = a.file ? new Uint8Array(await a.file.arrayBuffer()) : await readRef?.(a.ref);
+        if (!bytes) throw new Error(`${a.name} could not be read. Press Edit and attach it again.`);
         return { name: a.name, type: a.file?.type ?? a.type ?? '', bytes };
     }));
 }
 
-/** A chat's send error set (`error`) or cleared (`null`); the same object when nothing changes. */
 /**
- * WHY A SEND WAS NOT SENT, SEEN (react-fancy 5.70.0): the composer kept the draft, and this line under it says why —
- * never a send that silently did nothing. react-fancy's own `role="alert"` is visually hidden and is the one announced,
- * so this line is not a second alert. Gone with the chat's next send. An agent HELD while its CLI is updated is no error
+ * WHY A MESSAGE WAS NOT SENT (Tynn #1718): under the message itself, which stays in the chat, and announced once as it comes
+ * (`role="alert"`; a hold is a `status`). Gone when the message is sent again, edited or removed. An agent HELD while its CLI is updated is no error
  * (Tynn #1159), but nothing sends the message later either: the line says it was not sent and must be sent again, and once
  * the agent runs (`started`) that it can go now, until the next send or until the draft is emptied. A hold that ended in a
  * real refusal (`startRefusal`) is red, with that reason.
@@ -447,7 +445,7 @@ export function ComposerSendError({ chat, name = 'The agent', error: sendError, 
     // A first message starts the agent: its refused start is met here first (Tynn #577).
     const provider = onChooseProviderProgram ? providerOfProgramProblem(error) : null;
     return (
-        <div data-chat-send-error={chat} className="flex items-center gap-1.5 px-1 pt-1.5 text-[12px] text-[var(--danger)]">
+        <div data-chat-send-error={chat} role="alert" className="flex items-center gap-1.5 px-1 pt-1.5 text-[12px] text-[var(--danger)]">
             <Icon name="circle-alert" size="xs" />
             <span>{unknown ? 'Genie cannot tell whether it arrived' : 'Not sent'}: {error}</span>
             {provider !== null ? <ProviderProgramChoice provider={provider} reason={error} onChoose={() => onChooseProviderProgram!(provider)} /> : null}
@@ -561,7 +559,7 @@ function ChatFlyoutBody({
     // one, else its words. Only the person's own Undo or Esc focuses it.
     const putBackInto = (chat: string, undone: string | ChatDraft, focus: boolean): void => {
         putBackUndone(composerRefs.current, chat, undone, focus,
-            keeper && chat !== '' ? { initial: (c) => keeper.initial(c) ?? null, change: (c, d) => keeper.change(c, d) } : null);
+            keeper && chat !== '' ? { initial: (c) => keeper.initial(c) ?? null, change: (c, d) => { keeper.change(c, d); keeper.flush(); } } : null);
     };
     const putBack = (h: HeldSend, focus: boolean): boolean => {
         // No box for its chat, and nothing that keeps a draft for it.
@@ -578,13 +576,13 @@ function ChatFlyoutBody({
     threadRef.current = thread;
     const [ownSends] = useState(() => new SendGrace(() => {}));
     const grace = sends ?? ownSends;
-    const deliver = (h: HeldSend): Promise<ChatSendOutcome> => {
+    const deliver = (h: HeldSend, leaves: () => void): Promise<ChatSendOutcome> => {
         const picked = h.attachments ?? [];
         const kept = keeperRef.current;
         if (threadRef.current?.agentId === h.chat) grace.note(h.id, seenNow(threadRef.current, h.text));
         return submitFromComposer({
             read: () => readAttachments(namePastedImages(h.text, picked), kept ? (ref) => kept.readRef(ref) : undefined),
-            send: (files) => onSendRef.current(h.text, files, h.chat, h.id),
+            send: (files) => { leaves(); return onSendRef.current(h.text, files, h.chat, h.id, h.machine); },
             release: () => { kept?.sent(h.chat, sentRefs(picked)); for (const a of picked) heldFiles.current.delete(a.id); },
         });
     };
@@ -1346,6 +1344,9 @@ export function ChatEarlier({ thread, undrawn, behind, onShow, onRetry, touch = 
  * surface's own.
  */
 export function ChatMessages({ readProblem, messages, thread, refs: replyRefs, mailOnly, onOpenMail, onHold, onDiscardDraft, onSendAgain, sendingKept = false, sendingAgain = null, onQueuedAction, queuedBusy, queuedProblems, loadAttachment, entriesOff, onPutBackEntry, onOpenHelper, sendActions, startedSince = false, startRefusal = null, onChooseProviderProgram, touch, now }: ChatMessagesProps) {
+    // One key from the press on, for ONE row: a prompt the host wrote again has the same id in a second one.
+    const keys = new Map<string, string>(), had = new Set<string>();
+    for (const m of messages) if (m.sendId !== undefined && !had.has(m.sendId)) { had.add(m.sendId); keys.set(m.id, m.sendId); }
     return (
         <>
             {/*
@@ -1417,7 +1418,7 @@ export function ChatMessages({ readProblem, messages, thread, refs: replyRefs, m
                 }
                 return who === 'you' ? (
                     // One key from the press on: the host's row takes the place of this window's copy, on the same element (Tynn #1718).
-                    <div key={m.sendId ?? m.id} data-chat-message={m.id} data-who="you" {...(m.send ? { 'data-chat-held': m.id } : {})} className={PERSON_MESSAGE}>
+                    <div key={keys.get(m.id) ?? m.id} data-chat-message={m.id} data-who="you" {...(m.send ? { 'data-chat-held': m.id } : {})} className={PERSON_MESSAGE}>
                         <div className="flex max-w-full items-center gap-2 font-mono text-[11px] text-[var(--fg-3)]"><span className="min-w-0">you{stamp ? <> · {stamp}</> : null}<PutBack from={m.putBackFrom} /></span>{thread && m.delivered ? <PinMessage id={m.id} agentId={thread.agentId} who="you" at={m.at} text={m.text} /> : null}</div>
                         {/* As you typed it (the owner, 2026-10-21): your newlines kept, a long word, URL or token broken ANYWHERE so the bubble
                             stays in its column (Tynn #784, renderer/prose-contain.ts PERSON_TEXT). */}

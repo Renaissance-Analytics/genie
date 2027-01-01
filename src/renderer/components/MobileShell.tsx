@@ -562,7 +562,12 @@ export function MobileAgent({ detail, kept = null, coming: comingSaid = null, se
     useEffect(() => grace.subscribe(() => setSent((n) => n + 1)), [grace]);
     const onSendRef = useRef(onSend);
     onSendRef.current = onSend;
-    const deliver = (h: HeldSend) => Promise.resolve(onSendRef.current(h.text, (h.attachments ?? []).flatMap((a) => (a.file ? [a.file] : [])), h.id)).then((o) => o ?? { kind: 'sent' as const });
+    const deliver = (h: HeldSend, leaves: () => void): Promise<ChatSendOutcome> => {
+        const lost = h.attachments?.find((a) => !a.file);
+        if (lost) return Promise.resolve({ kind: 'failed', reason: `${lost.name} could not be kept. Press Edit and attach it again.` });
+        leaves();
+        return Promise.resolve(onSendRef.current(h.text, (h.attachments ?? []).map((a) => a.file!), h.id)).then((o) => o ?? { kind: 'sent' as const });
+    };
     const up = detail?.session?.running === true;
     const [panel, setPanel] = useState<MobilePanel>(initialPanel);
     const [selectedRow, setSelectedRow] = useState<string | null>(null);

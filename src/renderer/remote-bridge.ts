@@ -1010,10 +1010,10 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
         return sendId !== undefined && supports(state.protocol, CAP_SEND_ID) ? [files ?? null, sendId] : files ? [files] : [];
     }
     /** A phone's message with photos/files: each staged in chunks, then the prompt names them (genie#1346). */
-    function promptWithFiles(agentId: string, text: string, attachments: readonly { name: string; type: string; bytes: Uint8Array }[], sendId?: string): Promise<{ ok: boolean; reason?: string; held?: true }> {
+    function promptWithFiles(agentId: string, text: string, attachments: readonly { name: string; type: string; bytes: Uint8Array }[], sendId?: string): Promise<{ ok: boolean; reason?: string; held?: true; lost?: true }> {
         return oneAtATime(() => sendWithFiles(agentId, text, attachments, sendId));
     }
-    async function sendWithFiles(agentId: string, text: string, attachments: readonly { name: string; type: string; bytes: Uint8Array }[], sendId?: string): Promise<{ ok: boolean; reason?: string; held?: true }> {
+    async function sendWithFiles(agentId: string, text: string, attachments: readonly { name: string; type: string; bytes: Uint8Array }[], sendId?: string): Promise<{ ok: boolean; reason?: string; held?: true; lost?: true }> {
         const refs: Array<{ staged: string; type: string }> = [];
         for (const a of attachments) {
             const staged = await stage(a.name, a.bytes);
@@ -1021,7 +1021,7 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
             refs.push({ staged: staged.id, type: a.type });
         }
         const r = await call('prompt', agentId, text, ...named(sendId, refs));
-        if (!r.ok) { unstage(refs.map((x) => x.staged)); setState({ lastRefusal: r.reason }); return { ok: false, reason: r.reason }; }
+        if (!r.ok) { unstage(refs.map((x) => x.staged)); setState({ lastRefusal: r.reason }); return { ok: false, reason: r.reason, ...(r.lost ? { lost: true as const } : {}) }; }
         return promptAnswer(r.value);
     }
     /** What became of a message there: its reason when it did not go, and whether that is a wait. */

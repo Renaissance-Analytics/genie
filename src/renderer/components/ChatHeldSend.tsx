@@ -15,13 +15,13 @@ export interface SendActions {
 
 /**
  * UNDER A MESSAGE THE HOST'S OWN ROW IS NOT THERE FOR YET (Tynn #745, #1718, core/send-grace.ts): the seconds left, with Undo and Send now;
- * then Sending, and Sent once the host has it; Waiting and what for; or why it was not sent (`refused`), to be sent again. The message
+ * then Sending, and Sent once the host has it; that it goes after the one before it; or why it was not sent (`refused`), to be sent again. The message
  * itself is the chat's own row (ChatMessages), so nothing below it moves as the host's takes its place.
  *
  * ESC TO UNSEND (Tynn #1029): beside the countdown, the key that takes it back (the chat's `unsendOnEscape`), and Undo names it too.
  */
 export function ChatSendLine({ send: h, now: fixed, refused, touch = false, onUndo, onSendNow, onRemove }: { send: HeldSend; now?: number | undefined; refused?: ReactNode; /** Its buttons are for a thumb. */ touch?: boolean | undefined } & SendActions) {
-    const now = useNow(!h.sending && h.stage === undefined, fixed, 250);
+    const now = useNow(!h.sending && !h.behind && h.stage === undefined, fixed, 250);
     const small = touch ? 'min-h-11 px-2 text-[13px]' : 'h-auto px-1 py-0 text-[11px]';
     if (h.stage === 'refused') return (
         <div data-chat-send-state="refused" className="flex max-w-full flex-col items-end gap-1">
@@ -34,8 +34,13 @@ export function ChatSendLine({ send: h, now: fixed, refused, touch = false, onUn
         </div>
     );
     return (
-        <span data-chat-send-state={h.stage ?? (h.sending ? 'sending' : 'held')} className="flex min-h-5 items-center justify-end gap-1.5 font-mono text-[11px] text-[var(--fg-3)]">
-            {h.stage === 'waiting' ? <span className="min-w-0">Waiting{h.reason ? ` · ${h.reason}` : ''}</span> : h.stage === 'sent' ? <span>Sent</span> : h.sending ? <span>Sending</span> : (
+        <span data-chat-send-state={h.stage ?? (h.sending ? 'sending' : h.behind ? 'behind' : 'held')} className="flex min-h-5 items-center justify-end gap-1.5 font-mono text-[11px] text-[var(--fg-3)]">
+            {h.stage === 'sent' ? <span>Sent</span> : h.sending ? <span>Sending</span> : h.behind ? (
+                <>
+                    <span>Goes after the one before it</span>
+                    <Button size="xs" variant="ghost" type="button" data-action="undo-send" data-held={h.id} aria-keyshortcuts="Escape" title="Unsend (Esc)" onClick={() => onUndo(h.id)} className={`${small} text-[var(--fg-1)]`}>Undo</Button>
+                </>
+            ) : (
                 <>
                     <span>Sending in {Math.max(1, Math.ceil((h.until - now) / 1000))} s</span>
                     <span data-unsend-hint="" className="text-[var(--fg-4)]">· <kbd className="rounded border border-[var(--border-1)] px-1 font-mono">Esc</kbd> to unsend</span>

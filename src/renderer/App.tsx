@@ -47,9 +47,9 @@ import { FilesWindow } from './components/FilesWindow.js';
 import { conflictMessage, pauseMessage, resumeMessage } from '../core/files-popout.js';
 import { dockHolder, ofPanel, pinPanel, routeAfterPin, type PinnedPanel } from '../core/dock.js';
 import { approvalChoice, chatAction, globalAction, isTypingTarget } from '../core/keys.js';
-import { SendGrace, keepRefused } from '../core/send-grace.js';
 import { seenNow } from '../core/sent-rows.js';
 import { chatAgentsKey, chatSendFor, chatThreadFrom, observedMail, rememberThread, withDrafts, type Draft } from '../core/chat-view.js';
+import { useUnsent } from './use-unsent.js';
 import { answerLost, deliverChat, type ChatSendOutcome } from '../core/chat-send.js';
 import { heldForSeveral, waitingWith, type StartRefused } from '../core/start-refused.js';
 import { useTakeOvers } from './use-take-overs.js';
@@ -1093,7 +1093,8 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
     const attachment = useMemo(() => (bridge && agentId !== null ? (attachmentId: string) => bridge.agents.attachment(agentId, attachmentId) : undefined), [bridge, agentId]);
     const [sending, setSending] = useState(false);
     // What this page sent and the host's rows do not have yet (Tynn #1718): it outlives the agent's page.
-    const [phoneSends] = useState(() => new SendGrace(() => {}));
+    // And on this phone, so a page loaded again has it still.
+    const { sends: phoneSends } = useUnsent(entry.socketUrl);
     const weigh = useWeighBy(bridge?.councils);
     // What is pinned (Tynn #1611). Its own page and the count that leads there have it; the chat does not, so a message has no pin here.
     const pinned = usePins(bridge?.pins);
@@ -1514,13 +1515,12 @@ function DesktopApp({ bridge }: AppProps) {
     useEffect(() => { if (resolvedBridge) setCustomSoundLoader((key) => resolvedBridge.features.soundData(key)); }, [resolvedBridge]);
     const keptDrafts = useChatDrafts(resolvedBridge);
     // What this window sent and the host's rows do not have yet (Tynn #1718): kept here, so it outlives the chat it was typed in.
-    const [chatSends] = useState(() => new SendGrace(() => {}));
-    useEffect(() => {
-        if (keptDrafts === undefined || keptDrafts === 'loading') return undefined;
-        const keep = (): void => { keepRefused(chatSends, keptDrafts); keptDrafts.flush(); };
-        window.addEventListener('pagehide', keep);
-        return () => { window.removeEventListener('pagehide', keep); };
-    }, [keptDrafts, chatSends]);
+    // And on this device's disk, so it outlives the page too. What its agent did not take, for want of running, is among `drafts`.
+    const [allDrafts, setDrafts] = useState<readonly Draft[]>([]);
+    const { sends: chatSends, keeper: unsent } = useUnsent(shownAt, (back) => setDrafts((d) => [...d, ...back]));
+    const drafts = useMemo(() => allDrafts.filter((d) => (d.machine ?? '') === shownAt), [allDrafts, shownAt]);
+    /** A kept one is over: its host has it, or the person took it out. */
+    const draftGone = (id: string): void => { unsent?.gone(id); setDrafts((all) => all.filter((x) => x.id !== id)); };
     // An alert's toast (genie#1211), until what it is about no longer waits (use-alerts.ts).
     const { alertToasts, setAlertToasts, dismissAlert, showAlert: raiseAlert } = useAlertToasts(snapshot.deckItems, hostSnapshot.agents);
     const showAlert = useAlertFrom(raiseAlert, shownAt, remote.state?.host ?? remote.boundName);
@@ -2423,7 +2423,6 @@ function DesktopApp({ bridge }: AppProps) {
     // you are up to date. An observed agent's thread IS its inbox thread (`observedMail`), with the inbox's own count.
     // Undelivered drafts (§4.4): a prompt the host refused because the agent was not running is KEPT here, shown in
     // the thread as not delivered, and sent by the chat's Restart (genie#1238). Never dropped, never shown as sent.
-    const [drafts, setDrafts] = useState<readonly Draft[]>([]);
     const [draftProblems, setDraftProblems] = useState<Readonly<Record<string, { text: string; held: boolean }>>>({});
     const draftAction = (id: string, action: Promise<{ ok: boolean; reason?: string; held?: true }>): Promise<void> => {
         const problem = (text?: string, held = false) => setDraftProblems((p) => { const next = { ...p }; if (text) next[id] = { text, held }; else delete next[id]; return next; });
@@ -2431,14 +2430,16 @@ function DesktopApp({ bridge }: AppProps) {
             (error: unknown) => problem(error instanceof Error ? error.message : String(error)));
     };
     const [paletteOpen, setPaletteOpen] = useState(false);
-    const keepDraft = (agentId: string, text: string, attachments: readonly Attachment[], reason?: string, sendId?: string): void => setDrafts((d) => [...d.filter((x) => x.id !== sendId), { id: sendId ?? `draft_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`, agentId, text, at: Date.now(), ...(attachments.length > 0 ? { attachments } : {}), ...(reason ? { reason } : {}) }]);
+    const keepDraft = (agentId: string, text: string, attachments: readonly Attachment[], reason?: string, sendId?: string): void => setDrafts((d) => [...d.filter((x) => x.id !== sendId), { id: sendId ?? `draft_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`, machine: shownAt, agentId, text, at: Date.now(), ...(attachments.length > 0 ? { attachments } : {}), ...(reason ? { reason } : {}) }]);
     /**
      * One message to an agent, and what became of it (core/chat-send.ts). The chat's own copy of it (`chatSends`) is told the
      * outcome: a failure stays there, with its reason; an agent not running keeps it here as
      * not delivered, with the chat's Restart (genie#1238). A Take Over window has no session to prompt: its mail goes to
      * its inbox, which its TUI reads over MCP.
      */
-    const send = (agentId: string, text: string, attachments: readonly Attachment[] = [], sendId?: string): Promise<ChatSendOutcome> => {
+    const send = (agentId: string, text: string, attachments: readonly Attachment[] = [], sendId?: string, machine = shownAt): Promise<ChatSendOutcome> => {
+        // Its agent is on another machine than the one this window shows now: an agent of this one may have the same id.
+        if (machine !== shownAt) return Promise.resolve({ kind: 'failed', reason: 'This window went to another computer before it was sent.' });
         const row = snapshot.agents.find((r) => r.id === agentId);
         return deliverChat(row ? chatSendFor(row) : { kind: 'prompt' }, text, attachments, {
             prompt: resolvedBridge ? (t, files) => resolvedBridge.prompt(agentId, t, files, sendId) : null,
@@ -2453,6 +2454,18 @@ function DesktopApp({ bridge }: AppProps) {
      * in the agent's record, in order, once. Then this window's own kept drafts to it (prompts refused while it was not
      * running, which never reached the record), in the order written.
      */
+    /** A kept one goes under its own id, and is drawn until its row is there (Tynn #1718). */
+    const sendKept = (d: Draft): Promise<{ ok: boolean; reason?: string }> => (resolvedBridge
+        ? resolvedBridge.prompt(d.agentId, d.text, d.attachments ?? [], d.id).then((sent) => {
+            if (!sent.ok) return sent.lost ? { ok: false, reason: `Genie cannot tell whether it arrived: ${sent.reason ?? 'its answer was lost'}` } : sent;
+            chatSends.hostHas(d.id, d.agentId, d.text, {
+                ...(chatThread?.agentId === d.agentId ? { seen: seenNow({ ...chatThread, messages: chatThread.messages.filter((m) => m.id !== d.id) }, d.text) } : {}),
+                ...(d.attachments ? { attachments: d.attachments.map((a, i) => ({ id: `${i}`, name: a.name })) } : {}),
+            });
+            draftGone(d.id);
+            return sent;
+        })
+        : Promise.resolve({ ok: false, reason: 'Genie is not connected.' }));
     const restartAndSend = (draftId: string): void => {
         if (!resolvedBridge) return;
         const message = chatThread?.messages.find((m) => m.id === draftId);
@@ -2460,8 +2473,6 @@ function DesktopApp({ bridge }: AppProps) {
         const draft = drafts.find((d) => d.id === draftId);
         const agentId = queued && chatThread ? chatThread.agentId : draft?.agentId;
         if (!agentId) return;
-        const sendKept = (d: Draft): Promise<{ ok: boolean; reason?: string }> =>
-            resolvedBridge.prompt(d.agentId, d.text, d.attachments ?? []).then((sent) => { if (sent.ok) setDrafts((all) => all.filter((x) => x.id !== d.id)); return sent; });
         if (message?.resend === 'send') {
             draftAction(draftId, queued ? resolvedBridge.resolvePrompt(agentId, queued.promptId!, 'send') : draft ? sendKept(draft) : Promise.resolve({ ok: true }));
             return;
@@ -2492,9 +2503,8 @@ function DesktopApp({ bridge }: AppProps) {
         const restart = (): Promise<SendOutcome> => (restarted ??= restartOne(agentId).then(async (r) => {
             if (!r.ok) return r;
             for (const d of drafts.filter((x) => x.agentId === agentId && !x.reason)) {
-                const sent = await bridge.prompt(d.agentId, d.text, d.attachments ?? []);
+                const sent = await sendKept(d);
                 if (!sent.ok) return { ok: false as const, reason: sent.reason ?? 'A kept message could not be sent.' };
-                setDrafts((all) => all.filter((x) => x.id !== d.id));
             }
             return { ok: true as const };
         }));
@@ -2511,8 +2521,7 @@ function DesktopApp({ bridge }: AppProps) {
                 return r.ok ? { ok: true, ...((r as { waiting?: true }).waiting ? { waiting: true as const } : {}) } : r;
             }
             if (draft) {
-                const sent = await bridge.prompt(draft.agentId, draft.text, draft.attachments ?? []);
-                if (sent.ok) setDrafts((all) => all.filter((x) => x.id !== draft.id));
+                const sent = await sendKept(draft);
                 return sent.ok ? { ok: true } : { ok: false, reason: sent.reason ?? 'The message could not be sent.' };
             }
             return { ok: false, reason: 'This message is no longer in the chat.' };
@@ -2557,7 +2566,7 @@ function DesktopApp({ bridge }: AppProps) {
     const discardDraft = (draftId: string): Promise<void> | undefined => {
         const queued = chatThread?.messages.find((m) => m.id === draftId && m.promptId);
         if (queued && chatThread && resolvedBridge) return draftAction(draftId, resolvedBridge.resolvePrompt(chatThread.agentId, queued.promptId!, 'discard'));
-        setDrafts((d) => d.filter((x) => x.id !== draftId));
+        draftGone(draftId);
         return undefined;
     };
 
@@ -2571,7 +2580,7 @@ function DesktopApp({ bridge }: AppProps) {
     const sendToAgentInFront = (text: string): void => {
         const to = promptTarget({ chat: chatDetail?.agent.id ?? chatSubject, agentOnScreen: parsed.surface === 'agent' ? parsed.agentId : null });
         // In its chat from the press on, as what is typed there (Tynn #1718); one that fails stays there with the reason.
-        chatSends.send(to, text, { ...(chatThread?.agentId === to ? { seen: seenNow(chatThread, text) } : {}), deliver: (h) => send(to, text, [], h.id) });
+        chatSends.send(to, text, { ...(chatThread?.agentId === to ? { seen: seenNow(chatThread, text) } : {}), deliver: (h, leaves) => { leaves(); return send(to, text, [], h.id, h.machine); } });
         if (parsed.chat !== to) navigate(formatRoute({ ...parsed, chat: to }));
     };
     const sendSavedPrompt = (prompt: SavedPrompt): void => sendToAgentInFront(prompt.text);
@@ -2912,7 +2921,7 @@ function DesktopApp({ bridge }: AppProps) {
             mailAt={shownAt}
             featureAsk={(action) => shownHost.act(isReadAlone(action) ? { ...action, alone: true } : action)}
             chatSends={chatSends}
-            onSend={(id, text, attachments, sendId) => (id ? send(id, text, attachments ?? [], sendId) : Promise.resolve<ChatSendOutcome>({ kind: 'failed', reason: 'No agent to send to.' }))}
+            onSend={(id, text, attachments, sendId, machine) => (id ? send(id, text, attachments ?? [], sendId, machine) : Promise.resolve<ChatSendOutcome>({ kind: 'failed', reason: 'No agent to send to.' }))}
             onRestartAndSend={restartAndSend}
             onSendAllKept={sendAllKept}
             sendAll={chatThread && sendAllState?.agentId === chatThread.agentId ? sendAllState.state : null}

@@ -97,6 +97,8 @@ import { PauseAlerts } from '../core/account-pause.js';
 import { featureWindow } from './feature-window.js';
 import { QuestionWindow } from './question-window.js';
 import { QuestionDraftStore } from './question-draft-store.js';
+import { UnsentStore } from './unsent-store.js';
+import { readUnsent } from '../core/unsent.js';
 import { openUnsavedFiles } from './unsaved-file-store.js';
 import { registerUnsavedFiles } from './unsaved-files-ipc.js';
 import { readQuestionDraft } from '../core/kept-question-draft.js';
@@ -2037,6 +2039,14 @@ async function boot(): Promise<void> {
         const draft = raw === null ? null : readQuestionDraft(id, raw);
         if (raw === null || draft) questionDrafts.save(`dashboard:${host}`, id, draft);
     });
+    // What was sent and its host does not have yet, on this device (Tynn #1718): written as it is said.
+    const unsent = UnsentStore.open(app.getPath('userData'), { open: (id) => webContents.fromId(id)?.isDestroyed() === false });
+    process.on('exit', () => unsent.flush());
+    ipcMain.handle('genie:unsent-take', (event, machine: unknown) => (typeof machine === 'string' ? unsent.take(machine, event.sender.id) : []));
+    ipcMain.on('genie:unsent-save', (event, machine: unknown, raw: unknown) => { const message = readUnsent(raw); if (typeof machine === 'string' && message) unsent.save(machine, message, event.sender.id); });
+    ipcMain.on('genie:unsent-drop', (_event, machine: unknown, id: unknown) => { if (typeof machine === 'string' && typeof id === 'string') unsent.drop(machine, id); });
+    ipcMain.handle('genie:unsent-file-put', (_event, bytes: unknown) => (bytes instanceof Uint8Array ? unsent.putFile(bytes) : null));
+    ipcMain.handle('genie:unsent-file-read', (_event, kept: unknown) => unsent.readFile(kept));
     // What is typed in a form and not saved, on this device (Tynn #1287), written and ended as the questions' are.
     const formDrafts = FormDraftStore.open(app.getPath('userData'));
     process.on('exit', () => formDrafts.flush());

@@ -1020,9 +1020,9 @@ export class SessionHost {
     readonly #betweenRuns = new Map<AgentId, LiveSession>();
     /** What a move cut, until its new run is up: said again to the run it goes back to when it is not (Tynn #1248). */
     readonly #cutByMove = new Map<AgentId, CutBefore & { readonly of: MoveCut }>();
-    /** A provider's command typed to an agent that moves first (Tynn #1480): it runs where the agent is then. */
     /** What was taken under a window's id, the newest of them, with its answer (Tynn #1718). */
     readonly #taken = new Map<string, Sent | Promise<Sent>>();
+    /** A provider's command typed to an agent that moves first (Tynn #1480): it runs where the agent is then. */
     readonly #commandAfterMove = new Map<AgentId, { readonly name: string; readonly text: string; readonly by: string | null; readonly sendId?: string | undefined }>();
     /** Messages an ended run left that are a provider's command (Claude's `/compact`): the next run sends each alone, so it is run and not read. */
     readonly #commandsLeft = new Set<string>();
