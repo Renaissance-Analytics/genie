@@ -210,6 +210,9 @@
   --ring: rgba(96, 165, 250, .15);
 }
 
+/* The calendar and the clock in a date or time field are the browser's own, drawn for a light page unless it is told (Tynn #1720). */
+:is(.dark, [data-theme="dark"]) input:is([type="date"], [type="time"], [type="datetime-local"], [type="month"], [type="week"]) { color-scheme: dark; }
+
 /* ─── Semantic typography ──────────────────────────────────────────────── */
 /* Hand-rolled surfaces (non-react-fancy pages, marketing, slides). */
 html { font-family: var(--font-sans); color: var(--fg-1); background: var(--bg-0); }

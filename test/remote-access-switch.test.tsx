@@ -129,7 +129,7 @@ describe('Settings → Remote access', () => {
      */
     it('connected to a drone: the page is the drone’s own, with nothing to drive another machine', () => {
         const connect = { state: { connected: true, host: 'drone', isOwner: true, workspaceId: null, driver: 'pilot', driving: true, locked: false, lastRefusal: null, needsBaton: false } as never, remembered: [], onConnect: () => {}, onDisconnect: () => {}, known: [{ url: 'wss://drone:7421/genie', name: 'drone', lastConnectedAt: 1 }] as never };
-        const html = renderToStaticMarkup(<RemoteAccess remote={{ ...base, tynnWorkstation: { role: 'drone' } as never }} workspaces={[]} onAction={() => {}} connect={connect as never} />);
+        const html = renderToStaticMarkup(<RemoteAccess remote={{ ...base, tynnWorkstation: { registered: true, host: 'https://tynn.example', workstationId: 'ws_there' } }} workspaces={[]} onAction={() => {}} connect={connect as never} />);
         expect(html).toContain('data-remote-enabled');
         expect(html).not.toContain('data-remote-connected');
         expect(html).not.toContain('data-drive-another');
@@ -169,7 +169,7 @@ describe('Settings → Remote access', () => {
 
     it('CONTROL: not connected, a drone is still offered no way out', () => {
         const connect = { state: null, remembered: [], onConnect: () => {}, onDisconnect: () => {} };
-        const html = renderToStaticMarkup(<RemoteAccess remote={{ ...base, tynnWorkstation: { role: 'drone' } as never }} workspaces={[]} onAction={() => {}} connect={connect as never} />);
+        const html = renderToStaticMarkup(<RemoteAccess remote={{ ...base, tynnWorkstation: { registered: true, host: 'https://tynn.example', workstationId: 'ws_there' } }} workspaces={[]} onAction={() => {}} connect={connect as never} />);
         expect(html).not.toContain('data-drive-another');
     });
 

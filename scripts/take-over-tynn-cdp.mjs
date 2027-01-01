@@ -46,11 +46,11 @@ if (!WIN && !process.env.XDG_RUNTIME_DIR) { console.error('cannot run: no XDG_RU
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = resolve(process.argv[2] ?? join(ROOT, 'ci-out', 'take-over-tynn'));
-const PORT = Number(process.env.TAKE_OVER_TYNN_CDP_PORT ?? 9521);
+const PORT = Number(process.env.TAKE_OVER_TYNN_CDP_PORT ?? 9593);
 const PAIRING = `gpk_01ARZ3NDEKTSV4RRFFQ69G5FAV.${'ab'.repeat(32)}`;
 const USER = { id: 'vm-user-1', name: 'VM Person', email: 'vm@example.invalid' };
 const PROJECT = 'vm-project-1';
-const SPOKEN = '2026-12-01', SERVES = process.env.TAKE_OVER_TYNN_SERVES ?? SPOKEN, PAGE = SERVES.length === 3 ? Number(SERVES) : null, APART = PAGE !== null ? `unchecked-${PAGE}` : SERVES === SPOKEN ? null : SERVES > SPOKEN ? 'update-genie' : 'update-tynn';
+const SPOKEN = '2026-12-31', SERVES = process.env.TAKE_OVER_TYNN_SERVES ?? SPOKEN, PAGE = SERVES.length === 3 ? Number(SERVES) : null, APART = PAGE !== null ? `unchecked-${PAGE}` : SERVES === SPOKEN ? null : SERVES > SPOKEN ? 'update-genie' : 'update-tynn';
 const SCOPES = ['genie:discovery', 'genie:projects', 'genie:workstations', 'genie:agents', 'genie:agent-tokens', 'genie:issue-watch', 'genie:issues', 'genie:inbox'];
 const ATLAS = `agent_${'12301230'.repeat(4)}`;
 const BEACON = `agent_${'12301231'.repeat(4)}`;

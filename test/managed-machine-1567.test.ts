@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { AttachHost } from '../src/main/attach-host.js';
-import { MACHINE_SCOPE, MachineSignIn, machineTynnCalls, managedIdentityStore, managedMachineFrom, RemoteAccessReport, type ManagedMachine, type SignInAnswer } from '../src/main/managed-machine.js';
+import { MACHINE_SCOPE, MachineSignIn, machineTynnCalls, managedIdentityStore, managedMachineFrom, MachineReport, RemoteAccessReport, type ManagedMachine, type SignInAnswer } from '../src/main/managed-machine.js';
 import { relayFetchOver } from '../src/main/host-relay-fetch.js';
 import { RelayHostService, type RelayHostServicePorts } from '../src/main/relay-host-service.js';
 import { TynnAccount, type TynnAccountPorts } from '../src/main/tynn-account.js';
@@ -349,6 +349,13 @@ describe('what the machine asks Tynn with its key', () => {
         expect(await tynn(404).calls.remoteAccess(true)).toBe(false);
         expect(await tynn(0).calls.remoteAccess(true)).toBe(false);
     });
+    it('says when it was cut off (Tynn #1650); a Tynn that does not answer to it is not asked again and again', async () => {
+        const t = tynn(204), ends = { order: 9, safeMode: true, ends: [5, 8] };
+        expect(await t.calls.suddenEnds(ends)).toBe(true);
+        expect(t.sent[0]).toMatchObject({ url: `${TYNN}/api/v1/workstations/${ID}/sudden-ends`, method: 'PUT', body: { order: 9, safe_mode: true, ends: [5, 8] } });
+        expect(await tynn(404).calls.suddenEnds(ends)).toBe(true);
+        for (const status of [0, 422, 429, 503]) expect(await tynn(status).calls.suddenEnds(ends)).toBe(false);
+    });
     it('and it gets there over the fetch genie-host gives it', async () => {
         const sent: string[] = [];
         const send = async (url: string, init: { method: string; body?: string }) => { sent.push(`${init.method} ${new URL(url).pathname.split('/').at(-1)} ${init.body ?? ''}`); return { ok: true, status: 204, headers: { get: () => null }, text: async () => '' }; };
@@ -427,8 +434,8 @@ describe('it can be reached whether or not it is signed in', () => {
         const ports: RelayHostServicePorts = {
             account: () => ({ host: () => TYNN, status: () => ({ signedIn: false }), request: async () => { throw new Error('signed out'); } }) as never,
             workstation: { identity: async () => ({ workstationId: ID, fingerprint: 'fp' }), ensure: async () => ({ ok: true, status: 'exists', workstationId: ID }), legacyDone: async () => null },
-            enabled: () => true, readRole: async () => null,
-            start: (i) => { starts.push(i.workstationId); return { status: () => ({ state: 'connecting' }), stop: () => { starts.push('stop'); }, revalidate: async () => {} }; },
+            enabled: () => true, readOwn: async () => ({ answered: false, words: 'no answer (HTTP 503)' }),
+            start: (i) => { starts.push(i.workstationId); return { status: () => ({ state: 'connecting' }), stop: () => { starts.push('stop'); }, revalidate: async () => {}, judge: () => {} }; },
             onChange: () => {}, ...(managed ? { managed: true } : {}),
         };
         return { starts, service: new RelayHostService(ports) };

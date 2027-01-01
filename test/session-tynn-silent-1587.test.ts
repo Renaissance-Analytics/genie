@@ -31,7 +31,7 @@ let serial = 0;
 function grantFor(pop: PopKeypair, claims: Record<string, unknown> = {}, kid = 'tynn-1'): string {
     const b64 = (v: unknown) => Buffer.from(JSON.stringify(v)).toString('base64url');
     const head = b64({ alg: 'EdDSA', typ: 'wsgrant+jwt', kid });
-    const body = b64({ jti: `g${++serial}`, aud: WS_ID, exp: Math.floor(Date.now() / 1000) + 900, sub: 'guest_1', name: 'Sam', aud_role: 'pilot', src: 'share', share_origin: 'member', cap: 'control', scope: ['workspace:tynn'], cnf: { jkt: thumbprint(pop.publicJwk) }, ...claims });
+    const body = b64({ jti: `g${++serial}`, aud: WS_ID, exp: Math.floor(Date.now() / 1000) + 900, sub: 'guest_1', name: 'Sam', src: 'share', share_origin: 'member', cap: 'control', scope: ['workspace:tynn'], cnf: { jkt: thumbprint(pop.publicJwk) }, ...claims });
     return `${head}.${body}.${sign(null, Buffer.from(`${head}.${body}`), tynnKey.privateKey).toString('base64url')}`;
 }
 const verifyHost = (hello: Record<string, unknown>): string | null => {
@@ -71,7 +71,6 @@ let answersAfter: number;
 /** Tynn's keys now, and whether it gives them out. */
 let kids: string[];
 let keysMood: Mood | null;
-let narrow: boolean;
 let relay: ReturnType<typeof fakeRelay>;
 let link: ReturnType<typeof relayHostLink>;
 let connections: ServerConnection[];
@@ -81,7 +80,7 @@ const seconds = async (n: number) => { await vi.advanceTimersByTimeAsync(n * 100
 
 beforeEach(async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
-    mood = 'yes'; asked = []; lastAsked = ''; onlyGrant = null; takenBack = new Set(); lastYes = 0; answersAfter = 0; kids = ['tynn-1']; keysMood = null; narrow = false; connections = [];
+    mood = 'yes'; asked = []; lastAsked = ''; onlyGrant = null; takenBack = new Set(); lastYes = 0; answersAfter = 0; kids = ['tynn-1']; keysMood = null; connections = [];
     relay = fakeRelay(verifyHost);
     const ports = relayHostPorts({
         tynnHost: 'https://tynn.example.com', workstationId: WS_ID, authHeader: () => 'x',
@@ -100,7 +99,7 @@ beforeEach(async () => {
     link = relayHostLink({
         socket: relay.socket, relayUrl: RELAY, workstationId: WS_ID, fingerprint, sign: signs,
         hello: async () => buildTicketHostHello({ ticket: 'ticket-1', workstationId: WS_ID, fingerprint, sign: signs }),
-        signedInHere: () => 'user_1', restrictedNow: () => narrow,
+        signedInHere: () => 'user_1',
         validateGrant: grantValidator({ workstationId: WS_ID, keys: () => ports.keys(), introspect: (t) => ports.introspect(t) }),
         reconnect: { minMs: 0, maxMs: 0 }, silentMs: 0, popTimeoutMs: 1_000,
     });
@@ -262,11 +261,6 @@ describe('what ends a session at once, as before', () => {
         mood = 'no'; await link.revalidate(); await seconds(6);
         const r = await opening;
         expect(r.ok ? r.transport.closedBecause() : r.reason).toBe('Tynn no longer allows this connection.');
-    });
-    it('this machine lets fewer people in, and Tynn does not answer', async () => {
-        const t = await guest();
-        mood = 'busy'; narrow = true; await seconds(31);
-        expect(t.closedBecause()).toMatch(/share link/);
     });
     it('its grant is over, and Tynn does not answer', async () => {
         const t = await guest();

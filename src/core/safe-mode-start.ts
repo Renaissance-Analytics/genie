@@ -247,10 +247,14 @@ export class SafeModeStarter {
     }
 }
 
+/** What stopped, as the banner says it (Tynn #1618): on a cloud workstation the machine, by its name; on another person's computer Genie there. `machine` = its name when this window is on another machine. */
+export const whatStopped = (view: SafeModeView, machine: string | null): string => (machine === null ? 'Genie' : view.unattended ? machine : `Genie on ${machine}`);
+
 /** The banner's words before anything is started; the cause is its hover. */
-export function bannerWords(view: SafeModeView, clock: (at: number) => string): string {
+export function bannerWords(view: SafeModeView, clock: (at: number) => string, machine: string | null = null): string {
+    const who = whatStopped(view, machine);
     const when = view.at === null ? null : clock(view.at);
     return view.crashLoop
-        ? `Genie stopped twice within ${CRASH_LOOP_MS / 60_000} minutes${when ? `, last at ${when}` : ''}. Nothing was started.`
-        : `Genie stopped unexpectedly${when ? ` at ${when}` : ''}. Nothing was started.`;
+        ? `${who} stopped twice within ${CRASH_LOOP_MS / 60_000} minutes${when ? `, last at ${when}` : ''}. Nothing was started.`
+        : `${who} stopped unexpectedly${when ? ` at ${when}` : ''}. Nothing was started.`;
 }

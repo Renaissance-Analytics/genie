@@ -33,8 +33,8 @@ export interface QuestionPreload {
     later(): Promise<void>;
     select?(id: string): Promise<void>;
     draft?(id: string, draft: QuestionDraft): Promise<void>;
-    /** The person is done with a question (Tynn #1250): what they wrote in it is let go. */
-    done?(id: string): Promise<void>;
+    /** The person is done with a question (Tynn #1250): what they wrote in it is let go. `says`: the window stays to say that the answer is kept. */
+    done?(id: string, says?: boolean): Promise<void>;
     onShow(listener: (view: QuestionView) => void): () => void;
     openInFiles?(id: string, path: string): Promise<boolean>;
     drawer?(open: boolean): Promise<void>;
@@ -53,8 +53,10 @@ export interface QuestionBridge {
     dismiss(notes: string[], id?: string, revision?: number): Promise<Outcome>;
     /** What was written in a question no longer asked, sent to its agent on this machine as a message from the person. */
     tell(agentId: string, text: string): Promise<Outcome>;
-    /** The person is done with a question: its draft is let go. */
-    done?(id: string): Promise<void>;
+    /** The person is done with a question: its draft is let go. `says`: the window stays to say that the answer is kept. */
+    done?(id: string, says?: boolean): Promise<void>;
+    /** Start an agent the person stopped, on this machine (Tynn #1771). `null`: not from here. */
+    start?(agentId: string, questionId: string): (() => Promise<Outcome>) | null;
     select?(id: string): Promise<void>;
     draft?(id: string, draft: QuestionDraft): Promise<void>;
     onShow(listener: (view: QuestionView) => void): () => void;
@@ -71,7 +73,7 @@ export interface QuestionBridge {
 /** The page's protocol client: connectRemote over the window's own frame port, as far as the question window uses it. */
 export interface QuestionProtocol {
     readonly ready: Promise<{ ok: true } | { ok: false; reason: string }>;
-    readonly bridge: Pick<GenieBridge, 'features' | 'questions'>;
+    readonly bridge: Pick<GenieBridge, 'features' | 'questions'> & Partial<Pick<GenieBridge, 'agents'>>;
     close(): void;
 }
 
@@ -136,7 +138,14 @@ export function questionBridge(preload: QuestionPreload, connect: () => Question
         later: () => preload.later(),
         ...(preload.select ? { select: (id: string) => preload.select!(id) } : {}),
         ...(preload.draft ? { draft: (id: string, draft: QuestionDraft) => preload.draft!(id, draft) } : {}),
-        ...(preload.done ? { done: (id: string) => preload.done!(id) } : {}),
+        ...(preload.done ? { done: (id: string, says?: boolean) => preload.done!(id, says) } : {}),
+        // Another machine's agent is started in the window connected to it.
+        start: (agentId, questionId) => (isRemoteQuestionId(questionId) ? null : async () => {
+            const done = await withProtocol(async (bridge) => (bridge.agents ? bridge.agents.restart(agentId, 'graceful') : { ok: false as const, reason: 'this Genie cannot start it' }));
+            if (!done.ok) return done;
+            // One that waits for its program starts by itself: nothing is left for the person to do.
+            return done.value.ok || ('held' in done.value && done.value.held === true) ? { ok: true } : { ok: false, reason: done.value.reason };
+        }),
         tell: (agentId, text) => act({ kind: 'inbox.send', to: agentId, text }),
         ...(preload.openInFiles ? { openInFiles: (id: string, path: string) => preload.openInFiles!(id, path) } : {}),
         ...(preload.drawer ? { drawer: (open: boolean) => preload.drawer!(open) } : {}),

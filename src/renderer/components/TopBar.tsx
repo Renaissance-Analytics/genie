@@ -40,5 +40,7 @@ export function TopBar({ children, trailing, color = null, style, attrs }: {
     );
 }
 
+/** The square of a button in the bar. One in a colour of Fancy's takes it alone (Tynn #1720). */
+export const BAR_SQUARE = 'flex size-6 shrink-0 items-center justify-center rounded-md';
 /** An icon action in the bar: a react-fancy Button, named for a screen reader and on hover; no words beside the icon. */
 export const BAR_ACTION = 'flex size-6 shrink-0 items-center justify-center rounded-md text-[var(--fg-3)] hover:bg-[var(--bg-2)] hover:text-[var(--fg-1)]';

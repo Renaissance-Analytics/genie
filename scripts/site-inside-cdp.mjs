@@ -7,6 +7,8 @@
  *   1 a site alone in its tab     2 two sites beside each other     3 (480) a tab that is scrolled sideways     4 Hosting, a part of Genie missing
  * Checked: the page lies in its box and over nothing else, all of the sidebar and of the tab's bars can be pressed, the page can be used,
  * nothing scrolls sideways, and a page goes with its box in the same frame when its tab is scrolled or the window gets another size.
+ * The chat's edge follows the mouse also over a site, and stays where it is let go; the split between two panes does so over an ArtBoard post; no site
+ * is ever beside the split or the plan's edge (Tynn #1698).
  * `### site-inside <check>=PASS|FAIL`, then `### site-inside=`.
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -14,6 +16,7 @@ import { createServer } from 'node:http';
 import { join, resolve } from 'node:path';
 import { click, drawn, text, uncover } from './cdp-hands.mjs';
 import { closeWhatsNew } from './cdp-whats-new.mjs';
+import { systemMouse } from './system-mouse.mjs';
 import { twoGenies, until, WORKSPACE } from './two-genies-relay.mjs';
 
 const OUT = resolve(process.argv[2] ?? 'ci-out/site-inside');
@@ -41,8 +44,8 @@ const SIZES = [[480, 800], [760, 800], [1000, 800], [1440, 900]];
 const SITE = 'storefront.gen', DOCS = 'handbook-of-the-storefront.gen';
 /** What each site was asked for. */
 const asked = [];
-const page = (name, color, items) => `<!doctype html><meta charset="utf-8"><title>${name}</title><style>body{font:16px sans-serif;margin:0;background:${color};color:#2b2620}header{padding:16px 24px;border-bottom:1px solid #0002}main{padding:8px 24px}a{color:inherit;display:block;padding:14px 0;border-bottom:1px solid #0001}</style><header><b>${name}</b></header><main><a id="first" href="/first">${items[0]}</a>${items.slice(1).map((i) => `<a href="#">${i}</a>`).join('')}</main>`;
-const serve = async (name, color, items) => { const s = createServer((req, res) => { asked.push(`${name} ${req.url}`); res.setHeader('content-type', 'text/html'); res.end(page(name, color, items)); }); await new Promise((r) => s.listen(0, '127.0.0.1', r)); s.unref(); return s.address().port; };
+const page = (name, color, items, long) => `<!doctype html><meta charset="utf-8"><title>${name}</title><style>body{font:16px sans-serif;margin:0;background:${color};color:#2b2620}header{padding:16px 24px;border-bottom:1px solid #0002}main{padding:8px 24px}a{color:inherit;display:block;padding:14px 0;border-bottom:1px solid #0001}</style><header><b>${name}</b></header><main><a id="first" href="/first">${items[0]}</a>${items.slice(1).map((i) => `<a href="#">${i}</a>`).join('')}</main>${long ? '<p style="height:3000px"></p>' : ''}<script>addEventListener('scroll', () => fetch('/scrolled'), { once: true }); addEventListener('keydown', (e) => fetch('/typed-' + e.key));</script>`;
+const serve = async (name, color, items) => { const s = createServer((req, res) => { asked.push(`${name} ${req.url}`); res.setHeader('content-type', 'text/html'); res.end(page(name, color, items, req.url === '/first')); }); await new Promise((r) => s.listen(0, '127.0.0.1', r)); s.unref(); return s.address().port; };
 const GOODS = ['Apples from the orchard', 'Bread, baked this morning', 'Cheese of the week', 'Honey', 'Jam and marmalade', 'Milk', 'Oats', 'Pears', 'Plums', 'Walnuts'];
 const PAGES = ['How an order is packed', 'Opening hours over the holidays', 'Prices and their labels', 'Returns', 'Suppliers', 'The till', 'Who has the keys'];
 const TABS = [
@@ -51,6 +54,9 @@ const TABS = [
     { id: 'plain', name: 'Pictures for the front page', layout: 'grid-2x2', cells: [null, null, null, null] },
     { id: 'more', name: 'Files', layout: 'single', cells: [{ kind: 'files', ref: null }] },
 ];
+
+/** The first of its agents. */
+const ATLAS = `agent_${'1'.repeat(32)}`;
 
 /** Where each shown page is and its box, and what is wrong in the window. */
 const look = (p) => p.evaluate(() => {
@@ -97,7 +103,9 @@ const picker = (p) => p.evaluate(async (cells) => {
     const apart = (a, b) => { const [x, y] = [light(a), light(b)].sort((m, n) => n - m); return Math.round(((x + 0.05) / (y + 0.05)) * 100) / 100; };
     for (const dark of [false, true]) {
         root.classList.toggle('dark', dark); root.setAttribute('data-theme', dark ? 'dark' : 'light');
-        await new Promise((done) => setTimeout(done, 400));
+        // The colours change over a moment, and one read halfway is neither: until every such change is through.
+        await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+        for (let going; (going = document.getAnimations().filter((x) => x instanceof CSSTransition && x.playState !== 'finished')).length > 0;) await Promise.allSettled(going.map((x) => x.finished));
         const look = dark ? 'dark' : 'light', drawings = new Set(), chosen = [], others = [];
         for (const b of document.querySelectorAll('[data-layout-option]')) {
             const id = b.getAttribute('data-layout-option'), box = b.getBoundingClientRect();
@@ -127,7 +135,12 @@ const picker = (p) => p.evaluate(async (cells) => {
 try {
     const site = (name, gen, port) => ({ repo: '', runMode: 'host', kind: 'http', enabled: true, name, genName: gen, hostPort: port });
     const sites = { storefrontaaaaaaa: site('storefront', SITE, await serve('Storefront', '#f3efe6', GOODS)), handbookaaaaaaaaa: site('handbook', DOCS, await serve('Handbook', '#e6eef3', PAGES)) };
-    const g = live = await twoGenies({ out: OUT, say, host: { port: 9506, agents: ['atlas', 'juno', 'documentation-and-screenshots', 'wren'].map((name, n) => ({ id: `agent_${(n + 1).toString(16).repeat(16)}`, name })), seed: ({ workspace }) => writeFileSync(join(workspace, 'project.json'), `${JSON.stringify({ name: 'sample-project', sites }, null, 2)}\n`) } });
+    const g = live = await twoGenies({ out: OUT, say, host: { port: 9506, agents: ['atlas', 'juno', 'documentation-and-screenshots', 'wren'].map((name, n) => ({ id: `agent_${(n + 1).toString(16).repeat(32)}`, name })), seed: ({ workspace }) => {
+        writeFileSync(join(workspace, 'project.json'), `${JSON.stringify({ name: 'sample-project', sites }, null, 2)}\n`);
+        const board = join(workspace, '.artboard'); mkdirSync(board);
+        writeFileSync(join(board, 'front.html'), '<!doctype html><title>Front page</title><body style="font:16px sans-serif;padding:24px"><h1>The front page</h1><p>Apples, bread and honey</p></body>');
+        writeFileSync(join(board, 'index.json'), JSON.stringify({ posts: [{ id: 'front', title: 'The front page in spring', kind: 'html', file: 'front.html', createdAt: new Date().toISOString(), agentId: ATLAS, askVerdict: true }] }));
+    } } });
     await g.host.start();
     const p = g.host.page;
     await uncover(g.host, p);
@@ -171,14 +184,90 @@ try {
     check(await settled(2) !== null, '2a-CONTROL-two-sites-are-shown');
     await each('2-beside', 2, 150);
 
+    // THE CHAT'S EDGE beside a site (Tynn #1698), with the system's own mouse in the window's real size. While the edge is under the mouse nothing is
+    // over the site; past the edge's stop the mouse is, and is let go there.
+    await p.send('Emulation.clearDeviceMetricsOverride'); await sleep(1_500); await settled(2);
+    const mouse = await systemMouse(p), Y = 420;
+    const edgeAt = () => p.evaluate(() => { const b = document.querySelector('[data-chat-resize]').getBoundingClientRect(); return Math.round(b.left + b.width / 2); });
+    /** What lies there: a site, or Genie. */
+    const under = (x) => p.evaluate((a) => document.elementFromPoint(a[0], a[1])?.tagName, [x, Y]);
+    /** Where the edge would stand at the width that is kept. */
+    const keptAt = () => p.evaluate(() => window.innerWidth - Number(localStorage.getItem('genie.chat.dockWidth')));
+    const arrow = async (key, times) => {
+        await p.evaluate(() => { document.querySelector('[data-chat-resize]').focus({ preventScroll: true }); return true; });
+        for (let n = 0; n < times; n += 1) for (const type of ['rawKeyDown', 'keyUp']) await p.send('Input.dispatchKeyEvent', { type, key, code: key, windowsVirtualKeyCode: key === 'ArrowLeft' ? 37 : 39 });
+        await sleep(300); return edgeAt();
+    };
+    // The chat at its widest, by the keyboard: there the edge stops. Two presses back, so that the drag has a way to it.
+    const stop = await arrow('ArrowLeft', 60), from = await arrow('ArrowRight', 2);
+    // The edge is 6 px wide, and a window's own frame can put the mouse a little beside where it was sent: it is on the edge before it presses.
+    let aim = null;
+    for (const by of [0, -3, 3, -6, 6]) { mouse.move(from + by, Y); await sleep(300); if (await p.evaluate(() => document.querySelector('[data-chat-resize]').matches(':hover'))) { aim = by; break; } }
+    mouse.down(); await sleep(200);
+    mouse.move(from + 40, Y); await sleep(500);
+    const carried = await edgeAt(), to = stop - 60, over = await under(to);
+    check(aim !== null && from === stop + 32 && Math.abs(carried - from - 40) <= 8 && over === 'WEBVIEW', '7a-CONTROL-the-mouse-takes-the-edge-and-a-site-is-beside-it', words({ stop, from, aim, carried, to, over, window: mouse.where() }));
+    mouse.move(to, Y); await sleep(500);
+    const past = await edgeAt(); mouse.up(); await sleep(500);
+    // Nothing has moved since: only the letting go itself can have been heard.
+    const saved = await keptAt(); mouse.move(stop + 60, Y); await sleep(500);
+    const stays = await edgeAt();
+    check(Math.abs(past - stop) <= 1, '7-the-chats-edge-goes-to-its-stop-while-the-mouse-goes-on-over-the-site', words({ stop, past }));
+    check(Math.abs(saved - stop) <= 1, '7c-it-is-let-go-over-the-site-and-its-width-is-kept-at-once', words({ stop, from, saved }));
+    check(Math.abs(stays - stop) <= 1, '7d-and-it-stays-there-when-the-mouse-comes-back', words({ stop, stays }));
+    const pressed = asked.length, link = await p.evaluate(() => { const b = document.querySelector('[data-site-panel-box]').getBoundingClientRect(); return { x: b.left + 60, y: b.top + 85 }; });
+    mouse.move(link.x, link.y); mouse.down(); await sleep(80); mouse.up();
+    check(await until(() => asked.slice(pressed).includes('Storefront /first'), 10_000, 100), '7b-the-site-has-its-own-mouse-afterwards', words(asked.slice(pressed)));
+
+    // Scrolling and typing too, as a person does both: the page that was opened is long, and says what reaches it.
+    await sleep(1_500); mouse.wheel();
+    check(await until(() => asked.includes('Storefront /scrolled'), 10_000, 100), '7e-and-it-scrolls', words(asked.slice(pressed)));
+    mouse.move(link.x + 100, link.y - 60); mouse.down(); await sleep(80); mouse.up(); await sleep(300); mouse.key();
+    check(await until(() => asked.includes('Storefront /typed-a'), 10_000, 100), '7f-and-takes-what-is-typed', words(asked.slice(pressed)));
+
+    // THE SPLIT BETWEEN TWO PANES. No site can be beside it: a workspace shows one view at a time, and a site is only in a tab of its own. What an agent
+    // made is, on the ArtBoard: a page in a frame, which has the mouse to itself as a site has.
+    const sitesShown = () => p.evaluate(() => [...document.querySelectorAll('webview')].filter((w) => getComputedStyle(w).visibility === 'visible' && w.getBoundingClientRect().width > 0).length);
+    const SPLIT = '[data-split-handle="0"]', POST = '[data-plugin-pane] iframe';
+    check(await until(async () => await sitesShown() === 2, 20_000, 200), '8-CONTROL-the-look-sees-the-sites', words(await look(p)));
+    await p.evaluate((workspace) => (window.genieTest ?? window.genie).workspaces.setSetting(workspace, 'panel_layout', 'columns'), WORKSPACE);
+    await go(`workspace/${WORKSPACE}?view=terminals`);
+    const panes = await click(p, '[data-terminal-add-empty]') && await click(p, '[data-action="add-plugin-pane"]') && await click(p, '[data-plugin-panel="ai.genie.artboard/board"]') && await drawn(p, POST, 30_000) && await drawn(p, SPLIT, 10_000);
+    await sleep(1_000);
+    check(panes && await sitesShown() === 0, '8a-CONTROL-a-post-is-beside-the-split-and-no-site-is', words({ panes, sites: await sitesShown() }));
+    const middle = (sel) => p.evaluate((s) => { const b = document.querySelector(s).getBoundingClientRect(); return { x: Math.round(b.left + b.width / 2), y: Math.round((Math.max(0, b.top) + Math.min(window.innerHeight, b.bottom)) / 2) }; }, sel);
+    const splitAt = async () => (await middle(SPLIT)).x, near = (x) => until(async () => Math.abs(await splitAt() - x) <= 8, 5_000, 100);
+    const start = await splitAt(), high = (await middle(POST)).y, far = start + 120, less = start + 50;
+    const lies = (x) => p.evaluate((a) => document.elementFromPoint(a[0], a[1])?.tagName, [x, high]), onto = [await lies(far), await lies(less)];
+    let held = null;
+    for (const by of [0, -3, 3, -6, 6]) { mouse.move(start + by, high); await sleep(300); if (await p.evaluate((s) => document.querySelector(s).matches(':hover'), SPLIT)) { held = by; break; } }
+    check(held !== null && onto.every((tag) => tag === 'IFRAME'), '8b-CONTROL-the-mouse-is-on-the-split-and-the-post-is-where-it-goes', words({ start, held, far, less, onto }));
+    mouse.down(); await sleep(200);
+    mouse.move(far, high); const there = await near(far), farther = await splitAt();
+    mouse.move(less, high); const back = await near(less), nearer = await splitAt();
+    check(there && back, '8c-the-split-follows-the-mouse-over-the-post-both-ways', words({ start, far, farther, less, nearer }));
+    await p.shot(join(OUT, '7-the-split-beside-a-post.png'));
+    mouse.move(far, high); await near(far); mouse.up(); await sleep(700);
+    const left = await splitAt(); mouse.move(start - 80, high); await sleep(700);
+    const after = await splitAt();
+    check(Math.abs(left - far) <= 8 && after === left, '8d-and-stays-where-it-was-let-go', words({ far, left, after }));
+
+    // THE PLAN'S EDGE is on an agent's own page, which takes the place of the workspace: no site there either.
+    await tab('beside'); await settled(2); await p.size(1720, 900); await go(`agent/${ATLAS}?tab=stream`);
+    const plan = await drawn(p, '[data-plan-resize]', 20_000);
+    check(plan && await sitesShown() === 0, '9-the-plans-edge-has-no-site-beside-it', words({ plan, sites: await sitesShown(), says: plan ? '' : await p.evaluate(() => document.querySelector('main')?.innerText.slice(0, 200) ?? '') }));
+    await p.shot(join(OUT, '8-the-plans-edge.png'));
+    await tab('beside'); await settled(2);
+
     // THE BAR while the chat's edge is moved back and forth over the width where its words turn into icons: two sites beside each other
-    // in a wide window, and the arrow keys. (The mouse is taken by the site beside the edge: Tynn #1698.)
+    // in a wide window, and the arrow keys.
     await p.size(1720, 900); await sleep(500); await settled(2);
+    // Its width is the exact one, a half too: Genie goes by that, and 469.5 is under 470.
     const bar = () => p.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => {
         const b = [...document.querySelectorAll('[data-site-bar]')].find((x) => x.getBoundingClientRect().width > 0), at = b.getBoundingClientRect(), two = ['open-in-your-browser', 'pop'].map((action) => b.querySelector(`[data-site-action="${action}"]`));
         const pop = two[1].getBoundingClientRect(), icons = two.filter((x) => x.innerText.trim() === '').length, edge = (x) => getComputedStyle(x);
         done({
-            wide: Math.round(at.width), icons, high: Math.round(at.height), fromTheRight: Math.round(at.right - pop.right), down: Math.round(pop.top + pop.height / 2 - at.top), page: Math.round([...document.querySelectorAll('[data-site-panel-box]')].find((x) => x.getBoundingClientRect().width > 0).getBoundingClientRect().top),
+            wide: at.width, icons, high: Math.round(at.height), fromTheRight: Math.round(at.right - pop.right), down: Math.round(pop.top + pop.height / 2 - at.top), page: Math.round([...document.querySelectorAll('[data-site-panel-box]')].find((x) => x.getBoundingClientRect().width > 0).getBoundingClientRect().top),
             named: two.every((x) => (x.innerText.trim() || (x.getAttribute('aria-label') ?? '')) !== '' && (x.getAttribute('title') ?? '') !== ''), bordered: two.every((x) => parseFloat(edge(x).borderTopWidth) > 0 && edge(x).borderTopColor !== 'rgba(0, 0, 0, 0)'),
         });
     }))));
@@ -202,7 +291,7 @@ try {
     const small = await smaller(446); await p.shot(join(OUT, '6-icons-1720.png'));
     await widened(470); await hand('ArrowRight', 'ArrowLeft');
     const wide = await widened(550); await p.shot(join(OUT, '6-words-1720.png'));
-    check(small.wide <= 445 && small.icons === 2 && wide.wide >= 550 && wide.icons === 0, '2c-CONTROL-the-edge-was-moved', words([before, small, wide]));
+    check(small.wide < 446 && small.icons === 2 && wide.wide >= 550 && wide.icons === 0, '2c-CONTROL-the-edge-was-moved', words([before, small, wide]));
     check(turned.length === 4 && turned.every(([what, at], i) => (i % 2 === 0 ? what === 'icons' && at < 470 && at >= 460 : what === 'words' && at >= 490 && at < 500)), '2d-it-turns-once-each-way', words(turned));
     check(kept.length === 10 && kept.every(([at, icons], i) => at >= 470 && at < 490 && icons === (i < 5 ? 0 : 2)), '2e-back-and-forth-in-between-changes-nothing', words(kept));
     const still = (k) => [...new Set(seenAt.map((n) => n[k]))];
