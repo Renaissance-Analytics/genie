@@ -9,7 +9,7 @@ import { named } from './toolchain-lanes.js';
 
 const OTHERS: Readonly<Record<string, string>> = {
     'toolchain.setDefault': 'Change which version of a language is the default', 'toolchain.machinePath': 'Change your PATH', 'toolchain.composerAlias': 'Take out an old Composer line',
-    'toolchain.repair': 'Repair your tools', 'toolchain.check': 'Check your tools', 'tailscale.install': 'Install Tailscale', 'keyring.fix': 'Set up the keyring',
+    'toolchain.removeOlder': 'Remove older versions of a language', 'toolchain.repair': 'Repair your tools', 'toolchain.check': 'Check your tools', 'tailscale.install': 'Install Tailscale', 'keyring.fix': 'Set up the keyring',
 };
 const LANES: Readonly<Record<string, string>> = {
     sites: 'A change of a site', site: 'An action on a site', proc: 'An action on a process', procs: 'A new process', service: 'An action on an engine', engines: 'A change of a workspace’s engines',

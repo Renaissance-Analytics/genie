@@ -853,7 +853,7 @@ function needsPresentation(action: FeatureAction): boolean {
         || ((action.kind === 'deck.answer' || action.kind === 'deck.answerForm') && typeof action.item?.id === 'string' && action.item.id.startsWith(MAIN_ERROR_DECK_PREFIX));
 }
 
-const SHARED_TOOLCHAIN = ['toolchainPhp', 'toolchainNode', 'toolchainGo', 'toolchainPython', 'toolchainDotnet', 'toolchainRust', 'toolchainRuby', 'toolchainJava', 'toolchainDefaults', 'toolchainKept', 'toolchainComposer', 'toolchainPlaywright',
+const SHARED_TOOLCHAIN = ['toolchainPhp', 'toolchainNode', 'toolchainGo', 'toolchainPython', 'toolchainDotnet', 'toolchainRust', 'toolchainRuby', 'toolchainJava', 'toolchainDefaults', 'toolchainKept', 'toolchainPatches', 'toolchainComposer', 'toolchainPlaywright',
     // Facts of the machine as well: missing from what is sent to every window, they went from the page at each word from the host and came back above its cards (Tynn #1522).
     'toolchainMachinePath', 'toolchainInstalls'] as const;
 export type SharedToolchain = Partial<Pick<FeatureState, (typeof SHARED_TOOLCHAIN)[number]>>;

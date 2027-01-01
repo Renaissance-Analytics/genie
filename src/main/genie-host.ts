@@ -325,7 +325,8 @@ import { PlaywrightHost, osConnections } from './playwright-host.js';
 import { PlaywrightInstaller, playwrightToolPort } from './playwright-auto.js';
 import { NotStarted } from './not-started.js';
 import { PhpPatchNotices } from './php-patch-keeper.js';
-import { keptProcessesUnder, programsUnder } from './patch-replace.js';
+import { keptProcessesUnder, namedUnder, programsUnder } from './patch-replace.js';
+import { environmentsMadeFrom } from './python-environments.js';
 import { langsOf } from './feature-toolchain.js';
 import { appSenderId, appSenderLabel, type AppMessageMeta, type AppSource } from '../core/app-inbox.js';
 import { nodePlaywrightFs, readyOnDisk } from './playwright-browsers.js';
@@ -3593,6 +3594,9 @@ async function main(): Promise<void> {
             sites: () => hostingStack.sites.list().flatMap((site) => (site.serve?.mode === 'php' ? [{ id: site.id, host: site.host, pin: site.serve.version || null, running: site.state === 'running' || site.state === 'starting' || site.state === 'restarting' }] : [])),
             moveSite: (id: string, to: string, back: string) => hostingStack.sites.movePhp(id, to, back),
             inUse: async (dir: string) => programsUnder(dir, await listProcessesAsync()),
+            named: (dir: string) => namedUnder(dir, processSupervisor.list().map((p) => ({ name: p.name, command: processSupervisor.command(p.id) ?? '' }))),
+            // Hibernated ones too: their environments need it when they wake.
+            environments: (dir: string) => environmentsMadeFrom(dir, hostRegistry.workspaceStates().map((w) => ({ name: basename(w.path), path: w.path }))),
             restartUsers: async (dirs: readonly string[]) => {
                 const kept = processSupervisor.list().filter((p) => p.commandRun !== true && p.state === 'running');
                 const names: string[] = [];

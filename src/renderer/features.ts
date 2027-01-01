@@ -14,7 +14,8 @@ import type { DockerView } from '../core/docker-keeper.js';
 import type { ServiceInstance } from '../core/services.js';
 import type { ToolStatus } from '../core/toolchain.js';
 import type { ComposerView } from '../core/php-composer.js';
-import type { KeptPatch } from '../core/patch-line.js';
+import type { KeptPatch, PatchesView } from '../core/patch-line.js';
+import type { DefaultLang } from '../core/toolchain-defaults.js';
 import type { RepairFinding } from '../core/toolchain-repair.js';
 import type { DeckItem } from '../core/deck.js';
 import type { QuestionImage, QuestionImageDraft } from '../core/question-images.js';
@@ -364,6 +365,8 @@ export interface ToolchainSection {
     readonly refusals?: readonly ToolchainRefusal[];
     /** Why an older patch of a line is still installed beside the newer one, by `<lang>:<version>` (Tynn #1237). */
     readonly kept?: Readonly<Record<string, KeptPatch>>;
+    /** Of each language: its older patches with what uses each, and the new ones that did not serve (Tynn #1780). Absent = an older Genie. */
+    readonly patches?: Readonly<Partial<Record<DefaultLang, PatchesView>>>;
     /** T4: Genie-managed PHP versions (with the sites pinned to each), the PATH PHP, and what can be installed. */
     readonly php?: PhpVersionsView;
     /** Genie's own Node versions, the PATH node, and what can be installed. */
@@ -709,6 +712,8 @@ export type FeatureAction =
     | { kind: 'toolchain.removeJava'; version: string }
     /** Make a managed version a language's default, or `null` for the system's own (plan TC3a). */
     | { kind: 'toolchain.setDefault'; lang: 'node' | 'go' | 'php' | 'python' | 'dotnet' | 'rust' | 'ruby' | 'java'; version: string | null }
+    /** Remove the older patches the person was shown and confirmed (Tynn #1780); one that is in use by then stays, and says why. */
+    | { kind: 'toolchain.removeOlder'; lang: DefaultLang; versions: readonly string[] }
     /** Put Genie's defaults on the machine's own PATH (`apply`, with `consent`), or take them off (Undo). */
     | { kind: 'toolchain.machinePath'; apply: boolean; consent?: boolean }
     /** Take one old `alias composer=…` line out of a startup file; a copy of the file is kept (Tynn #1396). `consent` is the person's click. */
@@ -821,6 +826,7 @@ export function toolchainRefusalOf(action: FeatureAction, data: FeatureData): To
     if (action.kind === 'toolchain.installDotnet' || action.kind === 'toolchain.removeDotnet') return refusals.find((r) => r.tool === 'dotnet' && r.version === action.version) ?? null;
     if (action.kind === 'toolchain.installRust' || action.kind === 'toolchain.removeRust') return refusals.find((r) => r.tool === 'rust' && r.version === action.version) ?? null;
     if (action.kind === 'toolchain.installRuby' || action.kind === 'toolchain.removeRuby') return refusals.find((r) => r.tool === 'ruby' && r.version === action.version) ?? null;
+    if (action.kind === 'toolchain.removeOlder') return refusals.find((r) => r.tool === action.lang && r.version !== undefined && action.versions.includes(r.version)) ?? null;
     if (action.kind === 'toolchain.installPlaywright') return refusals.find((r) => r.tool === 'playwright' && r.version === (action.version ?? 'latest')) ?? null;
     if (action.kind === 'toolchain.installJava' || action.kind === 'toolchain.removeJava') return refusals.find((r) => r.tool === 'java' && r.version === action.version) ?? null;
     return null;

@@ -63,15 +63,37 @@ export interface PatchOutcome {
     readonly failed?: { readonly version: string; readonly reason: string };
 }
 
+/** An older patch of a line (Tynn #1780), for the language's own page. */
+export interface OlderVersion {
+    readonly version: string;
+    readonly dir: string;
+    /** `null`: not counted. */
+    readonly bytes: number | null;
+    /** What uses it, in words: then it is not offered for removal. `null`: nothing does. */
+    readonly uses: string | null;
+    /** Why it is here although nothing uses it. */
+    readonly note?: string;
+}
+/** A new patch that did not serve and was taken away; `stays` is the one in use instead. */
+export interface FailedPatch { readonly version: string; readonly reason: string; readonly stays: string }
+/** What a language's page says of its patches. */
+export interface PatchesView { readonly older: readonly OlderVersion[]; readonly failed: readonly FailedPatch[] }
+/** What "Remove 2 older versions" came to. */
+export interface OlderRemoval { readonly removed: readonly string[]; readonly kept: ReadonlyArray<{ readonly version: string; readonly why: string }> }
+
 const list = (names: readonly string[]): string => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)!}`);
 const sentence = (text: string): string => text.replace(/[. ]+$/, '');
+
+export const failedWords = (name: string, f: FailedPatch): string => `${name} ${f.version} was taken away again: ${sentence(f.reason)}. ${name} ${f.stays} stays in use.`;
+export const removedWords = (name: string, removed: readonly string[]): string => `${name} ${list(removed)} ${removed.length === 1 ? 'was' : 'were'} removed.`;
+export const olderWords = (n: number): string => `${n} older version${n === 1 ? '' : 's'}`;
 
 /** What the person reads about it; empty when there is nothing to say. */
 export function patchWords(name: string, outcomes: readonly PatchOutcome[]): string {
     return outcomes.flatMap((o) => [
-        o.failed ? `${name} ${o.failed.version} was taken away again: ${sentence(o.failed.reason)}. ${name} ${o.version} stays in use.` : null,
+        o.failed ? failedWords(name, { ...o.failed, stays: o.version }) : null,
         o.moved.length > 0 && !o.failed ? `${list(o.moved)} ${o.moved.length === 1 ? 'runs' : 'run'} on ${o.version}.` : null,
-        o.removed.length > 0 ? `${name} ${list(o.removed)} ${o.removed.length === 1 ? 'was' : 'were'} removed.` : null,
+        o.removed.length > 0 ? removedWords(name, o.removed) : null,
         ...o.kept.filter((k) => !k.quiet).map((k) => `${name} ${k.version} is still here: ${sentence(k.why)}.`),
     ]).filter((w): w is string => w !== null).join(' ');
 }

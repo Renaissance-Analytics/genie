@@ -1,4 +1,5 @@
 import { adoptWindowEnv } from './session-engine-server.js';
+import { sizeOf } from './dir-size.js';
 import { runCliRepair, runCliUpdate } from './cli-repair.js';
 import { occupiedRefusal } from '../core/cli-repair.js';
 import { opensDesktopApp } from '../core/provider-program.js';
@@ -16,7 +17,7 @@ import { composerDirs } from '../core/php-composer.js';
 import { listDefaults, nodeLinkFs, restoreComposerPath, restoreDefaultsEnv, setDefault } from './toolchain-defaults.js';
 import { applyMachinePath, machinePathStatus, nodeMachinePathFs, removeMachinePath, type MachinePathPorts } from './machine-path.js';
 import { DEFAULT_LANGS, defaultPathEntries, LANG_LABEL, type DefaultLang } from '../core/toolchain-defaults.js';
-import { addedPackages, patchFailuresFile, patchMarksFile, PatchReplacer, type PatchRemoval, type PatchReplacePorts } from './patch-replace.js';
+import { addedPackages, isInside, patchFailuresFile, patchMarksFile, PatchReplacer, type PatchRemoval, type PatchReplacePorts } from './patch-replace.js';
 import { goVersionsRoot, installGoVersion, listGoVersions, managedGo, removeGoVersion, type GoVersionsPorts } from './go-versions.js';
 import { installPythonVersion, listPythonVersions, managedPython, pythonVersionsRoot, removePythonVersion, type PythonVersionsPorts } from './python-versions.js';
 import { dotnetVersionsRoot, installDotnetVersion, listDotnetVersions, managedDotnet, removeDotnetVersion, type DotnetVersionsPorts } from './dotnet-versions.js';
@@ -93,7 +94,7 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
      * A new patch takes the older one's place (Tynn #1237, main/patch-replace.ts): the php sites and their move, what runs from a
      * folder. Absent (host start, before the sites are known) = nothing is removed.
      */
-    patches?: Pick<PatchReplacePorts, 'sites' | 'moveSite' | 'restartUsers' | 'inUse' | 'log'> }): NonNullable<FeaturePorts['toolchain']> {
+    patches?: Pick<PatchReplacePorts, 'sites' | 'moveSite' | 'restartUsers' | 'inUse' | 'named' | 'environments' | 'log'> }): NonNullable<FeaturePorts['toolchain']> {
     const { providerHealth } = deps;
     // Tynn #970: Docker on Linux is a HEALTH beside its version, read as the user Genie runs as.
     const linuxUser = () => userInfo().username;
@@ -355,7 +356,27 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
             case 'java': return removeJavaVersion(version, javaVersionsPorts());
         }
     };
+    /** Which version answers for a language now: its default, or on Windows the Node that stands first on Genie's PATH. */
+    const runsNow = (lang: DefaultLang): string | null => {
+        const set = listDefaults(linkOf())[lang];
+        if (set !== null || lang !== 'node' || process.platform !== 'win32') return set;
+        // Windows with no default: an installed Node is put first on Genie's PATH by its folder (preferGenieNode).
+        const first = (process.env['PATH'] ?? '').split(';').find((dir) => dir !== '' && existsSync(join(dir, 'node.exe')));
+        return managedOf('node').find((m) => first !== undefined && resolve(first).toLowerCase() === resolve(m.dir).toLowerCase())?.version ?? null;
+    };
+    /** Counted once in ten minutes: a PHP with its opcache has tens of thousands of files. */
+    const sizes = new Map<string, { readonly at: number; readonly bytes: number | null }>();
+    const sizeNow = async (dir: string): Promise<number | null> => {
+        const known = sizes.get(dir);
+        if (known && Date.now() - known.at < 600_000) return known.bytes;
+        const counted = await sizeOf(dir).catch(() => null), bytes = counted === null || counted.truncated ? null : counted.bytes;
+        sizes.set(dir, { at: Date.now(), bytes });
+        return bytes;
+    };
     const older = new PatchReplacer({
+        ours: (dir) => isInside(toolchainDataDir(), dir),
+        runs: runsNow,
+        size: sizeNow,
         sites: () => null,
         moveSite: async () => ({ ok: false, fault: 'site', reason: 'its sites are not known yet' }),
         inUse: async () => null,
@@ -602,13 +623,9 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
                 replace: (lang, installed, replaces) => older.replace(lang, { installed, replaces }),
                 chose: (lang, version) => older.chose(lang, version),
                 left: (lang, version) => older.left(lang, version),
-                runs: (lang) => {
-                    const set = listDefaults(linkOf())[lang];
-                    if (set !== null || lang !== 'node' || process.platform !== 'win32') return set;
-                    // Windows with no default: an installed Node is put first on Genie's PATH by its folder (preferGenieNode).
-                    const first = (process.env['PATH'] ?? '').split(';').find((dir) => dir !== '' && existsSync(join(dir, 'node.exe')));
-                    return managedOf('node').find((m) => first !== undefined && resolve(first).toLowerCase() === resolve(m.dir).toLowerCase())?.version ?? null;
-                },
+                look: (lang) => older.look(lang),
+                removeOlder: (lang, versions) => older.removeOlder(lang, versions),
+                runs: runsNow,
                 tidy: () => eachLanguage<PatchOutcome>(lanes, (lang) => older.replace(lang)),
                 kept: () => Object.fromEntries(DEFAULT_LANGS.flatMap((lang) => managedOf(lang).flatMap((m) => { const why = older.why(lang, m.version); return why === undefined ? [] : [[`${lang}:${m.version}`, why]]; }))),
             },

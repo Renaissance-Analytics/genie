@@ -1,5 +1,5 @@
 import { DEFAULT_LANGS, LANG_LABEL, type DefaultLang } from '../core/toolchain-defaults.js';
-import { patchWords, type PatchOutcome } from '../core/patch-line.js';
+import { patchWords, removedWords, type PatchOutcome } from '../core/patch-line.js';
 import { COULD_NOT_LOOK, updateTarget, type RepairOutcome, type ToolStatus } from '../core/toolchain.js';
 import { updateRisk } from '../core/toolchain-risk.js';
 import { DOCKER_DAEMON_WORDS } from '../core/docker-engine.js';
@@ -34,6 +34,7 @@ export function toolchainSection(state: FeatureState): ToolchainSection | null {
         ...(state.toolchainCheckRun ? { checkRun: state.toolchainCheckRun } : {}),
         ...(state.toolchainRefusals && state.toolchainRefusals.length > 0 ? { refusals: state.toolchainRefusals } : {}),
         ...(state.toolchainKept && Object.keys(state.toolchainKept).length > 0 ? { kept: state.toolchainKept } : {}),
+        ...(state.toolchainPatches ? { patches: state.toolchainPatches } : {}),
         ...(state.toolchainPhp ? { php: state.toolchainPhp } : {}),
         ...(state.toolchainNode ? { node: state.toolchainNode } : {}),
         ...(state.toolchainGo ? { go: state.toolchainGo } : {}),
@@ -65,6 +66,7 @@ export function toolchainStateFrom(section: ToolchainSection | null): Partial<Fe
         toolchainCheckRun: section?.checkRun ?? null,
         toolchainRefusals: section?.refusals ?? null,
         toolchainKept: section?.kept ?? null,
+        toolchainPatches: section?.patches ?? null,
         toolchainPhp: section?.php ?? null,
         toolchainNode: section?.node ?? null,
         toolchainGo: section?.go ?? null,
@@ -109,12 +111,14 @@ export async function rescanToolchain(next: FeatureState, tc: ToolchainPort, pin
     if (newest) await phpDefaultWhenNone(next, tc, newest, true);
     if (tc.defaults) next.toolchainDefaults = tc.defaults.list();
     if (tc.older) next.toolchainKept = tc.older.kept();
+    const patches = lookAtPatches(next, tc, DEFAULT_LANGS);
     if (tc.machinePath) next.toolchainMachinePath = await tc.machinePath.status();
     if (tc.composer) next.toolchainComposer = await tc.composer.view();
     const before = next.toolStatuses ?? [];
     // One that has not answered yet keeps what was known of it.
     const tools = (await tc.probe()).map((t) => { const known = t.checking ? before.find((b) => b.tool === t.tool) : undefined; return known ? { ...known, checking: true as const } : t; });
     if (playwright) next.toolchainPlaywright = await playwright;
+    await patches;
     next.toolStatuses = tools;
     next.toolchainCheckedAt = tc.now();
     if (tc.preview) {
@@ -142,6 +146,16 @@ export async function readLanguages(next: FeatureState, tc: ToolchainPort, langs
     for (const lang of langs) await readLanguage(next, tc, lang, pins);
     if (tc.defaults) next.toolchainDefaults = tc.defaults.list();
     if (tc.older) next.toolchainKept = tc.older.kept();
+    await lookAtPatches(next, tc, langs);
+}
+
+/** What each of these languages' pages says of its older patches, looked at again (Tynn #1780). */
+async function lookAtPatches(next: FeatureState, tc: ToolchainPort, langs: readonly DefaultLang[]): Promise<void> {
+    const look = tc.older?.look;
+    if (!look) return;
+    // A look that fails leaves what was known.
+    const read = await Promise.all(langs.map((lang) => look(lang).then((view) => [[lang, view] as const], () => [])));
+    next.toolchainPatches = { ...next.toolchainPatches, ...Object.fromEntries(read.flat()) };
 }
 
 /** The languages an outcome changed something of, or has a reason to show for. */
@@ -205,6 +219,7 @@ export function toolOfAction(action: FeatureAction): { tool: string; version?: s
         case 'toolchain.startDocker': return { tool: 'docker' };
         case 'toolchain.installPlaywright': return { tool: 'playwright', version: action.version ?? 'latest' };
         case 'toolchain.installVcRuntime': return { tool: 'php', version: action.version };
+        case 'toolchain.removeOlder': return { tool: action.lang };
         default: {
             const lang = /^toolchain\.(?:install|remove)(\w+)$/.exec(action.kind)?.[1];
             return lang !== undefined && 'version' in action && typeof action.version === 'string' ? { tool: lang.toLowerCase(), version: action.version } : null;
@@ -395,6 +410,16 @@ export async function applyToolchainCoreFeatureAction(services: ToolchainFeature
             } else if (state.toolStatuses) {
                 next.toolStatuses = await lookForMissing(state.toolStatuses, tc);
             }
+            break;
+        }
+        case 'toolchain.removeOlder': {
+            const tc = ports.toolchain, { lang, versions } = action;
+            for (const version of versions) clearRefusal(next, lang, version);
+            if (!tc?.older?.removeOlder) throw new Error('this Genie cannot remove older versions together; nothing was removed');
+            const outcome = await tc.older.removeOlder(lang, versions);
+            if (outcome.removed.length > 0) next.toolchainResult = removedWords(LANG_LABEL[lang], outcome.removed);
+            for (const { version, why } of outcome.kept) refuse(next, lang, why, version);
+            await readLanguages(next, tc, [lang], sitePins(services));
             break;
         }
         case 'toolchain.stopCheck': {
@@ -1132,6 +1157,9 @@ export async function applyToolchainCoreFeatureAction(services: ToolchainFeature
     }
     // A retry from the refusal is the same update.
     if (update !== null) next.toolchainRefusals = (next.toolchainRefusals ?? []).map((r) => (r.tool === update.tool && r.version === update.version ? { ...r, replaces: update.replaces } : r));
+    // What is installed or the default has changed, so what uses each older one may have too.
+    const of = action.kind === 'toolchain.setDefault' ? action.lang : DEFAULT_LANGS.find((lang) => new RegExp(`^toolchain[.](install|remove)${lang}$`, 'i').test(action.kind));
+    if (tc && of !== undefined) await lookAtPatches(next, tc, [of]);
     const changed = rowsChangedBy(action);
     if (changed.length > 0) await reprobeRows(next, ports.toolchain, changed);
     return true;

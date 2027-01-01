@@ -1,6 +1,6 @@
 import { mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
-import { crowdedLines, type KeptPatch, type PatchGroup, type PatchOutcome } from '../core/patch-line.js';
+import { crowdedLines, newestFirst, patchLine, type FailedPatch, type KeptPatch, type OlderRemoval, type OlderVersion, type PatchesView, type PatchGroup, type PatchOutcome } from '../core/patch-line.js';
 import { exactPin, isExactPin, pickPinned } from '../core/php-versions.js';
 import type { DefaultLang } from '../core/toolchain-defaults.js';
 import type { RunningProcess } from './upgrade.js';
@@ -55,6 +55,16 @@ export interface PatchReplacePorts {
     readonly failures: { read(): Record<string, string>; write(all: Record<string, string>): void };
     /** Whose each version is, kept on disk. */
     readonly marks: { read(): PatchMarks; write(all: PatchMarks): void };
+    /** Whether the folder is Genie's own: one that leads somewhere else is the person's, and stays. Absent = not looked at. */
+    ours?(dir: string): boolean;
+    /** The version `<lang>` runs now without being the default (Windows' Node, found by PATH). */
+    runs?(lang: DefaultLang): string | null;
+    /** What is set to start a program of that folder, by name, whether it runs now or not. */
+    named?(dir: string): readonly string[];
+    /** The Python environments in the workspaces made from that folder; `null` = not all could be looked at. */
+    environments?(dir: string): Promise<readonly string[] | null>;
+    /** How big a folder is; `null` = not counted. */
+    size?(dir: string): Promise<number | null>;
     log?(line: string): void;
     /** Between looks at a program that is ending. */
     pause?(ms: number): Promise<void>;
@@ -66,6 +76,10 @@ const LOOK_MS = 500;
 const names = (all: readonly string[]): string => (all.length < 2 ? all.join('') : `${all.slice(0, -1).join(', ')} and ${all.at(-1)!}`);
 /** A venv's `pyvenv.cfg` and its programs name the folder of the Python it was made from, and it breaks without it. */
 const PYTHON_STAYS = 'projects may have their own environment made from it, so Genie leaves it to you';
+const NOT_SEEN = 'Genie could not see whether something still runs from it';
+const runFrom = (users: readonly string[]): string => `${names(users)} still ${users.length === 1 ? 'runs' : 'run'} from it`;
+const exactly = (hosts: readonly string[]): string => `${names(hosts)} ${hosts.length === 1 ? 'is' : 'are'} set to exactly this version`;
+const installedIn = (added: readonly string[], newest: string): string => `${added.length > 3 ? `${added.slice(0, 3).join(', ')} and ${added.length - 3} more` : names(added)} ${added.length === 1 ? 'is' : 'are'} installed in it, and not in ${newest} beside it`;
 const words = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 /** An update from `replaces` to `installed`, just installed. */
@@ -108,6 +122,83 @@ export class PatchReplacer {
     /** An update went past this version and left it in use ("Update only"): a later check takes it away. */
     left(lang: DefaultLang, version: string): Promise<void> { return this.#then(lang, () => { this.#mark(lang, version, 'replaced'); }); }
 
+    /** What the language's page says of its older patches (Tynn #1780): each with what uses it, and the new ones that did not serve. */
+    async look(lang: DefaultLang): Promise<PatchesView> {
+        const have = this.#ports.managed(lang).map((m) => m.version), marks = this.#ports.marks.read();
+        const older = await Promise.all(this.#olderOf(lang).map(async ({ version, dir, newest }): Promise<OlderVersion> => {
+            const [uses, bytes] = await Promise.all([this.#usesOf(lang, version, dir, newest).catch(words), this.#ports.size?.(dir).catch(() => null) ?? null]);
+            return { version, dir, bytes, uses, ...(uses !== null ? {} : { note: marks.replaced.includes(`${lang}:${version}`) ? 'an update left it, and Genie takes it away at a later check' : this.#theirs(lang, version).why }) };
+        }));
+        const failed = Object.entries(this.#ports.failures.read()).flatMap(([key, reason]): FailedPatch[] => {
+            if (!key.startsWith(`${lang}:`)) return [];
+            const version = key.slice(lang.length + 1);
+            const stays = have.filter((v) => patchLine(lang, v) === patchLine(lang, version)).sort(newestFirst)[0];
+            // One that is here again serves, and one a newer has gone past is no news.
+            return stays === undefined || newestFirst(version, stays) >= 0 ? [] : [{ version, reason, stays }];
+        });
+        return { older, failed };
+    }
+
+    /**
+     * The person's "Remove 2 older versions": those they were shown, and no other. Each is looked at again right before it goes, because
+     * something may have begun to use it since. One they installed themselves goes too: they asked for it.
+     */
+    removeOlder(lang: DefaultLang, versions: readonly string[]): Promise<OlderRemoval> {
+        const run = this.#tail.then(async (): Promise<OlderRemoval> => {
+            const removed: string[] = [], kept: Array<OlderRemoval['kept'][number]> = [];
+            for (const version of new Set(versions)) {
+                const why = await this.#removeOne(lang, version).catch(words);
+                if (why === null) removed.push(version); else kept.push({ version, why });
+            }
+            return { removed, kept };
+        });
+        this.#tail = run.catch(() => undefined);
+        return run;
+    }
+
+    async #removeOne(lang: DefaultLang, version: string): Promise<string | null> {
+        const one = this.#olderOf(lang).find((o) => o.version === version);
+        if (one === undefined) return 'it is not an older version of its line any more';
+        const uses = await this.#usesOf(lang, version, one.dir, one.newest);
+        if (uses !== null) return uses;
+        const gone = await this.#ports.remove(lang, version);
+        if (gone.kind === 'refused') return gone.reason;
+        this.#mark(lang, version, null);
+        this.#kept.delete(`${lang}:${version}`);
+        return null;
+    }
+
+    #olderOf(lang: DefaultLang): Array<{ readonly version: string; readonly dir: string; readonly newest: string }> {
+        const all = this.#ports.managed(lang);
+        return crowdedLines(lang, all.map((m) => m.version)).flatMap((g) => g.older.map((version) => ({ version, dir: all.find((m) => m.version === version)!.dir, newest: g.newest })));
+    }
+
+    /** Everything that uses it, in words; also when Genie could not look. `null`: nothing does. */
+    async #usesOf(lang: DefaultLang, version: string, dir: string, newest: string): Promise<string | null> {
+        const p = this.#ports, found: string[] = [];
+        if (p.ours?.(dir) === false) return 'it leads to a folder that is not Genie’s, so Genie leaves it to you';
+        if (lang === 'php') {
+            const sites = p.sites();
+            if (sites === null) found.push('Genie does not know yet which sites use it');
+            const exact = (sites ?? []).filter((s) => s.pin === exactPin(version)).map((s) => s.host);
+            if (exact.length > 0) found.push(exactly(exact));
+        }
+        if (p.defaultVersion(lang) === version) found.push('it is the default');
+        else if (p.runs?.(lang) === version) found.push('it is the one in use now');
+        const named = p.named?.(dir) ?? [];
+        if (named.length > 0) found.push(`${names(named)} ${named.length === 1 ? 'is' : 'are'} set to start from it`);
+        const added = p.added(lang, version, newest);
+        if (added.length > 0) found.push(installedIn(added, newest));
+        if (lang === 'python' && p.environments) {
+            const made = await p.environments(dir);
+            if (made === null) found.push('Genie could not look through all your workspaces for environments made from it');
+            else if (made.length > 0) found.push(`${names(made)} ${made.length === 1 ? 'is an environment' : 'are environments'} made from it`);
+        }
+        const users = await p.inUse(dir);
+        if (users === null) found.push(NOT_SEEN); else if (users.length > 0) found.push(runFrom(users));
+        return found.length > 0 ? found.join('; ') : null;
+    }
+
     #then(lang: DefaultLang, what: () => void): Promise<void> {
         const run = this.#tail.then(what).catch((error: unknown) => { this.#ports.log?.(`older patches of ${lang}: ${words(error)}`); });
         this.#tail = run;
@@ -148,8 +239,8 @@ export class PatchReplacer {
         for (const version of older) {
             const added = p.added(lang, version, newest);
             const exact = (sites ?? []).filter((s) => s.pin === exactPin(version)).map((s) => s.host);
-            if (exact.length > 0) held.set(version, { why: `${names(exact)} ${exact.length === 1 ? 'is' : 'are'} set to exactly this version` });
-            else if (added.length > 0) held.set(version, { why: `${added.length > 3 ? `${added.slice(0, 3).join(', ')} and ${added.length - 3} more` : names(added)} ${added.length === 1 ? 'is' : 'are'} installed in it, and not in ${newest} beside it`, use: newest });
+            if (exact.length > 0) held.set(version, { why: exactly(exact) });
+            else if (added.length > 0) held.set(version, { why: installedIn(added, newest), use: newest });
         }
         const notTouched = older.filter((v) => !targets.includes(v)).map((version) => ({ version, ...(held.get(version) ?? this.#theirs(lang, version)), quiet: true as const }));
         if (targets.length === 0) return { ...nothing, kept: notTouched };
@@ -232,9 +323,9 @@ export class PatchReplacer {
         if (dir === null) return null;
         for (let look = 1; ; look += 1) {
             const users = await this.#ports.inUse(dir);
-            if (users === null) return { why: 'Genie could not see whether something still runs from it' };
+            if (users === null) return { why: NOT_SEEN };
             if (users.length === 0) return null;
-            if (!ending || look >= LOOKS) return { why: `${names(users)} still ${users.length === 1 ? 'runs' : 'run'} from it` };
+            if (!ending || look >= LOOKS) return { why: runFrom(users) };
             await (this.#ports.pause ?? ((ms: number) => new Promise<void>((r) => { setTimeout(r, ms); })))(LOOK_MS);
         }
     }
@@ -320,6 +411,19 @@ export function keptProcessesUnder(dirs: readonly string[], processes: readonly 
         }
     }
     return [...found];
+}
+
+/** What is set to start a program of `dir`, by name: its command says the folder. */
+export function namedUnder(dir: string, commands: ReadonlyArray<{ readonly name: string; readonly command: string }>, platform: NodeJS.Platform = process.platform): string[] {
+    const norm = (text: string) => { const t = text.replace(/[\\/]+/g, '/'); return platform === 'win32' ? t.toLowerCase() : t; };
+    const roots = [...new Set([norm(dir), norm(real(dir))])].map((r) => `${r.replace(/[/]$/, '')}/`);
+    return [...new Set(commands.filter((c) => roots.some((r) => norm(c.command).includes(r))).map((c) => c.name))];
+}
+
+/** Whether `dir`, wherever it leads, is inside `root`. */
+export function isInside(root: string, dir: string, platform: NodeJS.Platform = process.platform): boolean {
+    const norm = (path: string) => { const p = real(path).replace(/[\\/]+/g, '/').replace(/[/]$/, ''); return platform === 'win32' ? p.toLowerCase() : p; };
+    return norm(dir).startsWith(`${norm(root)}/`);
 }
 
 const entries = (dir: string): string[] => { try { return readdirSync(dir); } catch { return []; } };
