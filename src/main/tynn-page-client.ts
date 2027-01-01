@@ -1,5 +1,5 @@
 import { featuresActionRequest, featuresBody } from '../core/tynn-features.js';
-import { detailsBody, homeActionRequest, parseTynnPage, tynnPagePath, TYNN_PAGES, type TynnPage, type TynnPageActionAnswer, type TynnPageActionInput, type TynnPageView } from '../core/tynn-pages.js';
+import { detailsBody, homeActionRequest, MARK_PUBLISHED, parsePublishedMarked, parseTynnPage, PUBLISHED_PATH, publishedNamed, tynnPagePath, TYNN_PAGES, type TynnPage, type TynnPageActionAnswer, type TynnPageActionInput, type TynnPageView } from '../core/tynn-pages.js';
 import { bodyOf, NOT_LINKED, refusal, SIGNED_OUT, thrownRefusal, type TynnBoardPorts, type TynnBoardRefusal } from './tynn-board-client.js';
 import { readTynnIssues } from './tynn-issues-client.js';
 import { readTynnReleases } from './tynn-releases-client.js';
@@ -81,6 +81,18 @@ export async function runTynnPageAction(ports: TynnBoardPorts, workspaceId: stri
         try { answer = await ports.request(decideRequest.path, { method: decideRequest.method, body: built.body }); }
         catch (error) { return thrownRefusal(error); }
         return answer.ok ? { ok: true, page: null } : refusal(answer);
+    }
+    // The releases GitHub has published, as the person was shown them (Tynn #1819): exactly those, and what Tynn did with each.
+    if (input.action === MARK_PUBLISHED) {
+        const body = publishedNamed(input.body);
+        if (body === null) return { ok: false, state: 'error', reason: 'No release was named to mark as released.' };
+        if (!ports.signedIn()) return SIGNED_OUT;
+        let answer;
+        try { answer = await ports.request(`/api/v1/projects/${encodeURIComponent(projectId)}${PUBLISHED_PATH}`, { method: 'POST', body }); }
+        catch (error) { return thrownRefusal(error); }
+        if (!answer.ok) return refusal(answer);
+        const marked = parsePublishedMarked(await bodyOf(answer));
+        return marked ? { ok: true, page: null, marked } : { ok: false, state: 'error', reason: 'Tynn did not say what it marked. Look at what is unfinished here now.' };
     }
     // The Rules' writes (PM GC-4): a ruleset, an override, a proposal; the tab reads the rules again.
     const rulesAnswer = await runTynnRulesAction(ports, projectId, input.action, input.id, input.body);
