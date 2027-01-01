@@ -262,12 +262,12 @@ export class WorkspaceMoves {
             this.#removing.add(workspaceId);
             this.#take(workspaceId);
             try {
-                this.#cutIs(workspaceId, { ...rest, doing: 'comparing' });
+                this.#cutIs(workspaceId, { ...rest, doing: 'comparing', pressed: answer });
                 const whole = await p.disk.holds?.(cut.source, cut.target, cut.at) ?? { ok: false as const, reason: 'Nothing was removed: Genie could not compare it with the original.' };
                 if (!whole.ok) return not(whole.reason);
                 const since = inUse();
                 if (since !== null) return not(since);
-                this.#cutIs(workspaceId, { ...rest, doing: 'removing' });
+                this.#cutIs(workspaceId, { ...rest, doing: 'removing', pressed: answer });
                 await p.disk.remove(cut.target);
             } catch (error) { return not(`The unfinished copy at ${cut.target} could not be removed: ${reasonOf(error)}`); } finally { this.#free(workspaceId); this.#removing.delete(workspaceId); }
         }

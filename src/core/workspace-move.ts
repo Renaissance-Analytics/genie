@@ -317,7 +317,7 @@ export function moveRecordOf(raw: unknown): MoveRecord | null {
 }
 
 /** A move that was cut off with an unfinished copy left; `left`: what that holds, `null` = could not be read. */
-export interface CutMove { readonly workspaceId: string; readonly source: string; readonly target: string; readonly left: { readonly files: number; readonly bytes: number; /** There is more: the count was not taken to its end. */ readonly atLeast?: true } | null; readonly at: number; /** What Genie does with the copy now. */ readonly doing?: 'comparing' | 'removing'; /** Why the last press did not remove it. */ readonly refused?: string }
+export interface CutMove { readonly workspaceId: string; readonly source: string; readonly target: string; readonly left: { readonly files: number; readonly bytes: number; /** There is more: the count was not taken to its end. */ readonly atLeast?: true } | null; readonly at: number; /** What Genie does with the copy now. */ readonly doing?: 'comparing' | 'removing'; /** What was pressed for it. */ readonly pressed?: 'again' | 'remove'; /** Why the last press did not remove it. */ readonly refused?: string }
 export type CutMoveAnswer = 'again' | 'remove' | 'leave';
 export const cutMoveAnswerOf = (option: string): CutMoveAnswer | null => (option === 'again' || option === 'remove' || option === 'leave' ? option : null);
 export const CUT_MOVE_DECK_PREFIX = 'genie:workspace-move:';
@@ -329,10 +329,14 @@ export function cutMoveItem(cut: CutMove, name: string): DeckItem {
     const detail = cut.doing === 'comparing' ? `Genie is looking whether ${cut.source} has everything that is in ${copy}`
         : cut.doing === 'removing' ? `${cut.source} has everything. Genie is removing ${copy}`
             : `${cut.refused === undefined ? '' : `${cut.refused} `}Genie stopped before every file was copied. ${name} runs from ${cut.source}, as before. An unfinished copy is at ${cut.target}${size}. Move again removes it and starts from the beginning. Genie removes it only when ${cut.source} has everything that is in it.`;
+    const options = [{ id: 'again', label: 'Move again', tone: 'neutral' as const }, { id: 'remove', label: 'Remove the unfinished copy', tone: 'neutral' as const }, { id: 'leave', label: 'Leave it there', tone: 'neutral' as const }];
+    const pressed = cut.pressed ?? 'remove';
     return {
         id: `${CUT_MOVE_DECK_PREFIX}${cut.workspaceId}`, source: 'genie', notice: 'action', agentId: null, agentName: null, workspaceId: cut.workspaceId,
         title: `Workspace move cut off: ${name}`, blocking: false, priority: 'normal', at: cut.at,
-        answer: { kind: 'inline', options: cut.doing !== undefined ? [] : [{ id: 'again', label: 'Move again', tone: 'neutral' }, { id: 'remove', label: 'Remove the unfinished copy', tone: 'neutral' }, { id: 'leave', label: 'Leave it there', tone: 'neutral' }] },
+        answer: { kind: 'inline', options: cut.doing === undefined ? options : options.filter((o) => o.id === pressed) },
+        // A large copy takes minutes: the button that was pressed says what Genie is at, in every window.
+        ...(cut.doing === undefined ? {} : { press: { option: pressed, words: cut.doing === 'comparing' ? 'Comparing it with the original' : 'Removing the copy' } }),
         forwardedFrom: null,
         detail,
     };
