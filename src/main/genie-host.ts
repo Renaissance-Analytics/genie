@@ -2,6 +2,8 @@ import './process-start.js';
 import './close-inherited-fds.js';
 // ^ FIRST but for process-start, which opens nothing: close inherited handles before a contributor opens its own.
 import { BUILT_IN_MCP_SERVERS } from '../core/agent-mcp.js';
+import { appMcpServersFor, type AppMcpChange, type AppMcpView } from '../core/app-mcp.js';
+import { lookForAppMcp } from './app-mcp-look.js';
 import { SecurityNoticeBook } from '../core/security-notices.js';
 import { SecurityAlertsHost } from './security-alerts-host.js';
 import { awakeProjects } from './awake-projects.js';
@@ -298,7 +300,8 @@ import { cueAgentOf, type CueAgent } from '../core/sound-cues.js';
 import { uploadSender } from './uploads.js';
 import { sacredNameOf } from '../core/agent-adoption.js';
 import { RelayHostService } from './relay-host-service.js';
-import { readWorkstationRoleOutcome } from './workstation-role-reader.js';
+import { readOwnWorkstation } from './own-workstation-reader.js';
+import { heldCount } from './held-count.js';
 import { dialFrontDoor, type HostSites } from './relay-site.js';
 import { withDirectSites } from './direct-sites.js';
 import type { HostApi } from './remote-host.js';
@@ -345,7 +348,6 @@ import { afterSignedIn, LoginHost, statusCommandFor } from './login-host.js';
 import { accountIdentityFrom, SIGNED_IN_AGAIN } from '../core/provider-login.js';
 import { workstationKeyStore } from './workstation-identity.js';
 import { WorkstationService } from './workstation-service.js';
-import { TYNN_ROLE_RESTRICTED } from '../core/tynn-role.js';
 import { setWin32ProcessReader } from '../core/process-tree.js';
 import { restrictPrivateDirectories, sharedWindowsHelper } from './private-credentials.js';
 import { writeTextPrivate } from './store.js';
@@ -1040,6 +1042,9 @@ async function main(): Promise<void> {
         if (!hostRegistry.workspace(record.workspaceId)) return false;
         return hostingStack?.trust.view(record.workspaceId)?.trusted !== true;
     };
+    const NOT_YET = { ok: false as const, reason: 'Genie’s agents are still starting' };
+    const appSites = (workspaceId: string) => hostingStack?.sites.list(workspaceId) ?? [];
+    const appProcesses = (which: (p: { readonly workspaceId: string }) => boolean) => (processBookNow?.kept() ?? []).filter((p) => which(p) && processSupervisor.status(p.id)?.state === 'running').map((p) => ({ id: p.id, name: p.name, command: p.command, said: processSupervisor.saidThisRun(p.id) }));
     /**
      * THE VERDICT READ NOW (Tynn #364), for what acts on it at once (a Playwright install): the person's own yes stands as it
      * is; anything else is read again. A folder in no workspace here is as `hostUntrustedNow` has it; with no hosting, none is.
@@ -1201,7 +1206,7 @@ async function main(): Promise<void> {
     computerLoad?.start();
     /** For the code that starts and ends agents and terminals: nothing that goes wrong in counting reaches it. */
     const loadTold = toldAside(computerLoad, lifecycleLog);
-    /** What tells the host summary (below) to read again: the relay host's role, and the Tynn account (Tynn #954, 2g-3a). */
+    /** What tells the host summary (below) to read again: the relay host's registration, and the Tynn account (Tynn #954, 2g-3a). */
     const summaryPokes = new Set<() => void>();
     const pokeSummary = (): void => { for (const l of [...summaryPokes]) l(); };
     /** The same account a little earlier: read from this computer, and not yet confirmed by Tynn. An agent's own key is found by it. */
@@ -1724,7 +1729,7 @@ async function main(): Promise<void> {
             .ticket().then(() => false, (error: unknown) => error instanceof WorkstationRemovedError),
     });
     /*
-     * THIS MACHINE ON THE TYNN RELAY, AS A HOST (Tynn #410, host split P5d.3): registered with Tynn, its role read, and the
+     * THIS MACHINE ON THE TYNN RELAY, AS A HOST (Tynn #410, host split P5d.3): registered with Tynn, and the
      * link run here, so a client or a share link reaches this machine with every window closed.
      */
     // Its Tynn calls over this host's HTTPS client, adapted in the open (Tynn issue #707: a cast here sent no signal and
@@ -1741,6 +1746,8 @@ async function main(): Promise<void> {
     let hostContactsNow: HostContacts | null = null;
     /** Mail with their agents (Tynn #1556), told of each change of the contacts; set below. */
     let contactMailNow: ContactMail | null = null;
+    /** How many people on this machine's list are not let in yet (Tynn #1117); set once the list can be read, below. */
+    let lookWhoIsHeld: (now?: true) => void = () => {};
     /** Said once remote access, this machine's lock and its shared sites stand, below: Tynn may answer before that (Tynn #1732). */
     let letsPeopleIn!: () => void;
     const relayHostService: RelayHostService = new RelayHostService({
@@ -1750,10 +1757,10 @@ async function main(): Promise<void> {
         workstation: workstationService,
         enabled: () => remoteOn(),
         // Each read says what Tynn answered, in the lifecycle log (beta.61.1).
-        readRole: async (request) => {
-            const outcome = await readWorkstationRoleOutcome(request);
-            say(`tynn role read: ${outcome.words}`);
-            return { role: outcome.role, unbound: outcome.unbound === true, removed: outcome.removed, cloud: outcome.cloud };
+        readOwn: async (request) => {
+            const own = await readOwnWorkstation(request);
+            say(`tynn workstation read: ${own.words}`);
+            return own;
         },
         schedule: (ms, fn) => { const t = setTimeout(fn, ms); t.unref?.(); return () => clearTimeout(t); },
         start: ({ host, workstationId, fingerprint, onStatus }) => startRelayHost({
@@ -1769,12 +1776,10 @@ async function main(): Promise<void> {
             onRemoved: () => { void relayHostService.removed(workstationId); },
             // Mail of a contact's workstation (Tynn #1556): only by a relationship this one has now.
             knowsContact: (relationship, station) => hostContactsNow?.book.contacts().some((c) => c.id === relationship && c.workstationId === station && c.stands) ?? false,
-            // Only what Tynn said, so no answer from Tynn cuts nobody off (Tynn #1293).
-            restrictedNow: () => relayHostService.said() === TYNN_ROLE_RESTRICTED,
             log: (message) => say(`tynn relay: ${message}`),
             ...(hostSites ? { site: hostSites } : {}),
         }),
-        onChange: () => { featureChanged(); pokeSummary(); remoteReport.check(); void hostContactsNow?.look(); },
+        onChange: () => { featureChanged(); pokeSummary(); remoteReport.check(); void hostContactsNow?.look(); lookWhoIsHeld(); },
         onCloud: () => applyCloud(),
     });
     const inMs = (ms: number, fn: () => void): (() => void) => { const t = setTimeout(fn, ms); t.unref?.(); return () => clearTimeout(t); };
@@ -1795,14 +1800,14 @@ async function main(): Promise<void> {
     if (managed) void tynnOpening.then((account) => { machineSignIn = new MachineSignIn({ account, ask: () => tynnCallsOf(managed.workstationId).signIn(), schedule: inMs, log: (line) => { say(line); lifecycleLog(line); } }); machineSignIn.start(); }, () => {});
     /*
      * WHAT THIS HOST RUNS, AS THIS MACHINE'S TRAY AND QUIT READ IT (Tynn #953, 2g-2): its live terminals, armed flows and
-     * scheduled tasks, said to main's own client (summary.watch) when any of them changes; and this machine's host/client
-     * role and its Tynn account (Tynn #954, 2g-3a), which main's dial refusals and its relay windows read. Read after the
+     * scheduled tasks, said to main's own client (summary.watch) when any of them changes; and its Tynn
+     * account (Tynn #954, 2g-3a), which main's relay windows read. Read after the
      * replicas above took each change (their listeners come first).
      */
     /** This host's keychain once open: whether it can keep secrets, for the summary (Tynn #959, 2g-3b). */
     let keychainNow: HostKeychain | null = null;
     const hostSummary = hostSummaryFeed({
-        read: () => hostSummaryOf(terminalHost.list(), hostFlows.list(), hostBook.kept(), { workstationRole: relayHostService.role(), tynnAccountKey: tynnAccountNow ? accountKeyOf(tynnAccountNow.status()) : null, keychainReady: keychainNow?.state() === 'ready', githubBlocked: (githubAccountNow?.view().signal ?? null) !== null },
+        read: () => hostSummaryOf(terminalHost.list(), hostFlows.list(), hostBook.kept(), { tynnAccountKey: tynnAccountNow ? accountKeyOf(tynnAccountNow.status()) : null, keychainReady: keychainNow?.state() === 'ready', githubBlocked: (githubAccountNow?.view().signal ?? null) !== null },
             // The processes, the services and the sites this host runs (Tynn #1045, 2g-4d-C): its own supervisor's and hosting's lists.
             { processes: processSupervisor.list(), services: hostingStack?.engines.list() ?? [], routes: hostingStack?.routes() ?? [] }),
         onChange: (listener) => {
@@ -1824,7 +1829,7 @@ async function main(): Promise<void> {
         account.onChange(() => { void relayHostService.register(); });
         void relayHostService.register();
     }, () => {});
-    setInterval(() => { void relayHostService.readRole(); }, 5 * 60_000).unref();
+    setInterval(() => { void relayHostService.readOwn(); lookWhoIsHeld(); }, 5 * 60_000).unref();
     /** Who hears that something on the contacts page changed. */
     const contactChanges = new Set<() => void>();
     // The contacts page (Tynn #1555): this machine's own, as Tynn has them.
@@ -1856,6 +1861,7 @@ async function main(): Promise<void> {
         schedule: tynnTimer,
         onChange: () => { featureChanged(); contactMailNow?.changed(); contactsPort.changed(); },
         onLost: () => { relayHostService.judge(); },
+        onAccess: () => { lookWhoIsHeld(true); },
         agents: () => hostRegistry.ownAgents(),
         log: say,
     }).then(async (contacts) => { hostContactsNow = contacts; stores.onEvent((event) => { if (event.store !== 'registry') return; contacts.agentsChanged(); contactMailNow?.agentsChanged(); }); await contacts.look(); return contacts; }).catch((error: unknown) => { say(`the contacts could not open: ${error instanceof Error ? error.message : String(error)}`); return null; });
@@ -1979,9 +1985,14 @@ async function main(): Promise<void> {
         // Added again it is another machine to Tynn: whether that one is locked is asked at once.
         addAgain: async () => { const added = await relayHostService.addAgain(); if (added.ok) await machineLock.check(); return added; },
         locked: (id) => machineLock.lockedHere(id),
-        nowRestricted: () => relayHostService.nowRestricted(),
+        notLetIn: (id, count) => relayHostService.notLetIn(id, count),
         log: say,
     });
+    lookWhoIsHeld = heldCount({
+        workstationId: () => { const w = relayHostService.status().workstation; return w?.registered ? w.workstationId : null; },
+        cloud: () => (managed !== null ? true : relayHostService.cloud()), read: async () => (await accessPort.read()).state === 'read', now: () => Date.now(),
+    });
+    lookWhoIsHeld();
     const remoteAccessHost = await RemoteAccessHost.open({
         home,
         hostName: hostname(),
@@ -2052,6 +2063,7 @@ async function main(): Promise<void> {
             // A workspace share's terminals and folders (Tynn #691): from this host's own terminal host and registry.
             workspaceOfTerminal: terminalWorkspaceOf(terminalHost),
             workspacePaths: workspaceFolders(() => hostRegistry.listWorkspaces()),
+            workspaceName: workspaceNamed,
         }),
     });
     // The password prompt's way to a window (Tynn #973), from the moment there can be one.
@@ -2065,6 +2077,7 @@ async function main(): Promise<void> {
     machineLock.start();
     void tynnOpening.then((account) => {
         account.onChange(() => { void relayHostService.register().then(() => machineLock.start(), () => machineLock.start()); machineLock.look(); });
+        account.onChange(() => { if (!account.status().signedIn) remoteAccessHost.remote.forgetLetIn(); });
         machineLock.start();
     }, () => {});
     // What a share link's guest may open, and is shown (Tynn #1261): this host's own registry and front door, nothing else.
@@ -2078,7 +2091,7 @@ async function main(): Promise<void> {
     const remoteWatch = remoteWatchFeed({ read: () => remoteWatchOf(remoteAccessHost.status()), onChange: (listener) => remoteAccessHost.onChange(listener) });
     // OFF BY DEFAULT (Tynn #820): the listener runs only while `remote_access` is on, applied at boot and on every change.
     let remoteAccessService: RemoteAccessService | null = null;
-    const remoteSwitch = remoteAccess({ listener: remoteListen, enabled: () => settings.snapshot().remote_access === true, onChange: () => { remoteAccessService?.pushStatus(); void relayHostService.apply(); remoteReport.check(); if (settings.snapshot().remote_access === true) machineLock.start(); } });
+    const remoteSwitch = remoteAccess({ listener: remoteListen, enabled: () => settings.snapshot().remote_access === true, onChange: () => { if (!remoteOn()) remoteAccessHost.remote.forgetLetIn(); remoteAccessService?.pushStatus(); void relayHostService.apply(); remoteReport.check(); if (settings.snapshot().remote_access === true) machineLock.start(); } });
     remoteAccessService = new RemoteAccessService(remoteAccessHost, {
         switch: { ...remoteSwitch, stop: () => remoteListen.stop() },
         send: (owner, event) => engineRef?.remoteAccessEvent(owner, event),
@@ -2566,7 +2579,7 @@ async function main(): Promise<void> {
          * here; the window gets a channel. The browser's door to that workstation's sites is here too.
          */
         relay: {
-            // No local role gate (Tynn #963): Tynn decides the grant, and a refusal is worded from the role read again.
+            // No gate here (Tynn #963): Tynn decides the grant.
             signedIn: () => tynnAccountNow?.status().signedIn === true,
             keypair: () => PopKeypair.generate(),
             mint: (workstationId, jwk) => (tynnAccountNow
@@ -2588,10 +2601,9 @@ async function main(): Promise<void> {
     crossStationPersons = (station) => deviceLinkService.connectedTo(station) || remoteAccessHost.remote.personFrom(station);
     /*
      * A REMOTE WINDOW'S TRANSPORT TO ANOTHER MACHINE, ON THE ONE PROTOCOL (Tynn #941, 2f-2): the window asks over its own
-     * connection, which owns what it opens. The role gates no dial (Tynn #423); Tynn's refusal of a grant is said in Tynn's
+     * connection, which owns what it opens. Nothing here gates a dial (Tynn #423); Tynn's refusal of a grant is said in Tynn's
      * words; the relay browser is this machine's, opened here on the caller's own channel.
      */
-    const rereadRoleForGrant = async () => { await relayHostService.readRole().catch(() => {}); return relayHostService.role(); };
     const deviceProtocol = deviceLinkProtocol({
         link: deviceLinkService,
         openBrowser: (args) => browserService.call('open', args, 'genie-host'),
@@ -3021,6 +3033,12 @@ async function main(): Promise<void> {
         endToolCalls: (agentId, intent) => toolCalls.end(agentId, intent),
         // What the agent's workspace has off by default (Tynn #628), read from the registry at each launch.
         workspaceMcpOffFor: (record) => hostRegistry.workspaceMcpOff(record.workspaceId),
+        // THE MCP SERVERS OF ITS WORKSPACE'S APPS (Tynn #1033), from its record as it is now, each where the router has its site now.
+        appMcpServersFor: (record) => {
+            const { servers, left } = appMcpServersFor(hostRegistry.find(record.id) ?? record, { sites: appSites(record.workspaceId), routes: hostingStack?.sites.routes() ?? [], trusted: !hostUntrustedNow(record), workspaceOff: hostRegistry.workspaceMcpOff(record.workspaceId) });
+            for (const one of left) lifecycleLog(`app mcp left out agent=${record.id} server=${one.name}: ${one.why}`);
+            return servers;
+        },
         // A WORKSPACE NOT TRUSTED (genie#1519): its agent gets Genie's own words, never the folder's — and with no hosting
         // to read a verdict, no workspace is trusted.
         untrustedFilesFor: async (record) => {
@@ -3949,6 +3967,17 @@ async function main(): Promise<void> {
             hasKey: (id) => agentKeys.hasKey(id),
             bound: async (id) => { const agent = phoneRegistry.find(id as AgentId); return agent ? ((await agentKeys.bindings(agent)) ?? []).map((b) => b.remoteId) : []; },
         },
+        // THE MCP SERVERS ITS APPS SERVE (Tynn #1033): asked of the sites that are up and the background processes that run.
+        ...(hostingStack ? { appMcp: {
+            sites: appSites,
+            look: (record: AgentRecord) => lookForAppMcp(record, {
+                sites: appSites,
+                routes: () => hostingStack.sites.routes(),
+                processes: (workspaceId) => appProcesses((p) => p.workspaceId === workspaceId),
+                elsewhere: (workspaceId) => appProcesses((p) => p.workspaceId !== workspaceId),
+                trusted: (workspaceId) => !hostUntrustedNow({ workspaceId }),
+            }),
+        } } : {}),
         archive,
         // WHERE AN AGENT'S SETTINGS STAND WITH TYNN (Tynn #1005), and the click that settles a difference.
         startSession: startAgent,
@@ -4104,13 +4133,13 @@ async function main(): Promise<void> {
         shares: shareLinksOver({
             request: (path, init) => (tynnAccountNow ? tynnAccountNow.request(path, init) : Promise.reject(new Error('this Genie has no Tynn account'))),
             workstation: () => { const w = relayHostService.status().workstation; return w?.registered ? w.workstationId : null; },
-            // Tynn's 404 is worded from the role read again (Tynn #963): a machine in Tynn's restricted role is told so, never "sign in".
-            rereadRole: () => rereadRoleForGrant(),
+            // Tynn's 404 is worded by whether the sign-in stands (Tynn #963): then nobody is told to sign in.
+            stillSignedIn: async () => { await relayHostService.readOwn().catch(() => {}); return relayHostService.answered(); },
             // A revoked link's live guest session is dropped now, not at the next re-check (audit M-c).
             endSessions: async () => { await relayHostService.call('revalidate', []); },
         }),
         // THE OWNER'S OPERATIONS (Tynn #898 step 2d-3b): its app door's keys, its device link's remembered hosts, its Tynn
-        // account and relay role. Genie 1's record of this machine is read once a window has said where its database is.
+        // account and its place on the relay. Genie 1's record of this machine is read once a window has said where its database is.
         owner: hostOwnerOps({
             appInbox: {
                 door: appInboxDoor,
@@ -4124,8 +4153,6 @@ async function main(): Promise<void> {
             deviceLink: deviceLinkService,
             tynn: {
                 account: () => tynnAccountNow,
-                role: () => relayHostService.role(),
-                readRole: () => relayHostService.readRole(),
                 registered: () => { const w = relayHostService.status().workstation; return w?.registered ? w.workstationId : null; },
                 stored: async (host) => (await workstationService.identity(host))?.workstationId ?? null,
                 v1Settings: () => (v1DatabasePath ? readV1Settings(v1DatabasePath) : null),
@@ -4498,7 +4525,16 @@ async function main(): Promise<void> {
         registry: hostRegistry,
         // createAgent, once the person approved (Tynn #1015): this host's own Add agent (project.json, AGENT.md, its registry),
         // with or without a window.
-        createAgent: createThroughAddAgent((method, args) => (phoneApi ? phoneApi.invoke(method, args) : Promise.resolve({ ok: false, reason: 'Genie’s agents are still starting' })), (id) => phoneRegistry.find(id as AgentId)),
+        createAgent: createThroughAddAgent((method, args) => (phoneApi ? phoneApi.invoke(method, args) : Promise.resolve({ ok: false, reason: 'Genie’s agents are still starting' })), (id) => phoneRegistry.find(id as AgentId), (id, by) => phoneRegistry.setCreatedBy(id as AgentId, by)),
+        // agentMcp, the default agent's (Tynn #1033): through the same operations as an agent's settings.
+        ...(hostingStack ? { agentMcp: {
+            sites: appSites,
+            tell: (id: string, text: string) => { host.notice(id as AgentId, text, { chat: true }); },
+            workspaceMcpOff: (workspaceId: string) => hostRegistry.workspaceMcpOff(workspaceId),
+            look: async (id: string) => (await phoneApi?.invoke('agents.appMcp', [id]) ?? NOT_YET) as AppMcpView | typeof NOT_YET,
+            setAppMcp: async (id: string, change: AppMcpChange) => (await phoneApi?.invoke('agents.setAppMcp', [id, change]) ?? NOT_YET) as { ok: true } | typeof NOT_YET,
+            setMcpServer: async (id: string, name: string, on: boolean) => (await phoneApi?.invoke('agents.setMcpServer', [id, name, on]) ?? NOT_YET) as { ok: true } | typeof NOT_YET,
+        } } : {}),
         approvedInTynn: async (workspaceId, name) => { const projectId = workspaceTynnProject(workspaceId); return projectId === null ? null : tynnApprovedAgent(tynnRequest, projectId, name); },
         probe: (id) => host.probe(id),
         lastRowAt: (id) => host.rowsFor(id).at(-1)?.at ?? null,

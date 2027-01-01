@@ -57,7 +57,7 @@ $Rows = @(
     'unit-build', 'unit',
     'build', 'seed', 'no-pty', 'smoke', 'layout', 'app-stopped',
     'local-door-break', 'local-door', 'host-late-ready', 'files-watch', 'chat-drafts', 'gapp-open', 'artboard', 'ui-lag', 'plan-popover', 'dashboard-table', 'dashboard-still', 'pinned', 'deck-card', 'toolchain-remove', 'toolchain-cli-found', 'toolchain-offers', 'dashboard-notices', 'compliance-journey', 'compliance-page', 'chat-long-lines', 'chat-end', 'chat-mail', 'chat-activity', 'ftq-survives-restart',
-    'trust-step', 'site-open-in-your-browser', 'accounts-popover', 'claude-accounts', 'codex-accounts', 'signed-out-says-so', 'account-cards-stay', 'usage-on-switch', 'limit-hold', 'account-switch-truth', 'title-bar-calm', 'panel-notices', 'sound-picker', 'sound-cues', 'esc-unsend', 'question-maximize', 'question-window-fills', 'file-at-line', 'kept-files', 'repo-files-foot', 'lived-in-pages', 'question-note-images', 'question-draft-kept', 'spawn-host', 'safe-mode', 'hang', 'renderer-crash', 'rebuilt-machine', 'cli-drain', 'move-workspace',
+    'trust-step', 'site-open-in-your-browser', 'accounts-popover', 'claude-accounts', 'codex-accounts', 'signed-out-says-so', 'account-cards-stay', 'usage-on-switch', 'limit-hold', 'account-switch-truth', 'title-bar-calm', 'panel-notices', 'sound-picker', 'sound-cues', 'esc-unsend', 'question-maximize', 'question-window-fills', 'file-at-line', 'kept-files', 'repo-files-foot', 'app-mcp', 'lived-in-pages', 'question-note-images', 'question-draft-kept', 'spawn-host', 'safe-mode', 'hang', 'renderer-crash', 'rebuilt-machine', 'cli-drain', 'move-workspace',
     'finished-call', 'agent-narrow', 'narrow-window', 'narrow-words', 'notices-narrow', 'notices-letters', 'approval-buttons', 'approval-request', 'dashboard-badge', 'own-errors', 'claude-tools', 'council-change', 'take-over-tynn', 'computer-load',
     'package', 'sign-plan', 'packed-tree', 'update-metadata', 'package-fuse', 'packaged-launcher',
     'package-tracks', 'sign-plan-client', 'sign-plan-browser', 'sign-plan-host', 'sign-plan-launcher',
@@ -67,7 +67,7 @@ $Rows = @(
     'installer-over-faults',
     'logon',
     'launcher-unit',
-    'full-control', 'shared-listed', 'link-end-date', 'who-has-access', 'contacts', 'only-look', 'title-bar-menus', 'guest-sites', 'guest-mail', 'browser-workstation', 'browser-windows', 'remote-long-chat', 'inbox-answers', 'account-key',
+    'full-control', 'shared-listed', 'link-end-date', 'who-has-access', 'who-gets-in', 'contacts', 'only-look', 'title-bar-menus', 'guest-sites', 'guest-mail', 'browser-workstation', 'browser-windows', 'remote-long-chat', 'inbox-answers', 'account-key',
     'actions-show', 'actions-everywhere', 'feature-actions', 'long-install', 'machine-pages', 'dashboard-buttons', 'workspace-buttons', 'add-workspace', 'inbox-buttons', 'git-address', 'inbox-narrow', 'browser-buttons', 'site-inside', 'files-buttons', 'agent-key-renew-guest', 'agent-keys-again', 'alerts-awake', 'mail-closed', 'machine-lock', 'lock-this-machine', 'cloud-never-locks',
     'client-only-update',
     'host-update',
@@ -467,7 +467,7 @@ function Row-deck-card { Need-Build; Need-TestMachine; Run 'deck-card-cdp' { nod
 function Row-toolchain-remove { Need-Build; Need-TestMachine; Run 'toolchain-remove-cdp' { node scripts/toolchain-remove-cdp.mjs } }
 # Tynn #1239, #1241: nothing older than the version in use is offered, and Update only with a newer version.
 function Row-toolchain-cli-found { Need-Build; Need-TestMachine; Run 'toolchain-cli-found-cdp' { node scripts/toolchain-cli-found-cdp.mjs } }
-function Row-toolchain-offers { Need-Build; Need-TestMachine; Run 'toolchain-offers-cdp' { node scripts/toolchain-offers-cdp.mjs } }
+function Row-toolchain-offers { Need-Build; Need-TestMachine; Run 'toolchain-offers-cdp' { node scripts/toolchain-offers-cdp.mjs }; Run 'toolchain-offers-cdp --still' { node scripts/toolchain-offers-cdp.mjs --still } }
 # Tynn issue #770: the Genie row above the table, open; a notice leaves at its window's reset; Dismiss clears it.
 # Its Reach ACTION toast needs Genie's front door: the pinned Caddy fetched first (build\runtime), placed by the script (Tynn #1068).
 function Row-dashboard-notices { Need-Build; Need-TestMachine; Run 'fetch-caddy' { npx tsx scripts/fetch-caddy.ts }; Run 'dashboard-notices-cdp' { node scripts/dashboard-notices-cdp.mjs } }
@@ -538,6 +538,8 @@ function Row-question-maximize { Need-Build; Need-TestMachine; Run 'question-max
 function Row-question-window-fills { Need-Build; Need-TestMachine; Run 'question-window-fills-cdp' { node scripts/question-window-fills-cdp.mjs } }
 function Row-file-at-line { Need-Build; Need-TestMachine; Run 'file-at-line-cdp' { node scripts/file-at-line-cdp.mjs } }
 function Row-kept-files { Need-Build; Need-TestMachine; Run 'kept-files-cdp' { node scripts/kept-files-cdp.mjs } }
+# The MCP servers of a workspace's apps, given to one agent and seen from its side (Tynn #1033).
+function Row-app-mcp { Need-Build; Need-TestMachine; Run 'app-mcp-cdp' { node scripts/app-mcp-cdp.mjs (Join-Path $Out 'app-mcp') } }
 function Row-repo-files-foot { Need-Build; Need-TestMachine; Run 'repo-files-foot-cdp' { node scripts/repo-files-foot-cdp.mjs } }
 function Row-lived-in-pages { Need-Build; Need-TestMachine; Run 'lived-in-pages' { node scripts/ci/counted-row.mjs lived-in-pages node scripts/lived-in-pages-cdp.mjs (Join-Path $Out 'lived-in-pages') } }
 # Tynn #1105: an image pasted or dropped into a question's note reaches the asking agent's mail as an attachment.
@@ -593,6 +595,7 @@ function Row-full-control { Two-Genies 'full-control' 'scripts/full-control-cdp.
 function Row-shared-listed { Two-Genies 'shared-listed' 'scripts/shared-listed-cdp.mjs' }
 function Row-link-end-date { Two-Genies 'link-end-date' 'scripts/link-end-date-cdp.mjs' }
 function Row-who-has-access { Two-Genies 'who-has-access' 'scripts/who-has-access-cdp.mjs' }
+function Row-who-gets-in { Two-Genies 'who-gets-in' 'scripts/who-gets-in-cdp.mjs' }
 function Row-contacts { Two-Genies 'contacts' 'scripts/contacts-cdp.mjs' }
 function Row-only-look { Two-Genies 'only-look' 'scripts/only-look-cdp.mjs' }
 function Row-title-bar-menus { Two-Genies 'title-bar-menus' 'scripts/title-bar-menus-cdp.mjs' }
@@ -925,6 +928,7 @@ function Ceiling([string]$name) {
         'kept-files' { return 600 }
         'lived-in-pages' { return 1680 }
         'repo-files-foot' { return 660 }
+        'app-mcp' { return 780 }
         'dashboard-table' { return 720 }
         'dashboard-still' { return 720 }
         'pinned' { return 840 }
@@ -934,7 +938,7 @@ function Ceiling([string]$name) {
         'deck-card' { return 480 }
         'toolchain-remove' { return 1500 }
         'toolchain-cli-found' { return 1200 }
-        'toolchain-offers' { return 720 }
+        'toolchain-offers' { return 1560 }
         { $_ -in 'dashboard-notices', 'mail-html' } { return 600 }
         'chat-long-lines' { return 480 }
         'chat-end' { return 480 }
@@ -982,7 +986,7 @@ function Ceiling([string]$name) {
         { $_ -in 'remote-long-chat', 'inbox-answers', 'actions-everywhere', 'inbox-buttons', 'git-address', 'inbox-narrow', 'files-buttons' } { return 1020 }
         { $_ -in 'guest-sites', 'guest-mail', 'lock-this-machine', 'cloud-never-locks', 'account-key', 'workspace-buttons' } { return 1080 }
         { $_ -in 'full-control', 'only-look', 'long-install', 'add-workspace', 'browser-buttons', 'site-inside' } { return 1200 }
-        { $_ -in 'machine-lock' } { return 1320 }
+        { $_ -in 'machine-lock', 'who-gets-in' } { return 1320 }
         'links' { return 1800 }
         'installer-over' { return 3300 }
         'installer-over-faults' { return 3300 }

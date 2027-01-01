@@ -165,7 +165,7 @@ describe('the feature action, end to end into the agent’s inbox', () => {
             ],
         }, { userActive: true });
         const item = services.deckItems().find((i) => i.id === asked.questionId)!;
-        await expect(handleFeatureAction(services, { kind: 'deck.answerForm', item, selections: [['4'], []], notes: ['', '  '], note: '' }, { toolStatuses: null, knowledgeQuery: '' })).rejects.toThrow('Scope needs an option or a note');
+        await expect(handleFeatureAction(services, { kind: 'deck.answerForm', item, selections: [['4'], []], notes: ['', '  '], note: '' }, { toolStatuses: null, knowledgeQuery: '' })).rejects.toThrow('Scope needs an option, a note or an image');
         expect(services.attention.pending().map((q) => q.id)).toContain(asked.questionId);
     });
 });

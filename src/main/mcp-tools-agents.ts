@@ -33,10 +33,12 @@ export const NO_PURPOSE = 'give the agent a purpose: say in instructions what it
  * the record afterwards from the registry that registered it, or a stand-in with the id it answered when that registry has
  * not seen it yet (a window's replica a moment behind).
  */
-export function createThroughAddAgent(invoke: (method: 'addAgent', args: unknown[]) => Promise<unknown>, find: (id: string) => AgentRecord | null): AgentToolsDeps['create'] {
+export function createThroughAddAgent(invoke: (method: 'addAgent', args: unknown[]) => Promise<unknown>, find: (id: string) => AgentRecord | null, createdBy?: (id: string, by: string) => Promise<unknown>): AgentToolsDeps['create'] {
     return async (input) => {
         const answer = (await invoke('addAgent', [input.workspaceId, { name: input.name, purpose: input.purpose, provider: input.provider }])) as { ok?: unknown; id?: unknown; reason?: unknown } | null;
         if (answer?.ok !== true || typeof answer.id !== 'string') return { ok: false, reason: typeof answer?.reason === 'string' ? answer.reason : 'the agent was not created' };
+        // Whose it is (Tynn #1033). Not kept, it is an agent like any other: the person is asked about every change to it.
+        await createdBy?.(answer.id, input.createdBy).catch(() => undefined);
         return { ok: true, record: find(answer.id) ?? agentRecord({ id: answer.id as AgentId, workspaceId: input.workspaceId, provider: input.provider, name: input.name }) };
     };
 }
@@ -47,7 +49,7 @@ export interface AgentToolsDeps {
     readonly roster: () => readonly AgentRecord[];
     readonly approve: (caller: Caller, action: typeof CREATE_AGENT_ACTION, detail: string, call: McpCall | undefined) => Promise<'allowed' | 'denied' | 'expired'>;
     /** Make the agent as Add agent does (project.json + AGENT.md + the registry): the record, or the refusal in words. */
-    readonly create: (input: { workspaceId: string; provider: AcpProvider; name: string; purpose: string }) => Promise<CreateOutcome>;
+    readonly create: (input: { workspaceId: string; provider: AcpProvider; name: string; purpose: string; /** The agent that asked. */ createdBy: string }) => Promise<CreateOutcome>;
     readonly addressOf: (record: AgentRecord) => string;
     /** The agent of this name the person already approved in Tynn and nobody runs yet (tynn-approved-agent.ts), or null. */
     readonly approvedInTynn?: (workspaceId: string, name: string) => Promise<{ readonly purpose: string } | null>;
@@ -81,7 +83,7 @@ export function agentTools(deps: AgentToolsDeps): Registration[] {
                 const verdict = await deps.approve(found, CREATE_AGENT_ACTION, detail, context);
                 if (verdict !== 'allowed') return err(refusalWords(verdict, 'creating the agent', 'no agent was created'));
             }
-            const made = await deps.create({ workspaceId: found.workspaceId, provider, name, purpose: approved?.purpose ?? instructions });
+            const made = await deps.create({ workspaceId: found.workspaceId, provider, name, purpose: approved?.purpose ?? instructions, createdBy: found.agentId });
             if (!made.ok) return err(made.reason);
             return ok({ ok: true, id: made.record.id, name: made.record.name, address: deps.addressOf(made.record) });
         },

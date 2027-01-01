@@ -22,6 +22,7 @@ import { readIndexCollapsed, turnNumbers, writeIndexCollapsed } from '../../core
 import type { McpRow } from '../../core/agent-mcp.js';
 import type { CodexNotUsed, CodexPutBack } from '../../core/codex-not-used.js';
 import { McpServerSwitches, SkillsAndCommands } from './AgentSkills.js';
+import { AppMcpServers, type AppMcpProps } from './AppMcpServers.js';
 import { AppWakeCapControl } from './AppWakeCapControl.js';
 import { FidelityDot } from './Dashboard.js';
 import { Flash } from './Flash.js';
@@ -234,6 +235,8 @@ export interface AgentOpsProps {
     readonly onSetMcpServer?: (name: string, on: boolean) => Promise<{ ok: true } | { ok: false; reason: string }>;
     /** What it does not use of Codex's own files, and Put it back (Tynn #1246); absent = this window may not. */
     readonly codexNotUsed?: readonly CodexNotUsed[];
+    /** The MCP servers of its workspace's apps (Tynn #1033). Absent = the host cannot give it any. */
+    readonly appMcp?: Omit<AppMcpProps, 'agentId' | 'agentName'>;
     readonly onPutBackEntry?: ((id: string) => Promise<CodexPutBack>) | undefined;
     /** Its skills switched off (Tynn #1114), and the switch; absent = the list alone. */
     readonly skillsOff?: readonly string[];
@@ -1605,6 +1608,7 @@ function AgentViewBody({
                                             {ops?.mcp && has.has('mcp') ? (
                                                 <McpServerSwitches rows={ops.mcp} notUsed={ops.codexNotUsed} onPutBack={ops.onPutBackEntry} agentName={agent.name} onSet={ops.onSetMcpServer} />
                                             ) : null}
+                                            {ops?.appMcp && has.has('mcp') ? <AppMcpServers key={agent.id} {...ops.appMcp} agentId={agent.id} agentName={agent.name} /> : null}
                                             {/* A skill switched off stays listed while no session has reported the list, so it can be switched back on (Tynn #1114). */}
                                             {(session?.extensions || (ops?.skillsOff?.length ?? 0) > 0) && has.has('skills') ? (
                                                 <SkillsAndCommands extensions={session?.extensions ?? { commands: [], plugins: null, subagents: null }} provider={agent.provider} agentName={agent.name} skillsOff={ops?.skillsOff} onSetSkill={ops?.onSetSkill} />

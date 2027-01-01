@@ -15,7 +15,6 @@
  * `src = owner`. Nothing here decides access; Tynn and the host do.
  */
 import { workstationOpenFrom } from './tynn-sign-in.js';
-import type { TynnRole } from './tynn-role.js';
 
 export type ConnectLink =
     | { readonly kind: 'invite'; readonly url: string }
@@ -69,11 +68,11 @@ export type ConnectLinkDecision =
     | { readonly ok: true; readonly link: Exclude<ConnectLink, { kind: 'unknown' }> };
 
 /**
- * DECIDE (the host's, `tynnNetwork.classifyLink`): `tynnHost` null = signed out of Tynn. The role is NOT a gate here
+ * DECIDE (the host's, `tynnNetwork.classifyLink`): `tynnHost` null = signed out of Tynn. Nothing else is a gate here
  * (Tynn #963): a share link is the way a host opens another host (the owner: remote access is never refused any
  * feature), and Tynn decides the grant the link leads to. An invite only opens in the browser; it dials nothing.
  */
-export function decideConnectLink(pasted: string, tynnHost: string | null, _role?: TynnRole | null): ConnectLinkDecision {
+export function decideConnectLink(pasted: string, tynnHost: string | null): ConnectLinkDecision {
     if (tynnHost === null) return { ok: false, note: 'Sign in to Tynn first: a share link opens through your Tynn account.' };
     const link = classifyConnectLink(pasted, tynnHost);
     if (link.kind === 'unknown') return { ok: false, note: link.reason };
@@ -127,6 +126,6 @@ export async function actOnConnectLink(decision: ConnectLinkDecision, deps: Conn
 }
 
 /** Decide and act in one process (what Genie 1 did, and the tests' reference). */
-export async function dispatchConnectLink(pasted: string, tynnHost: string | null, role: TynnRole | null, deps: ConnectLinkDeps): Promise<ConnectLinkOutcome> {
-    return actOnConnectLink(decideConnectLink(pasted, tynnHost, role), deps);
+export async function dispatchConnectLink(pasted: string, tynnHost: string | null, deps: ConnectLinkDeps): Promise<ConnectLinkOutcome> {
+    return actOnConnectLink(decideConnectLink(pasted, tynnHost), deps);
 }

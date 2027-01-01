@@ -105,7 +105,7 @@ describe('7D same-client subscriptions and bounded cached refetch', () => {
     it('a remote bridge keeps its no-Files result when a local bridge exists in the same page', async () => {
         const local = await resourceDoor(cleanups, {}, { localFiles: { files: () => ({ tree: async () => [{ id: 'local.txt', label: 'local.txt', type: 'file' }] }) } });
         const ca = await local.client(); expect(await ca.bridge.files.tree('work')).not.toBeNull(); local.invoke.mockClear();
-        const remote = await local.client({ kind: 'relay', label: 'remote owner', isOwner: true, workspaceId: null, readonly: false });
+        const remote = await local.client({ kind: 'relay', label: 'remote owner', isOwner: true, workspaceId: null, readonly: false, station: 'ws_laptop' });
         expect(await remote.bridge.files.tree('work')).toBeNull(); expect(local.invoke).not.toHaveBeenCalled();
     });
     it('records each view registration and cleanup and preserves native changed/git and onChange callbacks', async () => {

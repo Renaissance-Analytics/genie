@@ -211,7 +211,7 @@ export function QuestionForm({ item, answering, onSubmit, onCancel, cancelLabel 
         void addImages(question, files);
     };
 
-    const remaining = unansweredCount(count, selections, notes);
+    const remaining = unansweredCount(count, selections, notes, images);
     const sending = answering === item.id;
     const who = item.agentName ?? 'The agent';
     // No longer asked, and not because this very form is sending its answer now.
@@ -374,7 +374,7 @@ export function QuestionForm({ item, answering, onSubmit, onCancel, cancelLabel 
                 {late && !sending ? <span data-question-late="" role="status" className="text-[11px] text-[var(--fg-3)]">No answer yet</span> : null}
                 {remaining > 0 ? (
                     <span data-question-remaining={remaining} className="text-[11px] text-[var(--fg-3)]">
-                        {`${remaining} of ${count} still ${remaining === 1 ? 'needs' : 'need'} an option or a note`}
+                        {`${remaining} of ${count} still ${remaining === 1 ? 'needs' : 'need'} an option, a note or an image`}
                     </span>
                 ) : null}
             </div></>}

@@ -64,8 +64,8 @@ describe('the in-place form', () => {
     });
 
     it('a refused answer is said beside THAT item’s Answer button in the Deck — not only in the console', () => {
-        const refused = renderToStaticMarkup(<DeckOnDashboard items={[item]} signals={QUIET} answering={null} onAnswer={() => {}} onOpenItem={() => {}} onNavigate={() => {}} onAnswerForm={() => {}} formRefusal={{ itemId: 'q_1', reason: 'Scope needs an option or a note' }} />);
-        expect(refused).toMatch(/data-action="deck-submit"[^]*role="alert"[^>]*>Scope needs an option or a note</);
+        const refused = renderToStaticMarkup(<DeckOnDashboard items={[item]} signals={QUIET} answering={null} onAnswer={() => {}} onOpenItem={() => {}} onNavigate={() => {}} onAnswerForm={() => {}} formRefusal={{ itemId: 'q_1', reason: 'Scope needs an option, a note or an image' }} />);
+        expect(refused).toMatch(/data-action="deck-submit"[^]*role="alert"[^>]*>Scope needs an option, a note or an image</);
         // Control: a refusal about another item is not said on this one.
         const other = renderToStaticMarkup(<DeckOnDashboard items={[item]} signals={QUIET} answering={null} onAnswer={() => {}} onOpenItem={() => {}} onNavigate={() => {}} onAnswerForm={() => {}} formRefusal={{ itemId: 'q_9', reason: 'elsewhere' }} />);
         expect(other).not.toContain('elsewhere');
@@ -85,13 +85,13 @@ describe('the form says what is left and only lets a ready answer through', () =
     it('nothing filled in: Answer is DISABLED and the line beside it counts both questions', () => {
         const html = form();
         expect(submitTag(html)).toContain('disabled=""');
-        expect(html).toMatch(/data-question-remaining="2"[^>]*>2 of 2 still need an option or a note</);
+        expect(html).toMatch(/data-question-remaining="2"[^>]*>2 of 2 still need an option, a note or an image</);
     });
 
     it('one answered by an option, one still empty: still disabled, "1 of 2"', () => {
         const html = form({ selections: [['4'], []], notes: ['', ''] });
         expect(submitTag(html)).toContain('disabled=""');
-        expect(html).toMatch(/data-question-remaining="1"[^>]*>1 of 2 still needs an option or a note</);
+        expect(html).toMatch(/data-question-remaining="1"[^>]*>1 of 2 still needs an option, a note or an image</);
         // The chosen option shows as chosen.
         // The option tag found by its label, then required to be pressed — and the other option of that question not.
         const options = html.match(/<button[^>]*data-question-option="[^"]*"[^>]*>/g) ?? [];
