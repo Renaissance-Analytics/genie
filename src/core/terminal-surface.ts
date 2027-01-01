@@ -34,17 +34,22 @@ export function showTerminalRoute(workspaceId: string): string {
     return `genie://workspace/${workspaceId}?view=terminals`;
 }
 
+/** How much of a terminal's output is looked at: what it printed last. */
+export const ASKING_TAIL = 400;
+
 /** The action kind main sends the window (`genie:action`) when a terminal needs the person. */
 export const TERMINAL_NEEDS_YOU = 'terminal-needs-you';
 
 /** What a `manageTerminals` create says about where the terminal is. */
-export type TerminalVisibility = 'background' | 'offered';
+export type TerminalVisibility = 'background' | 'offered' | 'held';
 
 /**
  * The words in the tool's result. `offered`: a Show terminal button is in front of the person; the terminal itself is NOT
- * on their screen until they click it. `background`: nothing was shown; the agent must not say they can see it.
+ * on their screen until they click it. `held`: Do not disturb is on, and the button comes when it goes off (Tynn #1768).
+ * `background`: nothing was shown; the agent must not say they can see it.
  */
 export function visibilityNote(visibility: TerminalVisibility): string {
+    if (visibility === 'held') return 'Do not disturb is on, so the person sees nothing of this terminal now. When it goes off and the terminal still runs, a Show terminal button comes up. Do not say they can see it, and say that it waits for them.';
     return visibility === 'offered'
         ? 'A Show terminal button is now in front of the person. The terminal is NOT on their screen until they click it; do not say they can see it, and say that it waits for them.'
         : 'This terminal is only running in the background. It is NOT on the person’s screen; do not tell them they can see it. If it needs them, create it with forPerson: true, or ask them with ForceTheQuestion.';

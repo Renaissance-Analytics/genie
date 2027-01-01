@@ -1557,7 +1557,7 @@ async function main(): Promise<void> {
     // WHERE A SLOW ANSWER WAITS (genie-test-windows, job Q0): the window's watchdog, on the host's own loop and on every call
     // a window makes. Its lines go to the shared lifecycle log marked as the host's. No stack profiler here: its own start
     // cost seconds on that machine (stall-profile.ts).
-    // What held it for five seconds or more is read from a second thread, which asks nothing of this one before that (Tynn #1629).
+    // What held it for a second or more is read from a second thread, which asks nothing of this one before that (Tynn #1629).
     const holds = watchHolds({ file: join(runtime, 'lifecycle.log') });
     const hostWatchdog = new StallWatchdog({ log: (line) => lifecycleLog(`host ${line}`), routeOf: () => null, onBeat: () => holds.beat() });
     hostWatchdog.start();

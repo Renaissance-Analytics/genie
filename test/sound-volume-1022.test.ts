@@ -93,12 +93,12 @@ describe('what plays: master × event', () => {
 });
 
 describe('every alert plays at its volume (the call sites)', () => {
-    it('each sound in App passes alertVolume for the same kind; COUNTED: four, so a new one without it fails here', async () => {
+    it('each sound of the window passes alertVolume for the same kind; COUNTED: two, an alert’s and a rate limit’s, so a new one without it fails here', async () => {
         const { readFileSync } = await import('node:fs');
-        // The board's alerts are in useAlerts, which App calls (Tynn #866).
-        const src = ['App.tsx', 'use-alerts.ts'].map((file) => readFileSync(new URL(`../src/renderer/${file}`, import.meta.url), 'utf8')).join('\n');
+        // App and useAlerts raise them, and they are heard in one place (Tynn #866, #1768).
+        const src = ['App.tsx', 'use-alerts.ts', 'small-notices.ts'].map((file) => readFileSync(new URL(`../src/renderer/${file}`, import.meta.url), 'utf8')).join('\n');
         const calls = src.split('\n').filter((l) => l.includes('playAlertSound(') && !l.trim().startsWith('import') && !l.trim().startsWith('//') && !l.trim().startsWith('*'));
-        expect(calls).toHaveLength(4);
+        expect(calls).toHaveLength(2);
         // The levels are this CLIENT's: read from its own store at play time, never from the host's settings. Since Tynn #1139
         // the window only plays: genie-host keeps the history (main/activity-log-host.ts).
         for (const line of calls) expect(line, line.trim()).toMatch(/playAlertSound\((?:alertSound|limitAlertSound)\([^;]*\), alertVolume\([^;]*clientSoundValues\(\)\)\)/);
