@@ -27,6 +27,9 @@ export interface TynnHomePanelProps {
     readonly onSave: (input: TynnPageActionInput) => unknown;
     readonly onRetry?: (() => void) | undefined;
     readonly live?: LiveState | undefined;
+    /** Shipped releases are offered too. */
+    readonly shipped?: boolean | undefined;
+    readonly onShipped?: ((on: boolean) => void) | undefined;
 }
 
 const TASK_STATUSES = [
@@ -110,9 +113,8 @@ function verdictLine(f: NonNullable<HomeDashboard['release']>['forecast'], veloc
     ].join('');
 }
 
-function Dashboard({ d, onQuery }: { d: HomeDashboard; onQuery: TynnHomePanelProps['onQuery'] }) {
+function Dashboard({ d, onQuery, shipped = false, onShipped }: { d: HomeDashboard } & Pick<TynnHomePanelProps, 'onQuery' | 'shipped' | 'onShipped'>) {
     const v = d.release;
-    const [shipped, setShipped] = useState(false);
     const f = v?.forecast;
     const velocity = Number(d.metrics.velocity_avg ?? d.metrics.velocity ?? 0);
     const trend = d.metrics.velocity_trend;
@@ -125,8 +127,8 @@ function Dashboard({ d, onQuery }: { d: HomeDashboard; onQuery: TynnHomePanelPro
                 <Pills label="Period" value={String(d.range)} items={HOME_RANGES.map((r) => ({ value: r, label: `${r} days` }))} attr="data-home-range" onPick={(r) => query({ range: r })} />
                 <span className="flex-1" />
                 {d.releases.length + d.shipped.length > 0 ? (
-                    <span data-home-release="" className="flex min-w-0 max-w-full">
-                        <ReleasePicker releases={[...d.releases, ...d.shipped]} chosen={v} shipped={shipped} onPick={(id) => { if (id !== null) query({ release: id }); }} onShipped={setShipped} />
+                    <span data-home-release="" className="flex min-w-0 max-w-full flex-[1_1_22rem] justify-end">
+                        <ReleasePicker releases={[...d.releases, ...d.shipped]} chosen={v} shipped={shipped} onPick={(id) => { if (id !== null) query({ release: id }); }} onShipped={(on) => onShipped?.(on)} />
                     </span>
                 ) : null}
             </div>
@@ -346,7 +348,7 @@ function Details({ d, busy, onSave }: { d: HomeDetails; busy: boolean; onSave: T
 
 const SECTIONS: ReadonlyArray<{ value: HomeSection; label: string }> = [{ value: 'dashboard', label: 'Dashboard' }, { value: 'details', label: 'Details' }];
 
-export function TynnHomePanel({ state, onQuery, onSave, onRetry, live }: TynnHomePanelProps) {
+export function TynnHomePanel({ state, onQuery, onSave, onRetry, live, shipped, onShipped }: TynnHomePanelProps) {
     if (state.state !== 'ready') {
         const line = state.state === 'loading' ? <><Icon name="loader" size="xs" className="animate-spin" /> Reading Tynn…</> : state.state === 'not-linked' ? 'This workspace has no Tynn project.' : state.reason;
         return <p data-tynn-page-state={state.state} className="flex items-center gap-1.5 p-4 text-[12px] text-[var(--fg-3)]">{line}</p>;
@@ -361,7 +363,7 @@ export function TynnHomePanel({ state, onQuery, onSave, onRetry, live }: TynnHom
                 <LiveMark live={live} />
             </div>
             {op ? <OpLine op={op} onRetry={op.phase === 'failed' ? onRetry : undefined} /> : null}
-            {view.section === 'dashboard' && view.dashboard ? <Dashboard d={view.dashboard} onQuery={onQuery} /> : null}
+            {view.section === 'dashboard' && view.dashboard ? <Dashboard d={view.dashboard} onQuery={onQuery} shipped={shipped} onShipped={onShipped} /> : null}
             {view.section === 'details' && view.details ? <Details d={view.details} busy={busy} onSave={onSave} /> : null}
         </div>
     );

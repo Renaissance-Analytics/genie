@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type FocusEvent } from 'r
 import { ALL_RELEASES, emptyReleaseWords, releaseChoices, releaseLabel, type PickableRelease } from '../../core/release-picker.js';
 
 /**
- * Which release a page of the Tynn tab is about, as tynn.ai lets it be chosen (Tynn #1808, #1815): a field that is searched
+ * Which release a page of the Tynn tab is about, as the Dashboard of tynn.ai lets it be chosen (Tynn #1808, #1815): a field that is searched
  * by typing, and a checkbox that puts the shipped releases in it. Nothing but choosing one changes the page.
  *
  * Fancy's Autocomplete takes the text of its field only when it mounts, and filters its list by that text. So there are two
@@ -13,7 +13,7 @@ import { ALL_RELEASES, emptyReleaseWords, releaseChoices, releaseLabel, type Pic
 export function ReleasePicker({ releases, chosen, all = false, shipped, loading = false, unread = null, onPick, onShipped, onOpen }: {
     readonly releases: readonly PickableRelease[];
     /** The chosen one, named even when the list does not offer it; null for none (with `all`: every release). */
-    readonly chosen: Pick<PickableRelease, 'id' | 'number' | 'title'> | null;
+    readonly chosen: Pick<PickableRelease, 'id' | 'number' | 'title' | 'kind'> | null;
     /** "All releases" is offered first, and is what none chosen means. */
     readonly all?: boolean;
     readonly shipped: boolean;
@@ -43,8 +43,9 @@ export function ReleasePicker({ releases, chosen, all = false, shipped, loading 
         if (id !== (chosen?.id ?? null)) onPick(id);
     };
     return (
-        <span className="flex min-w-0 max-w-full flex-wrap items-center gap-x-2 gap-y-1">
-            <span data-release-picker="" title={searching || named === '' ? undefined : named} className="w-64 min-w-0 max-w-full [&_input]:h-7 [&_input]:text-ellipsis [&_input]:px-2 [&_input]:py-0 [&_input]:text-[12px] [&_input]:placeholder:text-ellipsis"
+        // As wide as there is room, so that a long name takes few lines of the list, which is as wide as the field.
+        <span className="flex min-w-0 max-w-[38rem] flex-[1_1_22rem] flex-wrap items-center gap-x-2 gap-y-1">
+            <span data-release-picker="" title={searching || named === '' ? undefined : named} className="min-w-0 flex-[1_1_13rem] [&_input]:h-7 [&_input]:text-ellipsis [&_input]:px-2 [&_input]:py-0 [&_input]:text-[12px] [&_input]:placeholder:text-ellipsis"
                 onFocus={() => { if (!searching) { setSearching(true); onOpen?.(); } }}
                 onBlur={(event: FocusEvent<HTMLSpanElement>) => { if (!event.currentTarget.contains(event.relatedTarget)) setSearching(false); }}>
                 <Autocomplete key={searching ? 'searching' : named} ref={take} value={searching ? '' : named} options={[...(all ? [ALL_RELEASES] : []), ...releaseChoices(releases, shipped)]}

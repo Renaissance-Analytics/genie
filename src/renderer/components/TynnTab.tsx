@@ -63,6 +63,9 @@ export function TynnSectionNav({ current, onSection, offered }: { current: TynnS
  */
 export function TynnHomeTab({ workspaceId, host }: { workspaceId: string; host: TynnTabHost }) {
     const [query, setQuery] = useState<TynnPageQuery>({});
+    // Kept with what was chosen on the board: whether shipped releases are offered is one wish (Tynn #1815).
+    const [shipped, setShipped] = useState(() => readBoardChoice(deviceStore(), workspaceId).shipped);
+    const offerShipped = (on: boolean) => { setShipped(on); writeBoardChoice(deviceStore(), workspaceId, { ...readBoardChoice(deviceStore(), workspaceId), shipped: on }); };
     const [state, setState] = useState<TynnPageState<HomeView>>({ state: 'loading' });
     const [op, setOp] = useState<BoardOp | null>(null);
     const [lastInput, setLastInput] = useState<TynnPageActionInput | null>(null);
@@ -110,6 +113,8 @@ export function TynnHomeTab({ workspaceId, host }: { workspaceId: string; host: 
             onSave={save}
             onRetry={lastInput ? () => { void save(lastInput); } : undefined}
             live={live}
+            shipped={shipped}
+            onShipped={offerShipped}
         />
     );
 }
