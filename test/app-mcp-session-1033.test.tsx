@@ -132,6 +132,14 @@ describe('the person’s change, kept on the agent’s record', () => {
         expect((await w.open()).find(w.scout.id)?.appMcp?.map((e) => e.name).sort()).toEqual(['app-7100', 'shop']);
     });
 
+    it('two of one name at once: one is there, and the other is told that the name is taken', async () => {
+        const w = await world();
+        const said = await Promise.all([7100, 7200].map((port) => setAppMcp(w.ports, w.scout.id, { add: { name: 'shop', url: `http://127.0.0.1:${port}/mcp` } })));
+        expect(said.map((r) => r.ok)).toEqual([true, false]);
+        expect(said[1]).toEqual({ ok: false, reason: APP_MCP_WORDS.taken('shop') });
+        expect(w.registry.find(w.scout.id)?.appMcp).toEqual([{ name: 'shop', url: 'http://127.0.0.1:7100/mcp' }]);
+    });
+
     it('what is not local, or no change at all, is refused in words and nothing is kept', async () => {
         const w = await world();
         expect(await setAppMcp(w.ports, w.scout.id, { add: { url: 'https://mcp.example.com/mcp' } })).toEqual({ ok: false, reason: APP_MCP_WORDS.localOnly });

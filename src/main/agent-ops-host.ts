@@ -730,8 +730,10 @@ export async function setAppMcp(ports: AgentOpsPorts, agentId: string, change: u
     else return { ok: false, reason: APP_MCP_WORDS.change };
     const next = make(record);
     if (!next.ok) return next;
-    const updated = await ports.registry.setAppMcp(record.id, (now) => { const made = make(now); return made.ok ? made.record : now; });
-    return updated ? { ok: true, record: updated } : UNKNOWN;
+    // Another change can come between: this one is refused then, as it would have been after it.
+    let late: Refusal | null = null;
+    const updated = await ports.registry.setAppMcp(record.id, (now) => { const made = make(now); late = made.ok ? null : made; return made.ok ? made.record : now; });
+    return updated ? late ?? { ok: true, record: updated } : UNKNOWN;
 }
 
 /**

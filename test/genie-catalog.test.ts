@@ -21,7 +21,7 @@ const TODAY = [
 ];
 
 describe('the catalog alone lists today’s MCP tools', () => {
-    it('exactly today’s 26 names, in today’s order — from the catalog, with no tool module and no deps', () => {
+    it('exactly today’s 27 names, in today’s order — from the catalog, with no tool module and no deps', () => {
         const names = genieCatalog().list('tool').map((d) => d.id);
         expect(names).toEqual(TODAY);
         expect(names).toHaveLength(27);
@@ -38,7 +38,7 @@ describe('the catalog alone lists today’s MCP tools', () => {
         expect(catalog.revision).toBe(7);
     });
 
-    it('CONTROL: there are 23 builtin tool declarations and three official plugin tools (23 + 3 = 26)', () => {
+    it('CONTROL: there are 24 builtin tool declarations and three official plugin tools (24 + 3 = 27)', () => {
         expect(BUILTIN_TOOLS).toHaveLength(24);
         const official = OFFICIAL_PLUGINS.flatMap((p) => ((p.manifest.mcpTools as unknown[] | undefined) ?? []));
         expect(official).toHaveLength(3);

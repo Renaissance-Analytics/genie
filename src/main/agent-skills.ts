@@ -308,7 +308,7 @@ Each tool has its own topic: \`genie-processes\`, \`genie-services\`, \`genie-fl
 
 - Adding or removing a process or a scheduled task, adding a service, changing or removing a site, opening or writing to a terminal: each asks the person, unless you are “Autonomous”.
 - Arming a flow: always the person, in Genie's Flows tab. Being autonomous does not arm one.
-- Creating an agent: always the person.
+- Creating an agent, and giving another agent an MCP server: always the person.
 - Your mode and your permission switches: only the person sets them. When a recipe needs an agent that is \`automated\` or autonomous, say so and ask with \`ForceTheQuestion\`.
 - No ask: \`sites\` with action \`add\`, \`start\`, \`stop\` and \`restart\`; \`processes\` with action \`start\`, \`stop\`, \`restart\`, \`run-now\`, \`enable\` and \`disable\`; \`flows\` with action \`create\`, \`update\`, \`disarm\` and, on an armed flow, \`runNow\`; sending mail with \`agentinbox\`.
 - An ask nobody answers ends unapproved, and nothing was done. Build so that a missing answer leaves things as they were.
