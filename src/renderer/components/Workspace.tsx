@@ -211,7 +211,7 @@ export interface WorkspaceProps {
     /** Live site panels (beta.35 item 36, step 5): main places each site panel's page over its box. Absent = not live here. */
     sitePanels?: GenieBridge['sitePanels'] | undefined;
     /** Tynn #1103: a site panel's "Open in your browser" — this machine's host sets it up when due, then this window's normal browser. */
-    onOpenSiteInYourBrowser?: ((host: string) => Promise<{ readonly ok: true } | { readonly ok: false; readonly error: string }>) | undefined;
+    onOpenSiteInYourBrowser?: ((host: string, page?: string) => Promise<{ readonly ok: true } | { readonly ok: false; readonly error: string }>) | undefined;
     /** The same, as the host lists it (Tynn #1285). */
     yoursOf?: ((host: string) => AtWork) | undefined;
     /** Each agent's activity feed, pushed by the host (beta.33 item 10): the lanes' heartbeat, plan and feed. Absent = none yet. */
@@ -1126,7 +1126,7 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
                                 onRefused: (key: string, listener: (why: { readonly error: string; readonly locked?: boolean } | null) => void) => siteWebviewLayerFor(sitePanels).onRefused(key, listener),
                                 onRestart: () => { void sitePanels.restart(); },
                                 onPopped: (key: string, listener: (out: boolean) => void) => siteWebviewLayerFor(sitePanels).onPopped(key, listener),
-                                ...(onOpenSiteInYourBrowser ? { onOpenInYourBrowser: onOpenSiteInYourBrowser } : {}),
+                                ...(onOpenSiteInYourBrowser ? { onOpenInYourBrowser: (host: string) => onOpenSiteInYourBrowser(host, siteWebviewLayerFor(sitePanels).pageOf(panelKey(workspace.id, tab.id, at)) ?? undefined) } : {}),
                                 ...(yoursOf && p.ref !== null ? { yours: yoursOf(p.ref) } : {}),
                             } : undefined;
                             return <SitePanel host={p.ref} live={live} onPick={(host) => (at >= 0 ? saveTabs(placePanel(designed, tab.id, at, { kind: 'site', ref: host })) : undefined)} />;
