@@ -23,7 +23,20 @@ const drawn = (width: number) => markupRoot(renderToStaticMarkup(
 ));
 
 describe('the room for it', () => {
-    it('the agent keeps its column only where that has 88 px for the name; under that it has a line of its own', () => {
+    it('the agent keeps its column only where the longest name stands in it whole; under that it has a line of its own, before the context gives its column up', () => {
+        // 26 letters. With the chat open at 1440 (702 px), at 1280 (542 px), and at 480 (382 px).
+        const long = (width: number) => fitActivityColumns({ width, actions: true, longest: 26 }).folded;
+        expect(long(1190)).toEqual([]);
+        expect(long(702)).toEqual(['workspace', 'agent']);
+        expect(long(542)).toEqual(['workspace', 'agent', 'context']);
+        expect(long(382)).toEqual(['workspace', 'agent', 'context']);
+        // Its column is never narrower than that name, and its own line has the room for it beside the context.
+        expect(activityGridTemplate(['dot', 'when', 'agent', 'workspace', 'what', 'context', 'actions'], true, 26).split(' ')[2]).toBe('minmax(224px,3fr)');
+        expect(activityGridTemplate(['dot', 'when', 'what', 'context', 'actions'], true, 26).split(' ')[2]).toBe('minmax(200px,5fr)');
+        // One name without an end does not take the columns from all the others.
+        expect(fitActivityColumns({ width: 1190, actions: true, longest: 200 }).folded).toEqual([]);
+    });
+    it('short names keep the columns as they were: the agent is the last to give its column up', () => {
         expect(fitActivityColumns({ width: 552, actions: true }).folded).toEqual(['workspace', 'context']);
         expect(fitActivityColumns({ width: 542, actions: true }).folded).toEqual(['workspace', 'context', 'agent']);
         expect(activityGridTemplate(['dot', 'when', 'agent', 'what', 'actions']).split(' ')[2]).toBe('minmax(124px,3fr)');
@@ -39,9 +52,12 @@ describe('the room for it', () => {
     it('folded, the name shares its line with nobody, and the workspace and the context stand under it', () => {
         // Without an Answer on the board the agent keeps its column down to 472 px.
         for (const width of [471, 382]) {
-            const what = drawn(width).querySelector('[data-activity-row="r0"] [data-activity-col="what"]')!;
+            const row = drawn(width).querySelector('[data-activity-row="r0"]')!, what = row.querySelector('[data-activity-col="what"]')!;
             const line = what.querySelector('[data-activity-agent-line]')!;
-            expect(line.querySelector('[data-name-end]')?.textContent).toBe('-captain');
+            // Whole, over two lines if need be: nothing of it is left out.
+            expect(line.querySelector('[data-activity-name]')?.textContent).toBe(LONG[0]); expect(line.querySelector('[data-name-end]')).toBeNull();
+            // With nothing to press its line goes on to the two icons.
+            expect(what.className).toContain('[grid-column:-3/-1]');
             expect(line.querySelector('[data-activity-workspace-name]')).toBeNull();
             expect(what.querySelector('[data-activity-secondary] [data-activity-workspace-name]')?.textContent).toBe('northwind-storefront');
             expect(what.querySelector('[data-activity-secondary]')?.textContent).toContain('The settings page saves on blur.');
@@ -49,11 +65,11 @@ describe('the room for it', () => {
     });
     it('a workspace gives way to the context only where both stand on one line: alone it has the whole line', () => {
         const place = (width: number) => drawn(width).querySelector('[data-activity-row="r0"] [data-activity-secondary] [data-activity-workspace-name]')!.parentElement!.className;
-        expect(fitActivityColumns({ width: 702, actions: true }).folded).toEqual(['workspace']); expect(place(702)).not.toContain('max-w-');
+        expect(fitActivityColumns({ width: 702, actions: true, longest: 26 }).folded).toEqual(['workspace', 'agent']); expect(place(702)).not.toContain('max-w-');
         expect(place(471)).toContain('max-w-[40%]');
     });
     it('CONTROL: with the agent in its column there is no such line', () => {
-        const root = drawn(702);
+        const root = drawn(1190);
         expect(root.querySelector('[data-activity-agent-line]')).toBeNull();
         expect(root.querySelector('[data-activity-row="r0"] [data-activity-col="agent"] [data-name-end]')?.textContent).toBe('-captain');
     });

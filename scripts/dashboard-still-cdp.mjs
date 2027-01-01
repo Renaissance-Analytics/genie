@@ -295,7 +295,10 @@ async function typed() {
             await press('[data-activity-unseen-only]'); await sleep(300);
             // Where a name is cut, its end stands right behind what is left of its start.
             const names = await p.evaluate(() => [...document.querySelectorAll('[data-name-start]')].map((e) => { const r = document.createRange(); r.selectNodeContents(e); const a = r.getBoundingClientRect(), b = e.parentElement.querySelector('[data-name-end]').getBoundingClientRect(); return { said: e.textContent, hole: Math.round((b.left - a.right) * 10) / 10 }; }));
-            check(names.length > 20 && names.every((n) => Math.abs(n.hole) <= 1), `${as}-no-name-has-a-hole-at-${width}`, { names: names.length, cut: names.filter((n) => n.said.endsWith('…')).length, holes: names.filter((n) => Math.abs(n.hole) > 1).slice(0, 3) });
+            // On a line of its own a name is whole, and inside its line.
+            const own = await p.evaluate(() => [...document.querySelectorAll('[data-activity-agent-line] [data-activity-name]')].map((e) => { const a = e.getBoundingClientRect(), b = e.parentElement.getBoundingClientRect(); return { said: e.textContent, whole: e.textContent === e.title && e.scrollWidth <= e.clientWidth + 1 && a.right <= b.right + 1 && a.bottom <= b.bottom + 1 }; }));
+            check(own.every((n) => n.whole), `${as}-a-name-on-its-own-line-is-whole-at-${width}`, { own: own.length, cut: own.filter((n) => !n.whole).slice(0, 3) });
+            check(names.length + own.length > 20 && names.every((n) => Math.abs(n.hole) <= 1), `${as}-no-name-has-a-hole-at-${width}`, { names: names.length, cut: names.filter((n) => n.said.endsWith('…')).length, holes: names.filter((n) => Math.abs(n.hole) > 1).slice(0, 3) });
         }
     } catch (error) {
         check(false, `${as}-the-run-finished`, error instanceof Error ? error.stack : String(error));
