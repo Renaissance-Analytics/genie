@@ -5,7 +5,7 @@ import { CLOUD_NAMES, DEPLOY_APPROVE, DEPLOY_REJECT, type DeployPlanView, type D
 import { personLine } from '../../core/person-text.js';
 import { heldAs } from '../../core/sent-answers.js';
 import { useApprovalHold } from '../approval-hold.js';
-import { useHeldWords } from '../card-read.js';
+import { NOT_HELD, useHeldWords, type HeldWords } from '../card-read.js';
 import { useKeptWords } from '../kept-words.js';
 import { useOnlyLook } from '../only-look.js';
 import { useStepsBelow } from '../steps-below.js';
@@ -72,13 +72,12 @@ const NOTHING_TYPED: Readonly<Record<string, string>> = {};
 export function DeployPlanCard(props: DeployPlanCardProps) {
     const [typed, setTyped] = useKeptWords<Readonly<Record<string, string>>>('typed', NOTHING_TYPED);
     const { off, pressed } = useApprovalHold(heldAs(props.item));
-    return <DeployPlanCardView {...props} typed={typed} onType={(name, text) => setTyped((was) => ({ ...was, [name]: text }))} off={off} looking={useOnlyLook() !== null}
+    return <DeployPlanCardView {...props} typed={typed} onType={(name, text) => setTyped((was) => ({ ...was, [name]: text }))} off={off} held={useHeldWords()} looking={useOnlyLook() !== null}
         onAnswer={(item, optionId) => { pressed(); props.onAnswer(item, optionId); }} />;
 }
 
 /** Hook-free, so a test can press it. */
-export function DeployPlanCardView({ item, plan, onAnswer, refusal = null, answering = null, bounded = false, touch = false, typed, onType, off, looking }: DeployPlanCardProps & { typed: Readonly<Record<string, string>>; onType: (name: string, text: string) => void; off: boolean; looking: boolean }) {
-    const held = useHeldWords();
+export function DeployPlanCardView({ item, plan, onAnswer, refusal = null, answering = null, bounded = false, touch = false, typed, onType, off, held = NOT_HELD, looking }: DeployPlanCardProps & { held?: HeldWords; typed: Readonly<Record<string, string>>; onType: (name: string, text: string) => void; off: boolean; looking: boolean }) {
     const destroyed = plan.steps.filter((step) => step.destroys), waits = plan.type.some((name) => typed[name]?.trim() !== name), size = touch ? 'md' : 'sm', doubt = plan.pricesUrls.length > 0;
     const sources = plan.sources.map((source) => <span key={source} data-deploy-source="" className={MUTED}>{source}</span>);
     const names = looking ? null : plan.type.map((name) => (

@@ -14,8 +14,10 @@ export const CardReadContext = createContext<CardRead>({ unread: false, missing:
 
 /** What is said of an answer that is held, to a screen reader and on hover: a button that is only off does not say what it waits for. */
 export const heldWords = (missing: string): string => `You have not seen ${missing} yet. Press “More to read”.`;
+export interface HeldWords { readonly title?: string; readonly 'aria-describedby'?: string }
+export const NOT_HELD: HeldWords = {};
 /** For each answer of a card, after what else is said of it. */
-export function useHeldWords(): { readonly title?: string; readonly 'aria-describedby'?: string } {
+export function useHeldWords(): HeldWords {
     const { unread, missing, saidBy } = useContext(CardReadContext);
-    return unread ? { title: heldWords(missing), 'aria-describedby': saidBy } : {};
+    return unread ? { title: heldWords(missing), 'aria-describedby': saidBy } : NOT_HELD;
 }
