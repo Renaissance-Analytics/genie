@@ -1097,6 +1097,18 @@ describe('told by the new run, or not to be told (Tynn #1745)', { timeout: 30_00
         await backAndTold(await next(), 0);
     });
 
+    it.each(['the person’s Restart', 'a restart for its workspace’s trust'])('the person was stopping that turn when %s ended the run, and it is up: it is not told to go on', async (name) => {
+        const g = genie();
+        g.begins();
+        g.host.cancel(atlas.id, 'you', 'stop');
+        void Promise.resolve(WAYS[name]!.go(g)).catch((error: unknown) => { g.said.push(String(error)); });
+        await expect.poll(() => g.of(atlas.id).length, { timeout: 5_000 }).toBe(2);
+        await wait(700);
+        g.last().events.onTurnEnd?.(END);
+        await wait(300);
+        expect(g.all()).not.toMatch(/turn was c/);
+    });
+
     it.each(['a sudden end', 'a quit'])('the person was stopping that turn at %s: it comes back, and is not told to go on', async (how) => {
         const g = genie();
         lives(g);
@@ -1111,9 +1123,10 @@ describe('told by the new run, or not to be told (Tynn #1745)', { timeout: 30_00
 
 // Ended because it was ready, the update called off, and its CLI is being replaced just then (Tynn #1745).
 describe('called off, and its new start waits', { timeout: 30_000 }, () => {
-    const waiting = async () => {
+    /** `beats: false`: with no sign of life on the disk, so that only what an orderly stop writes brings anybody back. */
+    const waiting = async (beats = true) => {
         const held = { now: null as string | null }, g = genie({ held });
-        lives(g);
+        if (beats) lives(g);
         g.begins();
         void g.drain.begin('upgrade', () => undefined);
         expect(g.drain.acknowledge(atlas.id)).toBe(true);
@@ -1156,6 +1169,35 @@ describe('called off, and its new start waits', { timeout: 30_000 }, () => {
         const { g } = await waiting();
         g.host.stop(atlas.id);
         await wait(300);
+        expect((await next()).of(atlas.id)).toHaveLength(0);
+    });
+    it.each(['Genie itself stops', 'another update goes on'] as const)('%s then: it comes back once, and is told once that its turn was cut', async (how) => {
+        const { g } = await waiting(false);
+        if (how === 'another update goes on') {
+            void g.drain.begin('upgrade', () => undefined);
+            await g.ends();
+        } else await g.quits();
+        await backAndTold(await next(), 1);
+    });
+    it('another update that is called off too: once it may start, it is told once to go on', async () => {
+        const { g, held } = await waiting();
+        void g.drain.begin('upgrade', () => undefined);
+        await wait(300);
+        held.now = null;
+        g.drain.release();
+        await expect.poll(() => { g.last().events.onTurnEnd?.(END); return times('GO ON', g.all()); }, { timeout: 5_000 }).toBe(1);
+        await wait(500);
+        g.last().events.onTurnEnd?.(END);
+        expect([g.of(atlas.id).length, times('GO ON', g.all())]).toEqual([2, 1]);
+    });
+    it.each(['Genie itself stops', 'another update goes on'] as const)('stopped by the person there, and %s: it stays stopped', async (how) => {
+        const { g } = await waiting(false);
+        g.host.stop(atlas.id);
+        await wait(300);
+        if (how === 'another update goes on') {
+            void g.drain.begin('upgrade', () => undefined);
+            await g.ends();
+        } else await g.quits();
         expect((await next()).of(atlas.id)).toHaveLength(0);
     });
     it('once it may start, it is told once to go on', async () => {
