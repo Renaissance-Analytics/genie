@@ -30,7 +30,7 @@ import { filesTrust, trustWithoutHosting } from './agent-files-trust.js';
 import { GENIE_MCP, heldForMcp, holdForMcp } from './mcp-listening.js';
 import { IssueWatchReplica } from './issue-watch-replica.js';
 import { hostIssueWatchTools, sayIssueWatchSounds } from './issue-watch-tools.js';
-import { whatsNewFor, whatsNewOfParts } from '../core/whats-new.js';
+import { seenWith, whatsNewFor, whatsNewOfParts } from '../core/whats-new.js';
 import { PART_NOTES, RELEASE_NOTES } from './release-notes.js';
 import { signedOutGithubView } from '../core/github.js';
 import type { MachineFeaturePorts } from './feature-machine.js';
@@ -1390,6 +1390,8 @@ async function main(): Promise<void> {
     // THE HOST BRINGS TYNN TOOLS BACK, with no window (host-tynn-recovery.ts). Built once the session host exists.
     let tynnRecovery: ReturnType<typeof hostTynnRecovery> | null = null;
     let windowsLinked = 0;
+    /** The launcher is asked which builds are installed (Tynn #1075). */
+    let readInstalledParts: () => void = () => {};
     /*
      * GENIE'S OWN PROCESSES ARE NOT CREATED ON THIS HOST'S THREAD (Tynn #535): the Genie browser's start held this host 238 ms
      * on the Linux runner, and the updater's is started here too (Windows creates a process synchronously on the calling
@@ -2671,6 +2673,8 @@ async function main(): Promise<void> {
             say(`windows connected: ${n}`);
             // A window linking is a good moment to ask Tynn again, for an agent still waiting on it.
             if (n > windowsLinked) tynnRecovery?.nudge();
+            // The client may have been updated since, while this host went on.
+            if (n > windowsLinked) readInstalledParts();
             windowsLinked = n;
         },
         // A window reaches its own profiles only: `supervised` is this host's supervisor's, and no window sends into it.
@@ -3690,7 +3694,8 @@ async function main(): Promise<void> {
     });
     const installedParts = updatesFromLauncher && parseTrackBuild(hostAppVersion) !== null
         ? new InstalledParts(hostAppVersion, (method, args) => callLauncher({ ...launcherForUpdates, timeoutMs: 5_000 }, method, args ?? []), featureChanged) : null;
-    void installedParts?.read();
+    readInstalledParts = () => { void installedParts?.read(); };
+    readInstalledParts();
     const featureEffects: MachineFeaturePorts = {
         storage: storagePort,
         kept,
@@ -3725,7 +3730,8 @@ async function main(): Promise<void> {
         // Under the launcher each part has a build and notes of its own (Tynn #1075).
         ...(installedParts ? {
             whatsNew: (shown: boolean) => { const { builds, read } = installedParts.now(); return shown || read ? whatsNewOfParts(builds, String(settings.get('whats_new_seen_version') ?? ''), PART_NOTES, shown) : null; },
-            whatsNewAsked: () => { void installedParts.read(); },
+            whatsNewAsked: readInstalledParts,
+            whatsNewSeen: (shown) => seenWith(String(settings.get('whats_new_seen_version') ?? ''), shown ?? installedParts.now().builds),
         } : {}),
     };
     const machineEvents = (listener: () => void) => {

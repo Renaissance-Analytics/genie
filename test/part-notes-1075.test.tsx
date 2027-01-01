@@ -3,7 +3,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { whatsNewOfParts, whatsNewSection, type WhatsNew } from '../src/core/whats-new.js';
+import { seenOfParts, seenWith, whatsNewFor, whatsNewOfParts, whatsNewSection, type PartBuilds, type WhatsNew } from '../src/core/whats-new.js';
 import { InstalledParts } from '../src/main/installed-parts.js';
 import type { LauncherAnswer } from '../src/main/launcher-control.js';
 import { PART_NOTES, RELEASE_NOTES } from '../src/main/release-notes.js';
@@ -40,11 +40,43 @@ describe('which words: whatsNewOfParts', () => {
         expect(shown.parts).toEqual([{ part: 'host', build: '2026.12.29-1.1', notes: null }, { part: 'client', build: NEW, notes: '- The window is calmer.' }]);
         expect(shown.notes).not.toContain('An older host');
     });
-    it('once per update, whichever part it was: the newest build is the one that is seen', () => {
-        expect(whatsNewOfParts({ host: OLD, client: NEW }, OLD, BOOK)?.version, 'only the client was updated').toBe(NEW);
-        expect(whatsNewOfParts({ host: OLD, client: NEW }, NEW, BOOK)).toBeNull();
-        expect(whatsNewOfParts({ host: OLD, client: NEW }, NEW, BOOK, true), 'asked for').toMatchObject({ asked: true, version: NEW });
+    it('once per update of each part: what was seen of one says nothing of another', () => {
+        const before = seenWith('', { host: OLD, client: OLD });
+        expect(whatsNewOfParts({ host: OLD, client: OLD }, before, BOOK)).toBeNull();
+        expect(whatsNewOfParts({ host: OLD, client: NEW }, before, BOOK)?.version, 'only the client was updated').toBe(NEW);
+        const after = seenWith(before, { host: OLD, client: NEW });
+        expect(whatsNewOfParts({ host: OLD, client: NEW }, after, BOOK)).toBeNull();
+        expect(whatsNewOfParts({ host: NEW, client: NEW }, after, BOOK)?.version, 'the host follows, to the same build').toBe(NEW);
+        expect(whatsNewOfParts({ host: NEW, client: NEW }, seenWith(after, { host: NEW, client: NEW }), BOOK)).toBeNull();
+        expect(whatsNewOfParts({ host: OLD, client: NEW }, after, BOOK, true), 'asked for').toMatchObject({ asked: true, version: NEW });
         expect(whatsNewOfParts({}, '', BOOK, true)).toBeNull();
+    });
+    it('a part that went back a build is not new, and what was seen of it stays', () => {
+        const seen = seenWith('', { host: NEW, client: NEW });
+        expect(whatsNewOfParts({ host: OLD, client: NEW }, seen, BOOK)).toBeNull();
+        expect(seenWith(seen, { host: OLD, client: NEW })).toBe(seen);
+        expect(whatsNewOfParts({ host: NEW, client: NEW }, seenWith(seen, { host: OLD }), BOOK), 'and forward again').toBeNull();
+    });
+    it('the value as it was kept before is read: a build is every part\'s, the single app\'s version is none\'s', () => {
+        expect(seenOfParts(OLD)).toEqual({ host: OLD, client: OLD, browser: OLD });
+        expect(whatsNewOfParts({ host: OLD, client: OLD }, OLD, BOOK)).toBeNull();
+        expect(whatsNewOfParts({ host: OLD, client: NEW }, OLD, BOOK)?.version).toBe(NEW);
+        // Closed with the host alone: what was known of the others is kept.
+        expect(seenWith(OLD, { host: NEW })).toBe(`host-v${NEW} client-v${OLD} browser-v${OLD}`);
+        for (const none of ['', '2.0.0-beta.70', 'x', 'host-v', 'host-v../../x', `xhost-v${NEW}`]) expect(seenOfParts(none), none).toEqual({});
+        expect(seenWith('', { host: 'nonsense', client: 7 } as never)).toBe('');
+    });
+    it('an older Genie takes the new value for a version it does not know, and the other way round', () => {
+        const kept = seenWith('', { host: NEW, client: NEW, browser: OLD }), notes = { '2.0.0-beta.70': text('One text.') };
+        expect(kept).toBe(`host-v${NEW} client-v${NEW} browser-v${OLD}`);
+        expect(whatsNewFor('2.0.0-beta.70', kept, notes)).toEqual(whatsNewFor('2.0.0-beta.70', '', notes));
+        // Started by the launcher an older Genie has no notes for its build, and opens nothing.
+        expect(whatsNewFor(OLD, kept, notes)).toBeNull();
+    });
+    it('a part that is not installed has no heading', () => {
+        const shown = whatsNewOfParts({ host: NEW, client: NEW }, '', BOOK)!;
+        expect(shown.parts!.map((p) => p.part)).toEqual(['host', 'client']);
+        expect(shown.notes).not.toContain('Genie browser');
     });
 });
 
@@ -90,7 +122,13 @@ describe('the notes Genie carries', () => {
     it('the host shows them when a launcher started it, and looks again when it is asked', () => {
         const host = readFileSync('src/main/genie-host.ts', 'utf8');
         expect(host).toContain("whatsNew: (shown: boolean) => { const { builds, read } = installedParts.now(); return shown || read ? whatsNewOfParts(builds, String(settings.get('whats_new_seen_version') ?? ''), PART_NOTES, shown) : null; }");
-        expect(host).toContain('whatsNewAsked: () => { void installedParts.read(); }');
+        expect(host).toContain('readInstalledParts = () => { void installedParts?.read(); };');
+        expect(host).toContain('whatsNewAsked: readInstalledParts,');
+        // A client that was updated while the host went on comes back as a window that links.
+        expect(host).toContain('if (n > windowsLinked) readInstalledParts();');
+        expect(host).toContain("whatsNewSeen: (shown) => seenWith(String(settings.get('whats_new_seen_version') ?? ''), shown ?? installedParts.now().builds)");
+        expect(readFileSync('src/main/feature-machine.ts', 'utf8')).toContain("set('whats_new_seen_version', ports.whatsNewSeen?.(action.seen) ?? action.version)");
+        expect(readFileSync('src/renderer/App.tsx', 'utf8')).toContain("kind: 'whatsNew.close', version: features.whatsNew!.version, ...(seen ? { seen } : {})");
         expect(readFileSync('src/main/feature-machine.ts', 'utf8')).toMatch(/case 'whatsNew[.]show':\s+ports[.]whatsNewAsked[?][.][(][)];/);
     });
 });
@@ -105,8 +143,8 @@ describe('the window', () => {
         root = createRoot(host);
     });
     afterEach(() => { act(() => root.unmount()); document.body.innerHTML = ''; });
-    const draw = async (whatsNew: WhatsNew, clientBuild: string | null = null, load: () => Promise<Readonly<Record<string, string>>> = async () => BOOK) => {
-        await act(async () => { root.render(<WhatsNewWindow whatsNew={whatsNew} clientBuild={clientBuild} load={load} onClose={() => {}} />); await new Promise((r) => setTimeout(r, 0)); });
+    const draw = async (whatsNew: WhatsNew | null, clientBuild: string | null = null, load: () => Promise<Readonly<Record<string, string>>> = async () => BOOK, closed: (seen?: PartBuilds) => void = () => {}) => {
+        await act(async () => { root.render(<WhatsNewWindow whatsNew={whatsNew} clientBuild={clientBuild} load={load} onClose={closed} />); await new Promise((r) => setTimeout(r, 0)); });
     };
     const part = (name: string) => document.querySelector(`[data-whats-new-part="${name}"]`);
 
@@ -143,6 +181,38 @@ describe('the window', () => {
         expect(document.querySelector('[data-whats-new]')).toBeNull();
         await draw(whatsNewOfParts({ host: '2026.12.30-1', client: OLD }, OLD, BOOK, true)!, null, none);
         expect(document.querySelector('[data-whats-new]')).not.toBeNull();
+    });
+    it('the client goes first and the host follows to the same build: told twice, each once', async () => {
+        let kept = seenWith('', { host: OLD, client: OLD });
+        const at = (builds: PartBuilds) => draw(whatsNewOfParts(builds, kept, BOOK), builds.client!, undefined, (seen) => { kept = seenWith(kept, seen!); });
+        const open = () => document.querySelector('[data-whats-new]') !== null;
+        const close = () => act(async () => { (document.querySelector('[data-action="whats-new-close"]') as HTMLElement).click(); });
+        await at({ host: OLD, client: OLD });
+        expect(open()).toBe(false);
+        for (const builds of [{ host: OLD, client: NEW }, { host: NEW, client: NEW }]) {
+            await at(builds);
+            expect(open(), JSON.stringify(builds)).toBe(true);
+            await close();
+            await at(builds);
+            expect(open(), `${JSON.stringify(builds)}, closed`).toBe(false);
+        }
+        expect(kept).toBe(`host-v${NEW} client-v${NEW}`);
+    });
+    it('the host follows to a build without notes: nothing opens, though the client has notes', async () => {
+        const { [`host-v${NEW}`]: _, ...without } = BOOK;
+        await draw(whatsNewOfParts({ host: NEW, client: NEW }, seenWith('', { host: OLD, client: NEW }), without), NEW, async () => without);
+        expect(document.querySelector('[data-whats-new]')).toBeNull();
+    });
+    it('a client installed for the next start is not seen before it is this window', async () => {
+        let seen: PartBuilds | undefined;
+        await draw(whatsNewOfParts({ host: NEW, client: NEW }, seenWith('', { host: OLD, client: OLD }), BOOK), OLD, undefined, (shown) => { seen = shown; });
+        await act(async () => { (document.querySelector('[data-action="whats-new-close"]') as HTMLElement).click(); });
+        expect(seen).toEqual({ host: NEW, client: OLD });
+    });
+    it('no Browser installed: no heading for it', async () => {
+        await draw(whatsNewOfParts({ host: NEW, client: NEW }, '', BOOK), NEW);
+        expect([...document.querySelectorAll('[data-whats-new-part]')].map((e) => e.getAttribute('data-whats-new-part'))).toEqual(['host', 'client']);
+        expect(document.body.textContent).not.toContain('browser');
     });
     it('CONTROL: without a launcher it is one text, as before', async () => {
         await draw({ version: '2.0.0-beta.70', notes: '- One text.' });

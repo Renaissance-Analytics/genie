@@ -290,6 +290,8 @@ export interface FeaturePorts {
     readonly whatsNew?: (shown: boolean) => import('../core/whats-new.js').WhatsNew | null;
     /** The person asked for What's New: which builds are installed is looked at again (Tynn #1075). */
     readonly whatsNewAsked?: () => void;
+    /** What is kept as seen once it was closed; absent = the version. `shown`: what the window showed, where it says it. */
+    readonly whatsNewSeen?: (shown?: import('../core/whats-new.js').PartBuilds) => string;
     /** The running version (Tynn #763: the header shows it). */
     readonly appVersion?: () => string;
 }

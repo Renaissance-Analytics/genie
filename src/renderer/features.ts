@@ -557,7 +557,8 @@ export type FeatureAction =
     | { kind: 'hangNotice.dismiss' }
     | { kind: 'rendererNotice.dismiss' }
     | { kind: 'hangNotice.stopAll' }
-    | { kind: 'whatsNew.close'; version: string }
+    /** `seen`: under the launcher, the build of each part that was shown (Tynn #1075). */
+    | { kind: 'whatsNew.close'; version: string; seen?: import('../core/whats-new.js').PartBuilds }
     | { kind: 'knowledge.search'; query: string }
     | { kind: 'knowledge.openAdd'; workspaceId?: string }
     | { kind: 'knowledge.cancelForm' }

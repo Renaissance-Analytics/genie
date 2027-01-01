@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Button, ContentRenderer, Modal } from '@particle-academy/react-fancy';
-import { NOTED_PARTS, partNotes, partTitle, type PartNotes, type WhatsNew } from '../../core/whats-new.js';
+import { NOTED_PARTS, partIsNew, partNotes, partTitle, type PartBuilds, type PartNotes, type WhatsNew } from '../../core/whats-new.js';
 import { genieClipboardWriter } from '../clipboard.js';
 
 /**
  * WHAT'S NEW (Tynn #762; Genie 1's What's New modal): once per version, after an upgrade, the release's own "What's new"
  * in a window over the page. Close records the version as seen; it is not shown again for it. Under the launcher each part
- * of Genie is a section of its own, with its build and its notes (Tynn #1075).
+ * of Genie is a section of its own, with its build and its notes, and is seen for itself (Tynn #1075).
  */
 export interface WhatsNewProps {
     /** `null`/`undefined`: nothing to show. */
@@ -15,7 +15,8 @@ export interface WhatsNewProps {
     clientBuild?: string | null;
     /** The notes this window carries itself. */
     load?: () => Promise<Readonly<Record<string, string>>>;
-    onClose: () => void;
+    /** `seen`: the build of each part that was shown. */
+    onClose: (seen?: PartBuilds) => void;
 }
 
 const ownNotes = async () => (await import('../part-notes.js')).PART_NOTES;
@@ -46,13 +47,14 @@ function useParts(whatsNew: WhatsNew | null | undefined, clientBuild: string | n
 export function WhatsNewWindow({ whatsNew, clientBuild = null, load = ownNotes, onClose }: WhatsNewProps) {
     const { parts, looking } = useParts(whatsNew, clientBuild, load);
     if (!whatsNew) return null;
-    // By itself it opens only with something to say about the build that is new.
-    if (parts && !whatsNew.asked && (looking || !parts.some((p) => p.build === whatsNew.version && p.notes !== null))) return null;
+    // By itself it opens only with something to say about a part that is new.
+    if (parts && !whatsNew.asked && (looking || !parts.some((p) => p.notes !== null && partIsNew(p.part, p.build, whatsNew.seen ?? {})))) return null;
+    const close = () => onClose(parts ? Object.fromEntries(parts.map((p) => [p.part, p.build])) : undefined);
     return (
-        <Modal open onClose={onClose} size="lg">
+        <Modal open onClose={close} size="lg">
             <Modal.Header>What’s new in Genie {whatsNew.version}</Modal.Header>
             <Modal.Body>
-                <WhatsNewBody whatsNew={whatsNew} parts={parts} looking={looking} onClose={onClose} />
+                <WhatsNewBody whatsNew={whatsNew} parts={parts} looking={looking} onClose={close} />
             </Modal.Body>
         </Modal>
     );
