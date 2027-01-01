@@ -196,8 +196,8 @@ async function waitFor(label, expression, ms = 30_000) {
     say(`NOTE timed out waiting for ${label}`);
     return false;
 }
-async function shot(name, clip) {
-    await sleep(700);
+async function shot(name, clip, settle = 700) {
+    await sleep(settle);
     const r = await cdp.send('Page.captureScreenshot', { format: 'png', ...(clip ? { clip: { ...clip, scale: 1 } } : {}) });
     if (!r.result?.data) throw new Error(`${name}: no image came back`);
     writeFileSync(join(OUT, `${name}.png`), Buffer.from(r.result.data, 'base64'));
@@ -545,17 +545,18 @@ try {
             for (const width of [1440, 1050, 480]) { await sizeWindow(width); await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: HEIGHT - 5, button: 'none' }); await shot(`E-${width}-${theme}`); }
             for (const board of [1130, 600]) { await sizeBoard(board); await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: HEIGHT - 5, button: 'none' }); await shot(`E-board-${board}-${theme}`); }
         }
-        // Stopping beside the other states: an agent whose program does not answer takes as long as Genie gives it.
+        // Stopping beside the other states: taken at once, for it is short, and the row says it before and after the picture.
         for (const [x, width, theme] of [[AGENTS[5], 1440, 'light'], [AGENTS[6], 480, 'dark']]) {
             await ev([(value) => window.genieTest.features.act({ kind: 'settings.set', key: 'theme', value }).then(() => true), theme]);
             await sizeWindow(width);
+            await sleep(700);
             for (const p of programsOf(x.id)) process.kill(p.pid, 'SIGSTOP');
             await ev([(id) => { document.querySelector(`[data-stop-agent="${id}"]`).click(); return true; }, x.id]);
             const says = () => ev([(id) => document.querySelector(`[role="row"][data-agent="${id}"] [data-column="status"]`)?.textContent ?? '', x.id]);
-            await waitFor('Stopping', [(id) => /^Stopping/.test(document.querySelector(`[role="row"][data-agent="${id}"] [data-column="status"]`)?.textContent ?? ''), x.id], 5_000);
-            await shot(`E-stopping-${width}-${theme}`);
-            const still = await says(), over = await waitFor('it to be stopped', [(id) => /^Stopped by you/.test(document.querySelector(`[role="row"][data-agent="${id}"] [data-column="status"]`)?.textContent ?? ''), x.id], 20_000);
-            check(`E.1 an agent that does not answer says Stopping in the picture at ${width} px, and is stopped after it`, /^Stopping/.test(still) && over, { still, over });
+            const before = await says();
+            await shot(`E-stopping-${width}-${theme}`, undefined, 0);
+            const after = await says(), over = await waitFor('it to be stopped', [(id) => /^Stopped by you/.test(document.querySelector(`[role="row"][data-agent="${id}"] [data-column="status"]`)?.textContent ?? ''), x.id], 20_000);
+            check(`E.1 an agent that does not answer says Stopping in the picture at ${width} px, and is stopped after it`, /^Stopping/.test(before) && /^Stopping/.test(after) && over, { before, after, over });
         }
     }
     // THE ONE THAT ENDED BY ITSELF IS STARTED FROM ITS ROW (Tynn #1771), with real clicks. A Start that has just come takes none for half a
