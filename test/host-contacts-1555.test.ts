@@ -473,7 +473,10 @@ describe('the contacts of a running host', () => {
             expect(names(h)).toEqual(['front-desk', 'till', 'writer']);
             // Back since the page was drawn: it stays, under the name it has now.
             h.here.agents = [mine('front-desk', 'shop'), mine('writer', 'atlas'), { ...mine('counter', 'shop'), id: 'agent-till' }];
+            const before = h.told.length;
             await h.contacts.show('r1', ['agent-writer'], ['agent-front-desk']);
+            // Said by the press itself, not put right by a later look.
+            expect((h.told[before]!.agents as Array<{ name: string }>).map((a) => a.name).sort()).toEqual(['counter', 'writer']);
             expect(names(h)).toEqual(['counter', 'writer']);
         });
         it('still gone after five minutes: it leaves', async () => {

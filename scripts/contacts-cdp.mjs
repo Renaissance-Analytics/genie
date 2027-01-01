@@ -695,6 +695,21 @@ try {
     Object.assign(tynn, kept);
     await click(p, '[data-dashboard-tab="contacts"]'); await gone(p, PERSON(END), 30_000);
 
+    // ── THREE INVITATIONS MADE HERE, one of each kind: accepted in the other Genie at the end. Before the sign-in ends below. ──
+    const invite = async (label) => {
+        await until(() => p.evaluate((s) => document.querySelector(s)?.disabled === false, act('invite')), 30_000);
+        await click(p, act('invite')); await has(p, '[data-invite]');
+        await choose(p, label);
+        if (label !== 'Client' && await ticked(p, 'Shop front') !== true) await choose(p, 'Shop front');
+        await click(p, act('make-link')); await has(p, '[data-invitation-link]');
+        const made = await text(p, '[data-invitation-link] code');
+        await click(p, act('invite-close'));
+        return made;
+    };
+    const links = {};
+    for (const label of ['Client', 'Team Member', 'Service Member']) links[label] = await invite(label);
+    check(new Set(Object.values(links).filter(Boolean)).size === 3, '5z-three-links-are-made');
+
     // ── A TYNN WITHOUT CONTACTS, AND SIGNED OUT ──
     const reopen = async (mode) => { tynn.mode = mode; await click(p, '[data-dashboard-tab="agents"]'); await click(p, '[data-dashboard-tab="contacts"]'); };
     await reopen('older');
@@ -729,19 +744,6 @@ try {
     check(await has(n, `${LIST} [data-contact]`, 30_000) && JSON.stringify(newcomer.accepted?.agents) === '[]', '7f-accepted-without-an-agent', JSON.stringify(newcomer.accepted));
 
     // ── AN INVITATION THE WHOLE WAY: made in one Genie, kept as that one sent it, accepted in the other. All three kinds. ──
-    tynn.mode = 'own';
-    const invite = async (label) => {
-        await go(p, 'genie://dashboard');
-        await click(p, '[data-dashboard-tab="contacts"]'); await has(p, PERSON('mara'), 30_000);
-        await until(() => p.evaluate((s) => document.querySelector(s)?.disabled === false, act('invite')), 30_000);
-        await click(p, act('invite')); await has(p, '[data-invite]');
-        await choose(p, label);
-        if (label !== 'Client' && await ticked(p, 'Shop front') !== true) await choose(p, 'Shop front');
-        await click(p, act('make-link')); await has(p, '[data-invitation-link]');
-        const made = await text(p, '[data-invitation-link] code');
-        await click(p, act('invite-close'));
-        return made;
-    };
     const look = async (link) => {
         if (await has(n, '[data-invitation-offer]', 300)) await click(n, act('not-now'));
         await click(n, act('answer')); await has(n, '[data-invitation-typed]');
@@ -754,7 +756,7 @@ try {
     };
     for (const [kind, label, says] of [['client', 'Client', /Alma asks for the whole workstation[.] You can give less/], ['team', 'Team Member', /look at Shop front/], ['service', 'Service Member', /open and change Shop front/]]) {
         newcomer.relations = []; newcomer.accepted = null;
-        const link = await invite(label), offered = await look(link);
+        const offered = await look(links[label]);
         check(says.test(offered) && !/for nothing|names nothing/.test(offered) && offered.includes('alma@example.com') && offered.indexOf('alma@example.com') < offered.indexOf('If you accept'), `7g-${kind}-says-who-invites-and-what-is-asked`, offered);
         await both2(`11-accept-${kind}`);
         if (kind === 'client') { const whole = await n.evaluate(() => [...document.querySelectorAll('[data-may-use] label')].map((l) => l.textContent.trim()).find((w) => w.startsWith('The whole of ')) ?? null); check(whole !== null && await choose(n, whole) && await ticked(n, whole) === true, '7g2-the-whole-can-be-given-without-a-workspace'); }
