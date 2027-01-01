@@ -247,7 +247,10 @@ describe('while a host restarts its window says so, with no form', () => {
 
     it('it names the machine and what goes on, and has no field to fill in', () => {
         const html = renderToStaticMarkup(<HostReturning name="studio" reason="The connection dropped." />);
-        expect(html).toContain('studio is restarting, reconnecting…');
+        expect(html).toContain('The connection to studio was lost. Connecting again…');
+        expect(html).not.toContain('restarting');
+        // Only where it is known, as while this window has it updated (Tynn #1736).
+        expect(renderToStaticMarkup(<HostReturning name="studio" reason="The connection dropped." restarts />)).toContain('studio is restarting, reconnecting…');
         expect(html).toMatch(/role="status"/);
         expect(html).not.toMatch(/<input|<form/);
     });

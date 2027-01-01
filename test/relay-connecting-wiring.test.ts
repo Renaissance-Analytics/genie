@@ -118,11 +118,12 @@ describe('a connection that ended because the device was removed (Tynn #1587)', 
         expect(app).toMatch(/hostHold === 'changed' && asked\.kind === 'working' && asked\.asking !== true \? \{ kind: 'reconnecting', because: 'access', step: asked\.step \}/);
         expect(app).toMatch(/const over = state\?\.connected === true \? false : hostHold === 'changed' \|\| hostHold === 'ended' \|\| \(relayConnect\.kind === 'failed' && overForGood\(relayConnect\.reason\)\) \? true : null;/);
     });
-    it('the window that was open says it, not that the machine is restarting', () => {
-        // Heard before the client hears the close, so the drop is judged with it.
+    it('the window that was open says it, not that the connection was lost', () => {
+        // From the connection itself, with the reason it closed with (Tynn #1736).
         const dial = app.slice(app.indexOf('const transport = channelTransport(net, opened.channel);'));
-        expect(dial).toMatch(/^[^\n]*\n\s*transport\.onClose\(\(\) => \{ endedBecause\.current = transport\.closedBecause\(\); \}\);\s*const next = connectRemote\(/);
-        expect(app).toMatch(/const why = endedBecause\.current \?\? state\?\.lastRefusal \?\? 'The connection dropped\.';\s*setRelayConnect\(connectEnded\(why\)\);\s*if \(leaving\.current \|\| companionTicket\.current !== null\) return;\s*if \(why === NOT_ALLOWED\) \{ hostRedial\.accessChanged\(\); return; \}\s*if \(overForGood\(why\)\) return;\s*if \(saysRestart\(why\)\) \{ hostRedial\.dropped\(\); return; \}/);
+        expect(dial).toMatch(/^[^\n]*\n\s*const next = connectRemote\([^\n]*\n\s*follow\(mine, next, transport\);/);
+        expect(app).toContain('if (tynn) lostOverTynn(next.state(), transport.closedBecause());');
+        expect(app).toMatch(/const why = because \?\? was\.lastRefusal \?\? 'The connection dropped\.';\s*setRelayConnect\(connectEnded\(why\)\);\s*if \(companionTicket\.current !== null\) return;\s*if \(why === NOT_ALLOWED\) \{ hostRedial\.accessChanged\(\); return; \}\s*if \(overForGood\(why\)\) return;\s*if \(lineLost\(why\)\) \{ hostRedial\.dropped\(\); return; \}/);
     });
 });
 
