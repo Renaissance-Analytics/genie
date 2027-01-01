@@ -114,7 +114,7 @@ describe('a check with several ways to run is one row (Tynn #1530)', () => {
     it('it is what the rows of such a check run', () => {
         for (const file of ['linux.sh', 'windows.ps1']) {
             const text = readFileSync(join('scripts', 'ci', file), 'utf8').replaceAll("'", '');
-            for (const ways of ['queued,first-run,tabs,notice scripts/narrow-words-cdp.mjs', 'one,long,many scripts/dashboard-badge-cdp.mjs']) expect(text, file).toContain(`scripts/ci/each-way.mjs ${ways}`);
+            for (const ways of ['queued,first-run,tabs,notice scripts/narrow-words-cdp.mjs', 'one,long,many scripts/dashboard-badge-cdp.mjs', 'notices,form scripts/notices-narrow-cdp.mjs']) expect(text, file).toContain(`scripts/ci/each-way.mjs ${ways}`);
         }
     });
 });
