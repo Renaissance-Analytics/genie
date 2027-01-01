@@ -100,9 +100,9 @@ function tynnAnswers(req, res) {
         const path = (req.url ?? '/').split('?')[0];
         const body = sent ? JSON.parse(sent) : null;
         const reply = (status, answer) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(answer)); };
-        if (path === '/api/meta') return reply(200, { current: '2026-12-01', versions: [{ date: '2026-12-01', sunset: null }], min_genie: '2.0.0-beta.66' });
+        if (path === '/api/meta') return reply(200, { current: '2026-12-31', versions: [{ date: '2026-12-31', sunset: null }], min_genie: '2.0.0-beta.66' });
         if (req.headers.authorization !== `Bearer ${PAIRING}`) return reply(404, { message: 'Not Found' });
-        if (req.headers['tynn-version'] !== '2026-12-01') return reply(426, { code: 'update_genie' });
+        if (req.headers['tynn-version'] !== '2026-12-31') return reply(426, { code: 'update_genie' });
         if (path === '/api/v1/me') return reply(200, USER);
         if (path === '/api/v1/projects') return reply(200, { data: [{ id: PROJECT, name: 'Sample Project', slug: 'sample-project' }] });
         if (path === '/api/v1/me/approvals') { tynn.lists += 1; return reply(200, { approvals: tynn.waiting }); }

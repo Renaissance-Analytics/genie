@@ -102,7 +102,7 @@ describe('the host being shared decides', () => {
 
     it('a remote window\'s client asks that host, and a refusal is an answer rather than a throw', async () => {
         const pair = inMemoryPair();
-        accept({ ...pair.server, remoteAddress: 'relay:x', preAuth: { label: 'o', isOwner: true, workspaceId: null, readonly: false } });
+        accept({ ...pair.server, remoteAddress: 'relay:x', preAuth: { label: 'o', isOwner: true, station: 'ws_laptop', workspaceId: null, readonly: false } });
         const client = connectRemote(pair.client, { kind: 'relay' }, 'o');
         expect(await client.ready).toEqual({ ok: true });
         const shares = (client as unknown as { shares: { list(id: string | null): Promise<unknown>; mint(i: object): Promise<unknown>; revoke(id: string): Promise<unknown> } }).shares;

@@ -138,7 +138,7 @@ function tynnAnswers(req, res) {
         try { body = sent ? JSON.parse(sent) : null; } catch { body = null; }
         const reply = (status, answer) => { tynn.log.push(`${req.method} ${path} ${status}`); res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(answer)); };
         if (tynn.away) { tynn.log.push(`${req.method} ${path} away`); req.socket.destroy(); return; }
-        if (path === '/api/meta') return reply(200, { current: '2026-12-01', versions: [{ date: '2026-12-01', sunset: null }], min_genie: '2.0.0-beta.66' });
+        if (path === '/api/meta') return reply(200, { current: '2026-12-31', versions: [{ date: '2026-12-31', sunset: null }], min_genie: '2.0.0-beta.66' });
         if (req.headers.authorization !== `Bearer ${PAIRING}`) return reply(404, { message: 'Not Found' });
         const base = `/api/v1/projects/${PROJECT}`;
         if (path === '/api/v1/me') return reply(200, USER);
@@ -492,7 +492,7 @@ const asTynnSays = async (who, path, init = {}) => {
     const { request } = await import('node:https');
     return new Promise((ok, no) => {
         const body = init.body === undefined ? null : JSON.stringify(init.body);
-        const req = request({ host: '127.0.0.1', port: 443, servername: 'tynn.ai', path, method: init.method ?? 'GET', ca: readFileSync(process.env.REAL_TYNN_CA, 'utf8'), headers: { Host: 'tynn.ai', Accept: 'application/json, text/event-stream', 'Tynn-Version': '2026-12-01', Authorization: `Bearer ${who}`, ...(body ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) } : {}) } }, (res) => {
+        const req = request({ host: '127.0.0.1', port: 443, servername: 'tynn.ai', path, method: init.method ?? 'GET', ca: readFileSync(process.env.REAL_TYNN_CA, 'utf8'), headers: { Host: 'tynn.ai', Accept: 'application/json, text/event-stream', 'Tynn-Version': '2026-12-31', Authorization: `Bearer ${who}`, ...(body ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) } : {}) } }, (res) => {
             let text = ''; res.setEncoding('utf8'); res.on('data', (c) => { text += c; }); res.on('end', () => { let json = null; try { json = JSON.parse(text); } catch { /* not json */ } ok({ status: res.statusCode, json }); });
         });
         req.on('error', no); if (body) req.write(body); req.end();
