@@ -102,7 +102,7 @@ export async function standInTynn(home, more = () => undefined) {
         return import(pathToFileURL(out).href);
     };
     mkdirSync(at, { recursive: true });
-    const { agentTynn } = await load('test/support/agent-tynn-stand-in.ts', 'agents.mjs'), { issueCa, issueLeaf } = await load('src/main/x509.ts', 'x509.mjs');
+    const { agentTynn } = await load('test/support/agent-tynn-stand-in.ts', 'agents.mjs'), { issueCa, issueLeaf } = await load('src/main/x509.ts', 'x509.mjs'), { TYNN_API_VERSION: date } = await load('src/core/tynn-api-version.ts', 'date.mjs');
     const agents = agentTynn(PROJECT), base = `/api/v1/projects/${PROJECT}`, asked = [];
     let keys = 0;
     const answer = (req, res) => {
@@ -112,7 +112,7 @@ export async function standInTynn(home, more = () => undefined) {
             const url = new URL(req.url ?? '/', 'https://tynn.ai'), path = url.pathname, get = req.method === 'GET';
             let body; try { body = sent ? JSON.parse(sent) : undefined; } catch { body = undefined; }
             const reply = (status, words) => { if (status === 404) asked.push(`${req.method} ${path}`); res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(words)); };
-            if (path === '/api/meta') return reply(200, { current: '2026-12-01', versions: [{ date: '2026-12-01', sunset: null }], min_genie: '2.0.0-beta.66' });
+            if (path === '/api/meta') return reply(200, { current: date, versions: [{ date, sunset: null }], min_genie: '2.0.0-beta.66' });
             if (req.headers.authorization !== `Bearer ${PAIRING}`) return reply(404, { message: 'Not Found' });
             const own = get ? more(path.startsWith(base) ? path.slice(base.length) : path, url.searchParams) : undefined;
             if (own !== undefined) return reply(200, own);
