@@ -20,7 +20,7 @@ import { COUNCIL_DECK_PREFIX, COUNCILS_STOPPED_ID, isCouncilChange } from './cou
 import { STALLED_DECK_PREFIX } from './hung-call.js';
 import { MAIL_CLOSED_DECK_ID, MAIL_EMPTY_OPTION } from './mail-closed.js';
 import { MAIL_LOST_DECK_ID, MAIL_LOST_SHOW_OPTION } from './mail-lost.js';
-import { DEVICES_LOST_DECK_ID, DEVICES_UNREAD_DECK_ID } from './paired-devices-notice.js';
+import { DEVICES_LOST_DECK_ID, DEVICES_OPEN_OPTION, DEVICES_UNREAD_DECK_ID } from './paired-devices-notice.js';
 import { NOT_SAVED_DECK_PREFIX, SAVE_CHAT_OPTION } from './not-saved.js';
 import { isAlertUrl, SECURITY_DECK_PREFIX, SECURITY_DISMISS_OPTION, SECURITY_OPEN_OPTION } from './security-notices.js';
 
@@ -275,7 +275,7 @@ export function resolveDeckAnswer(item: DeckItem, optionId: string, note = ''): 
             if (item.id === MAIL_CLOSED_DECK_ID) return { kind: 'open-mail', empty: optionId === MAIL_EMPTY_OPTION };
             if (item.id === MAIL_LOST_DECK_ID) return { kind: optionId === MAIL_LOST_SHOW_OPTION ? 'show-kept-mail' : 'dismiss-mail-lost' };
             if (item.id === DEVICES_UNREAD_DECK_ID) return { kind: 'read-devices' };
-            if (item.id === DEVICES_LOST_DECK_ID) return { kind: 'dismiss-devices-lost' };
+            if (item.id === DEVICES_LOST_DECK_ID) return optionId === DEVICES_OPEN_OPTION ? refuse('Open Settings > Remote access on a computer with Genie.') : { kind: 'dismiss-devices-lost' };
             if (item.id.startsWith(PLAYWRIGHT_NOTICE_DECK_PREFIX)) return { kind: 'playwright-install', id: item.id, retry: optionId === 'retry' };
             if (item.id === COUNCILS_STOPPED_ID) return { kind: 'answer-council', id: item.id, optionId, note: '' };
             if (item.id === NOT_STARTED_DECK_ID) return { kind: 'dismiss-not-started', id: item.id };

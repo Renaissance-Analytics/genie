@@ -3684,9 +3684,9 @@ export function RemoteAccess({ remote, workspaces, onAction, onNavigate = () => 
                         </div>
                     ) : null}
                     {remote.machineLock ? <MachineLockedNotice lock={remote.machineLock} removed={remote.tynnWorkstation?.registered === false && remote.tynnWorkstation.removed === true} tooOld={tynnTooOld.tooOld !== null} onNavigate={onNavigate} /> : null}
-                    {!remote.enabled || remote.machineLock || (remote.alwaysOn && remote.url === null) || remote.devicesUnread ? null : remote.url === null ? (
+                    {!remote.enabled || remote.machineLock || (remote.alwaysOn && remote.url === null) ? null : remote.url === null ? (
                         <p className="text-sm text-[var(--fg-3)]">Nothing is listening on {remote.host}, so devices cannot connect yet: {remote.unavailable ?? 'no reason reported'}. The in-app surfaces are unaffected.</p>
-                    ) : (
+                    ) : remote.devicesUnread ? null : (
                         // Pair a device: the phone's app first, then the PIN; the address the phone keeps (Tynn #750, #752, #751).
                         <PairGuide remote={{ ...remote, url: remote.url }} pairUrl={pairUrl} now={now} onAction={onAction} button={button} />
                     )}

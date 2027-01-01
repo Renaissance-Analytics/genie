@@ -1,10 +1,12 @@
 // @vitest-environment happy-dom
+import { readFileSync } from 'node:fs';
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { DeckItem } from '../src/core/deck.js';
 import { resolveDeckAnswer } from '../src/core/deck-resolve.js';
-import { devicesLostDeckItem, devicesUnreadDeckItem } from '../src/core/paired-devices-notice.js';
+import { parseRoute } from '../src/core/route.js';
+import { devicesLostDeckItem, DEVICES_OPEN_OPTION, devicesUnreadDeckItem, REMOTE_ACCESS_ROUTE } from '../src/core/paired-devices-notice.js';
 import { answerDeck, type DeckAnswerPorts } from '../src/main/deck-answer.js';
 import { RemoteAccess } from '../src/renderer/components/FeatureSurfaces.js';
 import { NoticeToastStack } from '../src/renderer/components/NoticeToasts.js';
@@ -34,7 +36,7 @@ describe('the notices', () => {
     };
 
     it('damaged: it says to pair again and where, and stays until it is dismissed', () => {
-        expect([lost.notice, lost.priority, lost.at, labels(lost)]).toEqual(['action', 'high', AT, ['Dismiss']]);
+        expect([lost.notice, lost.priority, lost.at, labels(lost)]).toEqual(['action', 'high', AT, ['Open Remote access', 'Dismiss']]);
         for (const words of ['Pair your phones again', 'was damaged', 'Settings > Remote access', 'The old list is kept.']) expect(toast(lost)).toContain(words);
     });
 
@@ -45,6 +47,13 @@ describe('the notices', () => {
     });
 
     it('names no file', () => { for (const item of [lost, unread]) expect(JSON.stringify(item)).not.toMatch(/json|corrupt|runtime/i); });
+
+    it('its first button opens the page, in the window that was pressed, and the notice stays', () => {
+        expect(parseRoute(REMOTE_ACCESS_ROUTE)).toMatchObject({ surface: 'settings', section: 'remote' });
+        expect(readFileSync('src/renderer/App.tsx', 'utf8')).toContain('if (item.id === DEVICES_LOST_DECK_ID && optionId === DEVICES_OPEN_OPTION) { navigate(REMOTE_ACCESS_ROUTE); return; }');
+        // From a phone, which has no such page.
+        expect(resolveDeckAnswer(lost, DEVICES_OPEN_OPTION)).toEqual({ kind: 'refused', reason: 'Open Settings > Remote access on a computer with Genie.' });
+    });
 
     it('their buttons do it, and say when it did not work', async () => {
         expect([resolveDeckAnswer(lost, 'dismiss'), resolveDeckAnswer(unread, 'again')]).toEqual([{ kind: 'dismiss-devices-lost' }, { kind: 'read-devices' }]);
@@ -75,6 +84,12 @@ describe('Settings > Remote access', () => {
         expect(document.querySelector('[data-action="pair-device"]')).toBeNull();
         act(() => { document.querySelector<HTMLElement>('[data-action="read-devices"]')!.click(); });
         expect(asked).toEqual([{ kind: 'remote.readDevices' }]);
+    });
+
+    it('and when nothing is listening either, both are said at once', () => {
+        const text = page({ ...remote, url: null, unavailable: 'Tailscale is not installed', devicesUnread: WHY });
+        expect(text).toContain('Nothing is listening on workshop, so devices cannot connect yet: Tailscale is not installed.');
+        expect(text).toContain(`The list of devices paired with workshop ${WHY}.`);
     });
 
     it('otherwise the page is as it was', () => {

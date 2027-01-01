@@ -4,7 +4,7 @@ import { basename, dirname, join } from 'node:path';
 import { DAY_MS, DEVICE_EXPIRY_DAYS } from '../core/device-expiry.js';
 import type { DevicesLost, DevicesUnread } from '../core/paired-devices-notice.js';
 import { runtimeDir } from './paths.js';
-import { whyNot } from './persons-file.js';
+import { readWhenLetGo, whyNot } from './persons-file.js';
 import { makePrivate, PRIVATE_FILE, reportFlush, writeJsonAtomic } from './store.js';
 
 /**
@@ -95,7 +95,7 @@ export class DeviceStore {
     static async open(userData: string, deps: { now: () => number; random: () => string; idleMs?: number }): Promise<DeviceStore> {
         const store = new DeviceStore(join(runtimeDir(userData), 'remote-devices.json'), deps);
         store.#lost = await readFile(store.#lostFile, 'utf8').then(lostIn, () => null);
-        await store.readAgain();
+        await store.#readNow();
         return store;
     }
 
@@ -116,8 +116,13 @@ export class DeviceStore {
     /**
      * THE LIST, READ (Tynn #1733): as Genie starts, and again when it could not be read then. It never ends the host. A damaged list is
      * kept aside whole and a new one begins. One that cannot be read says nothing about who is paired, so nobody is, and it is left as it is.
+     * ONCE IT IS KNOWN IT IS NOT READ AGAIN: what is here is newer than the file, where a change may not be written yet.
      */
     readAgain(): Promise<void> {
+        return this.#unread === null ? this.#reading ?? Promise.resolve() : this.#readNow();
+    }
+
+    #readNow(): Promise<void> {
         return (this.#reading ??= this.#read().finally(() => { this.#reading = null; this.#readAt = this.#now(); }));
     }
 
@@ -131,7 +136,7 @@ export class DeviceStore {
     async #read(): Promise<void> {
         await makePrivate(this.#file);
         let text: string;
-        try { text = await readFile(this.#file, 'utf8'); } catch (error) {
+        try { text = (await readWhenLetGo(this.#file)).toString('utf8'); } catch (error) {
             if ((error as NodeJS.ErrnoException).code === 'ENOENT') { this.#unread = null; return; }
             return this.#cannot(whyNot('read', error), said(error));
         }
@@ -236,7 +241,8 @@ export class DeviceStore {
     #flush(): Promise<void> {
         if (this.#file === '' || this.#unread !== null) return this.#pending;
         const snapshot: DevicesFile = { devices: [...this.#data.devices] };
-        this.#pending = this.#pending.then(() => writeJsonAtomic(this.#file, snapshot, PRIVATE_FILE));
+        // One that failed stops none after it: each has the whole list.
+        this.#pending = this.#pending.catch(() => undefined).then(() => writeJsonAtomic(this.#file, snapshot, PRIVATE_FILE));
         return this.#pending;
     }
 }

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { parseHostRecord } from '../src/core/engine-protocol.js';
 import { inMemoryPair, parseMessage, type ServerConnection, type WireMessage } from '../src/core/remote-protocol.js';
 import { hostRemoteApi, RemoteAccessHost, RemoteAccessService } from '../src/main/remote-access-host.js';
+import { readWhenLetGo } from '../src/main/persons-file.js';
 import { DeviceStore } from '../src/main/remote-devices.js';
 
 /**
@@ -131,6 +132,39 @@ describe('a list that cannot be read now', () => {
         expect([store.unread(), await asides()]).toEqual([null, [`remote-devices.json.corrupt-${NOW}`]]);
     });
 
+    it('once it is known it is not read again: a revoked device stays out, whether that is written yet or not', async () => {
+        const store = await open();
+        store.revoke(store.list()[0]!.id);
+        await store.readAgain();
+        expect(store.check(token)).toEqual({ ok: false, expired: false });
+        await store.flushed();
+        // As when the write did not come through: the file still has it.
+        await writeFile(file, whole);
+        await store.readAgain();
+        expect(store.check(token)).toEqual({ ok: false, expired: false });
+        // Nor does a file that is gone or damaged since change what is known.
+        const other = store.pair('another').token;
+        await store.flushed();
+        await hold();
+        await store.readAgain();
+        expect([store.unread(), store.check(other)]).toEqual([null, expect.objectContaining({ ok: true })]);
+        await store.flushed().catch(() => undefined);
+        await letGo(); await writeFile(file, '{');
+        await store.readAgain();
+        expect([store.lost(), await asides()]).toEqual([null, []]);
+    });
+
+    it('a write that failed stops none after it: a device revoked later is still out after a restart', async () => {
+        const store = await open();
+        await hold();
+        expect(store.check(token)).toMatchObject({ ok: true });
+        await expect(store.flushed()).rejects.toThrow();
+        await letGo();
+        expect(store.revoke(store.list()[0]!.id)).toBe(true);
+        await store.flushed();
+        expect((await open()).check(token)).toEqual({ ok: false, expired: false });
+    });
+
     it('no list at all is a first start, with nothing to say', async () => {
         await rm(file);
         const store = await open();
@@ -220,6 +254,22 @@ describe('through the host', () => {
         expect(said.length).toBeGreaterThan(0);
         expect(access.status().devices.map((d) => d.label)).toEqual(['a phone']);
         await access.close();
+    });
+});
+
+describe('a file another program holds for a moment', () => {
+    const held = (code: string, times: number) => { let asked = 0; return { asked: () => asked, read: async () => { asked += 1; if (asked <= times) throw Object.assign(new Error(code), { code }); return Buffer.from('the list'); } }; };
+    it.each([['EBUSY'], ['EPERM'], ['EACCES']])('on Windows %s is tried again, and read once it is let go', async (code) => {
+        const it = held(code, 2);
+        expect((await readWhenLetGo(file, { ...it, platform: 'win32' })).toString()).toBe('the list');
+        expect(it.asked()).toBe(3);
+    });
+    it('held for longer is said after the last try; elsewhere, and for anything else, at once', async () => {
+        const long = held('EBUSY', 99), linux = held('EACCES', 1), gone = held('ENOENT', 1);
+        await expect(readWhenLetGo(file, { ...long, platform: 'win32' })).rejects.toMatchObject({ code: 'EBUSY' });
+        await expect(readWhenLetGo(file, { ...linux, platform: 'linux' })).rejects.toMatchObject({ code: 'EACCES' });
+        await expect(readWhenLetGo(file, { ...gone, platform: 'win32' })).rejects.toMatchObject({ code: 'ENOENT' });
+        expect([long.asked(), linux.asked(), gone.asked()]).toEqual([4, 1, 1]);
     });
 });
 
