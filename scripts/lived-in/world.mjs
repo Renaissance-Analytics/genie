@@ -36,6 +36,8 @@ const LONG_ACCOUNT = 'Riverside Print Works, shared storefront team', SECOND_ACC
 
 const FILES = {
     'README.md': '# Storefront\n\nThe shop of Riverside Print Works.\n', '.gitignore': '.ai/compliance/\n',
+    // A file of the person's where Genie's folder for Cursor has to be (Tynn #1779).
+    '.cursor': 'Kept from the old editor.\n',
     'src/orders/list.ts': 'export const list = (orders: readonly { id: string; total: number }[]) => orders.map((o) => o.id);\n',
     'src/orders/total.ts': 'export const total = (prices: readonly number[]) => prices.reduce((sum, price) => sum + price, 0);\n',
     'src/checkout/summary.ts': 'export const summary = (count: number, total: number) => `${count} items, ${total}`;\n',
@@ -115,6 +117,8 @@ export function seedLivedIn(home) {
     return { shop, notes };
 }
 
+/** From now on something in this folder runs by itself: until then there is nothing to trust in it, and Genie asks nobody. */
+export const runsSomething = (folder) => { mkdirSync(join(folder, '.claude'), { recursive: true }); writeFileSync(join(folder, '.claude', 'settings.json'), JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'command', command: 'node scripts/spell-check.mjs' }] }] } }, null, 2)); };
 /** What the stand-in Codex asks a yes for in its next turn. */
 export const asksFor = (command) => writeFileSync(join(tmpdir(), 'genie-stub-codex-command'), JSON.stringify({ owner: process.pid, command }));
 /** Which version the stand-in Codex is in a review, and a tool its own list does not name. */
