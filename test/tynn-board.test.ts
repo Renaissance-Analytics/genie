@@ -165,8 +165,8 @@ describe('the requests', () => {
     it('an action: the contract\'s method and path, ids encoded; one not offered, or missing its id, is null', () => {
         expect(boardActionRequest('p1', 'slice.run', { sliceId: 's/1' })).toEqual({ method: 'POST', path: '/api/v1/projects/p1/slices/s%2F1/run' });
         expect(boardActionRequest('p1', 'slice.propose', {})).toEqual({ method: 'POST', path: '/api/v1/projects/p1/slices' });
-        expect(boardActionRequest('p1', 'release.activate', { releaseId: 'r1' })).toEqual({ method: 'POST', path: '/api/v1/projects/p1/releases/r1/activate' });
-        expect(boardActionRequest('p1', 'release.delete', { releaseId: 'r1' })).toEqual({ method: 'DELETE', path: '/api/v1/projects/p1/releases/r1' });
+        expect(boardActionRequest('p1', 'release.edit', { releaseId: 'r1' })).toEqual({ method: 'PATCH', path: '/api/v1/projects/p1/releases/r1' });
+        expect(boardActionRequest('p1', 'slice.delete', { sliceId: 's1' })).toEqual({ method: 'DELETE', path: '/api/v1/projects/p1/slices/s1' });
         expect(boardActionRequest('p1', 'task.submit', { taskId: 't1' })).toEqual({ method: 'POST', path: '/api/v1/projects/p1/tasks/t1/submit' });
         expect(boardActionRequest('p1', 'board.claimants', {})).toEqual({ method: 'GET', path: '/api/v1/projects/p1/claimants' });
         // GC-2 offers accept (the panel's); board.pull is still a gap, so it has no request.

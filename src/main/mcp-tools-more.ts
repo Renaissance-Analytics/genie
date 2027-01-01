@@ -2,7 +2,7 @@ import { callerFrom } from './mcp-callers.js';
 import type { JsonObject, McpToolResult } from '@particle-academy/prism-mcp';
 import { builtinToolDefinition, declareBuiltinTool, type BuiltinTool } from './builtin-tool.js';
 import type { KnowledgeStore, MemoryClass, Scope, ScopeFilter } from './knowledge-store.js';
-import { needsPerson, visibilityNote, type TerminalVisibility } from '../core/terminal-surface.js';
+import { ASKING_TAIL, needsPerson, visibilityNote, type TerminalVisibility } from '../core/terminal-surface.js';
 import { MIRRORED_TERMINAL_ID, type Caller, type McpCall, type Registration, type ToolContext, type ToolHandler } from './mcp-tools.js';
 import { refusalWords } from '../core/approval-words.js';
 
@@ -57,7 +57,9 @@ export interface MoreToolsDeps {
      * Puts a terminal that needs the person in front of them: a Show terminal notice in the window they are using, on that
      * workspace (Tynn #722). Answers whether a window got it. Absent = nothing can be shown.
      */
-    readonly surface?: (request: { workspaceId: string; terminalId: string; agentName: string; reason: string }) => boolean;
+    readonly surface?: (request: { workspaceId: string; terminalId: string; agentName: string; reason: string; forPerson?: true }) => boolean;
+    /** Do Not Disturb: the window keeps that notice back until it goes off (Tynn #1768). */
+    readonly quiet?: () => boolean;
 }
 
 const ok = (payload: unknown): McpToolResult => ({ text: JSON.stringify(payload), isError: false });
@@ -153,7 +155,7 @@ export function moreGenieTools(deps: MoreToolsDeps): Registration[] {
                     // something (a 2FA code, a password, a yes/no). The result says plainly what was done: an agent that
                     // believed the terminal was on screen told the person so when it was not.
                     const request = (reason: string) => ({ workspaceId: caller.workspaceId, terminalId: opened.id, agentName: caller.agentName, reason });
-                    const shown = args.forPerson === true ? (deps.surface?.(request('the agent asked for the person')) ?? false) : false;
+                    const shown = args.forPerson === true ? (deps.surface?.({ ...request('the agent asked for the person'), forPerson: true }) ?? false) : false;
                     if (args.forPerson !== true && deps.surface && deps.terminals.onData) {
                         const surface = deps.surface;
                         let tail = '';
@@ -161,13 +163,13 @@ export function moreGenieTools(deps: MoreToolsDeps): Registration[] {
                             // A terminal that ended asks nobody for anything: stop watching it.
                             if (deps.terminals.finished?.(opened.id)) { stop(); return; }
                             if (id !== opened.id) return;
-                            tail = (tail + data).slice(-400);
+                            tail = (tail + data).slice(-ASKING_TAIL);
                             if (!needsPerson(tail)) return;
                             stop();
                             surface(request('its output is waiting for the person'));
                         });
                     }
-                    const visibility: TerminalVisibility = shown ? 'offered' : 'background';
+                    const visibility: TerminalVisibility = shown ? (deps.quiet?.() === true ? 'held' : 'offered') : 'background';
                     return ok({ ok: true, terminal: { id: opened.id, pid: opened.pid, shell: opened.shell }, visibility, onScreen: false, note: visibilityNote(visibility) });
                 }
                 case 'write': {

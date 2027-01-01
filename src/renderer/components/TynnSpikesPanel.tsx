@@ -167,6 +167,7 @@ function GroupDetail({ g, decide, onDecide }: { g: SpikeGroupDetail; decide: Spi
             {canDecide(g) ? (deciding
                 ? <DecideForm g={g} busy={decide?.phase === 'running'} onDecide={onDecide} onClose={() => setDeciding(false)} />
                 : <div><WordButton icon="check-check" label="Decide this Spike group" word="Decide" onClick={() => setDeciding(true)} data={{ 'data-spike-decide-open': '' }} /></div>) : null}
+            {g.readOnly && g.state === 'open' ? <p><span data-spike-read-only="" title="You can read this Spike group but not decide it" className="inline-flex items-center gap-1 text-[12px] text-[var(--fg-3)]"><Icon name="eye" size="xs" /> Read only</span></p> : null}
             {decide?.phase === 'refused' ? <Refused refusal={decide.refusal} /> : null}
 
             {g.state === 'deciding' ? (
