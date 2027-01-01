@@ -106,6 +106,7 @@ import { LIMIT_ALERTS_SETTING, LimitAlertService, LimitNoticeBook, parseLimitAle
 import { StalledTurnBook } from '../core/hung-call.js';
 import { mailClosedDeckItem } from '../core/mail-closed.js';
 import { mailLostDeckItem } from '../core/mail-lost.js';
+import { devicesLostDeckItem, devicesUnreadDeckItem } from '../core/paired-devices-notice.js';
 import { MAIL_COPY_SYSTEM_STOP } from './mail-copy.js';
 import { notSavedDeckItem } from '../core/not-saved.js';
 import { AccountStaysNotices, type FailedMove } from '../core/account-stays.js';
@@ -3422,6 +3423,11 @@ async function main(): Promise<void> {
     const mailClosed = () => { const closed = own.inbox.closed(); return closed ? [mailClosedDeckItem(closed)] : []; };
     // That it was damaged, until the person closes it (Tynn #1684).
     const mailLost = () => { const lost = own.inbox.lost(); return lost ? [mailLostDeckItem(lost)] : []; };
+    // The list of paired devices: damaged, until the person closes it, or not readable while that is so (Tynn #1733).
+    const pairedDevices = () => {
+        const { remote } = remoteAccessHost, lost = remote.devicesLost(), unread = remote.devicesUnread();
+        return [...(lost ? [devicesLostDeckItem(lost, remote.hostName)] : []), ...(unread ? [devicesUnreadDeckItem(unread, remote.hostName)] : [])];
+    };
     // What somebody else let an agent do, while it waits for the person's word (Tynn #1277).
     const waitsSeen = Date.now();
     const agentsWider = () => settingsQueue.waiting().flatMap((w) => { const agent = hostRegistry.find(w.agentId); return agent ? [widerDeckItem(agent, w, waitsSeen)] : []; });
@@ -3432,7 +3438,7 @@ async function main(): Promise<void> {
         // What its hosting asks, and what waits for a window to ask it in (WindowElevation): before the split a window read the
         // latter from the hosting replica's dump; genie-host's own Deck says it now, to deck.watch and every client (2g-4d E2b).
         trust: [...(hostingStack?.trustDeckItems() ?? []), ...hostingElevation.deckItems()],
-        notices: [...attachHost.items(), ...limitNotices.items(Date.now()), ...playwrightInstaller.items(), ...phpPatchNotices.items(), ...notStarted.items(), ...stalledTurns.items(), ...chatsNotSaved(), ...mailClosed(), ...mailLost(), ...accountStays.items(), ...agentsWider(), ...diskNotices(), ...securityNotices.items(), ...complianceHeld.items(), ...councilNotices.notices()],
+        notices: [...attachHost.items(), ...limitNotices.items(Date.now()), ...playwrightInstaller.items(), ...phpPatchNotices.items(), ...notStarted.items(), ...stalledTurns.items(), ...chatsNotSaved(), ...mailClosed(), ...mailLost(), ...pairedDevices(), ...accountStays.items(), ...agentsWider(), ...diskNotices(), ...securityNotices.items(), ...complianceHeld.items(), ...councilNotices.notices()],
         attention: own.attention,
         inbox: own.inbox,
         agents: phoneAgents(), workspaceColor: path => workspaceColors.colorOf(path),
@@ -3447,6 +3453,10 @@ async function main(): Promise<void> {
     phpPatchNotices.onChange(() => phoneRegistry.touch());
     notStarted.onChange(() => phoneRegistry.touch());
     own.inbox.onLost(() => phoneRegistry.touch());
+    // The same for the notices about the list of paired devices, and only when one of them changed (Tynn #1733).
+    const devicesNow = () => pairedDevices().map((item) => `${item.id} ${item.why}`).join(' ');
+    let devicesSaid = devicesNow();
+    remoteAccessHost.remote.onChange(() => { const now = devicesNow(); if (now !== devicesSaid) { devicesSaid = now; phoneRegistry.touch(); } });
     // Open again: what an earlier run promised an agent is sent now, as at a start.
     own.inbox.onOpen((open) => { phoneRegistry.touch(); if (open) void complianceMail.tellLost(); });
     // A security alert raised, handled by an agent or dismissed (Tynn #1118) is on the Deck at once.
@@ -3790,6 +3800,7 @@ async function main(): Promise<void> {
             saveChat: (agentId) => host.saveChat(agentId as AgentId),
             deferDiskNotice: () => kept.notNow(),
             mailLost: { kept: () => own.inbox.lost()?.kept ?? null, dismiss: () => own.inbox.dismissLost() },
+            pairedDevices: { readAgain: () => remoteAccessHost.remote.readDevicesAgain(), dismissLost: () => remoteAccessHost.remote.dismissDevicesLost() },
             openMail: (empty) => (empty ? own.inbox.startEmpty() : own.inbox.openNow()),
             // A stalled turn's Stop / Restart / Dismiss (Tynn #855): on this host's session host; Restart is the one Restart.
             stalledTurns: { act: async (agentId, action) => {
@@ -3969,6 +3980,7 @@ async function main(): Promise<void> {
         hostName: hostname(),
         features: hostFeatures,
         registry: phoneRegistry,
+        agentGone: (id) => hostRegistry.goneForGood(id),
         engine: () => host,
         cwdFor: phoneCwd,
         // A changed agent setting is one line of this host's lifecycle log (Tynn #1053).

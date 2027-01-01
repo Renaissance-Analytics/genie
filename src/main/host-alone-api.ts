@@ -61,7 +61,7 @@ export const PHONE_METHODS: ReadonlySet<RemoteMethod> = new Set<RemoteMethod>([
 export const CLIENT_AGENT_METHODS: ReadonlySet<RemoteMethod> = new Set<RemoteMethod>([
     'agents.restart', 'agents.repairClaudeConfig', 'agents.switchOffCodexEntry', 'agents.putBackCodexEntry', 'agents.previewDelete', 'agents.delete', 'agents.switchDriver', 'agents.setBudget', 'agents.setAppWakeCap', 'agents.setMode', 'agents.setAccessScope',
     'agents.setAccessAgents', 'agents.setAutoApprove', 'agents.setManageTabs', 'agents.setDrivePages', 'agents.setMcpServer', 'agents.setAppMcp', 'agents.appMcp', 'agents.setSkill', 'agents.setIssueWatch', 'agents.setPermissions',
-    'agents.setModel', 'agents.models', 'agents.renewTynnKey', 'agents.settleTynnSync', 'agents.diagnose', 'agents.toolOutput', 'agents.attachment', 'agents.olderMessages',
+    'agents.setModel', 'agents.models', 'agents.renewTynnKey', 'agents.settleTynnSync', 'agents.diagnose', 'agents.toolOutput', 'agents.attachment', 'agents.gone', 'agents.olderMessages',
     // What someone is typing (Tynn #730): with no window open, a client and a guest still see each other's.
     'agents.typing',
 ]);
@@ -135,6 +135,8 @@ export interface HostAlonePorts {
     readonly hostName: string;
     /** A registry over genie-host's own registry store: the snapshot, the records, the restarts' writes. */
     readonly registry: Registry;
+    /** Whether an agent was deleted for good (Tynn #1718). */
+    readonly agentGone?: (agentId: string) => boolean;
     readonly engine: () => HostAloneEngine | null;
     readonly cwdFor: HostApiDeps['cwdFor'];
     /** Why a start would be refused (an asleep workspace, the agent cap), as Start always obeys. */
@@ -366,6 +368,7 @@ export function hostAloneApi(ports: HostAlonePorts): HostApi {
         subscribeSnapshot: (listener) => registry.subscribe(listener),
         subscribeAgentRecords: (listener) => registry.subscribeAgentRecords(listener),
         find: (id) => registry.find(id as AgentId),
+        ...(ports.agentGone ? { agentGone: ports.agentGone } : {}),
         detailFor: (id) => agentDetailFor({ registry, engine: ports.engine(), cwdFor: ports.cwdFor, takeOver: ports.takeOver, ...(ports.appMcp ? { appSites: (workspaceId: string) => ports.appMcp!.sites(workspaceId) } : {}), mail: (agentId, limit) => ports.inbox.involving(agentId, limit), ...(ports.signedIn ? { providerSignedIn: ports.signedIn } : {}), ...(ports.tynnKeyState ? { tynnKeyState: ports.tynnKeyState } : {}), ...(ports.tynnSync ? { tynnSync: ports.tynnSync.view } : {}), ...(ports.codexSwitchedOff ? { codexSwitchedOff: ports.codexSwitchedOff } : {}) }, id as AgentId),
         cwdFor: ports.cwdFor,
         startForWork: startOnDemand,
@@ -399,7 +402,7 @@ export function hostAloneApi(ports: HostAlonePorts): HostApi {
             stopToolCall: (id, toolCallId) => engine().stopToolCall(id, toolCallId, 'you'),
             resumeLimit: (provider, accountId) => engine().resumeLimit(provider, accountId),
             prompt: (id, text, by) => engine().prompt(id, text, by),
-            promptWith: (id, text, attachments, by) => engine().promptWith(id, text, attachments, by),
+            promptWith: (id, text, attachments, by, sendId) => engine().promptWith(id, text, attachments, by, sendId),
             resolvePrompt: (id, promptId, action) => engine().resolvePrompt(id, promptId, action),
             answerApproval: (id, optionId, note, request) => engine().answerApproval(id, optionId, note ?? '', request),
             subscribe: (listener) => ports.engine()?.subscribe(listener) ?? (() => {}),

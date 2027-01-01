@@ -228,6 +228,8 @@ export interface RemoteSection {
     readonly pin: { code: string; expiresAt: number; replaces?: string | undefined } | null;
     /** Why the last PIN went without pairing (Tynn #751): the desktop says so and offers a new one. */
     readonly pinEnded?: PinEnded | null | undefined;
+    /** Why the list of paired devices cannot be read now (Tynn #1733); absent = it is known. */
+    readonly devicesUnread?: string | undefined;
     readonly devices: readonly Device[];
     /** "Pair this device?" waiting for Allow on this screen (q_8c07b142); for a remote window only a cloud workstation's, and only its owner's (Tynn #1117). */
     readonly pairRequests?: readonly PairRequest[] | undefined;
@@ -779,6 +781,8 @@ export type FeatureAction =
     | { kind: 'remote.issuePin'; replaces?: string }
     | { kind: 'remote.answerPair'; id: string; allow: boolean }
     | { kind: 'remote.revokeDevice'; deviceId: string }
+    /** Read the list of paired devices again (Tynn #1733). */
+    | { kind: 'remote.readDevices' }
     | { kind: 'remote.lock' }
     /** Watch only, or full control, for one connected person (Tynn #732): from this machine's own window only. */
     | { kind: 'remote.setMode'; label: string; mode: DriveMode }

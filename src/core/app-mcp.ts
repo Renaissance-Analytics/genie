@@ -206,13 +206,18 @@ export function withoutAppMcp<T extends WithApps>(record: T, name: unknown): { o
 
 const aPort = (raw: string | undefined): number[] => { const n = Number(raw); return raw !== undefined && /^\d{1,5}$/.test(raw) && n > 0 && n < 65536 ? [n] : []; };
 
-/** The ports a process says it listens on: the `PORT=` or the port in its command, then the local addresses it printed; `PROCESS_PORTS_MOST` at most. */
-export function processPorts(p: AppProcess): number[] {
+/** The ports a process's own command names: its `PORT=`, and the one it is given. */
+function commandPorts(p: AppProcess): number[] {
     const env = /(?:^|\s)PORT=(\d{1,5})(?=\s|$)/.exec(p.command)?.[1];
     const command = /(?:^|\s)(?:--port(?:=|\s+)|-p\s+|-S\s+(?:localhost|127\.0\.0\.1|0\.0\.0\.0):)(\d{1,5})(?=\s|$)/.exec(p.command)?.[1];
+    return [...aPort(env), ...aPort(command)];
+}
+
+/** The ports a process says it listens on: the `PORT=` or the port in its command, then the local addresses it printed; `PROCESS_PORTS_MOST` at most. */
+export function processPorts(p: AppProcess): number[] {
     const plain = (p.said ?? '').replace(/\u001b\[[0-9;]*m/g, '');
     const printed = [...plain.matchAll(/https?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\]):(\d{1,5})(?!\d)/g)].flatMap((m) => aPort(m[1]));
-    return [...new Set([...aPort(env), ...aPort(command), ...printed])].slice(0, PROCESS_PORTS_MOST);
+    return [...new Set([...commandPorts(p), ...printed])].slice(0, PROCESS_PORTS_MOST);
 }
 
 /**
@@ -234,11 +239,13 @@ export function appMcpReach(entry: AppMcpEntry, sites: readonly AppSite[], route
 
 /**
  * Where to look for what the agent does not have: `/mcp` of each running site, then of each port of a running process. A port that
- * a process of another workspace (`elsewhere`) names too, or that a site of one is on, is not offered: it may be theirs.
+ * the command of another workspace's process (`elsewhere`) names, or that a site of one is on, is not offered: it may be theirs. One
+ * such a process only printed is offered when the command of the process here names it: what is printed can be anyone's address.
  */
 export function appMcpPlaces(record: WithApps, sites: readonly AppSite[], routes: readonly AppRoute[], processes: readonly AppProcess[], elsewhere: readonly AppProcess[] = []): AppMcpPlace[] {
     const have = appMcpOf(record), path = DEFAULT_APP_MCP_PATH, free = freeNames(record);
-    const theirs = new Set([...elsewhere.flatMap(processPorts), ...routes.filter((r) => !sites.some((s) => s.host === r.host)).map((r) => Number(r.target.split(':').at(-1)))]);
+    const printed = new Set(elsewhere.flatMap(processPorts));
+    const theirs = new Set([...elsewhere.flatMap(commandPorts), ...routes.filter((r) => !sites.some((s) => s.host === r.host)).map((r) => Number(r.target.split(':').at(-1)))]);
     const known = new Set(have.flatMap((e) => { const at = appMcpReach(e, sites, routes); return 'url' in at ? [at.url.replace('//localhost:', '//127.0.0.1:')] : []; }));
     const places: AppMcpPlace[] = [];
     const add = (ask: string, place: () => Omit<AppMcpPlace, 'ask'>) => { if (!known.has(ask)) { known.add(ask); places.push({ ...place(), ask }); } };
@@ -246,7 +253,7 @@ export function appMcpPlaces(record: WithApps, sites: readonly AppSite[], routes
         const at = appMcpReach({ name: 'a', site: site.id, path }, sites, routes);
         if ('url' in at) add(at.url, () => ({ kind: 'site', label: site.host, url: `https://${site.host}${path}`, add: { name: free(slug(site.name)), site: site.id, path } }));
     }
-    for (const p of processes) for (const port of processPorts(p).filter((n) => !theirs.has(n))) {
+    for (const p of processes) for (const port of processPorts(p).filter((n) => !theirs.has(n) && (!printed.has(n) || commandPorts(p).includes(n)))) {
         const url = `http://127.0.0.1:${port}${path}`;
         add(url, () => ({ kind: 'process', label: p.name, url, add: { name: free(slug(p.name)), url } }));
     }

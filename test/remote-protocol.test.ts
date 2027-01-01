@@ -192,8 +192,9 @@ describe('the capability table', () => {
         expect(REMOTE_METHODS.filter((m) => m.startsWith('contacts.')).map((m) => capabilityOf(m))).toEqual(Array(9).fill('local'));
         // 253 with the MCP servers of a workspace's apps (Tynn #1033): giving one to an agent or taking it away, a write; looking, a read.
         for (const [m, is] of [['agents.setAppMcp', 'write'], ['agents.appMcp', 'read']] as const) { expect(capabilityOf(m)).toBe(is); expect(AGENT_SCOPED_METHODS).toContain(m); }
-        // 254 with `access.cancelAddAgain` (adding this machine again is given up while it waits for the sign-in, Tynn #1790), local.
-        expect(REMOTE_METHODS.length).toBe(254);
+        // 254 with `agents.gone` (Tynn #1718: whether an agent was deleted for good, asked by a window that has something unsent to it): a read, agent-scoped.
+        // 255 with `access.cancelAddAgain` (adding this machine again is given up while it waits for the sign-in, Tynn #1790), local.
+        expect(REMOTE_METHODS.length).toBe(255);
         for (const [m, is] of [['compliance.scope', 'read'], ['compliance.record', 'read'], ['compliance.answer', 'write'], ['compliance.reviews', 'read'], ['compliance.report', 'read'], ['compliance.guides', 'read'], ['compliance.run', 'write'], ['compliance.stop', 'write']] as const) {
             expect(capabilityOf(m)).toBe(is);
             expect(WORKSPACE_SCOPED_METHODS).toContain(m);
