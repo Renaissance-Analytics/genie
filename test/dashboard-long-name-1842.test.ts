@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { dashboardGridTemplate, fitBoard, type WaitingBadge } from '../src/core/dashboard-view.js';
+import { dashboardGridTemplate, fitBoard } from '../src/core/dashboard-view.js';
+import type { WaitingBadge } from '../src/core/waiting.js';
 
 /** The agent's column in a narrow window (Tynn #1842): with every other column gone, the long name is what gives way. */
 const approval: WaitingBadge = { kind: 'approval', count: 1, label: '1 approval' };
