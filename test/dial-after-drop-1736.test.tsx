@@ -209,14 +209,19 @@ describe('a machine reached without Tynn, when the person brings the connection'
         await after(50_000, 500);
         expect([dials.length, shows(), up.size]).toEqual([made, null, 1]);
     });
-    it('the machine was away for long, and Reconnect is pressed: that connection is left alone', async () => {
-        answers = (_n, m) => m.welcome();
+    // Nobody answers at its address; or something does and hangs up, as while its Genie starts or is being updated.
+    it.each(['does not answer', 'answers and hangs up'] as const)('the machine %s for long, and Reconnect is pressed: that connection is left alone', async (how) => {
+        let back = false;
+        answers = (n, m) => { if (n === 1 || back) m.welcome(); else m.end(); };
         await open('without');
-        away = true;
+        away = how === 'does not answer';
         await lose();
         await after(6 * 60_000, 1_000);
         expect(shows(), 'CONTROL: the form').toBe('form');
-        away = false;
+        expect(one('[data-action="reconnect"]').textContent).toBe('Reconnect to studio');
+        // It stays while the window tries on behind it: not there one moment and gone the next.
+        for (let i = 0; i < 40; i++) { await after(500); one('[data-action="reconnect"]'); }
+        away = false; back = true;
         await press('[data-action="reconnect"]');
         await after(500);
         expect(shows(), 'CONTROL: connected').toBeNull();
@@ -224,6 +229,23 @@ describe('a machine reached without Tynn, when the person brings the connection'
         cut = [];
         await after(10 * 60_000, 1_000);
         expect([dials.length, cut, shows()]).toEqual([made, [], null]);
+    });
+});
+
+describe('Reconnect is offered only where it can help', () => {
+    it('CONTROL: a window that was never connected has the form alone', async () => {
+        answers = (_n, m) => m.end();
+        await open('without');
+        await after(1_000);
+        expect([shows(), page.querySelector('[data-action="reconnect"]')]).toEqual(['form', null]);
+    });
+    it('the machine asks for a PIN now: that is what helps, and nothing else is offered', async () => {
+        answers = (n, m) => { if (n === 1) m.welcome(); else if (n < 4) m.end(); else m.refuse('this device is not paired'); };
+        await open('without');
+        await lose();
+        await after(20_000);
+        expect([shows(), page.querySelector('[data-action="reconnect"]')]).toEqual(['form', null]);
+        expect(page.textContent).toContain('this device is not paired');
     });
 });
 
