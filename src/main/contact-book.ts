@@ -29,6 +29,9 @@ export type ContactResult = { readonly ok: true } | { readonly ok: false; readon
 const good = (status: number): boolean => status >= 200 && status < 300;
 const enc = encodeURIComponent;
 
+/** What Tynn said to a cut. */
+type Heard = 'told' | 'not-there' | 'refused' | 'silent';
+
 export class ContactBook {
     readonly #ports: ContactBookPorts;
     #list: readonly Contact[] | null = null;
@@ -141,12 +144,17 @@ export class ContactBook {
         this.#unsure.add(id);
         this.#cutting.add(id);
         this.#ports.onChange();
-        let kept: boolean, heard: 'told' | 'refused' | 'silent';
+        let heard: Heard;
         try {
-            kept = await this.#keep();
+            await this.#keep();
             heard = await this.#tellCut(id);
+            // A cut is over only when Tynn says so: its list, without this one.
+            if (heard === 'not-there') {
+                await this.refresh();
+                heard = this.#cut.has(id) ? 'refused' : 'told';
+            }
         } finally { this.#cutting.delete(id); }
-        if (kept || heard === 'told') return { ok: true, told: heard === 'told' };
+        if (!this.#unsure.has(id)) return { ok: true, told: heard === 'told' };
         this.#ports.onChange();
         throw new Error(`This is cut only until Genie is started again: it could not be saved on this computer, and Tynn ${heard === 'silent' ? 'did not answer' : 'could not take it just now'}. Cut it again in a while.`);
     }
@@ -216,14 +224,14 @@ export class ContactBook {
         const over = listed === null ? [] : [...this.#cut].filter((id) => !listed.has(id));
         for (const id of over) { this.#cut.delete(id); this.#unsure.delete(id); }
         if (over.length > 0 || this.#unkept) await this.#keep();
-        for (const id of this.#cut) await this.#tellCut(id);
+        // One that is being cut right now is told by whoever cuts it.
+        for (const id of this.#cut) if (!this.#cutting.has(id)) await this.#tellCut(id);
     }
 
-    async #tellCut(id: string): Promise<'told' | 'refused' | 'silent'> {
+    async #tellCut(id: string): Promise<Heard> {
         try {
             const { status } = await this.#ports.host('DELETE', `/${enc(id)}`);
-            // Not there is over too: nothing is left for it to end.
-            if (!good(status) && status !== 404) return 'refused';
+            if (!good(status)) return status === 404 ? 'not-there' : 'refused';
             this.#sure(id);
             return 'told';
         } catch {

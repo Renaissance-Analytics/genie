@@ -3,7 +3,7 @@ import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, 
 import { MIRROR, ROLE_WORD, usedWords, type ContactsAnswer, type ContactsBridge, type ContactsTrouble, type ContactsView, type InvitedAs, type Offer, type OpenInvitation, type OwnAgentHere } from '../../core/contacts-page.js';
 import { ENDED_BY_GAP, overWith, type Contact, type ContactKnock } from '../../core/contacts.js';
 import { CopyAnnounce, copyWords, useCopyText } from './CopyText.js';
-import { HostButton, hostSays } from './HostButton.js';
+import { HostButton, hostSays, useAskedAnew } from './HostButton.js';
 import { HostChoice } from './HostChoice.js';
 import { TynnTooOldContext, TynnTooOldNotice } from './TynnTooOldNotice.js';
 import { momentDay } from '../day.js';
@@ -334,6 +334,7 @@ function InviteDialog({ state, view, workspaces }: { state: ContactsState; view:
     const [kept, setKept] = useState(false);
     const at = useShownComputer(), visitsHere = role !== 'client', url = made?.url ?? null, close = () => state.setDialog(null);
     useEffect(() => { hostSays({ invitations: { of: view.machine, ids: view.invitations.map((i) => i.id) } }, at); }, [view.machine, view.invitations, at]);
+    useAskedAnew({ action: 'contacts.invite', of: view.machine });
     const make = async () => {
         const answer = await state.api.invite(visitsHere ? { role, ...use, workspaces: use.whole ? [] : use.workspaces, askEachVisit: ask, agents: [] } : { role, whole: true, workspaces: [], askEachVisit: false, agents: picked });
         if (answer.ok && stillHere.current) setMade({ url: answer.url, role });
