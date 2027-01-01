@@ -132,6 +132,15 @@ async function reload(page, at, meanwhile = () => {}) {
     meanwhile();
     return Boolean(await until(() => page.evaluate((a) => window.__before !== true && document.querySelector(a.field) !== null && document.querySelectorAll(`${a.chat} [data-chat-message]`).length > 2, at).catch(() => false), 120_000, 500));
 }
+/** A refused one is taken back into the box, and the page is loaded again before it is sent: it stands in the chat again, as it was. */
+async function editAndReload(page, name, mark, at, meanwhile) {
+    await press(page, at, 'edit-send');
+    const edited = await until(async () => { const now = await standing(page, mark, at); return now?.rows === 0 && now.box ? now : null; }, 20_000, 200);
+    check(Boolean(edited), `${name}-CONTROL-edit-puts-it-in-the-box`, edited ?? await standing(page, mark, at));
+    check(await reload(page, at, meanwhile), `${name}-CONTROL-the-page-is-there-after-edit`);
+    const back = await until(async () => { const now = await standing(page, mark, at); return now?.rows === 1 ? now : null; }, 20_000, 200);
+    check(back?.state === 'refused' && !back.box, `${name}-loaded-again-while-it-was-edited-it-stands-there`, back ?? await standing(page, mark, at));
+}
 const press = (page, at, action) => page.evaluate((s) => { const b = document.querySelector(s); if (!b || b.disabled) return false; b.click(); return true; }, `${at.chat} [data-action="${action}"]`);
 const reached = (mark) => received().filter((r) => r.text.includes(mark)).length;
 /** From the press on: there in every frame, once, and at the end the host's own row. */
@@ -414,6 +423,11 @@ try {
     await sleep(3_000);
     check(reached(mid) === 1, '5-and-the-agent-has-it-once', reached(mid));
     await picture('5-loaded-again-before-the-answer', remote);
+    const edited = '/nosuch from another computer';
+    await send(remote, edited, bolt);
+    check(Boolean(await until(async () => (await last(remote)).includes('refused'), 20_000, 200)), '5-CONTROL-refused', await logOf(remote));
+    await editAndReload(remote, '5', edited, bolt, () => { void g.allow().catch(() => false); });
+    await picture('5-loaded-again-while-edited', remote);
 
     // 6. A PHONE.
     if (phone) {
@@ -436,6 +450,8 @@ try {
         const there = await until(async () => { const now = await standing(phone, refusedThere, ON_PHONE); return now?.rows === 1 ? now : null; }, 20_000, 200);
         check(there?.state === 'refused' && !there.box, '6-loaded-again-a-refused-one-stands-there', there);
         await picture('6-loaded-again', phone);
+        await editAndReload(phone, '6', refusedThere, ON_PHONE);
+        await picture('6-loaded-again-while-edited', phone);
     }
 
     clearInterval(mail);

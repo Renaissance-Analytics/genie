@@ -126,6 +126,8 @@ export interface HostApiDeps {
     /** Inbox messages and receipts change the participants' chats without changing their session or saved record. */
     subscribeAgentChat?(listener: (agentId: string) => void): () => void;
     find(agentId: string): AgentRecord | null;
+    /** Deleted for good, by a list of agents that was read whole. Absent = it cannot tell. */
+    agentGone?(agentId: string): boolean;
     detailFor(agentId: string): AgentDetail | null;
     cwdFor(record: AgentRecord): string;
     /**
@@ -703,6 +705,9 @@ export function buildHostApi(deps: HostApiDeps): HostApi {
             case 'agents.attachment':
                 if (typeof args[0] !== 'string' || typeof args[1] !== 'string' || args[1] === '') return { ok: false, reason: 'attachment names an agent and an image' };
                 return deps.agentOps.attachment ? deps.agentOps.attachment(args[0], args[1]) : { ok: false, reason: 'this host keeps no images' };
+            case 'agents.gone':
+                if (typeof args[0] !== 'string' || args[0] === '') return { ok: false, reason: 'gone names an agent' };
+                return deps.agentGone ? { ok: true, gone: deps.agentGone(args[0]) } : { ok: false, reason: 'this host cannot tell whether an agent was deleted' };
             case 'agents.olderMessages': {
                 const ask = olderAsk(args[1]);
                 if (typeof args[0] !== 'string' || ask === null) return { ok: false, reason: 'olderMessages names an agent and where to read before' };

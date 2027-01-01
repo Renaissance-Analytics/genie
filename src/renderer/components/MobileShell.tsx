@@ -559,7 +559,13 @@ export function MobileAgent({ detail, kept = null, coming: comingSaid = null, se
     const [ownSends] = useState(() => new SendGrace(() => {}));
     const grace = sends ?? ownSends;
     const [, setSent] = useState(0);
-    useEffect(() => grace.subscribe(() => setSent((n) => n + 1)), [grace]);
+    useEffect(() => {
+        const off = grace.subscribe(() => setSent((n) => n + 1));
+        return () => { off(); grace.unbox(); };
+    }, [grace]);
+    // The box is empty: sent, or the person took out what was in it (core/send-grace.ts `boxDone`).
+    const boxOf = detail?.agent.id, empty = text.trim() === '' && pending.length === 0;
+    useEffect(() => { if (empty && boxOf !== undefined) grace.boxDone(boxOf); }, [empty, boxOf, grace]);
     const onSendRef = useRef(onSend);
     onSendRef.current = onSend;
     const deliver = (h: HeldSend, leaves: () => void): Promise<ChatSendOutcome> => {
@@ -656,11 +662,14 @@ export function MobileAgent({ detail, kept = null, coming: comingSaid = null, se
     const attach = 'flex size-11 cursor-pointer items-center justify-center rounded-full border border-[var(--border-1)] active:bg-[var(--bg-2)]';
     const sendActions: SendActions = {
         onUndo: (id) => {
-            const h = grace.undo(id);
-            if (!h) return;
-            setUnsent(true);
-            setText((t) => (t.trim() === '' ? h.text : `${h.text}\n${t}`));
-            setPending((p) => [...(h.attachments ?? []).flatMap((a) => (a.file ? [a.file] : [])), ...p]);
+            grace.undo(id, (h) => {
+                const files = (h.attachments ?? []).flatMap((a) => (a.file ? [a.file] : []));
+                if (h.text.trim() === '' && files.length === 0) return false;
+                setUnsent(true);
+                setText((t) => (t.trim() === '' ? h.text : `${h.text}\n${t}`));
+                setPending((p) => [...files, ...p]);
+                return 'box';
+            });
         },
         onSendNow: (id) => { grace.sendNow(id, deliver); },
         onRemove: (id) => { grace.undo(id); },

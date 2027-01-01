@@ -26,6 +26,9 @@ import { newSendId } from './send-id.js';
  * has answered it: `behind`, which can still be taken back. Words alone need no such wait: they leave at once, one after the other. One
  * pressed while an earlier one can still be taken back waits out the same seconds.
  *
+ * TAKEN BACK INTO A MESSAGE BOX THAT IS KEPT NOWHERE (a window on another computer, a phone): out of the thread, and on the disk until the
+ * edited one is sent or the person empties the box (`boxDone`). A page loaded again before that has it in the thread, as it was.
+ *
  * PURE: timers and the clock are injected.
  */
 export const UNDO_SEND_MS = 5_000;
@@ -73,6 +76,9 @@ export interface SendSeen {
 /** Sends it. `leaves` is called as it is handed over: what ends before that has not been sent. */
 type Deliver = (h: HeldSend, leaves: () => void) => void | Promise<unknown>;
 
+/** What `undo` does with one: `false` = there is nowhere to put it, it stays; `'box'` = it is in a box whose text is kept nowhere. */
+type PutBack = (h: HeldSend) => unknown;
+
 /** Where messages are written down until their host has them (core/unsent.ts). */
 export interface SendKeep {
     saved(h: HeldSend): void;
@@ -106,6 +112,9 @@ export interface SendGraceOptions {
     keep?: SendKeep;
 }
 
+/** Why one stands in the thread again whose message box was closed. */
+const BOX_CLOSED = 'The message box was closed before it was sent.';
+
 /** A provider's command makes no message in the chat: from a host that does not say it ran, its copy goes after this. */
 export const COMMAND_SHOWN_MS = 60_000;
 
@@ -126,6 +135,8 @@ export class SendGrace {
     readonly #setTimer: (fn: () => void, ms: number) => unknown;
     readonly #clearTimer: (t: unknown) => void;
     #items: HeldSend[] = [];
+    /** In a message box that is kept nowhere: not drawn, and still written down. */
+    #box: HeldSend[] = [];
     readonly #timers = new Map<string, unknown>();
     readonly #listeners = new Set<() => void>();
     readonly #machine: string | undefined;
@@ -203,20 +214,49 @@ export class SendGrace {
     }
 
     /**
-     * Take it back before it went, or once it was refused: answers what was held, or `null` when the host has it. `put` has it first, and
-     * `false` from it (there is nowhere to put it) leaves it here: it is never in neither place.
+     * Take it back before it went, or once it was refused: answers what was held, or `null` when the host has it. `put` has it first: it is
+     * never in neither place.
      */
-    undo(id: string, put?: (h: HeldSend) => boolean): HeldSend | null {
+    undo(id: string, put?: PutBack): HeldSend | null {
         const h = this.#items.find((x) => x.id === id && !x.sending && (x.stage === undefined || x.stage === 'refused'));
-        if (!h || put?.(h) === false) return null;
+        if (!h) return null;
+        const to = put?.(h);
+        if (to === false) return null;
+        if (to === 'box') this.#box.push(h);
         this.#drop([id]);
         return h;
     }
 
     /** Esc (Tynn #1029): take back the NEWEST message of this chat still waiting, or `null` when none is. */
-    unsendLatest(chat: string): HeldSend | null {
+    unsendLatest(chat: string, put?: PutBack): HeldSend | null {
         const h = this.#items.findLast((x) => x.chat === chat && !x.sending && x.stage === undefined);
-        return h ? this.undo(h.id) : null;
+        return h ? this.undo(h.id, put) : null;
+    }
+
+    /** The edited one was sent, or the person emptied the box. */
+    boxDone(chat: string): void {
+        if (!this.inBox(chat)) return;
+        this.#box = this.#box.filter((x) => x.chat !== chat);
+        this.#changed();
+    }
+
+    inBox(chat: string): boolean { return this.#box.some((x) => x.chat === chat); }
+
+    /** The boxes are closed, and their text with them: what came back into them is in the thread again. */
+    unbox(): void {
+        if (this.#box.length === 0) return;
+        this.#items = [...this.#box.map((x): HeldSend => ({ ...x, stage: 'refused', reason: x.reason ?? BOX_CLOSED })), ...this.#items];
+        this.#box = [];
+        this.#changed();
+    }
+
+    /** Every chat with something of it unsent. */
+    chats(): readonly string[] { return [...new Set([...this.#items, ...this.#box].map((x) => x.chat))]; }
+
+    /** Its agent was deleted: what was unsent to it goes with it. */
+    forget(chat: string): void {
+        this.boxDone(chat);
+        this.#drop(this.#items.filter((x) => x.chat === chat).map((x) => x.id));
     }
 
     /** Send it now, without waiting out the window; one that was refused, once more. `false` when it is not held. */
@@ -335,7 +375,7 @@ export class SendGrace {
     /** What changed since it was last written down. One the host has is not unsent any more. */
     #write(): void {
         if (!this.#keep) return;
-        const unsent = this.#items.filter((x) => x.stage !== 'sent'), here = new Set(unsent.map((x) => x.id));
+        const unsent = [...this.#items.filter((x) => x.stage !== 'sent'), ...this.#box], here = new Set(unsent.map((x) => x.id));
         for (const id of [...this.#written.keys()]) if (!here.has(id)) { this.#written.delete(id); this.#keep.gone(id); }
         for (const h of unsent) if (this.#written.get(h.id) !== h) { this.#written.set(h.id, h); this.#keep.saved(h); }
     }
@@ -372,13 +412,11 @@ export interface UnsendKey {
  * handled, such as the composer closing its command menu, a chat with nothing waiting, a message already Sending) is
  * left alone, so Esc keeps its normal meaning: in the Agent view, blur the field, then the Inspector, then the Dashboard.
  */
-export function unsendOnEscape(e: UnsendKey, grace: Pick<SendGrace, 'unsendLatest'>, chat: string | null, putBack: (h: HeldSend) => void): boolean {
+export function unsendOnEscape(e: UnsendKey, grace: Pick<SendGrace, 'unsendLatest'>, chat: string | null, putBack: PutBack): boolean {
     if (e.key !== 'Escape' || e.shiftKey || e.ctrlKey || e.altKey || e.metaKey || e.defaultPrevented || e.isComposing === true || e.nativeEvent?.isComposing === true || chat === null) return false;
-    const h = grace.unsendLatest(chat);
-    if (!h) return false;
+    if (!grace.unsendLatest(chat, putBack)) return false;
     e.preventDefault();
     e.stopPropagation();
-    putBack(h);
     return true;
 }
 

@@ -583,6 +583,8 @@ export interface GenieBridge {
          * asks — never with the thread. Named by the message row's `attachmentRefs`.
          */
         attachment(agentId: string, attachmentId: string): Promise<AttachmentReply>;
+        /** Whether an agent was deleted for good (Tynn #1718). Not `ok` = its machine cannot tell. Optional: an older host has none. */
+        gone?(agentId: string): Promise<{ ok: true; gone: boolean } | { ok: false; reason: string }>;
         /** A page of the agent's messages from before its ledger (Tynn #1252), when the chat scrolls back to them. Optional: an older host has none. */
         olderMessages?(agentId: string, ask: OlderAsk): Promise<OlderReply>;
         /** What this window's composer on an agent holds now (Tynn #730): relayed to the other windows on it. Optional: an older host has none. */

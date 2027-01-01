@@ -561,12 +561,12 @@ function ChatFlyoutBody({
         putBackUndone(composerRefs.current, chat, undone, focus,
             keeper && chat !== '' ? { initial: (c) => keeper.initial(c) ?? null, change: (c, d) => { keeper.change(c, d); keeper.flush(); } } : null);
     };
-    const putBack = (h: HeldSend, focus: boolean): boolean => {
+    const putBack = (h: HeldSend, focus: boolean): boolean | 'box' => {
         // No box for its chat, and nothing that keeps a draft for it.
         if (!composerRefs.current.get(h.chat) && !(keeper && h.chat !== '')) return false;
         for (const a of h.attachments ?? []) if (a.file) heldFiles.current.set(a.id, a.file);
         putBackInto(h.chat, h.draft ?? h.text, focus);
-        return true;
+        return keeper ? true : 'box';
     };
     /*
      * ONE ROW, FROM THE PRESS TO THE END (Tynn #1718, core/sent-rows.ts): what goes from here is in the thread from the press on, and stays
@@ -589,7 +589,7 @@ function ChatFlyoutBody({
     const [, setHeldSeq] = useState(0);
     useEffect(() => {
         const off = grace.subscribe(() => setHeldSeq((n) => n + 1));
-        return () => { off(); grace.flush(); };
+        return () => { off(); grace.flush(); grace.unbox(); };
     }, [grace]);
     const mine = grace.held(thread?.agentId ?? '');
     // The host's rows of these are drawn now, so the copies are not: they are let go once that is on the screen.
@@ -1214,7 +1214,7 @@ function ChatFlyoutBody({
                         /* Each change: to the kept draft, and to the other people on this agent (Tynn #730). A window that keeps no
                            drafts (a window driving another machine) still reports what is typed. Only the chat on screen is
                            typed in: a hidden composer, holding its kept draft, never reports it as typing. */
-                        {...((keeper || onTyping) && chat !== '' ? { onDraftChange: draftChange(keeper, chat, chat === activeChat ? onTyping : undefined) } : {})}
+                        {...((keeper || onTyping || grace.inBox(chat)) && chat !== '' ? { onDraftChange: draftChange(keeper, chat, chat === activeChat ? onTyping : undefined, () => grace.boxDone(chat)) } : {})}
                         /*
                          * IN ONE PLACE (Tynn #1718): the message is in the thread from the press on, so the composer is empty at once,
                          * and what became of it is said there. To a busy agent it waits out the undo window first, files and all
@@ -1226,6 +1226,7 @@ function ChatFlyoutBody({
                             const more = { draft: composerRefs.current.get(chat)?.getDraft() ?? null, attachments: picked, seen: seenNow(thread, text), deliver };
                             if (holdsSend({ busy, files: picked.length }) && (text.trim() !== '' || picked.length > 0)) grace.hold(chat, text, more);
                             else grace.send(chat, text, more);
+                            grace.boxDone(chat);
                             // It is drawn at the end of the thread: a reader following there sees it.
                             if (followRef.current) setTimeout(toEnd, 0);
                             return Promise.resolve(undefined);

@@ -49,7 +49,7 @@ import { dockHolder, ofPanel, pinPanel, routeAfterPin, type PinnedPanel } from '
 import { approvalChoice, chatAction, globalAction, isTypingTarget } from '../core/keys.js';
 import { seenNow } from '../core/sent-rows.js';
 import { chatAgentsKey, chatSendFor, chatThreadFrom, observedMail, rememberThread, withDrafts, type Draft } from '../core/chat-view.js';
-import { useUnsent } from './use-unsent.js';
+import { useGoneAgents, useUnsent } from './use-unsent.js';
 import { answerLost, deliverChat, type ChatSendOutcome } from '../core/chat-send.js';
 import { heldForSeveral, waitingWith, type StartRefused } from '../core/start-refused.js';
 import { useTakeOvers } from './use-take-overs.js';
@@ -1095,6 +1095,7 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
     // What this page sent and the host's rows do not have yet (Tynn #1718): it outlives the agent's page.
     // And on this phone, so a page loaded again has it still.
     const { sends: phoneSends } = useUnsent(entry.socketUrl);
+    useGoneAgents({ bridge: connected ? bridge ?? null : null, snapshot, sends: phoneSends, kept: [] });
     const weigh = useWeighBy(bridge?.councils);
     // What is pinned (Tynn #1611). Its own page and the count that leads there have it; the chat does not, so a message has no pin here.
     const pinned = usePins(bridge?.pins);
@@ -1521,6 +1522,10 @@ function DesktopApp({ bridge }: AppProps) {
     const drafts = useMemo(() => allDrafts.filter((d) => (d.machine ?? '') === shownAt), [allDrafts, shownAt]);
     /** A kept one is over: its host has it, or the person took it out. */
     const draftGone = (id: string): void => { unsent?.gone(id); setDrafts((all) => all.filter((x) => x.id !== id)); };
+    useGoneAgents({
+        bridge: resolvedBridge ?? null, snapshot: hostSnapshot, sends: chatSends, kept: drafts.map((d) => d.agentId),
+        onGone: (agentId) => { for (const d of drafts) if (d.agentId === agentId) draftGone(d.id); },
+    });
     // An alert's toast (genie#1211), until what it is about no longer waits (use-alerts.ts).
     const { alertToasts, setAlertToasts, dismissAlert, showAlert: raiseAlert } = useAlertToasts(snapshot.deckItems, hostSnapshot.agents);
     const showAlert = useAlertFrom(raiseAlert, shownAt, remote.state?.host ?? remote.boundName);
