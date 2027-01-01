@@ -70,7 +70,7 @@ const seen = (page) => page.evaluate(() => {
         instead: card.querySelector('[data-start-instead]')?.textContent ?? null, text: card.innerText,
         buttons: [...card.querySelectorAll('button')].map((b) => { return { text: b.textContent.trim(), high: Math.round(box(b).height), lines: lines(b), whole: box(b).bottom <= window.innerHeight }; }),
         /** Below what is seen of it: it scrolls. */
-        below: Math.max(0, card.scrollHeight - card.clientHeight), talk, out, wide: document.documentElement.scrollWidth - window.innerWidth, state: document.querySelector('header [data-running]')?.textContent ?? '',
+        below: Math.max(0, card.scrollHeight - card.clientHeight), talk, out, back: lines(document.querySelector('[data-action="back"]')), wide: document.documentElement.scrollWidth - window.innerWidth, state: document.querySelector('header [data-running]')?.textContent ?? '',
         presses: [...document.querySelectorAll('footer button, [data-mobile-start-failure] button')].filter((b) => !b.disabled).map((b) => b.textContent.trim()),
     };
 });
@@ -110,6 +110,7 @@ async function drive(g, page) {
             if (w.says) check(`${w.is} at ${width}: what Claude Code said is quoted`, s.said === (w.quoted ?? w.says).join('\n'), s.said);
             if (w.button === null) check(`${w.is} at ${width}: nothing to press, and the machine to do it on by its name`, s.buttons.length === 0 && s.instead === `Sign in again in Genie on ${hostname()}.`, `${s.instead}`);
             else check(`${w.is} at ${width}: its one button, in one line and for a thumb`, s.buttons.length === 1 && s.buttons[0].text === w.button && s.buttons[0].high >= 44 && s.buttons[0].lines === 1, JSON.stringify(s.buttons));
+            check(`${w.is} at ${width}: the button back is one line beside a name of any length`, s.back === 1, `${s.back}`);
             check(`${w.is} at ${width}: some of the conversation stands above it, and nothing runs out of the screen`, s.talk > 0 && s.out === 0 && s.wide <= 0, JSON.stringify({ talk: s.talk, out: s.out, wide: s.wide, below: s.below }));
         });
         if (w.is === 'switch-off' || w.is === 'plugin') await onlyLooks(g, page, w);
