@@ -7,6 +7,7 @@ import { parseReleaseDecision } from '../src/core/tynn-pages.js';
 import { editableKeys, parseRules, rulesEditBody, ruleWords, type RulesOwnerView } from '../src/core/tynn-rules.js';
 import { TynnReleasesPanel } from '../src/renderer/components/TynnReleasesPanel.js';
 import { TynnRulesPanel } from '../src/renderer/components/TynnRulesPanel.js';
+import { FormsOfWorkspace } from '../src/renderer/kept-forms.js';
 
 /**
  * WHO SIGNS A RELEASE (Tynn #1820): the choices of tynn.ai's Rules page, by name and never by id, with what the choice gives and
@@ -14,7 +15,10 @@ import { TynnRulesPanel } from '../src/renderer/components/TynnRulesPanel.js';
  */
 let host: HTMLDivElement;
 let root: Root;
+let workspace = 0;
 beforeEach(() => {
+    // What is typed is kept per workspace: each test has one of its own.
+    workspace += 1;
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     host = document.createElement('div');
     document.body.append(host);
@@ -59,9 +63,10 @@ function view({ signoff, signers = SIGNERS, agents = true, rules = {}, own = {},
 }
 function open(given: Given = {}) {
     const onAction = vi.fn();
-    act(() => root.render(<TynnRulesPanel state={{ state: 'ready', view: view(given) }} op={null} onAction={onAction} />));
+    const draw = (now: Given) => act(() => root.render(<FormsOfWorkspace.Provider value={`ws${workspace}`}><TynnRulesPanel state={{ state: 'ready', view: view(now) }} op={null} onAction={onAction} /></FormsOfWorkspace.Provider>));
+    draw(given);
     click('[data-rules-repo="r1"] [data-rules-edit]');
-    return { onAction, save: () => act(() => $('[data-rules-form]')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))) };
+    return { draw, onAction, save: () => act(() => $('[data-rules-form]')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))) };
 }
 const sent = (onAction: ReturnType<typeof vi.fn>) => onAction.mock.calls[0]?.[0].body.rules;
 const tags = () => $$('[data-signer]').map((el) => words(el));
@@ -116,6 +121,18 @@ describe('the three choices', () => {
         save();
         expect(onAction).not.toHaveBeenCalled();
         expect(words($('[data-rules-form-error]'))).toBe('Nothing changed.');
+    });
+});
+
+describe('changed elsewhere while it is typed', () => {
+    it('what was chosen stays, and the newer value is offered in words, whichever of the two is a list', () => {
+        const { draw } = open({ signoff: ['7'] });
+        choose('[data-signer-add]', 'agent:a1');
+        draw({ signoff: 'release_manager_agent' });
+        expect(tags()).toEqual(['You', 'builder']);
+        expect(words($('[data-form-newer] span'))).toBe('Changed elsewhere while you typed: You, or any release manager agent');
+        click('[data-action="take-newer"]');
+        expect($<HTMLSelectElement>('[data-signers-choice]')!.value).toBe('release_manager_agent');
     });
 });
 

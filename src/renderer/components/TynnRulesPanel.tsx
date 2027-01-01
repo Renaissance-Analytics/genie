@@ -180,7 +180,7 @@ function RulesetForm({ of, view, repository, keys, rules, revision, makesOwn, bu
 }) {
     const form = useFormHere('ruleset', of);
     const initial: Record<string, string | string[]> = Object.fromEntries(keys.map((k) => [k.key, asInput(k, rules[k.key])]));
-    const over = useKeptOvers<string | readonly string[]>(form, initial);
+    const over = useKeptOvers<string | readonly string[]>(form, initial, (name) => keys.some((k) => k.key === name && k.agents === true));
     const [reason, setReason] = form.field('why it changes', '');
     const [error, setError] = useState<string | null>(null);
     const save = (e: React.FormEvent) => {

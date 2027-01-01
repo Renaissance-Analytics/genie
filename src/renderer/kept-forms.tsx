@@ -164,9 +164,10 @@ type Held = string | readonly string[];
 const alike = (a: Held, b: Held): boolean => a === b || JSON.stringify(a) === JSON.stringify(b);
 interface Over { readonly typed: Held; readonly from: Held }
 const isHeld = (v: unknown): v is Held => typeof v === 'string' || (Array.isArray(v) && v.every((one) => typeof one === 'string'));
-function overOf(raw: unknown, now: Held): Over | null {
+/** `either`: the field takes a text or a list, so what was typed may be the other kind than what the host holds. */
+function overOf(raw: unknown, now: Held, either = false): Over | null {
     const o = raw as Partial<Over> | null | undefined;
-    if (typeof o !== 'object' || o === null || !isHeld(o.typed) || !isHeld(o.from) || !sameKind(o.typed, now)) return null;
+    if (typeof o !== 'object' || o === null || !isHeld(o.typed) || !isHeld(o.from) || (!either && !sameKind(o.typed, now))) return null;
     return o as Over;
 }
 export interface KeptOver<T extends Held = string> {
@@ -182,11 +183,11 @@ export interface KeptOver<T extends Held = string> {
  * Fields over values the host holds, by name. Untouched, one follows the host; typed in, it keeps the person's words, and a newer
  * value from elsewhere is offered beside them (`NewerValue`), never put in their place.
  */
-export function useKeptOvers<T extends Held>(form: KeptForm, now: Readonly<Record<string, T>>): (name: string) => KeptOver<T> {
+export function useKeptOvers<T extends Held>(form: KeptForm, now: Readonly<Record<string, T>>, either: (name: string) => boolean = () => false): (name: string) => KeptOver<T> {
     // The host holds what was typed: there is nothing left to keep.
-    useEffect(() => { for (const [name, value] of Object.entries(now)) { const held = overOf(form.words[name], value); if (held !== null && alike(held.typed, value)) form.put(name, undefined); } });
+    useEffect(() => { for (const [name, value] of Object.entries(now)) { const held = overOf(form.words[name], value, either(name)); if (held !== null && alike(held.typed, value)) form.put(name, undefined); } });
     return (name) => {
-        const value = now[name]!, held = overOf(form.words[name], value);
+        const value = now[name]!, held = overOf(form.words[name], value, either(name));
         return {
             value: held === null ? value : held.typed as T,
             put: (typed) => form.put(name, alike(typed, value) ? undefined : { typed, from: held?.from ?? value }),

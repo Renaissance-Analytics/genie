@@ -24,7 +24,7 @@ export function ReleaseSignersInput({ label, view, signers, repository, stored, 
     useEffect(() => {
         if (gone === null) return;
         const tags = box.current?.querySelectorAll<HTMLElement>('[data-signer]') ?? [];
-        (tags[Math.min(gone, tags.length - 1)] ?? box.current?.querySelector<HTMLElement>('[data-signer-add]'))?.focus();
+        (tags[Math.min(gone, tags.length - 1)] ?? box.current?.querySelector<HTMLElement>('[data-signer-add]'))?.focus({ preventScroll: true });
         setGone(null);
     }, [gone]);
     const choice = value === '' ? 'owner' : value as string | readonly string[];
