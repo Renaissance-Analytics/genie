@@ -257,6 +257,8 @@ try {
         for (const e of bar.children) if (e.getBoundingClientRect().right > edge + 0.5) wide.push(`${(e.textContent ?? '').slice(0, 24)} ends ${Math.round(e.getBoundingClientRect().right - edge)} past the strip`);
         return { lines: [...bar.children].map((e) => Math.round(e.getBoundingClientRect().top - top)), wide, high: Math.round(bar.clientHeight), panes: Math.round(bar.parentElement.querySelector('[data-layout]')?.clientHeight ?? 0) };
     });
+    // A workspace takes eight until its person allows it more, in its Settings.
+    await page((id) => window.genieTest.workspaces.setSetting(id, 'limit_terminals', '12').then(() => true), SHOP);
     for (const wanted of [1, 6, 12]) {
         await size([1440, 900]);
         for (let n = await many(TAB); n < wanted; n += 1) { await pressAt(await spot([ADDS[0], 0])); if (!(await until(async () => (await many(TAB)) > n, 30_000, 200))) break; }
