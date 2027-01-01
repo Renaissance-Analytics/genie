@@ -222,7 +222,8 @@ export class RelayHostService {
         const identity = await this.#ports.workstation.identity(host).catch((error: unknown) => { why = ` (${error instanceof Error ? error.message : String(error)})`; return null; });
         if (this.#start !== start) return;
         if (!identity) {
-            this.#relay = { state: 'unavailable', reason: `Genie could not read this machine’s key${why}. It tries again by itself.` };
+            // None there at all: reading again finds one only after this machine was registered again, which a start of Genie does.
+            this.#relay = { state: 'unavailable', reason: why ? `Genie could not read this machine’s key${why}. It tries again by itself.` : 'Genie has no key for this machine any more. Restart Genie, and it registers this machine again.' };
             this.#cancelBegin = this.#ports.schedule?.(RETRY_MS[Math.min(tries, RETRY_MS.length - 1)]!, () => { if (this.#start === start) void this.#begin(host, start, tries + 1); }) ?? (() => {});
             this.#changed();
             return;

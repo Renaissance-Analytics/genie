@@ -122,15 +122,16 @@ describe('the relay host, in genie-host, with no window', () => {
 
     const workstationWith = (identity: RelayHostServicePorts['workstation']['identity']): Partial<RelayHostServicePorts> => ({ workstation: { identity, ensure: async () => ({ ok: true, workstationId: 'ws_me' }) as never, legacyDone: async () => null } });
 
-    it.each([['cannot be read', async (): Promise<null> => { throw new Error('the keychain is locked'); }, / \(the keychain is locked\)/], ['is not there', async (): Promise<null> => null, /^[^(]*$/]] as const)('this machine’s key %s: said so, not "off", and tried again by itself, later each time, until it is', async (_what, fails, why) => {
+    it.each([['cannot be read', async (): Promise<null> => { throw new Error('the keychain is locked'); }, / \(the keychain is locked\)/, /It tries again by itself\.$/], ['is not there', async (): Promise<null> => null, /^[^(]*$/, /Restart Genie, and it registers this machine again\.$/]] as const)('this machine’s key %s: said so, not "off", and tried again by itself, later each time, until it is', async (_what, fails, why, helps) => {
         const waits: number[] = [], due: Array<() => void> = [];
         let works = false;
         const r = rig({ ...workstationWith(async () => (works ? { workstationId: 'ws_me', fingerprint: 'fp' } : fails())), schedule: (ms, fn) => { waits.push(ms); due.push(fn); return () => {}; } });
         await r.service.register();
         expect(r.calls).toEqual([]);
         const said = r.service.status().relay;
-        expect(said).toMatchObject({ state: 'unavailable', reason: expect.stringMatching(/^Genie could not read this machine’s key/) });
+        expect(said).toMatchObject({ state: 'unavailable', reason: expect.stringMatching(/^Genie (could not read this machine’s key|has no key for this machine)/) });
         expect((said as { reason: string }).reason).toMatch(why);
+        expect((said as { reason: string }).reason).toMatch(helps);
         await r.service.apply();
         expect(waits, 'asked again meanwhile: one try waits').toHaveLength(1);
         due.shift()!();
@@ -144,12 +145,13 @@ describe('the relay host, in genie-host, with no window', () => {
 
     it('remote access is switched off while the next try waits: it starts nothing', async () => {
         const due: Array<() => void> = [];
-        let works = false;
-        const r = rig({ ...workstationWith(async () => (works ? { workstationId: 'ws_me', fingerprint: 'fp' } : null)), schedule: (_ms, fn) => { due.push(fn); return () => {}; } });
+        let works = false, calledOff = 0;
+        const r = rig({ ...workstationWith(async () => (works ? { workstationId: 'ws_me', fingerprint: 'fp' } : null)), schedule: (_ms, fn) => { due.push(fn); return () => { calledOff += 1; }; } });
         await r.service.register();
-        expect(due).toHaveLength(1);
+        expect([due.length, calledOff]).toEqual([1, 0]);
         r.s.enabled = false;
         await r.service.apply();
+        expect(calledOff, 'the try that waits is called off').toBe(1);
         works = true;
         due.shift()!();
         await new Promise((resolve) => setTimeout(resolve, 0));
