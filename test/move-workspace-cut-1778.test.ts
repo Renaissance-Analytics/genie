@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cutMoveItem, type MoveRecord } from '../src/core/workspace-move.js';
+import { cutMoveItem, moveToldItem, type MoveRecord, type MoveTold } from '../src/core/workspace-move.js';
 import type { TreeManifest } from '../src/main/workspace-move-copy.js';
 import { WorkspaceMoves, type WorkspaceMovePorts } from '../src/main/workspace-move-host.js';
 
@@ -9,7 +9,8 @@ import { WorkspaceMoves, type WorkspaceMovePorts } from '../src/main/workspace-m
  * it in a folder that was gone. The host now writes down each step before it takes it, and the next host reads that:
  *
  *  - every file is in the new folder (renamed, or copied and checked): the move goes on from there;
- *  - they are not: the workspace runs where it was, and the half copy is named with its size, for the person to decide.
+ *  - they are not: the workspace runs where it was, and the half copy is named with its size, for the person to decide;
+ *  - a disk is not there, or Genie is in safe mode: nothing is done and nothing forgotten, and a notice says so.
  *
  * Each case is a real cut: a host that stops answering at one step, and another one on the same disk and the same records.
  */
@@ -18,7 +19,7 @@ type At = 'drain' | 'runtime.stop' | 'copy' | 'verify' | 'rename-before' | 'rena
 const MANIFEST = { files: 3, dirs: 1, links: 0, bytes: 30, skipped: [], gitMarkers: ['.git'], entries: new Map(), linkTargets: new Map() } as unknown as TreeManifest;
 
 function world(sameDisk: boolean) {
-    const w = { path: OLD, asleep: false, running: true, disk: new Map([[OLD, 3]]), records: new Map<string, MoveRecord>(), events: [] as string[], names: OLD, failFixups: false, lacks: null as string | null, partOnly: false };
+    const w = { path: OLD, asleep: false, running: true, disk: new Map([[OLD, 3]]), records: new Map<string, MoveRecord>(), events: [] as string[], names: OLD, failFixups: false, failRebase: false, failStart: false, differs: null as string | null, partOnly: false, away: [] as string[], mark: '1:ext4:900' as string, safe: false, told: new Map<string, MoveTold>(), lockedRecord: false, failTrash: false, noRoom: false, slowSize: null as Promise<void> | null, closing: null as string | null };
     /** A host on it, that dies at `cut`: from then on it answers nothing and does nothing. */
     const host = (cut: At | null = null) => {
         let dead = false;
@@ -42,29 +43,34 @@ function world(sameDisk: boolean) {
                 list: () => [{ id: 'a1', name: 'atlas', running: w.running, inTurn: w.running }],
                 waitForSafe: (ids) => step('drain', () => ({ interrupted: [...ids] })),
                 stop: async () => { w.running = false; return { ok: true }; },
-                start: async (id, resume) => { if (dead) return never(); said(`start ${id}${resume ? ' and goes on' : ''}`); w.running = true; return { ok: true }; },
+                start: async (id, resume) => { if (dead) return never(); if (w.failStart) return { ok: false, reason: 'its CLI is missing' }; said(`start ${id}${resume ? ' and goes on' : ''}`); w.running = true; return { ok: true }; },
             },
             runtime: {
                 stop: () => step('runtime.stop', () => { w.asleep = true; return { processes: ['p1'], terminals: [] }; }),
                 resume: (_id, held, where) => step('resume', () => { said(`wake in ${where.to} with ${held.processes.join()}`); w.asleep = false; return []; }),
-                rebase: (_id, from, to) => step('rebase', () => { said(`rebase ${from} -> ${to}`); }),
+                rebase: (_id, from, to) => step('rebase', () => { if (w.failRebase) throw new Error('its book is locked'); said(`rebase ${from} -> ${to}`); }),
             },
             disk: {
-                size: async (p) => { const n = w.disk.get(p); return n === undefined ? null : { bytes: n * 10, files: n, truncated: w.partOnly }; },
-                free: async () => 10_000_000_000,
+                size: async (p) => { if (w.slowSize) await w.slowSize; const n = w.disk.get(p); return n === undefined ? null : { bytes: n * 10, files: n, truncated: w.partOnly }; },
+                free: async () => (w.noRoom ? 5 : 10_000_000_000),
                 exists: async (p) => p === '/srv/other' || w.disk.has(p),
                 isEmptyDir: async (p) => !w.disk.get(p),
+                see: async (p) => (w.away.some((a) => p.startsWith(a)) ? 'unseen' : !w.disk.has(p) ? 'gone' : w.disk.get(p) === 0 ? 'empty' : 'files'),
+                mark: async (folder) => (folder === '/srv/other' ? w.mark : '7:ext4:100'),
                 sameVolume: async () => sameDisk,
                 rename: (from, to) => step(cut === 'rename-before' ? 'rename-before' : 'rename' as At, () => { said(`rename ${from} -> ${to}`); w.disk.set(to, w.disk.get(from)!); w.disk.delete(from); }),
                 scan: async () => (dead ? never() : MANIFEST),
                 copy: async (_from, to) => { if (dead) return never(); said(`copy to ${to}`); w.disk.set(to, 1); await step('copy', () => {}); w.disk.set(to, 3); return MANIFEST; },
                 verify: () => step('verify', () => ({ ok: true as const })),
-                holds: async (original, copy) => { said(`compare ${original} with ${copy}`); return w.lacks === null ? { ok: true as const } : { ok: false as const, reason: w.lacks }; },
+                same: async (original, copy, { since }) => { if (dead) return never(); said(`compare ${original} with ${copy}${since === null ? '' : ', newer ones of the copy are fine'}`); return w.differs === null ? { ok: true as const } : { ok: false as const, reason: w.differs }; },
                 remove: (p) => step('remove', () => { said(`remove ${p}`); w.disk.delete(p); }),
-                trash: (p) => step('trash', () => { said(`trash ${p}`); w.disk.delete(p); return `/srv/work/.trash/genie-1/item`; }),
+                trash: (p) => step('trash', () => { if (w.failTrash) throw new Error('EBUSY'); said(`trash ${p}`); w.disk.delete(p); return `/srv/work/.trash/genie-1/item`; }),
             },
             fixups: { apply: ({ source, target }) => step('fixups', () => { said(`fix ${source} -> ${target}`); if (w.failFixups) throw new Error('a pointer could not be written'); w.names = target; return { notes: [], undo: [] }; }) },
-            records: { list: () => [...w.records.values()], put: (r) => { if (!dead) w.records.set(r.workspaceId, structuredClone(r)); }, drop: (id) => { if (!dead) w.records.delete(id); } },
+            records: { list: () => [...w.records.values()], put: (r) => { if (!dead) w.records.set(r.workspaceId, structuredClone(r)); }, drop: (id) => { if (dead) return; if (w.lockedRecord) throw new Error('EBUSY'); w.records.delete(id); },
+                told: () => [...w.told.values()], tell: (t) => { if (!dead) w.told.set(t.workspaceId, structuredClone(t)); }, read: (id) => { w.told.delete(id); } },
+            refusal: () => w.closing,
+            safeMode: () => w.safe,
             caseInsensitive: false,
         };
         return { moves: new WorkspaceMoves(ports), dead: () => dead };
@@ -97,8 +103,10 @@ describe('every file is in the new folder: the move goes on', () => {
         expect(w.events).toContain('start a1 and goes on');
         expect(w.events.filter((e) => /^(rename|remove|copy|trash)/.test(e))).toEqual([]);
         expect(moves.status('orbit')).toMatchObject({ phase: 'done', target: NEW });
-        expect(moves.status('orbit')!.notes.join(' ')).toContain('Genie stopped in the middle of this move and finished it when it started again.');
         expect([w.records.size, moves.cut()]).toEqual([0, []]);
+        // Nobody followed it: it is told until it is read.
+        const item = moveToldItem(moves.told()[0]!, 'orbit');
+        expect([item.title, item.why]).toEqual(['Workspace move finished: orbit', `orbit is at ${NEW} now. Genie stopped in the middle of this move and finished it when it started again.`]);
     });
 
     it.each(['fixups', 'set-path-after', 'rebase', 'resume', 'trash'] as const)('copied and checked, cut at %s: it opens in the new folder, and only then the old one goes to the trash', async (at) => {
@@ -106,6 +114,10 @@ describe('every file is in the new folder: the move goes on', () => {
         expect([w.path, w.asleep, w.running, w.names]).toEqual([NEW, false, true, NEW]);
         expect([...w.disk]).toEqual([[NEW, 3]]);
         expect(w.events.at(-1)).toBe(`trash ${OLD}`);
+        // Before the switch the two must be the same; after it the new one may have gone on. Never to the trash unseen.
+        const before = at === 'fixups';
+        expect(w.events.filter((e) => e.startsWith('compare'))).toEqual([`compare ${OLD} with ${NEW}${before ? '' : ', newer ones of the copy are fine'}`]);
+        expect(w.events.findIndex((e) => e.startsWith('compare'))).toBeLessThan(w.events.findIndex((e) => e.startsWith(before ? 'setPath' : 'trash')));
         expect(w.events.filter((e) => /^(remove|copy)/.test(e))).toEqual([]);
         expect([moves.status('orbit')?.phase, w.records.size, moves.cut()]).toEqual(['done', 0, []]);
     });
@@ -127,9 +139,10 @@ describe('they are not: it runs where it was, and what is left is told', () => {
         expect([w.path, w.asleep, w.running]).toEqual([OLD, false, true]);
         expect([...w.disk]).toEqual([[OLD, 3]]);
         expect([moves.cut(), w.records.size]).toEqual([[], 0]);
+        expect(moveToldItem(moves.told()[0]!, 'orbit')).toMatchObject({ title: 'Workspace not moved: orbit', why: `orbit is at ${OLD}, as before. Genie stopped in the middle of this move.` });
     });
 
-    it('the question stands after another restart, wakes and starts nothing a second time, and goes when the copy was taken away by hand', async () => {
+    it('the question stands after another restart, wakes and starts nothing a second time, and goes when the copy was taken away by hand, from a disk that is there', async () => {
         const { w, host } = await cutAt('copy', false);
         w.events.length = 0;
         const again = host();
@@ -164,7 +177,7 @@ describe('they are not: it runs where it was, and what is left is told', () => {
         w.disk.clear();
         const next = host();
         await next.moves.takeUp();
-        expect(next.moves.status('orbit')?.error).toBe(`Genie stopped in the middle of this move, and finds the workspace neither at ${OLD} nor at ${NEW}. If one is on a disk that is not connected, connect it and start Genie again.`);
+        expect(cutMoveItem(next.moves.cut()[0]!, 'orbit')).toMatchObject({ title: 'Workspace move waits for a disk: orbit', why: `Genie cannot find orbit: neither ${OLD} nor ${NEW} is there. If a disk is not connected, connect it: Genie goes on by itself then, or when you press Look again.` });
         expect([w.records.size, w.events]).toEqual([1, []]);
     });
 });
@@ -174,7 +187,9 @@ describe('what the person can say to a half copy', () => {
         const { moves } = await cutAt('copy', false);
         const item = cutMoveItem(moves.cut()[0]!, 'orbit');
         expect(item).toMatchObject({ id: 'genie:workspace-move:orbit', source: 'genie', notice: 'action', workspaceId: 'orbit', title: 'Workspace move cut off: orbit' });
-        expect(item.detail).toBe(`Genie stopped before every file was copied. orbit runs from ${OLD}, as before. An unfinished copy is at ${NEW}: 1 file, 10 B. Move again removes it and starts from the beginning. Genie removes it only when ${OLD} has everything that is in it.`);
+        // Read without opening the notice: where it is and how much.
+        expect(item.why).toBe(`orbit runs from ${OLD}, as before. An unfinished copy is at ${NEW}: 1 file, 10 B.`);
+        expect(item.detail).toBe(`${item.why} Genie stopped before every file was copied. "Remove the unfinished copy" puts it in the .trash folder beside it. "Move again" does the same and starts from the beginning.`);
         expect(item.answer).toEqual({ kind: 'inline', options: [
             { id: 'again', label: 'Move again', tone: 'neutral' },
             { id: 'remove', label: 'Remove the unfinished copy', tone: 'neutral' },
@@ -187,14 +202,15 @@ describe('what the person can say to a half copy', () => {
         w.partOnly = true;
         const again = host();
         await again.moves.takeUp();
-        expect(cutMoveItem(again.moves.cut()[0]!, 'orbit').detail).toContain(`An unfinished copy is at ${NEW}: at least 1 file, 10 B.`);
+        expect(cutMoveItem(again.moves.cut()[0]!, 'orbit').why).toContain(`An unfinished copy is at ${NEW}: at least 1 file, 10 B.`);
     });
 
-    it('Remove takes away that copy and nothing else', async () => {
+    it('Remove puts that copy in the trash beside it and nothing else, and says where it is and how big', async () => {
         const { w, moves } = await cutAt('copy', false);
         w.events.length = 0;
         expect(await moves.answerCut('orbit', 'remove')).toEqual({ ok: true });
-        expect([w.events, [...w.disk], moves.cut(), w.records.size]).toEqual([[`compare ${OLD} with ${NEW}`, `remove ${NEW}`], [[OLD, 3]], [], 0]);
+        expect([w.events, [...w.disk], moves.cut(), w.records.size]).toEqual([[`trash ${NEW}`], [[OLD, 3]], [], 0]);
+        expect(moveToldItem(moves.told()[0]!, 'orbit')).toMatchObject({ title: 'Unfinished copy in the trash: orbit', why: 'The unfinished copy is at /srv/work/.trash/genie-1/item: 1 file, 10 B. Nothing was deleted. Delete it there when you want the space back.' });
     });
 
     it('Leave it there removes nothing and asks no more', async () => {
@@ -204,42 +220,52 @@ describe('what the person can say to a half copy', () => {
         expect([w.events, w.disk.get(NEW), moves.cut(), w.records.size]).toEqual([[], 1, [], 0]);
     });
 
-    it('Move again removes the half copy and moves from the start, to the end', async () => {
+    it('Move again puts the half copy in the trash and moves from the start, to the end', async () => {
         const { w, moves } = await cutAt('copy', false);
         w.events.length = 0;
         expect(await moves.answerCut('orbit', 'again')).toEqual({ ok: true });
         expect((await moves.settled('orbit'))?.phase).toBe('done');
-        expect(w.events.slice(0, 3)).toEqual([`compare ${OLD} with ${NEW}`, `remove ${NEW}`, `copy to ${NEW}`]);
+        expect(w.events.slice(0, 3)).toEqual([`trash ${NEW}`, `copy to ${NEW}`, `fix ${OLD} -> ${NEW}`]);
         expect([w.path, [...w.disk]]).toEqual([NEW, [[NEW, 3]]]);
     });
 
-    it.each(['remove', 'again'] as const)('the original lacks something that is in the copy: %s removes nothing and moves nothing, and the notice stays and says what', async (answer) => {
+    it('Move again asks first whether a move may begin: refused, the copy and its notice stay, and it says why', async () => {
         const { w, moves } = await cutAt('copy', false);
-        w.events.length = 0; w.lacks = 'Nothing was removed: 1 file is only in the copy: "notes.md".';
-        expect(await moves.answerCut('orbit', answer)).toEqual({ ok: false, reason: w.lacks });
-        expect([w.events, [...w.disk], w.records.size, w.path]).toEqual([[`compare ${OLD} with ${NEW}`], [[OLD, 3], [NEW, 1]], 1, OLD]);
-        const item = cutMoveItem(moves.cut()[0]!, 'orbit');
-        expect(item.detail).toContain(w.lacks);
-        expect(item.answer).toMatchObject({ kind: 'inline', options: [{ id: 'again' }, { id: 'remove' }, { id: 'leave' }] });
-        // Put right by the person: the same press removes it.
-        w.lacks = null;
-        expect(await moves.answerCut('orbit', 'remove')).toEqual({ ok: true });
-        expect([w.disk.has(NEW), moves.cut()]).toEqual([false, []]);
+        w.events.length = 0; w.noRoom = true;
+        expect(await moves.answerCut('orbit', 'again')).toEqual({ ok: false, reason: 'This workspace needs 256.0 MB and /srv/other has 5 B free. The unfinished copy takes 10 B of that disk, also in the trash.' });
+        expect([w.events, w.disk.get(NEW), w.records.size]).toEqual([[], 1, 1]);
+        expect(cutMoveItem(moves.cut()[0]!, 'orbit')).toMatchObject({ why: expect.stringContaining('has 5 B free'), answer: { options: [{ id: 'again' }, { id: 'remove' }, { id: 'leave' }] } });
     });
 
-    it.each([['remove', 'Remove the unfinished copy'], ['again', 'Move again']] as const)('while Genie compares and removes, the button that was pressed (%s) says which, alone, and a second press does nothing', async (answer, label) => {
+    it('it cannot be put in the trash: the notice stays and says why', async () => {
         const { w, moves } = await cutAt('copy', false);
-        const seen: { detail: string | null; options: unknown; press: unknown; second: unknown }[] = [];
-        const look = async () => { const item = cutMoveItem(moves.cut()[0]!, 'orbit'); seen.push({ detail: item.detail ?? null, options: item.answer.kind === 'inline' ? item.answer.options.map((o) => o.label) : null, press: item.press, second: await moves.answerCut('orbit', 'remove') }); };
+        w.failTrash = true;
+        expect(await moves.answerCut('orbit', 'remove')).toEqual({ ok: false, reason: `The unfinished copy at ${NEW} could not be put in the trash: EBUSY.` });
+        expect([w.disk.get(NEW), w.records.size, moves.told()]).toEqual([1, 1, []]);
+        expect(cutMoveItem(moves.cut()[0]!, 'orbit').why).toContain('EBUSY');
+    });
+
+    it('its record cannot be taken away: the press is done and the notice goes; the next start finds no copy and asks nothing', async () => {
+        const { w, moves, host } = await cutAt('copy', false);
+        w.lockedRecord = true;
+        expect(await moves.answerCut('orbit', 'remove')).toEqual({ ok: true });
+        expect([moves.cut(), w.records.size]).toEqual([[], 1]);
+        const still = host(); await still.moves.takeUp();
+        expect(still.moves.cut()).toEqual([]);
+        w.lockedRecord = false;
+        const next = host(); await next.moves.takeUp();
+        expect([next.moves.cut(), w.records.size]).toEqual([[], 0]);
+    });
+
+    it.each([['remove', 'Remove the unfinished copy'], ['again', 'Move again']] as const)('while Genie is at it, the button that was pressed (%s) says so, alone, and a second press does nothing', async (answer, label) => {
+        const { w, moves } = await cutAt('copy', false);
+        const seen: { options: unknown; press: unknown; second: unknown }[] = [];
+        const look = async () => { const item = cutMoveItem(moves.cut()[0]!, 'orbit'); seen.push({ options: item.answer.kind === 'inline' ? item.answer.options.map((o) => o.label) : null, press: item.press, second: await moves.answerCut('orbit', 'remove') }); };
         moves.onCut(() => { if (moves.cut().length > 0) void look(); });
         expect(await moves.answerCut('orbit', answer)).toEqual({ ok: true });
         await tick();
-        const second = { ok: false, reason: 'Genie is already at work on this copy.' };
-        expect(seen).toEqual([
-            { detail: `Genie is looking whether ${OLD} has everything that is in the unfinished copy at ${NEW}: 1 file, 10 B.`, options: [label], press: { option: answer, words: 'Comparing it with the original' }, second },
-            { detail: `${OLD} has everything. Genie is removing the unfinished copy at ${NEW}: 1 file, 10 B.`, options: [label], press: { option: answer, words: 'Removing the copy' }, second },
-        ]);
-        expect(w.events.filter((e) => e.startsWith('remove'))).toHaveLength(1);
+        expect(seen).toEqual([{ options: [label], press: { option: answer, words: 'Moving the copy to the trash' }, second: { ok: false, reason: 'Genie is already at work on this copy.' } }]);
+        expect(w.events.filter((e) => e === `trash ${NEW}`)).toHaveLength(1);
     });
 
     it('until then no other move of it begins, and the dialog says why', async () => {
@@ -256,6 +282,204 @@ describe('what the person can say to a half copy', () => {
         w.events.length = 0;
         expect(await moves.answerCut('orbit', 'remove')).toEqual({ ok: false, reason: `A workspace runs from ${NEW} now, so it was not removed.` });
         expect([w.events, w.disk.get(NEW)]).toEqual([[], 1]);
+    });
+});
+
+/** A record as a host that is gone left it, and the next host. */
+async function found(record: Partial<MoveRecord>, before: (w: ReturnType<typeof world>['w']) => void, sameDisk = false) {
+    const { w, host } = world(sameDisk);
+    w.running = false; w.asleep = true; w.disk = new Map([[OLD, 3], [NEW, 3]]);
+    w.records.set('orbit', { workspaceId: 'orbit', source: OLD, target: NEW, destination: '/srv/other', method: 'copy', step: 'fixing', agents: [{ id: 'a1', name: 'atlas', resume: true }], held: { processes: ['p1'] }, startedAt: 1, quietAt: 2, marks: { source: '7:ext4:100', destination: '1:ext4:900' }, total: null, ...record });
+    before(w);
+    const next = host();
+    await next.moves.takeUp();
+    return { w, host, moves: next.moves, item: () => cutMoveItem(next.moves.cut()[0]!, 'orbit') };
+}
+const DIFFERS = '1 file is not the same in both ("notes.md").';
+
+describe('every file was there, and the two are not the same any more', () => {
+    it.each(['fixing', 'switched'] as const)('before the switch (written: %s): no switch, nothing in the trash, and the notice says what differs', async (step) => {
+        const { w, item } = await found({ step }, (x) => { x.differs = DIFFERS; });
+        expect([w.path, w.asleep, w.running, [...w.disk]]).toEqual([OLD, false, true, [[OLD, 3], [NEW, 3]]]);
+        expect(w.events.filter((e) => /^(trash|remove|setPath|fix)/.test(e))).toEqual([]);
+        expect(item().why).toBe(`${DIFFERS} So Genie did not switch to the new folder. orbit runs from ${OLD}, as before. The copy is at ${NEW}: 3 files, 30 B.`);
+    });
+    it('it was woken in its old folder since: agents work there, so it stays there', async () => {
+        const { w, item } = await found({}, (x) => { x.asleep = false; x.running = true; });
+        expect([w.path, w.events]).toEqual([OLD, []]);
+        expect(item().why).toMatch(/^It was woken in its old folder before the move was finished[.]/);
+    });
+    it('after the switch: it runs from the new folder, and the old one stays where it is, which is said', async () => {
+        const { w, moves } = await found({ step: 'switched' }, (x) => { x.path = NEW; x.differs = DIFFERS; });
+        expect([w.path, w.asleep, w.running, [...w.disk]]).toEqual([NEW, false, true, [[OLD, 3], [NEW, 3]]]);
+        expect(moveToldItem(moves.told()[0]!, 'orbit').why).toContain(`The old folder is still at ${OLD}: ${DIFFERS}`);
+    });
+    it('while it compares, the move can be cancelled: it runs where it was, and the copy is asked about', async () => {
+        const { w, host } = await found({ step: 'cut' }, () => {});
+        w.records.set('orbit', { ...w.records.get('orbit')!, step: 'fixing' }); w.asleep = true;
+        const next = host();
+        let pressed: unknown = null;
+        next.moves.onChange((s) => { if (s.phase === 'verifying' && pressed === null) { pressed = s.cancellable; w.differs = 'aborted'; void next.moves.cancel('orbit'); } });
+        await next.moves.takeUp();
+        expect([pressed, w.path, w.asleep]).toEqual([true, OLD, false]);
+        expect(cutMoveItem(next.moves.cut()[0]!, 'orbit').why).toMatch(/^You cancelled this move[.]/);
+    });
+});
+
+describe('once Genie names the new folder, no way back removes it', () => {
+    it.each([['the paths cannot be fixed again', 'failFixups'], ['its own records cannot be carried', 'failRebase']] as const)('taken up, and %s: it runs from there, and what failed is said', async (_what, fails) => {
+        for (const method of ['copy', 'rename'] as const) {
+            const { w, moves } = await found({ step: 'switched', method }, (x) => { x.path = NEW; x[fails] = true; if (method === 'rename') x.disk.delete(OLD); });
+            expect([w.path, w.asleep, w.running, w.disk.get(NEW)], method).toEqual([NEW, false, true, 3]);
+            expect(w.events.filter((e) => /^(remove|rename)/.test(e))).toEqual([]);
+            expect(moveToldItem(moves.told()[0]!, 'orbit').why).toContain(fails === 'failFixups' ? 'a pointer could not be written' : 'its book is locked');
+        }
+    });
+    it('in a first run too: Genie names the new folder, its own records fail, and it goes on', async () => {
+        const { w, host } = world(false); w.failRebase = true;
+        const { moves } = host();
+        expect((await moves.run('orbit', '/srv/other')).phase).toBe('done');
+        expect([w.path, w.disk.get(NEW), moves.told()[0]?.notes.join(' ')]).toEqual([NEW, 3, expect.stringContaining('its book is locked')]);
+    });
+    it('the paths cannot be fixed before the switch: the copy that was whole is left and asked about, never removed', async () => {
+        const { w, item } = await found({}, (x) => { x.failFixups = true; });
+        expect([w.path, w.asleep, w.disk.get(NEW), w.events.filter((e) => e.startsWith('remove'))]).toEqual([OLD, false, 3, []]);
+        expect(item().why).toMatch(/^Fixing paths failed: a pointer could not be written[.]/);
+    });
+});
+
+describe('a disk that is not there', () => {
+    const MISSING = (path: string) => `Genie cannot find ${path}. If its disk is not connected, connect it: Genie goes on by itself then, or when you press Look again.`;
+    it('the unfinished copy is on it: the workspace runs, the record stays, and the notice says which; back again, the question is asked', async () => {
+        const { w, moves, item, host } = await found({ step: 'copying' }, (x) => { x.away = ['/srv/other']; });
+        expect([w.path, w.asleep, w.running, w.records.get('orbit')?.step]).toEqual([OLD, false, true, 'cut']);
+        expect(item()).toMatchObject({ title: 'Workspace move waits for a disk: orbit', why: `${MISSING(NEW)} orbit runs from ${OLD} meanwhile.`, answer: { options: [{ id: 'look', label: 'Look again' }, { id: 'leave', label: 'Forget this move' }] } });
+        await moves.lookAgain();
+        expect(moves.cut()[0]?.what).toBe('missing');
+        // Not at the next start either.
+        const next = host(); await next.moves.takeUp();
+        expect([next.moves.cut()[0]?.what, w.records.size]).toEqual(['missing', 1]);
+        w.away = []; w.events.length = 0;
+        await moves.lookAgain();
+        expect([moves.cut()[0]?.what, w.events]).toEqual(['copy-left', []]);
+    });
+    it('on Linux the folder a disk is mounted on is there without it: another disk answers, so nothing is forgotten', async () => {
+        const { w, item } = await found({ step: 'cut' }, (x) => { x.disk.delete(NEW); x.mark = '9:ext4:100'; });
+        expect([w.records.size, item().title]).toEqual([1, 'Workspace move waits for a disk: orbit']);
+    });
+    it.each([['names the new folder', NEW, 'switched', ['/srv/other'], NEW], ['names the old folder, which is away', OLD, 'fixing', ['/srv/work'], OLD]] as const)('Genie %s: nothing is switched or woken, and it goes on by itself when the disk is back', async (_what, path, step, away, missing) => {
+        const { w, moves, item } = await found({ step }, (x) => { x.path = path; x.away = [...away]; });
+        expect([w.path, w.asleep, w.events, w.records.get('orbit')?.step]).toEqual([path, true, [], step]);
+        expect(item().why).toBe(MISSING(missing));
+        w.away = [];
+        await moves.lookAgain(); await moves.settled('orbit'); await tick();
+        expect([w.path, w.asleep, w.running, moves.cut(), w.records.size]).toEqual([NEW, false, true, [], 0]);
+    });
+    it('"Look again" does the same, and "Forget this move" asks no more', async () => {
+        const one = await found({ step: 'fixing' }, (x) => { x.away = ['/srv/work']; });
+        one.w.away = [];
+        expect(await one.moves.answerCut('orbit', 'look')).toEqual({ ok: true });
+        await one.moves.settled('orbit'); await tick();
+        expect([one.w.path, one.moves.cut()]).toEqual([NEW, []]);
+        const two = await found({ step: 'fixing' }, (x) => { x.away = ['/srv/work']; });
+        expect(await two.moves.answerCut('orbit', 'leave')).toEqual({ ok: true });
+        expect([two.moves.cut(), two.w.records.size, two.w.events]).toEqual([[], 0, []]);
+    });
+});
+
+describe('in safe mode nothing goes on by itself', () => {
+    it.each(['copying', 'fixing', 'switched'] as const)('written: %s. Nothing is woken, started, switched or put away; the notice offers it', async (step) => {
+        const { w, moves, item } = await found({ step }, (x) => { x.safe = true; if (step === 'switched') x.path = NEW; });
+        expect([w.events, w.asleep, w.running, w.records.get('orbit')?.step]).toEqual([[], true, false, step]);
+        expect(item()).toMatchObject({ title: 'Workspace move not finished: orbit', why: `Genie stopped while it moved orbit from ${OLD} to ${NEW}. It is in safe mode, so it does not go on by itself, and orbit sleeps until then.`, answer: { options: [{ id: 'go', label: 'Go on with it' }] } });
+        await moves.lookAgain();
+        expect(w.events).toEqual([]);
+        expect(await moves.answerCut('orbit', 'go')).toEqual({ ok: true });
+        await moves.settled('orbit'); await tick();
+        expect([w.path, w.asleep, w.running]).toEqual([step === 'copying' ? OLD : NEW, false, true]);
+        expect(moves.cut().map((c) => c.what)).toEqual(step === 'copying' ? ['copy-left'] : []);
+    });
+    it('a copy that is asked about already is asked about there too', async () => {
+        const { moves, w } = await found({ step: 'cut' }, (x) => { x.safe = true; });
+        expect([moves.cut()[0]?.what, w.events]).toEqual(['copy-left', []]);
+    });
+});
+
+describe('what it ended with stays until it is read', () => {
+    it('also over another start, and goes when it is put away', async () => {
+        const { w, moves, host } = await found({}, () => {});
+        expect(moves.told()).toHaveLength(1);
+        const next = host(); await next.moves.takeUp();
+        expect(next.moves.told()).toHaveLength(1);
+        expect([next.moves.dismissTold('orbit'), next.moves.told(), w.told.size, next.moves.dismissTold('orbit')]).toEqual([true, [], 0, false]);
+    });
+    it('an agent that did not start again is named, after a move nobody cut too', async () => {
+        const { w, moves } = await found({}, (x) => { x.failStart = true; });
+        expect(moveToldItem(moves.told()[0]!, 'orbit').why).toContain('atlas did not start again: its CLI is missing. Start it from its lane.');
+        expect(w.path).toBe(NEW);
+        const plain = world(false); plain.w.failStart = true;
+        const first = plain.host().moves;
+        expect((await first.run('orbit', '/srv/other')).phase).toBe('done');
+        expect(moveToldItem(first.told()[0]!, 'orbit')).toMatchObject({ title: 'Workspace moved, but not all of it runs: orbit', answer: { options: [{ id: 'dismiss', label: 'Dismiss' }] } });
+    });
+    it('beside an unfinished copy it is in that notice', async () => {
+        const { item } = await found({ step: 'copying' }, (x) => { x.failStart = true; });
+        expect(item().why).toContain('atlas did not start again: its CLI is missing. Start it from its lane.');
+    });
+    it('ended a second time before the workspace was awake: the next start wakes it, and only then asks', async () => {
+        const { w, host } = world(false);
+        w.running = false; w.asleep = true; w.disk = new Map([[OLD, 3], [NEW, 1]]);
+        w.records.set('orbit', { workspaceId: 'orbit', source: OLD, target: NEW, destination: '/srv/other', method: 'copy', step: 'copying', agents: [{ id: 'a1', name: 'atlas', resume: true }], held: { processes: ['p1'] }, startedAt: 1, total: null });
+        const second = host('resume'); void second.moves.takeUp();
+        for (let i = 0; i < 50 && !second.dead(); i += 1) await tick();
+        expect([second.dead(), w.records.get('orbit')?.step]).toEqual([true, 'copying']);
+        const third = host(); await third.moves.takeUp();
+        expect([w.asleep, w.running, w.records.get('orbit')?.step, third.moves.cut()[0]?.what]).toEqual([false, true, 'cut', 'copy-left']);
+    });
+    it('cut before anything was copied, and somebody put files in that folder: they are not called an unfinished copy', async () => {
+        const { moves, w } = await found({ step: 'stopping' }, () => {});
+        expect([moves.cut(), w.disk.get(NEW), moves.told()[0]?.what]).toEqual([[], 3, 'stayed']);
+    });
+    it('counting what a copy holds is no move: nobody waits for it, and the notice is there at once', async () => {
+        let counted = () => {};
+        const { w, host } = await cutAt('copy', false);
+        w.slowSize = new Promise((r) => { counted = r; });
+        const next = host(), up = next.moves.takeUp();
+        await tick(); await tick();
+        expect([next.moves.running(), next.moves.cut()[0]?.what, cutMoveItem(next.moves.cut()[0]!, 'orbit').why]).toEqual([[], 'copy-left', `orbit runs from ${OLD}, as before. An unfinished copy is at ${NEW}.`]);
+        w.slowSize = null; counted(); await up;
+        expect(next.moves.cut()[0]?.left).toEqual({ files: 1, bytes: 10 });
+    });
+});
+
+describe('what a quit and an update can do', () => {
+    it('they know whether the moves they wait for can still be cancelled', async () => {
+        const { host } = world(false), { moves } = host(), seen: Record<string, boolean> = {};
+        moves.onChange((s) => { seen[s.phase] = moves.cancellable(); });
+        await moves.run('orbit', '/srv/other');
+        expect(seen).toMatchObject({ copying: true, verifying: true, switching: false, restarting: false });
+        expect(moves.cancellable()).toBe(false);
+    });
+    it('while an update waits, nothing that was cut off is begun again', async () => {
+        const { w, moves } = await found({ step: 'fixing' }, (x) => { x.away = ['/srv/work']; });
+        w.away = []; w.closing = 'Genie is about to restart.';
+        await moves.lookAgain();
+        expect([w.events, moves.cut()[0]?.what]).toEqual([[], 'missing']);
+        expect(await moves.answerCut('orbit', 'look')).toEqual({ ok: false, reason: 'Genie is about to restart.' });
+        expect(w.events).toEqual([]);
+    });
+    it('something breaks that nobody thought of: the record stays, and the notice offers to try again', async () => {
+        const { w, host } = world(false);
+        w.asleep = true; w.running = false; w.disk = new Map([[OLD, 3], [NEW, 3]]);
+        w.records.set('orbit', { workspaceId: 'orbit', source: OLD, target: NEW, destination: '/srv/other', method: 'copy', step: 'fixing', agents: [], held: { processes: [] }, startedAt: 1, total: null });
+        const next = host(); let broken = true;
+        next.moves.onChange(() => {});
+        w.events.push = ((...e: string[]) => { if (broken && e[0]?.startsWith('compare')) throw new Error('the disk said no'); return Array.prototype.push.apply(w.events, e); }) as never;
+        await next.moves.takeUp();
+        expect([w.records.size, cutMoveItem(next.moves.cut()[0]!, 'orbit')]).toEqual([1, expect.objectContaining({ title: 'Workspace move not finished: orbit', why: `Genie could not go on with this move: the disk said no. orbit was on its way from ${OLD} to ${NEW}.` })]);
+        broken = false;
+        await next.moves.answerCut('orbit', 'go'); await next.moves.settled('orbit'); await tick();
+        expect([w.path, next.moves.cut()]).toEqual([NEW, []]);
     });
 });
 

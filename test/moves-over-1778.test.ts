@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { hostSummaryOf, readHostSummary } from '../src/core/host-summary.js';
 import { MovesOver } from '../src/core/moves-over.js';
-import { cutMoveItem, type MoveRecord } from '../src/core/workspace-move.js';
+import { cutMoveItem, moveToldItem, type MoveRecord, type MoveTold } from '../src/core/workspace-move.js';
 import { installScreen } from '../src/core/install-screen.js';
 import { answerDeck } from '../src/main/deck-answer.js';
 import { MoveRecords } from '../src/main/workspace-move-records.js';
@@ -47,6 +47,25 @@ describe('an update waits for a move', () => {
         expect([await ended, await over.wait()]).toEqual([true, true]);
     });
 
+    it('the move can be cancelled from where it is waited for: then the update goes on, and that is offered only while the move can still be cancelled', async () => {
+        let moving = ['orbit'], can = true, said = 0; const asked: string[] = [];
+        const over = new MovesOver(() => moving, { possible: () => can, now: () => { asked.push('cancel'); } });
+        expect([over.canCancel(), over.cancel()], 'no update waits').toEqual([false, false]);
+        const waits = over.wait(() => { said += 1; });
+        expect(over.canCancel()).toBe(true);
+        over.changed();
+        expect(said, 'nothing new').toBe(1);
+        expect([over.cancel(), asked, await settled(waits)]).toEqual([true, ['cancel'], false]);
+        // Everything goes back to where it was: that takes a moment, and is not "too late to cancel".
+        can = false; over.changed();
+        expect([over.canCancel(), said, over.cancel(), asked]).toEqual(['asked', 2, false, ['cancel']]);
+        moving = []; over.changed();
+        expect(await waits).toBe(true);
+        over.release(); moving = ['orbit'];
+        void over.wait();
+        expect(over.canCancel(), 'a later wait, past the point').toBe(false);
+    });
+
     it('no move begins from then on, and one may again when the update came to nothing; its "Proceed now" does not count for the next', async () => {
         const over = new MovesOver(() => ['orbit']);
         expect(over.refusal()).toBeNull();
@@ -58,9 +77,14 @@ describe('an update waits for a move', () => {
     });
 });
 
-it('the window that waits says what it waits for and what both ways out do, never "120 seconds"', () => {
-    const screen = installScreen({ phase: 'installing', version: '2.0.0', installing: { step: 'waiting', agents: 1, left: 0, reason: 'upgrade', waiting: [], moving: ['orbit'], deadline: 0 } }, true);
-    expect(screen).toMatchObject({ forceLabel: 'Upgrade now', detail: 'Waiting until orbit is in its new folder. A big workspace can take a while. You can cancel the move in the workspace’s settings, or go on now: the move is then cut off, and Genie takes it up again when it starts.' });
+it.each([['upgrade', 'Upgrade now'], ['quit', 'Quit now']] as const)('the window that waits (%s) says what it waits for, that it has no limit, and what both ways out do, never "120 seconds"', (reason, now) => {
+    const at = (more: object) => installScreen({ phase: 'installing', version: '2.0.0', installing: { step: 'waiting', agents: 1, left: 0, reason, waiting: [], moving: ['orbit'], deadline: 0, ...more } }, true);
+    const waits = 'Waiting until orbit is in its new folder. This has no time limit: a big workspace can take a while.', cuts = `“${now}” cuts the move off and stops your agents without waiting for a safe point. Genie takes the move up again when it starts.`;
+    expect(at({ movesCancel: true })).toMatchObject({ forceLabel: now, cancelLabel: 'Cancel the move', detail: `${waits} “Cancel the move” leaves orbit where it was. ${cuts}` });
+    expect(at({ movesCancel: 'asked' })).toMatchObject({ forceLabel: now, cancelLabel: 'Cancel the move', cancelling: true, detail: `${waits} The move is being cancelled: orbit goes back to where it was. ${cuts}` });
+    expect(at({ movesCancel: false })?.detail).toBe(`${waits} The move can no longer be cancelled. ${cuts}`);
+    // An older host takes that press for "now", so it is not offered.
+    expect([at({})?.detail, at({})?.cancelLabel, at({ movesCancel: false })?.cancelLabel]).toEqual([`${waits} ${cuts}`, undefined, undefined]);
 });
 
 it('the summary says which workspaces move; a host that does not know the word says none', () => {
@@ -86,6 +110,15 @@ describe('the records on disk', () => {
         expect([existsSync(file), new MoveRecords(file).list()]).toEqual([false, []]);
     });
 
+    it('how a move ended is kept beside them until it is read, also when no move is left', () => {
+        const file = join(dir, 'moves.json'), told: MoveTold = { workspaceId: 'orbit', at: 7, what: 'moved', path: '/srv/other/orbit', cutOff: true, trashedTo: '/srv/work/.trash/genie-1/item', notes: ['atlas did not start again: gone.'] };
+        const first = new MoveRecords(file); first.put(record('orbit')); first.tell(told); first.drop('orbit');
+        const next = new MoveRecords(file);
+        expect([next.list(), next.told()]).toEqual([[], [told]]);
+        next.read('orbit'); next.read('orbit');
+        expect([existsSync(file), new MoveRecords(file).told()]).toEqual([false, []]);
+    });
+
     it('a file that is damaged, or holds something else, stops no start: what can be read is read, the rest is said', () => {
         const file = join(dir, 'moves.json'), said: string[] = [];
         writeFileSync(file, '{"half');
@@ -97,16 +130,23 @@ describe('the records on disk', () => {
 });
 
 describe('the notice’s answer', () => {
-    const item = cutMoveItem({ workspaceId: 'orbit', source: '/srv/work/orbit', target: '/srv/other/orbit', left: { files: 1, bytes: 10 }, at: 5 }, 'Orbit');
+    const item = cutMoveItem({ workspaceId: 'orbit', what: 'copy-left', source: '/srv/work/orbit', target: '/srv/other/orbit', left: { files: 1, bytes: 10 }, at: 5 }, 'Orbit');
     const press = (optionId: string, more: object) => answerDeck({ kind: 'deck.answer', item, optionId }, { deckItems: () => [item], ...more } as never);
     it('goes to the move it is about, with the answer that was pressed; a refusal is said, and so is a host that cannot move', async () => {
         const asked: string[] = [];
         const ports = (ok: boolean) => ({ cutMoves: { answerCut: async (id: string, answer: string) => { asked.push(`${id} ${answer}`); return ok ? { ok: true } : { ok: false, reason: 'It is in use.' }; } } });
-        for (const answer of ['again', 'remove', 'leave']) await press(answer, ports(true));
-        expect(asked).toEqual(['orbit again', 'orbit remove', 'orbit leave']);
+        for (const answer of ['again', 'remove', 'leave', 'go', 'look']) await press(answer, ports(true));
+        expect(asked).toEqual(['orbit again', 'orbit remove', 'orbit leave', 'orbit go', 'orbit look']);
         await expect(press('remove', ports(false))).rejects.toThrow('It is in use.');
         await expect(press('remove', {})).rejects.toThrow(/cannot move/);
         await expect(press('something else', ports(true))).rejects.toThrow();
+    });
+    it('how a move ended is put away by its own button', async () => {
+        const ended = moveToldItem({ workspaceId: 'orbit', at: 1, what: 'stayed', path: '/srv/work/orbit', cutOff: true, notes: [] }, 'Orbit'), read: string[] = [];
+        const put = (there: boolean) => answerDeck({ kind: 'deck.answer', item: ended, optionId: 'dismiss' }, { deckItems: () => [ended], cutMoves: { dismissTold: (id: string) => { read.push(id); return there; } } } as never);
+        await put(true);
+        expect(read).toEqual(['orbit']);
+        await expect(put(false)).rejects.toThrow();
     });
 });
 
@@ -115,6 +155,11 @@ it('genie-host waits for the moves before the agents, counts them against its id
     // Nothing is held while only a move is waited for, and nothing at all when the update is called off then.
     expect(host).toMatch(/movesOver\.wait\([^;]*; \}\)\.then\(\(goesOn\) => \{ if \(!goesOn\) return \{ interrupted: \[\], forced: false, timedOut: false \}; updateHold\.begin\(reason\); holdWaiting\(\); return agentShutdown\.begin\(reason, progress\); \}\)/);
     expect(host).toContain('refusal: () => movesOver.refusal()');
+    // From the waiting screen and from the launcher's window; an older host knows no such word and would go on at once.
+    expect(host).toContain("force: (how) => { if (how === 'cancel-moves') return movesOver.cancel(); movesOver.force(); return agentShutdown.force(); }");
+    expect(host).toContain('safeMode: safeNow, records: new MoveRecords');
+    expect(host).toMatch(/setInterval\(\(\) => \{ void workspaceMoves\.lookAgain\(\); \}, [0-9_]+\)\.unref\(\)/);
+    expect(host).toMatch(/\.\.\.cutMoves\(\), \.\.\.movesTold\(\)/);
     expect(host.match(/own\.inbox\.startIsOver\(\); void workspaceMoves\.takeUp\(\);/g)).toHaveLength(2);
     expect(host).toContain('workspaceMoves.onRunning(() => { movesOver.changed(); pokeSummary(); });');
 });
