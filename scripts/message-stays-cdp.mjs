@@ -333,6 +333,7 @@ try {
     const back = await until(() => p.evaluate((at, a, b) => { const f = document.querySelector(at.field), text = f?.value ?? f?.textContent ?? ''; return text.includes(a) && text.includes(b) && !document.querySelector(`${at.chat} [data-chat-send-state="refused"]`) ? text : null; }, rook, refused, since), 5_000, 100);
     check(Boolean(back), '3-refused-edit-puts-it-in-the-box-and-keeps-what-was-typed', back);
     await picture('3-refused-edited');
+    await p.evaluate((s) => { document.querySelector(s)?.focus(); document.execCommand('selectAll'); document.execCommand('delete'); return true; }, rook.field);
     await p.size(1440, 900); await sleep(800);
     await go(p, `#genie://agent/${BOLT}?tab=stream`); await sleep(800);
 
@@ -362,15 +363,16 @@ try {
     await p.evaluate(look, early, atlas);
     check(await press(p, atlas, 'send-again'), '4-CONTROL-send-again-is-pressed');
     check(Boolean(await until(async () => / row$/.test(await last(p)) && reached(early) === 1, 30_000, 200)), '4-sent-again-it-arrives-once', { log: await logOf(p), times: reached(early) });
-    await go(p, `#genie://agent/${BOLT}?tab=stream`); await sleep(800);
-    await send(p, no, bolt);
+    // Refused by rook: its provider takes no command it did not offer.
+    await go(p, `#genie://agent/${ROOK}?tab=stream`); await sleep(800);
+    await send(p, no, rook);
     check(Boolean(await until(async () => (await last(p)).includes('refused'), 20_000, 200)), '4-CONTROL-refused', await logOf(p));
-    check(await reload(p, bolt), '4-CONTROL-the-page-is-there-once-more');
-    const kept = await until(async () => { const now = await standing(p, no, bolt); return now?.rows === 1 ? now : null; }, 20_000, 200);
+    check(await reload(p, rook), '4-CONTROL-the-page-is-there-once-more');
+    const kept = await until(async () => { const now = await standing(p, no, rook); return now?.rows === 1 ? now : null; }, 20_000, 200);
     check(kept?.state === 'refused' && (kept.says ?? '').includes('was not sent') && !kept.box, '4-loaded-again-a-refused-one-stands-there-with-its-reason', kept);
     await picture('4-loaded-again-after-a-refusal');
-    await press(p, bolt, 'remove-send');
-    check(await reload(p, bolt) && (await sleep(2_000), (await standing(p, no, bolt))?.rows === 0), '4-removed-it-does-not-come-back', await standing(p, no, bolt));
+    await press(p, rook, 'remove-send');
+    check(await reload(p, rook) && (await sleep(2_000), (await standing(p, no, rook))?.rows === 0), '4-removed-it-does-not-come-back', await standing(p, no, rook));
     await inFront(g.host.port, p, say);
 
     // 5. FROM ANOTHER COMPUTER: as it is; the link lost before the answer; and no link at all.
@@ -416,7 +418,8 @@ try {
     g.relay.hold('answers');
     await send(remote, mid, bolt);
     check(Boolean(await until(() => reached(mid) === 1, 20_000, 200)), '5-CONTROL-the-host-had-it-and-its-answer-did-not-come', await last(remote));
-    const again5 = await reload(remote, bolt, () => { g.relay.drop(); void g.allow().catch(() => false); });
+    // Its link went with the page: what waited for it goes nowhere, and the new page's is carried.
+    const again5 = await reload(remote, bolt, () => { g.relay.release(); void g.allow().catch(() => false); });
     check(again5, '5-CONTROL-the-page-is-there-again');
     const settled = await until(async () => { const now = await standing(remote, mid, bolt); return now?.rows === 1 && now.state === 'row' ? now : null; }, 60_000, 200);
     check(Boolean(settled) && !settled.box, '5-loaded-again-before-the-answer-the-hosts-row-is-the-one', settled ?? await standing(remote, mid, bolt));
@@ -424,9 +427,10 @@ try {
     check(reached(mid) === 1, '5-and-the-agent-has-it-once', reached(mid));
     await picture('5-loaded-again-before-the-answer', remote);
     const edited = '/nosuch from another computer';
-    await send(remote, edited, bolt);
+    await go(remote, `#genie://agent/${ROOK}?tab=stream`); await sleep(1_500);
+    await send(remote, edited, rook);
     check(Boolean(await until(async () => (await last(remote)).includes('refused'), 20_000, 200)), '5-CONTROL-refused', await logOf(remote));
-    await editAndReload(remote, '5', edited, bolt, () => { void g.allow().catch(() => false); });
+    await editAndReload(remote, '5', edited, rook, () => { void g.allow().catch(() => false); });
     await picture('5-loaded-again-while-edited', remote);
 
     // 6. A PHONE.
@@ -444,6 +448,9 @@ try {
         const again = await phone.evaluate((s) => document.querySelector(s)?.value ?? null, ON_PHONE.field);
         check(again === '', '6-the-phones-box-is-empty', again);
         const refusedThere = '/nosuch from the phone';
+        await phone.evaluate(() => { document.querySelector('[data-action="back"]')?.click(); return true; });
+        check(Boolean(await until(() => phone.evaluate((s) => { const b = document.querySelector(s); if (!b) return false; b.click(); return true; }, `[data-mobile-agent="${ROOK}"]`), 30_000, 500)), '6-CONTROL-the-agent-that-refuses-it');
+        await sleep(1_500);
         await send(phone, refusedThere, ON_PHONE);
         check(Boolean(await until(async () => (await last(phone)).includes('refused'), 20_000, 200)), '6-CONTROL-refused', await logOf(phone));
         check(await reload(phone, ON_PHONE), '6-CONTROL-the-page-is-there-again');

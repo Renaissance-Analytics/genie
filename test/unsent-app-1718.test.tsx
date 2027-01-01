@@ -27,7 +27,7 @@ vi.mock('@particle-academy/react-fancy', async (original) => ({
 const other = vi.hoisted(() => ({ sends: null as unknown }));
 vi.mock('../src/renderer/use-unsent.js', async (real) => {
     const own = await real<typeof import('../src/renderer/use-unsent.js')>();
-    return { useUnsent: ((machine, onKept) => { const here = own.useUnsent(machine, onKept); return other.sends ? { ...here, sends: other.sends as typeof here.sends } : here; }) as typeof own.useUnsent };
+    return { ...own, useUnsent: ((machine, onKept) => { const here = own.useUnsent(machine, onKept); return other.sends ? { ...here, sends: other.sends as typeof here.sends } : here; }) as typeof own.useUnsent };
 });
 const { App } = await import('../src/renderer/App.js');
 registerAppIcons();
