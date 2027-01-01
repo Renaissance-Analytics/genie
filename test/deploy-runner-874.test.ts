@@ -83,7 +83,7 @@ function world(setup: Setup = {}) {
     const audit = new DeployAudit(auditFile, { knownSecrets: () => [], now: () => clock.now });
     const ended: [string, DeployItem][] = [], log: string[] = [];
     const ports: RunnerPorts = {
-        sessions, accounts, targets, audit, adapter: () => adapter, newestCommit: async () => ({ ok: true, commit: 'c-2' }), rules: { rulesFor: () => rulesFrom([AGAIN, setup.rules]) },
+        sessions, accounts, targets, audit, adapter: () => adapter, newestCommit: async () => ({ ok: true, commit: 'c-2' }), keys: { look: async () => undefined, letPass: () => undefined }, rules: { rulesFor: () => rulesFrom([AGAIN, setup.rules]) },
         file: join(dir, 'items.json'), changed: () => undefined, ended: (item, how) => { ended.push([how, item]); }, log: (line) => { log.push(line); }, now: () => clock.now,
         wait: async (ms) => { clock.now += ms; }, ...setup.ports,
     };
@@ -151,6 +151,44 @@ describe('from a want to what waits', () => {
         newest = { ok: false, why: 'unreachable', reason: 'x' };
         await runner.propose(ask({ kind: 'be', spec: { ...want.spec, repo: { ...want.spec.repo, commit: 'c-of-the-asker' } } }));
         expect(seen).toEqual(['c-9', null]);
+    });
+
+    describe('what looks like a key in the commit (Tynn #876)', () => {
+        const at = (own: boolean) => ({ looked: true, found: [{ file: 'config/live.yml', line: 3, what: 'a DigitalOcean token', mark: 'm', own }] }) as const;
+        it('a deploy that would go alone waits; the person lets it go, and what they let pass is kept', async () => {
+            const asked: unknown[] = [], passed: unknown[] = [];
+            const w = world({ ports: { keys: { look: async ({ own: _own, ...of }) => { asked.push(of); return at(false); }, letPass: (ws, keys) => { passed.push([ws, keys]); } } } }), { runner, id, item } = await waiting(w, again('c-2'));
+            expect(item()).toMatchObject({ state: 'waiting', why: 'It holds what looks like a key.', first: [] });
+            expect([w.cloud.sent, passed, asked]).toEqual([[], [], [{ workspaceId: 'ws-1', url: 'https://git.example/shop', commit: 'c-2' }]]);
+            expect(runner.approve(id, person)).toEqual({ ok: true });
+            await runner.quiet('tgt-1');
+            expect([w.cloud.sent, passed]).toEqual([['/deploy/shop'], [['ws-1', at(false)]]]);
+        });
+
+        it('the sign-in in use: no press sends it, and the plan says where it stands', async () => {
+            const w = world({ ports: { keys: { look: async () => at(true), letPass: () => undefined } } }), { runner, id, item } = await waiting(w, again('c-2'));
+            expect(item()!.first).toEqual([{ what: 'The sign-in Genie uses here stands in config/live.yml, line 3. Take it out, end it at the provider and connect the account again.', pageUrl: 'x' }]);
+            runner.approve(id, person);
+            await runner.quiet('tgt-1');
+            expect([w.cloud.sent, item()?.state]).toEqual([[], 'waiting']);
+        });
+
+        it('one that came in after the person approved stops it', async () => {
+            let now: ReturnType<typeof at> | undefined;
+            const w = world({ rules: { deeds: { again: 'ask' } }, ports: { keys: { look: async () => now, letPass: () => undefined } } }), { runner, id } = await waiting(w, again('c-2'));
+            now = at(false);
+            runner.approve(id, person);
+            await runner.quiet('tgt-1');
+            expect([w.cloud.sent, runner.items().map((i) => i.state)]).toEqual([[], ['waiting']]);
+        });
+
+        it('an older version that goes live again and a deletion send nothing new, so nothing is looked through', async () => {
+            let looks = 0;
+            const w = world({ ports: { keys: { look: async () => { looks++; return undefined; }, letPass: () => undefined } } }), runner = await w.start();
+            await runner.propose(ask({ kind: 'go-back', deployId: 'd-1' }, person));
+            await runner.propose(ask({ kind: 'destroy', refs: [APP] }, person));
+            expect(looks).toBe(0);
+        });
     });
 
     it('a branch the provider names by https is read where the person reaches with a key', async () => {

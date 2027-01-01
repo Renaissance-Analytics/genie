@@ -139,18 +139,21 @@ interface SurfaceProps {
 function Header({ title, children }: { title: string; children?: React.ReactNode }) {
     return (
         <div data-view-header="" className="flex h-14 shrink-0 items-center gap-4 border-b border-[var(--border-1)] pl-7 pr-5">
-            <h1 className="text-lg font-semibold tracking-tight">{title}</h1>
+            <h1 className="shrink-0 text-lg font-semibold tracking-tight">{title}</h1>
             {children}
         </div>
     );
 }
+
+/** WHERE THERE IS LITTLE ROOM THE NAME GIVES WAY, NEVER THE BUTTON (Tynn #1676): the row of an Add, and its button, whole and on one line. */
+const ADD_ROW = 'flex min-w-0 items-center gap-2', ADD_BUTTON = 'shrink-0 whitespace-nowrap rounded-lg border border-[var(--border-1)] px-2.5 py-1 text-[13px] disabled:opacity-50';
 
 /** Which workspace an Add goes into: a select when there are several, nothing when there is one, a reason when none. */
 function WorkspacePick({ workspaces, name }: { workspaces: readonly { id: string; path: string; name?: string | undefined }[]; name: string }) {
     if (workspaces.length === 0) return <span className="text-xs text-[var(--fg-3)]">Add a workspace first</span>;
     if (workspaces.length === 1) return <input type="hidden" name={name} value={workspaces[0]!.id} />;
     return (
-        <select name={name} defaultValue={workspaces[0]!.id} aria-label="Workspace" className="rounded-md border border-[var(--border-1)] bg-[var(--bg-1)] px-2 py-1 text-sm">
+        <select name={name} defaultValue={workspaces[0]!.id} aria-label="Workspace" className="min-w-0 truncate rounded-md border border-[var(--border-1)] bg-[var(--bg-1)] px-2 py-1 text-sm">
             {workspaces.map((w) => <option key={w.id} value={w.id}>{workspaceLabel(workspaces, w.id)}</option>)}
         </select>
     );
@@ -383,9 +386,9 @@ export function FlowsSurface({ data, onAction, workspaces = [] }: SurfaceProps) 
         <div data-surface="flows" className="flex h-full min-h-0 flex-col">
             <Header title="Flows">
                 <Acts><ActForm
-                    as="flows.newFlow" onAction={onAction} className="ml-auto flex items-center gap-2"
+                    as="flows.newFlow" onAction={onAction} className={`ml-auto ${ADD_ROW}`}
                     ask={(form) => { const w = pickedWorkspace(form, workspaces, 'workspace'); return w ? { kind: 'flows.newFlow', workspaceId: w.id } : null; }}
-                    send={{ size: 'xs', disabled: workspaces.length === 0, className: 'rounded-lg border border-[var(--border-1)] px-2.5 py-1 text-[13px] disabled:opacity-50', children: 'Add a flow' }}
+                    send={{ size: 'xs', disabled: workspaces.length === 0, className: ADD_BUTTON, children: 'Add a flow' }}
                 >
                     <WorkspacePick workspaces={workspaces} name="workspace" />
                 </ActForm></Acts>
@@ -629,9 +632,9 @@ export function HostingSurface({ data, onAction, onNavigate, adding: asked, onCl
         <div data-surface="hosting" className="flex h-full min-h-0 flex-col">
             <Header title="Hosting">
                 {guest === undefined ? <ActForm
-                    as="hosting.addSite" onAction={onAction} className="ml-auto flex items-center gap-2"
+                    as="hosting.addSite" onAction={onAction} className={`ml-auto ${ADD_ROW}`}
                     ask={(form) => { const w = pickedWorkspace(form, workspaces, 'workspace'); return w ? { kind: 'hosting.addSite', workspaceId: w.id, repoPath: w.path } : null; }}
-                    send={{ size: 'xs', disabled: workspaces.length === 0, className: 'rounded-lg border border-[var(--border-1)] px-2.5 py-1 text-[13px] disabled:opacity-50', children: 'Add a site' }}
+                    send={{ size: 'xs', disabled: workspaces.length === 0, className: ADD_BUTTON, children: 'Add a site' }}
                 >
                     <WorkspacePick workspaces={workspaces} name="workspace" />
                 </ActForm> : null}
@@ -725,7 +728,7 @@ function FrontDoorLines({ frontDoor, onAction }: { frontDoor: FrontDoorStatus; o
             );
         }
         return (
-            <div data-frontdoor-line="off" className="px-5 py-2 text-sm text-[var(--fg-3)]">
+            <div data-frontdoor-line="off" className="px-5 py-2 text-sm text-[var(--fg-3)] [overflow-wrap:anywhere]">
                 {frontDoor.reason}
                 {frontDoor.detail ? <details className="text-xs"><summary className="cursor-pointer">Details</summary><p className="break-all font-mono">{frontDoor.detail}</p></details> : null}
             </div>
@@ -1082,9 +1085,9 @@ function ServicesPanel({ services, workspaces, onAction, onNavigate }: { service
                 </p>
             ) : null}
             <Acts><ActForm
-                as="services.add" onAction={onAction} className="flex items-center gap-2 px-5 py-2"
+                as="services.add" onAction={onAction} className={`${ADD_ROW} px-5 py-2`}
                 ask={(form) => { const w = pickedWorkspace(form, workspaces, 'workspace'); return w ? { kind: 'services.add', workspaceId: w.id } : null; }}
-                send={{ size: 'xs', disabled: workspaces.length === 0, className: 'rounded-lg border border-[var(--border-1)] px-2.5 py-1 text-[13px] disabled:opacity-50', children: 'Add an engine' }}
+                send={{ size: 'xs', disabled: workspaces.length === 0, className: ADD_BUTTON, children: 'Add an engine' }}
             >
                 <WorkspacePick workspaces={workspaces} name="workspace" />
             </ActForm></Acts>
@@ -1109,9 +1112,9 @@ function ServicesPanel({ services, workspaces, onAction, onNavigate }: { service
                         };
                         return (
                             <li key={i.id} data-service={i.id} data-service-status={status} data-active={i.active ? 'true' : 'false'} className="flex flex-col gap-1 px-5 py-2">
-                                <div className="flex items-center gap-2.5">
-                                    <span className="text-sm font-medium">{engineName(i)}</span>
-                                    <Badge variant="soft" size="sm">{scope.kind === 'shared' ? 'shared' : workspaceLabel(workspaces, scope.workspaceId)}</Badge>
+                                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                                    <span title={engineName(i)} className="min-w-0 max-w-full truncate text-sm font-medium">{engineName(i)}</span>
+                                    <Badge variant="soft" size="sm" className="min-w-0 max-w-full"><span className="min-w-0 truncate" title={scope.kind === 'shared' ? undefined : workspaceLabel(workspaces, scope.workspaceId)}>{scope.kind === 'shared' ? 'shared' : workspaceLabel(workspaces, scope.workspaceId)}</span></Badge>
                                     {/* Said on the badge, not on a line of its own, and in one word, no wider than what stood there: the rows below must
                                         not move while it is read (Tynn #1629). */}
                                     {reading
@@ -1119,7 +1122,7 @@ function ServicesPanel({ services, workspaces, onAction, onNavigate }: { service
                                         : <Badge variant="soft" size="sm" className="min-w-16 justify-center">{status === 'docker-not-running' ? 'Docker is not running' : status === 'unknown' ? 'state unknown' : status}</Badge>}
                                     {i.active ? <Badge variant="soft" size="sm">active</Badge> : null}
                                     <span className="font-mono text-xs text-[var(--fg-4)]">127.0.0.1:{i.publishedPort}</span>
-                                    {i.engine === 'custom' && i.image ? <span className="min-w-0 truncate font-mono text-xs text-[var(--fg-4)]">{i.image}</span> : null}
+                                    {i.engine === 'custom' && i.image ? <span title={i.image} className="min-w-0 truncate font-mono text-xs text-[var(--fg-4)]">{i.image}</span> : null}
                                     <HeldLine className="-ml-2.5 min-w-0 flex-1 self-stretch" asks={asksOf(acts)} />
                                     <Acts><span className="ml-auto flex shrink-0 items-center gap-1.5">
                                         {acts.primary.map((a) => <RowIconButton key={a.id} action={a} onRun={run} loading={reading && (a.id === 'start' || a.id === 'stop')} {...(a.id === 'open-inbox' ? { 'data-open-inbox': inbox ?? '' } : {})} />)}

@@ -34,6 +34,10 @@ export const START_WHYS: readonly StartWhy[] = [
     'cli-update', 'workspace-move',
 ];
 
+/** Asked for from outside: the person, or work that came for it. Every other reason is Genie's own, and gives way to a Stop (Tynn #1542). */
+const ASKED_FOR: ReadonlySet<StartWhy> = new Set<StartWhy>(['start', 'restart', 'fresh', 'new-driver']);
+export const askedFor = (why: StartWhy = 'start'): boolean => ASKED_FOR.has(why);
+
 /** A reason read off the wire: one of ours, or `start`. */
 export function startWhyOf(value: unknown): StartWhy {
     return typeof value === 'string' && (START_WHYS as readonly string[]).includes(value) ? (value as StartWhy) : 'start';

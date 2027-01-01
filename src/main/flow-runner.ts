@@ -9,6 +9,7 @@ import { wholeReplies } from '../core/whole-replies.js';
 import { genieExecutors, type FlowPorts, type PromptDelivery, type PromptHooks, type PromptOptions } from './flow-executors.js';
 import { importFlowDocument } from './flow-kinds.js';
 import type { RunControl, RunResult } from './flow-scheduler.js';
+import { isNudgeSender } from './scheduled-nudge.js';
 import type { FileFired, FlowRecord, FlowRunStep, MailFired, Schedule } from './flow-store.js';
 import type { ProcessStatus, ProcessSupervisor } from './process-supervisor.js';
 
@@ -449,8 +450,9 @@ export function deliverKeptOnNextRun(sessions: AgentSessionsPort): () => void {
         if (sessions.session(agentId)?.running !== true) { running.delete(agentId); return; }
         if (running.has(agentId)) return;
         running.add(agentId);
+        // A schedule's too, kept while the person had it stopped (Tynn #1771).
         // A delivery that fails leaves what is owed owed: the next run, or the person's Restart, sends it.
-        void deliverKept(agentId, isFlowSender).catch(() => {});
+        void deliverKept(agentId, (by) => isFlowSender(by) || isNudgeSender(by)).catch(() => {});
     });
 }
 

@@ -35,6 +35,8 @@ export interface PersonalFeatureServices {
     agentAddresses(): ReadonlyArray<{ address: string; agentId: string; name: string }>;
     resolveAddress(address: string): Resolution;
     mailRefusal(address: string): string | null;
+    /** The person writes to this agent themselves (Tynn #1771): one they had stopped may start for it. Returned: as it was, when nothing was sent. */
+    personWrites?(agentId: string): () => void;
     workspaceIds(): readonly string[];
     pluginsRefresh(): Promise<void>;
 }
@@ -315,7 +317,8 @@ export async function applyPersonalFeatureAction(services: PersonalFeatureServic
             const refusal = hostPathRefusal(origin, action.attachments ?? []);
             if (refusal !== null) throw new Error(refusal);
             // One unreadable or executable path fails the whole send; the store says which (§6.4).
-            await services.inbox.send({ from: HUMAN, to: target.id, text: action.text, ...(action.attachments && action.attachments.length > 0 ? { attachments: action.attachments } : {}) });
+            const undo = services.personWrites?.(target.id);
+            try { await services.inbox.send({ from: HUMAN, to: target.id, text: action.text, ...(action.attachments && action.attachments.length > 0 ? { attachments: action.attachments } : {}) }); } catch (error) { undo?.(); throw error; }
             break;
         }
         // THE AGENTINBOX FLYOUT (beta.33 item 19). A thread's history, by its key or by a message in it (a chat's mail row).
