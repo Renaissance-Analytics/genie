@@ -36,15 +36,21 @@ function hostWith(first: DeckItem[]) {
     let yes: (d: FeatureData) => void = () => {}, no: (e: Error) => void = () => {};
     let link: LocalProtocolState = { phase: 'ready', reason: null, revision: 0 };
     const heard = new Set<() => void>();
+    let act_: NonNullable<Parameters<NonNullable<GenieBridge['onAction']>>[0]> = () => {};
+    /** The terminals that run, with what each has printed. */
+    const terminals = new Map<string, string>();
     const is = (next: Partial<LocalProtocolState>) => { link = { ...link, ...next }; for (const l of [...heard]) l(); };
     const bridge = {
         localProtocol: { state: () => link, onState: (l: () => void) => { heard.add(l); return () => { heard.delete(l); }; }, retry: () => {} },
         snapshot: async () => estate(first), subscribe: (l: typeof push) => { push = l; return () => {}; },
-        agentDetail: () => new Promise(() => {}), subscribeAgent: () => () => {}, workspaces: quiet(), agents: quiet(), files: NO_FILES, terminals: NO_TERMINALS, updates: NO_UPDATES,
+        agentDetail: () => new Promise(() => {}), subscribeAgent: () => () => {}, workspaces: quiet(), agents: quiet(), files: NO_FILES, updates: NO_UPDATES,
+        terminals: { ...NO_TERMINALS, list: async () => [...terminals].map(([id]) => ({ id, pid: 1, shell: 'bash' })), attach: async (_w: string | null, id: string) => (terminals.has(id) ? { id, pid: 1, shell: 'bash', scrollback: terminals.get(id)! } : null) },
+        onAction: (l: typeof act_) => { act_ = l; return () => {}; },
         features: { ...NO_FEATURES, snapshot: () => new Promise<FeatureData>((a, b) => { yes = a; no = b; }), subscribe: (l: typeof tell) => { tell = l; return () => {}; }, act: () => new Promise(() => {}) },
     } as unknown as GenieBridge;
     return {
-        bridge,
+        bridge, terminals,
+        terminalAsks: (terminalId: string, agentName: string, forPerson = false) => act(async () => { act_({ agentId: null, kind: 'terminal-needs-you', workspaceId: 'ws_1', terminalId, agentName, forPerson }); }),
         items: (next: DeckItem[]) => act(async () => { push(estate(next)); }),
         settings: (d: FeatureData) => act(async () => { yes(d); }),
         refuse: () => act(async () => { no(new Error('the settings cannot be read')); }),
@@ -171,6 +177,26 @@ describe('a small notice pops up no more than a card does', () => {
         await host.turned(false);
         await host.items([question, asks(1), { ...question, id: 'q_8', title: 'Which words?' }]);
         expect(small().join()).toContain('Which words?');
+    });
+
+    it('a terminal that needs the person waits too, and is said when Do Not Disturb goes off if it still does', async () => {
+        const host = hostWith([]);
+        await open(host);
+        await host.settings(dnd(true));
+        const ASKS = 'Publishing…' + String.fromCharCode(10) + 'Enter one-time password: ';
+        for (const [id, name, forPerson] of [['t_waits', 'atlas', false], ['t_answered', 'birch', false], ['t_closed', 'cedar', true], ['t_login', 'elm', true]] as const) {
+            host.terminals.set(id, ASKS);
+            await host.terminalAsks(id, name, forPerson);
+        }
+        expect(small()).toEqual([]);
+        // One was answered and goes on, one is closed, and one that was opened for the person prints nothing that asks.
+        host.terminals.set('t_answered', ASKS + '123456' + String.fromCharCode(10) + 'x'.repeat(500)); host.terminals.delete('t_closed'); host.terminals.set('t_login', 'Open this page to sign in.');
+        await host.turned(false);
+        await act(async () => { await new Promise((r) => { setTimeout(r, 10); }); });
+        expect(small().map((t) => /([a-z]+) needs you in a terminal/.exec(t)?.[1]).sort()).toEqual(['atlas', 'elm']);
+        // CONTROL: off, it is said at once.
+        await host.terminalAsks('t_waits', 'fir');
+        expect(small().join()).toContain('fir needs you in a terminal');
     });
 
     it('not while the settings are waited for', async () => {
