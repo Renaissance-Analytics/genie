@@ -205,8 +205,10 @@ describe('what the window is given, and where it says it', () => {
         (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
         const root = createRoot(box);
         act(() => { root.render(<AccountsChip view={view} offer={null} now={NOW} onSwitch={() => {}} onAccountsAct={async () => ({ ok: true })} />); });
-        expect(document.body.innerHTML).toContain(`Harbour is out until ${TOKYO}.`);
-        expect(document.body.innerHTML).not.toContain(HOST);
+        // A no-break space reads back from a page as its name.
+        const drawn = document.body.innerHTML.replaceAll('&nbsp;', String.fromCharCode(160));
+        expect(drawn).toContain(`Harbour is out until ${TOKYO}.`);
+        expect(drawn).not.toContain(HOST);
         act(() => root.unmount()); box.remove();
     });
 
