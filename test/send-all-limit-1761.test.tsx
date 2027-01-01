@@ -4,6 +4,7 @@ import { chatContext, type ChatDetail } from '../src/core/chat-view.js';
 import { limitWords } from '../src/core/limit-words.js';
 import type { GateView } from '../src/core/rate-limit-gate.js';
 import { ChatFlyout } from '../src/renderer/components/ChatFlyout.js';
+import { markupText } from './helpers/markup-text.js';
 
 /**
  * SEND ALL SAYS WHAT THE MESSAGES WAIT FOR (Tynn #1761): of an agent held by its provider's limit it said "waiting behind the
@@ -23,7 +24,7 @@ const shown = (detail: ChatDetail, messages: { delivered: boolean; queued?: true
         messages: messages.map((m, i) => ({ id: `m${i + 1}`, who: 'you' as const, from: 'you', text: i === 0 ? 'first kept' : 'second kept', promptId: `p${i + 1}`, at: i + 1, ...m })),
     }} />);
     const bar = html.slice(html.indexOf('data-send-all-progress'));
-    return { page: html, bar: bar.slice(0, bar.indexOf('</div>')).replace(/<[^>]+>/g, ' ').replace(/ +/g, ' ') };
+    return { page: html, bar: markupText(`<div ${bar.slice(0, bar.indexOf('</div>'))}</div>`, ' ').replace(/ +/g, ' ') };
 };
 const until = Date.now() + 3 * 3_600_000, WAIT = [{ delivered: false, queued: true as const }, { delivered: false, queued: true as const }];
 

@@ -56,6 +56,6 @@ export function sendAllWords(state: SendAllState): string {
 /** One message's result, in words. `held`: SendAllState's. */
 export function sendAllResultWords(result: SendAllResult, held?: string): string {
     if (result.outcome === 'sent') return 'Sent';
-    if (result.outcome === 'waiting') return held ? `Waiting: ${held}` : 'Waiting behind the current turn';
-    return `Not sent: ${result.reason}`;
+    if (result.outcome === 'failed') return `Not sent: ${result.reason}`;
+    return held ? `Waiting: ${held}` : 'Waiting behind the current turn';
 }
