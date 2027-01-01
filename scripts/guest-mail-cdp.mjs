@@ -152,7 +152,7 @@ try {
     check(shut.ok !== true && /permission, not liveness/.test(words(shut)), '4f-a-closed-agent-refuses', words(shut));
     check(!(await mailOf(HERS.planner)).some((m) => m.text.includes('not ticked')), '4g-neither-arrived');
     await g.host.page.shot(join(OUT, '4-the-person-at-the-machine.png'));
-    const chatSays = (p) => until(() => p.evaluate(() => (/helper@sample-project@Visiting Person → planner/.test(document.body.innerText) && /planner → helper@sample-project@Visiting Person/.test(document.body.innerText)) || null), 20_000);
+    const chatSays = (p) => until(() => p.evaluate(() => (/helper@sample-project@Visiting Person → planner/.test(document.body.textContent) && /planner → helper@sample-project@Visiting Person/.test(document.body.textContent)) || null), 20_000);
     // The window of a one-workspace link opens on the planner's chat, as the machine it is on tells it. Mail between agents is one line there, and a press shows who wrote to whom (Tynn #1772).
     const opened = await until(() => remote.evaluate(() => { const lines = [...document.querySelectorAll('[data-action="mail-line"]')]; for (const line of lines) if (line.getAttribute('aria-expanded') === 'false') line.click(); return lines.length > 0 && lines.every((line) => line.getAttribute('aria-expanded') === 'true') || null; }), 20_000);
     check(opened === true, '4h-CONTROL-the-mail-line-opens');

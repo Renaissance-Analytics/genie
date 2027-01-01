@@ -85,17 +85,17 @@ it('a person who scrolls up a part of the way stays there too, in a long chat an
         expect(el.scrollTop, `${n} messages`).toBe(to);
     }
 });
-/** A chat before and after one new picture: so many mails come in above the message just sent, with `under` rows between them. */
-const mail = (n: number) => ({ id: `m${n}`, who: 'mail', from: 'wren → atlas', text: 'a mail', delivered: true, at: 1_000 * n, mailId: `m${n}` });
+/** A chat before and after one new picture: so many lines (steps of the agent's; mail is one line, Tynn #1772) come in above the message just sent, with `under` rows between them. */
+const step = (n: number) => ({ id: `m${n}`, who: 'thinking', from: 'atlas', text: 'a step', delivered: true, at: 1_000 * n });
 const own = { id: 'own', who: 'you', from: 'you', text: 'my message', delivered: false, at: 999_000 };
-const mailComes = (n: number, under: number, full: boolean) => {
-    const said = rows(1, 10), old = Array.from({ length: 45 }, (_, i) => mail(100 + i)), come = Array.from({ length: n }, (_, i) => mail(200 + i)), last = rows(300, under);
+const stepsCome = (n: number, under: number, full: boolean) => {
+    const said = rows(1, 10), old = Array.from({ length: 45 }, (_, i) => step(100 + i)), come = Array.from({ length: n }, (_, i) => step(200 + i)), last = rows(300, under);
     return { before: [...said, ...old, ...last, own], after: [...said, ...(full ? old.slice(n) : old), ...come, ...last, own] };
 };
 for (const full of [true, false]) for (const under of [0, 15]) for (const n of [1, 9, 40]) {
-    const what = `${n} mails in one picture, ${under} rows between them and the message just sent, ${full ? 'as many old ones go' : 'none goes'}`;
+    const what = `${n} steps in one picture, ${under} rows between them and the message just sent, ${full ? 'as many old ones go' : 'none goes'}`;
     it(`${what}: a chat at its end stays there`, () => {
-        const { before, after } = mailComes(n, under, full);
+        const { before, after } = stepsCome(n, under, full);
         show(before);
         const el = scroller();
         el.scrollTop = el.scrollHeight; moved(el);
@@ -110,7 +110,7 @@ for (const full of [true, false]) for (const under of [0, 15]) for (const n of [
         expect(el.scrollTop, 'and goes on to follow').toBe((after.length + 1) * HIGH - VIEW);
     });
     it(`${what}: CONTROL, a person who scrolled up stays where they are`, () => {
-        const { before, after } = mailComes(n, under, full);
+        const { before, after } = stepsCome(n, under, full);
         show(before);
         const el = scroller();
         el.scrollTop = el.scrollHeight; moved(el);

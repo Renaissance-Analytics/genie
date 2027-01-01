@@ -62,10 +62,10 @@ export function ChatMailLine({ id, mails, agentId, onOpenMail, onHold = (draw) =
 function MailEntry({ m, agentId, onOpenMail, touch }: { m: MailRow; agentId?: string | undefined; onOpenMail?: OpenMail; touch: boolean }) {
     const mailId = m.mailId ?? m.id;
     const says = (
-        <span className="flex min-w-0 flex-1 items-center gap-1.5">
-            {/* One of another person has the longer name, and that person is a part of it: it has more of the row, and mail here as much as it had. */}
-            <span className={`${m.ends ? 'max-w-[72%]' : 'max-w-[45%]'} shrink-0 truncate font-mono text-[11px] text-[var(--violet-400)]`}>{m.ends ? <MailEnds ends={m.ends} /> : m.from}</span>
-            <span data-mail-preview={m.id} className="block min-w-0 truncate text-[12px] text-[var(--fg-2)]">{mailWords(m, mailSubject)}</span>
+        // One of another person has the longer name, and that person is a part of it: where it leaves no room, the words stand under it.
+        <span className={`flex min-w-0 flex-1 items-center gap-x-1.5 ${m.ends ? 'flex-wrap' : ''}`}>
+            <span className={`${m.ends ? 'max-w-full' : 'max-w-[45%]'} shrink-0 truncate font-mono text-[11px] text-[var(--violet-400)]`}>{m.ends ? <MailEnds ends={m.ends} /> : m.from}</span>
+            <span data-mail-preview={m.id} className={`block min-w-0 truncate text-[12px] text-[var(--fg-2)] ${m.ends ? 'flex-[1_1_16ch]' : ''}`}>{mailWords(m, mailSubject)}</span>
         </span>
     );
     // Both ends whole, for the pointer and the keyboard: in the row either may be cut short.
@@ -76,7 +76,7 @@ function MailEntry({ m, agentId, onOpenMail, touch }: { m: MailRow; agentId?: st
                 <Tooltip content={whole} placement="top" className="text-[12px]">
                     {onOpenMail ? (
                         <Button variant="ghost" size="xs" type="button" labelClassName="contents" data-open-mail={mailId} onClick={() => onOpenMail(mailId)}
-                            className={`flex min-w-0 flex-1 items-center justify-start gap-1.5 whitespace-nowrap rounded p-0 text-left font-normal hover:bg-[var(--bg-2)] ${touch ? 'min-h-11' : 'h-6'}`}>{says}</Button>
+                            className={`flex min-w-0 flex-1 items-center justify-start gap-1.5 whitespace-nowrap rounded p-0 text-left font-normal hover:bg-[var(--bg-2)] ${touch ? 'min-h-11' : m.ends ? 'h-auto min-h-6' : 'h-6'}`}>{says}</Button>
                     ) : <div className="flex min-w-0 flex-1 items-center gap-1.5 whitespace-nowrap">{says}</div>}
                 </Tooltip>
                 {m.delivered ? null : receiptOf(m)}

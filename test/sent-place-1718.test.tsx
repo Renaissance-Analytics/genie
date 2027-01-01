@@ -6,7 +6,7 @@ import type { ChatSendOutcome } from '../src/core/chat-send.js';
 import { chatThreadFrom } from '../src/core/chat-view.js';
 
 /**
- * WHERE THE PERSON'S MESSAGE IS, WHEN IT IS NOT IN VIEW (Tynn #1718). A chat at its end follows what arrives, so a minute of mail and of the
+ * WHERE THE PERSON'S MESSAGE IS, WHEN IT IS NOT IN VIEW (Tynn #1718). A chat at its end follows what arrives, so a minute of the
  * agent's own work pushes the message just sent out of the top, before anybody has answered it. One line at the top then says so, and
  * brings it back in view; it lies over the thread, so nothing moves for it.
  */
@@ -24,6 +24,9 @@ type Row = Record<string, unknown> & { id: string };
 const yours = (n: number, more: Record<string, unknown> = {}): Row => ({ id: `r${n}`, who: 'you', from: 'you', text: `my message ${n}`, delivered: true, at: 1_000 * n, ...more });
 const agent = (n: number): Row => ({ id: `r${n}`, who: 'agent', from: 'atlas', text: `reply ${n}`, delivered: true, at: 1_000 * n });
 const mail = (n: number): Row => ({ id: `m${n}`, who: 'mail', from: 'wren → atlas', text: `mail ${n}`, delivered: true, at: 1_000 * n, mailId: `m${n}` });
+
+/** A step of the agent's: a row of its own each, and no answer. */
+const step = (n: number): Row => ({ id: `s${n}`, who: 'thinking', from: 'atlas', text: `step ${n}`, delivered: true, at: 1_000 * n });
 
 /** A window of 400 px; each message is 100 px high, in their order, and the scroller stands at its end unless a test moves it. */
 const VIEW = 400, HIGH = 100;
@@ -50,10 +53,15 @@ const up = () => {
     top = 1;
     act(() => { el.dispatchEvent(new Event('scroll', { bubbles: true })); });
 };
-const many = (from: number, n: number) => Array.from({ length: n }, (_, i) => mail(from + i));
+const many = (from: number, n: number) => Array.from({ length: n }, (_, i) => step(from + i));
 
 describe('the line that says where it is', () => {
-    it('is there once mail has pushed the message out of the top, and names it', () => {
+    it('mail alone never pushes it out: however much came is one line (Tynn #1772)', () => {
+        show([agent(1), yours(2), ...Array.from({ length: 30 }, (_, i) => mail(3 + i))]);
+        expect(rowsOf()).toHaveLength(3);
+        expect(line()).toBeNull();
+    });
+    it('is there once what the agent did has pushed the message out of the top, and names it', () => {
         show([agent(1), yours(2)]);
         expect(line(), 'in view: nothing to say').toBeNull();
         show([agent(1), yours(2), ...many(3, 3)]);
@@ -162,9 +170,9 @@ describe('whether it was answered: the turn in which the agent wrote after it is
 
 it('the phone says it too', () => {
     const up = { running: true, turnState: 'working', pendingApproval: null, failure: null, plan: null, startedAt: null };
-    const mails = Array.from({ length: 6 }, (_, i) => ({ id: `m${i}`, from: 'wren', to: 'agent_a', text: `mail ${i}`, sentAt: new Date(5_000 + i).toISOString(), readAt: null }));
-    const rows = [{ id: 'r2', at: 2_000, event: { kind: 'message', speaker: 'you', peerName: null, text: 'my message 2' } }];
-    act(() => root.render(<MobileAgent detail={{ agent: { id: 'agent_a', name: 'atlas', provider: 'claude', fidelity: 'declared', cwd: '/w' }, session: up, rows, comms: mails, turns: 0, cost: null, refusal: null }} sending={false} onBack={() => {}} onSend={() => {}} onStart={() => {}} />));
-    expect(rowsOf().length, 'CONTROL: the mail is drawn').toBeGreaterThan(5);
+    const steps = Array.from({ length: 6 }, (_, i) => ({ id: `s${i}`, at: 5_000 + i, event: { kind: 'notice', level: 'info', message: `step ${i}`, chat: true } }));
+    const rows = [{ id: 'r2', at: 2_000, event: { kind: 'message', speaker: 'you', peerName: null, text: 'my message 2' } }, ...steps];
+    act(() => root.render(<MobileAgent detail={{ agent: { id: 'agent_a', name: 'atlas', provider: 'claude', fidelity: 'declared', cwd: '/w' }, session: up, rows, comms: [], turns: 0, cost: null, refusal: null }} sending={false} onBack={() => {}} onSend={() => {}} onStart={() => {}} />));
+    expect(rowsOf().length, 'CONTROL: the steps are drawn').toBeGreaterThan(5);
     expect(line()?.textContent).toContain('my message 2');
 });
