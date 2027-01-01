@@ -86,7 +86,7 @@ export function DeployPlanCardView({ item, plan, onAnswer, refusal = null, answe
             <Icon name="key-round" size="sm" className="mt-0.5 shrink-0" />
             <div className="flex min-w-0 flex-1 flex-col">
                 {/* One yes lets all of them pass, so all are here; what is around them scrolls, in a notice and on the Deck. */}
-                <div data-deploy-key-list="" {...(!bounded && plan.keys.lines.length > 6 ? { tabIndex: 0, role: 'group', 'aria-label': found ? 'What looks like a key' : 'What was not looked through', className: 'flex max-h-40 flex-col overflow-y-auto' } : { className: 'flex flex-col' })}>{plan.keys.lines.map((line, i) => <span key={i}>{line}</span>)}</div>
+                <div data-deploy-key-list="" className="flex flex-col">{plan.keys.lines.map((line, i) => <span key={i}>{line}</span>)}</div>
                 {found ? <span className="text-[var(--fg-3)]">Approve only if none of these is in use.</span> : null}
             </div>
         </div>

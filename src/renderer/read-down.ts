@@ -45,7 +45,8 @@ export function useReadDown(card: RefObject<HTMLElement | null>, up: boolean): C
         if (!up || !box) return undefined;
         if (!column) { setThrough(true); return undefined; }
         let seen = 0, byHand = false, pointed = -Infinity, put: number | null = null, lines: number | null = null;
-        let last: { readonly top: number; readonly high: number; readonly room: number } | null = null;
+        /** `from`: how far the card's top stood under the upper edge. The column hangs at the page's foot, so its edge moves as the window does. */
+        let last: { readonly from: number; readonly high: number; readonly room: number } | null = null;
         const answers = (): HTMLElement | null => box.querySelector<HTMLElement>(FOOT);
         /** All that is in the card, and how it stands in the column now. */
         const read = () => {
@@ -69,10 +70,10 @@ export function useReadDown(card: RefObject<HTMLElement | null>, up: boolean): C
             if (rises && now.at.height > now.c.bottom - now.edge) {
                 lines ??= Math.max(0, Math.min(column.scrollHeight - now.at.height - now.urgent, LINES_SEEN * LINE, now.c.bottom - now.edge - now.high - Math.max(now.least - now.high, TEXT_BESIDE_LINES)));
                 // Drawn higher, or in a lower column: what the person reads stays where it is, at its top until they moved it.
-                const to = byHand ? Math.min(last?.top ?? now.edge, now.edge) : now.edge + lines;
+                const to = byHand ? now.edge + Math.min(last?.from ?? 0, 0) : now.edge + lines;
                 if (byHand ? Math.abs(now.at.top - to) > 0.5 : now.at.top < to) { column.scrollTop += now.at.top - to; put = column.scrollTop; now = read(); }
             }
-            last = { top: now.at.top, high: now.at.height, room: now.c.height };
+            last = { from: now.at.top - now.edge, high: now.at.height, room: now.c.height };
             box.toggleAttribute('data-more-below', !flows && now.footTop + now.high < now.at.bottom - 2);
             // It fits: all of it is there to be seen.
             if (now.at.height <= now.c.bottom - now.edge) { seen = Math.max(seen, now.at.height); setThrough(true); return; }
