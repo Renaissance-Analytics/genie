@@ -17,6 +17,7 @@ import { Registry } from '../src/main/registry.js';
 import { SessionHost, type DriverFor } from '../src/main/session-host.js';
 import { Store } from '../src/main/store.js';
 import { AppMcpServers, type AppMcpProps } from '../src/renderer/components/AppMcpServers.js';
+import { markupText } from './helpers/markup-text.js';
 
 /**
  * AN AGENT'S APP MCP SERVERS REACH ITS SESSION, AND THE PERSON SETS THEM IN ITS SETTINGS (Tynn #1033): handed through the same
@@ -243,7 +244,7 @@ describe('the list in the agent’s settings', () => {
 
     it('what a state means is words on the page, for a keyboard and a screen reader too, and no title; of one that runs nothing more is said', () => {
         const html = draw(), docs = part(html, 'data-app-mcp="docs"');
-        expect(docs.replace(/<[^>]*>/g, ' ')).toContain(APP_MCP_WORDS.about['not-running']);
+        expect(markupText(`<li${docs}</li>`, ' ')).toContain(APP_MCP_WORDS.about['not-running']);
         expect(html).not.toMatch(/data-app-mcp-state="[^"]*" title=/);
         expect(part(html, 'data-app-mcp="shop"')).not.toContain('data-app-mcp-about');
     });
