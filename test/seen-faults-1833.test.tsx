@@ -50,7 +50,7 @@ describe('What\'s New, at any width of the window', () => {
     it('the search window has it, and opens it as the title bar does', () => {
         const app = readFileSync('src/renderer/App.tsx', 'utf8');
         const actions = /const paletteActions[^\n]*\[\n([^]*?)\n {4}\];/.exec(app.replace(/\r\n/g, '\n'))?.[1] ?? '';
-        expect(actions).toContain("{ id: 'whats-new', label: 'What’s new in Genie', run: showWhatsNew }");
+        expect(actions).toContain("...(look === null ? [{ id: 'whats-new', label: 'What’s new in Genie', run: showWhatsNew }] : []),");
         expect(app).toContain("useHostRequests(resolvedBridge, features.settings.values, showWhatsNew);");
         expect(app).toMatch(/const showWhatsNew = [^\n]*kind: 'whatsNew[.]show'/);
     });
