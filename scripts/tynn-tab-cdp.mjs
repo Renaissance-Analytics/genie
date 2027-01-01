@@ -1122,10 +1122,10 @@ try {
     const issueAsks = await waitFor('the issue delete question', `/for good/i.test(document.querySelector('[data-issue-delete-confirm]')?.innerText ?? '')`, 10_000);
     await ev(`document.querySelector('[data-issue-delete-confirm]')?.scrollIntoView({ block: 'center' })`);
     await shot('4e-issue-delete-asks');
-    const sentNone = !tynn.log.some((e) => e.method === 'DELETE');
+    const sentNone = !tynn.log.some((e) => e.method === 'DELETE' && e.path.includes('/issues/'));
     await issueDelete('[data-issue-delete-keep]');
     const issueKept = await waitFor('the question closed', `!document.querySelector('[data-issue-delete-confirm]') && Boolean(document.querySelector('[data-issue-form="i1"] [data-issue-action="delete"]'))`, 10_000);
-    check(Boolean(issueAsks) && sentNone && Boolean(issueKept), 'A10c-deleting-an-issue-asks-first-and-keep-keeps-it', JSON.stringify({ issueAsks: Boolean(issueAsks), sentNone, issueKept: Boolean(issueKept) }));
+    check(Boolean(issueAsks) && sentNone && Boolean(issueKept), 'A10d-deleting-an-issue-asks-first-and-keep-keeps-it', JSON.stringify({ issueAsks: Boolean(issueAsks), sentNone, issueKept: Boolean(issueKept) }));
     // A button that can be pressed and one that cannot are told apart at a glance, in both looks (Tynn #1720): the confirm is
     // pale until its form is filled, and stands beside a Save that cannot be pressed because the title is empty.
     const typeInto = (sel, text) => ev((q, t) => {

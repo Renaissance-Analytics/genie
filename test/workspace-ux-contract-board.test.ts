@@ -55,7 +55,7 @@ const NAMED = /Tynn #[0-9]+/;
  */
 const SOURCES = ['TynnBoardPanel', 'TynnBoardForms', 'TynnSlicePanel'].map((f) => readFileSync(new URL(`../src/renderer/components/${f}.tsx`, import.meta.url), 'utf8'));
 const sendable = new Set([
-    ...SOURCES.flatMap((src) => [...src.replace(/opFor\([^)]*\)/g, '').matchAll(/(?<!=== )'((?:slice|task|release|board)\.[a-z-]+)'(?!\s*:)/g)].map((m) => m[1]!)),
+    ...SOURCES.flatMap((src) => [...src.replace(/opFor\([^)]*\)/g, '').matchAll(/(?<!=== )'((?:slice|task|release|board)\.[a-z-]+)'(?!:)/g)].map((m) => m[1]!)),
     ...Object.values(SLICE_VERBS).flat().map((verb) => `slice.${verb}`),
     ...['backlog', 'doing', 'qa', 'done', 'blocked'].flatMap((status) => taskSteps(status)).map((verb) => `task.${verb}`),
     // `slice.claim-start` is claim, then run; opening a card reads its Slice.

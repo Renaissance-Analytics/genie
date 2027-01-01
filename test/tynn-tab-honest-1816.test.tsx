@@ -78,7 +78,7 @@ describe('a person who may only read', () => {
 
     it('a proposed Slice offers no Delete to them, and an open form goes when Tynn says read only', async () => {
         const proposed = { state: 'proposed', state_label: 'Proposed', acceptance: { ...REVIEW, open: false } };
-        const panel = (can: boolean) => <TynnSlicePanel detail={parseDetail(sliceJson('s1', { ...proposed, can_act: can }))!} releases={[]} onAction={noop} onClose={noop} />;
+        const panel = (can: boolean) => <TynnSlicePanel detail={parseDetail(sliceJson('s1', { ...proposed, can_act: can }))!} releases={[]} op={null} onAction={noop} onClose={noop} />;
         await draw(panel(true));
         click('[data-tynn-slice-edit]');
         expect($('[data-tynn-edit-form]')).not.toBeNull();
@@ -100,7 +100,7 @@ describe('a person who may only read', () => {
 describe('deleting a proposed Slice', () => {
     it('says it goes to the Archive and can be restored, never that it cannot be undone', async () => {
         const detail = parseDetail(sliceJson('s1', { state: 'proposed', state_label: 'Proposed' }))!;
-        await draw(<TynnSlicePanel detail={detail} releases={[]} onAction={noop} onClose={noop} />);
+        await draw(<TynnSlicePanel detail={detail} releases={[]} op={null} onAction={noop} onClose={noop} />);
         click('[data-tynn-slice-delete]');
         const words = $('[data-tynn-delete-confirm]')?.textContent ?? '';
         expect(words).toMatch(/Archive/);
