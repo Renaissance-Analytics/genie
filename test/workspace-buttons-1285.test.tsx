@@ -174,7 +174,7 @@ describe('its settings', () => {
     it('a split that is dragged has no button: why it was not saved is said at the top, for this workspace', async () => {
         const at = (id: string, onSet: (key: string, value: boolean | string) => unknown) => page(settings({ panel_layout: 'columns' }, onSet), { workspace: { ...WS, id }, view: 'terminals', initialState: TWO });
         await at(WS.id, async () => NO);
-        await act(async () => { document.querySelector('[data-split-handle]')!.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: 0 })); window.dispatchEvent(new PointerEvent('pointermove', { clientX: 1 })); window.dispatchEvent(new PointerEvent('pointerup')); });
+        await act(async () => { document.querySelector('[data-split-handle]')!.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: 0 })); window.dispatchEvent(new PointerEvent('pointermove', { clientX: 1, buttons: 1 })); window.dispatchEvent(new PointerEvent('pointerup')); });
         expect(document.querySelector('[data-not-saved]')?.textContent).toBe(NO.reason);
         await at('other', noop);
         expect(document.querySelector('[data-not-saved]')).toBeNull();

@@ -27,7 +27,7 @@ const LEFT_OUT: Readonly<Record<string, string>> = {
     'agent-key-no-window-cdp': NOT_YET, 'agent-never-minted-cdp': NOT_YET, 'agent-put-back-cdp': NOT_YET, 'cloud-accounts-cdp': NOT_YET,
     'device-link-cdp': NOT_YET, 'idle-waits-cdp': NOT_YET, 'keyring-card-cdp': NOT_YET, 'keyring-install-cdp': NOT_YET, 'mail-empty-cdp': NOT_YET,
     'mount-shared-agent-cdp': NOT_YET, 'passkey-window-cdp': NOT_YET, 'proxy-os-answer-cdp': NOT_YET, 'remembered-address-cdp': NOT_YET, 'tab-tooltips-cdp': NOT_YET,
-    'title-bar-cdp': NOT_YET, 'toolchain-versions-cdp': NOT_YET, 'tools-back-cdp': NOT_YET, 'tynn-too-old-cdp': NOT_YET, 'typed-text-cdp': NOT_YET,
+    'title-bar-cdp': NOT_YET, 'toolchain-versions-cdp': NOT_YET, 'tools-back-cdp': NOT_YET, 'typed-text-cdp': NOT_YET,
 };
 
 const KEYCHAIN = 'it signs in with a keychain made for the run, which only Linux has';
@@ -37,7 +37,7 @@ const NEVER_TRIED = 'it was a Linux row before #1530; it was not tried on Window
 
 /** A row of one system only. */
 const ONE_SYSTEM: Readonly<Record<string, readonly ['linux' | 'windows', string]>> = {
-    'agent-key-renew-cdp': ['linux', KEYCHAIN], 'agent-sync-cdp': ['linux', KEYCHAIN], 'tynn-approvals-cdp': ['linux', KEYCHAIN], 'council-notices-cdp': ['linux', KEYCHAIN],
+    'agent-key-renew-cdp': ['linux', KEYCHAIN], 'agent-sync-cdp': ['linux', KEYCHAIN], 'tynn-too-old-cdp': ['linux', KEYCHAIN], 'tynn-approvals-cdp': ['linux', KEYCHAIN], 'council-notices-cdp': ['linux', KEYCHAIN],
     'councils-page-cdp': ['linux', `${OWN_CA}; and it gives the test account a password`], 'compliance-write-cdp': ['linux', OWN_CA],
     'helpers-cdp': ['linux', 'it ends what it started, and reads what runs, with the programs of Linux'],
     'genie-mail-cdp': ['linux', DOCKER], 'mail-html-cdp': ['linux', 'on Windows it downloads Mailpit\'s own build: asked for by name there'],

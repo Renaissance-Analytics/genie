@@ -39,6 +39,7 @@ function fakes(over: { record?: AgentRecord; probe?: LiveSession | null; manifes
             setDrivePages: async (id, drivePages) => { if (!current || current.id !== id) return null; current = { ...current, drivePages }; return current; },
             setAppWakeCap: async (id, appWakeCap) => { if (!current || current.id !== id) return null; current = { ...current, appWakeCap }; return current; },
             setMcpOff: async (id, mcpOff, mcpOn = []) => { if (!current || current.id !== id) return null; current = { ...current, mcpOff, mcpOn }; return current; },
+            setAppMcp: async (id, change) => { if (!current || current.id !== id) return null; current = change(current); return current; },
             setSkillsOff: async (id, skillsOff) => { if (!current || current.id !== id) return null; current = { ...current, skillsOff }; return current; },
             setIssueWatch: async (id, issueWatch) => { if (!current || current.id !== id) return null; const { issueWatch: _previous, ...rest } = current; current = issueWatch === null ? rest : { ...rest, issueWatch }; return current; },
             setPermissions: async (id, permissions) => { if (!current || current.id !== id) return null; current = { ...current, permissions }; return current; },

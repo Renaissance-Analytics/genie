@@ -7,7 +7,7 @@ import { moveToTrash } from './agent-trash.js';
 import type { SyncAnswer } from '../core/agent-sync-state.js';
 import { sessionHostPort, type AgentOpsHostEngine } from './agent-ops-host-port.js';
 import type { AgentStart } from './agent-start.js';
-import { deleteAgent, diagnose, listModels, previewDelete, putBackCodexEntryFor, renewTynnKey, repairClaudeConfigFor, switchOffCodexEntryFor, restartAgent, settleTynnSync, setAccessAgents, setAccessScope, setAppWakeCap, setAutoApprove, setBudget, setDrivePages, setIssueWatch, setMcpServer, setManageTabs, setSkill, setMode, setModel, setPermissions, switchDriver, type AgentOpsPorts } from './agent-ops-host.js';
+import { deleteAgent, diagnose, listModels, lookAppMcp, setAppMcp, previewDelete, putBackCodexEntryFor, renewTynnKey, repairClaudeConfigFor, switchOffCodexEntryFor, restartAgent, settleTynnSync, setAccessAgents, setAccessScope, setAppWakeCap, setAutoApprove, setBudget, setDrivePages, setIssueWatch, setMcpServer, setManageTabs, setSkill, setMode, setModel, setPermissions, switchDriver, type AgentOpsPorts } from './agent-ops-host.js';
 import type { AgentEngine } from './agent-engine.js';
 import type { Finished } from './attention-store.js';
 import type { HostApiDeps } from './host-api.js';
@@ -52,6 +52,7 @@ export interface AgentOpsWiring {
     /** One writer of a workspace's agent config (workspace-config.ts configWriter). */
     readonly withConfig?: <T>(path: string, run: () => Promise<T>) => Promise<T>;
     readonly repairClaudeConfig?: AgentOpsPorts['repairClaudeConfig'];
+    readonly appMcp?: AgentOpsPorts['appMcp'];
     readonly chatNotice?: AgentOpsPorts['chatNotice'];
     readonly codexEntries?: AgentOpsPorts['codexEntries'];
     /** The host's lifecycle log: a changed setting is one line of it (Tynn #1053). Absent = nothing is logged. */
@@ -76,6 +77,7 @@ export function agentOpsPorts(wiring: AgentOpsWiring): AgentOpsPorts {
             setManageTabs: (id, on) => registry().setManageTabs(id, on),
             setDrivePages: (id, on) => registry().setDrivePages(id, on),
             setMcpOff: (id, off, on) => registry().setMcpOff(id, off, on),
+            setAppMcp: (id, change) => registry().setAppMcp(id, change),
             setSkillsOff: (id, off) => registry().setSkillsOff(id, off),
             workspaceMcpOff: (workspaceId) => wiring.registry()?.workspaceMcpOff(workspaceId) ?? [],
             setIssueWatch: (id, setting) => registry().setIssueWatch(id, setting),
@@ -109,6 +111,7 @@ export function agentOpsPorts(wiring: AgentOpsWiring): AgentOpsPorts {
         ...(wiring.chatNotice ? { chatNotice: wiring.chatNotice } : {}),
         ...(wiring.codexEntries ? { codexEntries: wiring.codexEntries } : {}),
         ...(wiring.repairClaudeConfig ? { repairClaudeConfig: wiring.repairClaudeConfig } : {}),
+        ...(wiring.appMcp ? { appMcp: wiring.appMcp } : {}),
         ...(wiring.log ? { log: wiring.log } : {}),
         ...(wiring.leaveTynn ? { leaveTynn: wiring.leaveTynn } : {}),
         ...(wiring.hasTynnKey ? { hasTynnKey: wiring.hasTynnKey } : {}),
@@ -153,6 +156,8 @@ export function agentOpsApi(ops: AgentOpsPorts, touch: () => void, engine: () =>
         setManageTabs: (id, on) => setManageTabs(ops, id, on).finally(touch),
         setDrivePages: (id, on) => setDrivePages(ops, id, on).finally(touch),
         setMcpServer: (id, name, on) => setMcpServer(ops, id, name, on).finally(touch),
+        setAppMcp: (id, change) => setAppMcp(ops, id, change).finally(touch),
+        appMcp: (id) => lookAppMcp(ops, id),
         setSkill: (id, name, on) => setSkill(ops, id, name, on).finally(touch),
         setIssueWatch: (id, setting) => setIssueWatch(ops, id, setting).finally(touch),
         setPermissions: (id, permissions) => setPermissions(ops, id, permissions).finally(touch),
