@@ -40,7 +40,8 @@ function mintGrant(claims: Record<string, unknown>): string {
     return `${head}.${body}.${sign(null, Buffer.from(`${head}.${body}`), tynnKey.privateKey).toString('base64url')}`;
 }
 
-const OWNER = { sub: 'user_1', name: 'olive', src: 'owner', cap: 'control', scope: ['host:all'] };
+/** The owner, on a registered computer of their own. */
+const OWNER = { sub: 'user_1', name: 'olive', src: 'owner', src_ws: 'ws_olive', cap: 'control', scope: ['host:all'] };
 const ONE = { src: 'invite', cap: 'control', scope: ['workspace:shared'] };
 const WHOLE = { src: 'grant', cap: 'control', scope: ['host:all'] };
 

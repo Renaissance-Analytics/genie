@@ -66,6 +66,17 @@ describe('a cloud workstation', () => {
         expect(await kim.taken()).toEqual([{ kind: 'refused', reason: 'No owner of aion was connected to let you in. Try again later.' }]);
     });
 
+    it('a device that pairs with a PIN is not one of them: its owner is not shown it from afar, and does not answer it', async () => {
+        const owner = await come(OWNER);
+        const device = d.connect();
+        expect(await device.hello({ kind: 'pin', code: d.pins.issue().code })).toMatchObject([{ kind: 'pairing' }]);
+        const id = d.approvals.requests()[0]!.id;
+        expect(await sees(owner)).toEqual([]);
+        expect(await answer(owner, id)).toMatchObject({ ok: false, reason: 'that is no answer to somebody who waits here' });
+        expect(d.approvals.requests().map((r) => r.id)).toEqual([id]);
+        expect(await device.taken()).toEqual([]);
+    });
+
     it('nobody else sees who asks, and nobody else answers', async () => {
         const others: Array<[string, Wire]> = [];
         const letIn = async (who: PreAuth): Promise<Wire> => { const c = await come(who); const r = d.approvals.requests(); d.approvals.answer(r[r.length - 1]!.id, true); await c.taken(); return c; };

@@ -135,9 +135,9 @@ function wire(t: ClientTransport) {
 }
 
 describe('the host asks Allow of a Tynn "owner" who is not the account signed in here', () => {
-    it('CONTROL: the account signed in here comes in as the owner, with no prompt', async () => {
+    it('CONTROL: a registered computer of the account signed in here comes in as the owner, with no prompt', async () => {
         const host = await hostSignedInAs(HOST_ACCOUNT, 'deny');
-        const c = wire(await host.member({ src: 'owner', sub: HOST_ACCOUNT }));
+        const c = wire(await host.member({ src: 'owner', src_ws: 'ws_other', sub: HOST_ACCOUNT }));
         expect(await c.hello()).toMatchObject({ kind: 'welcome', isOwner: true });
         expect(host.asked).toEqual([]);
     });

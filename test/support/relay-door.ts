@@ -73,7 +73,7 @@ export async function door(hostName = 'studio') {
         transport: { onConnection: (cb) => { connections.push(cb); return () => {}; } }, now: clock.now, schedule: clock.schedule });
     approvals.onChange(() => { emit?.('features', features()); });
     return {
-        host, approvals, clock, devices, acted,
+        host, approvals, clock, devices, pins, acted,
         connect: (pre?: PreAuth, close: () => void = () => {}): Wire => {
             const pair = inMemoryPair();
             for (const cb of connections) cb({ ...pair.server, remoteAddress: pre ? `relay:${pre.label}` : '100.101.7.9', ...(pre ? { preAuth: pre } : {}) });

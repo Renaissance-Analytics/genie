@@ -101,7 +101,7 @@ describe("judging Tynn's /api/meta", () => {
     });
 
     it('treats a date past its sunset as not spoken', () => {
-        expect(judgeTynnMeta(200, meta({ versions: [{ date: '2026-12-31', sunset: '2026-12-31' }] }), now)).toMatch(/needs a matching Tynn/);
+        expect(judgeTynnMeta(200, meta({ versions: [{ date: '2026-12-31', sunset: '2027-06-01' }] }), Date.parse('2027-06-02T00:00:00Z'))).toMatch(/needs a matching Tynn/);
     });
 
     it("holds Genie to Tynn's min_genie when Genie knows its own version", () => {

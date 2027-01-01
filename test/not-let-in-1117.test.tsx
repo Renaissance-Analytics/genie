@@ -25,8 +25,8 @@ const apiOf = (read: () => Promise<AccessReading>) => ({ read, newLink: no, endL
 describe('read from Tynn', () => {
     it('who is not let in, a share or an old invitation', () => {
         expect(machineAccessOf(body())!.people.map((p) => [p.id, p.notLetIn])).toEqual([['sh_1', false], ['sh_2', true], ['inv_1', true]]);
-        // Only what Tynn says so itself: a Tynn that does not say it holds nobody.
-        expect(machineAccessOf(body({ shares: [share({ held: undefined }), share({ id: 'sh_3', held: 'yes' })] }))!.people.map((p) => p.notLetIn)).toEqual([false, false, true]);
+        // A Tynn that does not say it holds nobody; what it says in any other way than "no" is taken as held.
+        expect(machineAccessOf(body({ shares: [share({ held: undefined }), share({ id: 'sh_3', held: 'yes' })] }))!.people.map((p) => p.notLetIn)).toEqual([false, true, true]);
     });
 });
 

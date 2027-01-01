@@ -370,7 +370,7 @@ describe('a locked machine', () => {
         expect(host.remote.siteRefusal(c.server, 'shop.gen')).toMatch(/has not let this connection in/);
     });
     it('this computer\'s own window goes on, and what came through Tynn is Tynn\'s to end', async () => {
-        const mine = dial({ kind: 'local', label: 'window', isOwner: true, workspaceId: null, readonly: false }), relay = dial({ label: 'laptop', isOwner: true, workspaceId: null, readonly: false }), waiting = dial({ label: 'guest', isOwner: false, workspaceId: null, readonly: false });
+        const mine = dial({ kind: 'local', label: 'window', isOwner: true, workspaceId: null, readonly: false }), relay = dial({ label: 'laptop', isOwner: true, station: 'ws_laptop', workspaceId: null, readonly: false }), waiting = dial({ label: 'guest', isOwner: false, workspaceId: null, readonly: false });
         await mine.hello({ kind: 'local' }); await relay.hello({ kind: 'relay' });
         expect(await waiting.hello({ kind: 'relay' })).toMatchObject({ kind: 'pairing' });
         lock();

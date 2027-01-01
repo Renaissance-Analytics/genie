@@ -175,7 +175,7 @@ describe('the capability table', () => {
         expect((['access.read', 'access.newLink', 'access.endLink', 'access.takeAway'] as const).map((m) => capabilityOf(m))).toEqual(['local', 'local', 'local', 'local']);
         // 232 with locking it, narrowing whom it lets in, taking it off Tynn and adding it again (Tynn #1293), all local; nothing unlocks or widens.
         expect((['access.lockMachine', 'access.remove', 'access.addAgain'] as const).map((m) => capabilityOf(m))).toEqual(['local', 'local', 'local']);
-        expect(REMOTE_METHODS.filter((m) => m.startsWith('access.'))).toHaveLength(8);
+        expect(REMOTE_METHODS.filter((m) => m.startsWith('access.'))).toHaveLength(7);
         // 234 with an entry of a workspace's .codex/config.toml switched off and put back (Tynn #1246): writes, agent-scoped, with full control.
         for (const method of ['agents.switchOffCodexEntry', 'agents.putBackCodexEntry'] as const) { expect(capabilityOf(method)).toBe('write'); expect(AGENT_SCOPED_METHODS).toContain(method); }
         // 235 with `projectJson.write` (local, main's own client only: what a window's passes put into a project.json, Tynn #1370).
@@ -188,8 +188,9 @@ describe('the capability table', () => {
         // 243 with the model servers a person added (Tynn #1610): the list is a read; saving, trying and the presses are writes.
         for (const [m, is] of [['modelServers.list', 'read'], ['modelServers.save', 'write'], ['modelServers.try', 'write'], ['modelServers.act', 'write']] as const) expect(capabilityOf(m)).toBe(is);
         // 252 with the contacts of this workstation (Tynn #1555): reading, inviting, answering, changing and cutting, all local.
+        // 251 since `access.letIn` is gone (Tynn #1117): who gets in is the list of who has access, on Tynn.
         expect(REMOTE_METHODS.filter((m) => m.startsWith('contacts.')).map((m) => capabilityOf(m))).toEqual(Array(9).fill('local'));
-        expect(REMOTE_METHODS.length).toBe(252);
+        expect(REMOTE_METHODS.length).toBe(251);
         for (const [m, is] of [['compliance.scope', 'read'], ['compliance.record', 'read'], ['compliance.answer', 'write'], ['compliance.reviews', 'read'], ['compliance.report', 'read'], ['compliance.guides', 'read'], ['compliance.run', 'write'], ['compliance.stop', 'write']] as const) {
             expect(capabilityOf(m)).toBe(is);
             expect(WORKSPACE_SCOPED_METHODS).toContain(m);
