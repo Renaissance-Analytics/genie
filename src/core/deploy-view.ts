@@ -116,7 +116,7 @@ function fromWords(repo: DeployPlanRead['target']['repo'], code: CodeRead | unde
 
 const HIDDEN = { secret: 'It is a secret.', looks: 'It looks like a key.' } as const;
 function shownWords(shown: Shown, alone: string | null): string {
-    const name = shown.what === 'build' ? 'Build command' : shown.what === 'start' ? 'Start command' : shown.what === 'variable' && shown.name === alone ? 'Value' : `${shown.what === 'field' ? 'Field' : 'Variable'} ${quote(shown.name)}`;
+    const name = shown.what === 'build' ? 'Build command' : shown.what !== 'field' && shown.what !== 'variable' ? 'Start command' : shown.what === 'variable' && shown.name === alone ? 'Value' : `${shown.what === 'field' ? 'Field' : 'Variable'} ${quote(shown.name)}`;
     if (shown.value !== null) return `${name}: ${shown.value === '' ? 'empty' : quote(shown.value)}`;
     return shown.hidden === 'gone' ? `${name}: hidden. Genie does not have it any more.` : `${name}: hidden. ${HIDDEN[shown.hidden]} ${shown.from === null ? 'You typed it.' : `${quote(shown.from)} gave it.`}`;
 }

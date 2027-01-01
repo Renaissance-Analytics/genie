@@ -135,7 +135,9 @@ describe('a service that was there already (Tynn #875)', () => {
     it('while the person cannot take it back on a page, it is not offered, and no answer gives it', async () => {
         const d = deck(again, { want }, true, { ...there, manages: false });
         expect([d.item().deploy!.manage, d.item().answer]).toMatchObject([null, { options: [{ id: 'approve', label: 'Approve' }, { id: 'reject' }] }]);
-        await expect(d.press('approve-manage')).rejects.toThrow('no answer to a deployment plan');
+        await expect(d.press('approve-manage')).rejects.toThrow('is not one of this item’s options');
+        // Nor for one that comes another way.
+        await expect(d.made.answer('deploy_i-1', 'approve-manage', [])).rejects.toThrow('no answer to a deployment plan');
         expect(d.approve).not.toHaveBeenCalled();
     });
     it('CONTROL: one that Genie manages, or that is destroyed, has no such line', () => {
