@@ -36,7 +36,7 @@ function hostWith(first: DeckItem[]) {
     let yes: (d: FeatureData) => void = () => {}, no: (e: Error) => void = () => {};
     let link: LocalProtocolState = { phase: 'ready', reason: null, revision: 0 };
     const heard = new Set<() => void>();
-    let act_: NonNullable<Parameters<NonNullable<GenieBridge['onAction']>>[0]> = () => {};
+    const actions = new Set<Parameters<NonNullable<GenieBridge['onAction']>>[0]>();
     /** The terminals that run, with what each has printed. */
     const terminals = new Map<string, string>();
     const is = (next: Partial<LocalProtocolState>) => { link = { ...link, ...next }; for (const l of [...heard]) l(); };
@@ -45,12 +45,12 @@ function hostWith(first: DeckItem[]) {
         snapshot: async () => estate(first), subscribe: (l: typeof push) => { push = l; return () => {}; },
         agentDetail: () => new Promise(() => {}), subscribeAgent: () => () => {}, workspaces: quiet(), agents: quiet(), files: NO_FILES, updates: NO_UPDATES,
         terminals: { ...NO_TERMINALS, list: async () => [...terminals].map(([id]) => ({ id, pid: 1, shell: 'bash' })), attach: async (_w: string | null, id: string) => (terminals.has(id) ? { id, pid: 1, shell: 'bash', scrollback: terminals.get(id)! } : null) },
-        onAction: (l: typeof act_) => { act_ = l; return () => {}; },
+        onAction: (l: Parameters<NonNullable<GenieBridge['onAction']>>[0]) => { actions.add(l); return () => { actions.delete(l); }; },
         features: { ...NO_FEATURES, snapshot: () => new Promise<FeatureData>((a, b) => { yes = a; no = b; }), subscribe: (l: typeof tell) => { tell = l; return () => {}; }, act: () => new Promise(() => {}) },
     } as unknown as GenieBridge;
     return {
         bridge, terminals,
-        terminalAsks: (terminalId: string, agentName: string, forPerson = false) => act(async () => { act_({ agentId: null, kind: 'terminal-needs-you', workspaceId: 'ws_1', terminalId, agentName, forPerson }); }),
+        terminalAsks: (terminalId: string, agentName: string, forPerson = false) => act(async () => { for (const l of [...actions]) l({ agentId: null, kind: 'terminal-needs-you', workspaceId: 'ws_1', terminalId, agentName, forPerson }); }),
         items: (next: DeckItem[]) => act(async () => { push(estate(next)); }),
         settings: (d: FeatureData) => act(async () => { yes(d); }),
         refuse: () => act(async () => { no(new Error('the settings cannot be read')); }),

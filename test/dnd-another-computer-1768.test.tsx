@@ -47,7 +47,7 @@ const hear = (link: string, text: string): void => {
         if (frame.kind === 'hello') { emit(link, { kind: 'welcome', connectionId: link, host: link.includes('0.1:') ? 'studio' : 'attic', isOwner: true, workspaceId: null, readonly: false, ...remoteOffer('host') }); return; }
         if (frame.kind !== 'call') return;
         const answer = (value: unknown): void => emit(link, { kind: 'result', id: frame.id, ok: true, value });
-        const now = frame.method === 'features.snapshot' ? computer.settings : frame.method === 'snapshot' ? computer.estate : frame.method === 'workspaces.listRepos' ? { ok: true, repos: [] } : undefined;
+        const now = frame.method === 'features.snapshot' ? computer.settings : frame.method === 'snapshot' ? computer.estate : frame.method === 'workspaces.listRepos' ? { ok: true, repos: [] } : frame.method === 'updates.state' ? { phase: 'idle', version: null, percent: null, error: null, checkedAt: null } : undefined;
         if (now !== undefined) answer(now); else computer.asked.push({ method: frame.method, answer });
     });
 };
