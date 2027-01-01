@@ -93,19 +93,23 @@ describe('this machine, read by another process', () => {
     // The other side, a wait for another program on an idle machine, is the row's own control: a suite of tests leaves no machine idle.
     it('with more programs at work than it has processors it is busy', async () => {
         const load = startMachineLoad(join(dir, 'load.txt')), n = cpus().length;
-        const at = Array.from({ length: n * 2 }, () => spawn(process.execPath, ['-e', 'setTimeout(() => process.exit(), 4000); setImmediate(function f() { const t = Date.now(); while (Date.now() - t < 50); setImmediate(f); })'], { stdio: 'ignore', windowsHide: true }));
+        // The row starts the reader long before it needs it. Here the whole suite can be at work: it waits for the first reading, and for one past the end.
+        const upTo = async (at: number) => { for (let i = 0; i < 100 && !load.readings().some((r) => r.at >= at); i += 1) await rest(100); };
+        await upTo(0);
+        const at = Array.from({ length: n * 2 }, () => spawn(process.execPath, ['-e', 'setTimeout(() => process.exit(), 20000); setImmediate(function f() { const t = Date.now(); while (Date.now() - t < 50); setImmediate(f); })'], { stdio: 'ignore', windowsHide: true }));
         try {
             await rest(2_000);
             const from = sharedClockMs(); await rest(500); const to = sharedClockMs();
-            await rest(1_000);
+            await upTo(to);
+            expect(load.readings().length, 'the machine was read').toBeGreaterThan(1);
             expect(machineOver(load.readings(), from, to)).toMatchObject({ processors: n, busy: true });
         } finally { load.stop(); for (const c of at) c.kill(); }
-    }, 30_000);
+    }, 60_000);
 });
 
 it('the row judges by it on both systems, and shows itself that a wait for another program is counted', () => {
     const row = readFileSync(resolve('scripts/ui-lag-cdp.mjs'), 'utf8');
     expect(row).not.toMatch(/samplesEveryHold/);
     expect(row).toMatch(/hostGapCause\(hostIdx, [^\n]*\{ machine: machineOver\(/);
-    expect(row).toMatch(/uiLagControlWaitHost/);
+    expect(row).toMatch(/await call\(hostCdp, uiLagControlWaitHost, /);
 });

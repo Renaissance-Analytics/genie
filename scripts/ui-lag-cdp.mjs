@@ -440,7 +440,7 @@ try {
         await sleep(1500);
         // CONTROL: one deliberate block on each thread. Every gauge must see it, and each profile must name it.
         await focusField();
-        const waitCtl = await hostCdp.evaluate(`(${uiLagControlWaitHost.toString()})(${CONTROL_MS * 2})`);
+        const waitCtl = await call(hostCdp, uiLagControlWaitHost, CONTROL_MS * 2);
         await sleep(200);
         const c0 = await mark('control');
         const mainCtl = await main.evaluate(`(${uiLagControlBusyMain.toString()})(${CONTROL_MS})`);
