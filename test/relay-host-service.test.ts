@@ -122,7 +122,7 @@ describe('the relay host, in genie-host, with no window', () => {
 
     const workstationWith = (identity: RelayHostServicePorts['workstation']['identity']): Partial<RelayHostServicePorts> => ({ workstation: { identity, ensure: async () => ({ ok: true, workstationId: 'ws_me' }) as never, legacyDone: async () => null } });
 
-    it.each([['cannot be read', async () => { throw new Error('the keychain is locked'); }, / \(the keychain is locked\)/], ['is not there', async () => null, /^[^(]*$/]] as const)('this machine’s key %s: said so, not "off", and tried again by itself, later each time, until it is', async (_what, fails, why) => {
+    it.each([['cannot be read', async (): Promise<null> => { throw new Error('the keychain is locked'); }, / \(the keychain is locked\)/], ['is not there', async (): Promise<null> => null, /^[^(]*$/]] as const)('this machine’s key %s: said so, not "off", and tried again by itself, later each time, until it is', async (_what, fails, why) => {
         const waits: number[] = [], due: Array<() => void> = [];
         let works = false;
         const r = rig({ ...workstationWith(async () => (works ? { workstationId: 'ws_me', fingerprint: 'fp' } : fails())), schedule: (ms, fn) => { waits.push(ms); due.push(fn); return () => {}; } });
