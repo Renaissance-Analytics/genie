@@ -77,7 +77,7 @@ function MailEntry({ m, agentId, onOpenMail, touch }: { m: MailRow; agentId?: st
                     {onOpenMail ? (
                         <Button variant="ghost" size="xs" type="button" labelClassName="contents" data-open-mail={mailId} onClick={() => onOpenMail(mailId)}
                             className={`flex min-w-0 flex-1 items-center justify-start gap-1.5 whitespace-nowrap rounded p-0 text-left font-normal hover:bg-[var(--bg-2)] ${touch ? 'min-h-11' : m.ends ? 'h-auto min-h-6' : 'h-6'}`}>{says}</Button>
-                    ) : <div className="flex min-w-0 flex-1 items-center gap-1.5 whitespace-nowrap">{says}</div>}
+                    ) : <div tabIndex={0} className="flex min-w-0 flex-1 items-center gap-1.5 whitespace-nowrap rounded">{says}</div>}
                 </Tooltip>
                 {m.delivered ? null : receiptOf(m)}
                 {m.at !== null && m.at !== undefined ? <span data-chat-time={m.at} className="shrink-0 text-[var(--fg-4)]">{clock(m.at)}</span> : null}
