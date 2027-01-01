@@ -1,7 +1,9 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { createServer as createSecure } from 'node:https';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import { APP_MCP_WORDS, appMcpAddress, appMcpOf, appMcpPlaces, appMcpReach, PROCESS_PORTS_MOST, appMcpServersFor, parseAppMcpEntry, processPorts, withAppMcp, withoutAppMcp, type AppMcpEntry } from '../src/core/app-mcp.js';
+import { issueCa, issueLeaf } from '../src/main/x509.js';
 import { askMcp, lookForAppMcp, type AppMcpLookPorts } from '../src/main/app-mcp-look.js';
 
 /**
@@ -240,7 +242,7 @@ describe('asking an address whether it serves MCP', () => {
     it('an answer as an event of a stream that stays open counts, and is not waited out', async () => {
         const url = await serve((_req, res) => { res.writeHead(200, { 'content-type': 'text/event-stream' }); res.write(`event: message\ndata: ${HELLO}\n\n`); });
         const began = Date.now();
-        expect(await askMcp(url, fetch, 20_000)).toBe('answers');
+        expect(await askMcp(url, { ms: 20_000 })).toBe('answers');
         expect(Date.now() - began).toBeLessThan(10_000);
     });
 
@@ -264,8 +266,28 @@ describe('asking an address whether it serves MCP', () => {
         expect(seen).toEqual(['/mcp']);
     });
 
+    it('an https address is asked with the certificates this computer trusts, not with Node’s own list alone', async () => {
+        const from = new Date(Date.now() - 86_400_000), until = new Date(Date.now() + 86_400_000), company = issueCa({ commonName: 'A company', organization: 'A company', notBefore: from, notAfter: until }), leaf = issueLeaf(company, ['localhost'], from, until);
+        const s = createSecure({ key: leaf.keyPem, cert: leaf.certPem }, (_req, res) => { res.writeHead(200, { 'content-type': 'application/json' }).end(HELLO); });
+        await new Promise<void>((r) => s.listen(0, '127.0.0.1', () => r()));
+        try {
+            const url = `https://localhost:${(s.address() as AddressInfo).port}/mcp`;
+            expect(await askMcp(url, { roots: () => [company.certPem] })).toBe('answers');
+            expect(await askMcp(url, { roots: () => [] })).toBe('silent');
+        } finally { s.closeAllConnections(); await new Promise<void>((r) => { s.close(() => r()); }); }
+    });
+
+    it('one that says more than an answer can be is not read to its end', async () => {
+        let sent = 0;
+        const url = await serve((_req, res) => { res.writeHead(200, { 'content-type': 'text/event-stream' }); const more = setInterval(() => { sent += 1; res.write('x'.repeat(16_384)); }, 5); res.on('close', () => clearInterval(more)); });
+        expect(await askMcp(url, { ms: 20_000 })).toBe('silent');
+        const then = sent;
+        await new Promise((r) => { setTimeout(r, 200); });
+        expect(sent - then).toBeLessThan(5);
+    });
+
     it('one that never answers is given up', async () => {
-        expect(await askMcp(await serve(() => {}), fetch, 200)).toBe('silent');
+        expect(await askMcp(await serve(() => {}), { ms: 200 })).toBe('silent');
     });
 });
 
