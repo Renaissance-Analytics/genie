@@ -1,13 +1,15 @@
 #!/usr/bin/env node
 /**
  * THE OLDER VERSIONS OF A LANGUAGE, REMOVED WITH ONE BUTTON (Tynn #1780), IN THE REAL APP with its genie-host on a home of their own, on a
- * test machine, with a real mouse. Node is the real one of nodejs.org, three patches of one line, each held to its published sha256; on
- * Windows PHP 8.1 and Python are the real ones of their vendors too. Elsewhere those two are folders with a program of their name.
+ * test machine, with a real mouse. Every version is the real one of its maker, held to its sha256: Node of nodejs.org on both systems, PHP 8.1 and
+ * Python as their makers' Windows builds, and on Linux built here from their sources, as Genie builds them there. (Genie itself installs only the
+ * newest patch of a line, so the older ones are put in their place by this row.)
  *
- *   1. PHP: one button for the two older patches. It asks once, and names both with folder and size; one yes, and both are gone from the
- *      list and the disk. The newest stays. A patch that did not serve is said on the page, with the reason.
- *   2. NODE: one older patch is in use (a program runs from it): its row says so, and it is not offered. The other one comes into use
- *      while the question is open: it stays, and the page says why (Tynn #1238).
+ *   0. PHP, HELD BY A SITE OF A SLEEPING WORKSPACE: that patch is not offered, and its row names the site.
+ *   1. PHP: that site is set to the line instead, and one button is there for the two older patches. It asks once, and names both with folder
+ *      and size; one yes, and both are gone from the list and the disk. The newest stays. A patch that did not serve is said on the page, with the reason.
+ *   2. NODE: one older patch is in use (a program runs from it) and a scheduled task that has not run is set to another: their rows say so, and neither
+ *      is offered. The last one comes into use while the question is open: it stays, and the page says why (Tynn #1238).
  *   3. PYTHON: an older one a workspace's environment was made from is named with that environment, and is not offered.
  *
  *   node scripts/toolchain-older-cdp.mjs [out-dir]
@@ -16,9 +18,9 @@
  */
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { tmpdir } from 'node:os';
+import { availableParallelism, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { click, gone, has, text } from './cdp-hands.mjs';
 import { mainWindow } from './cdp-main-window.mjs';
@@ -45,6 +47,10 @@ const env = { ...process.env, HOME: home, USERPROFILE: home, APPDATA: join(home,
 for (const name of ['ANTHROPIC_API_KEY', 'CLAUDE_CONFIG_DIR', 'CLAUDE_CODE_OAUTH_TOKEN', 'GENIE_HOME']) delete env[name];
 execFileSync(process.execPath, [resolve('scripts/smoke-seed.mjs')], { cwd: workspace, env, stdio: 'pipe', timeout: 15_000, windowsHide: true });
 seedWhatsNewSeen(join(home, '.genie'));
+// A second workspace, asleep, with a site.
+const asleep = join(home, 'work', 'harbour-docs'), runtime = join(home, '.genie', 'runtime'), spaces = JSON.parse(readFileSync(join(runtime, 'workspaces.json'), 'utf8'));
+const docs = (version) => { mkdirSync(join(asleep, 'public'), { recursive: true }); writeFileSync(join(asleep, 'project.json'), JSON.stringify({ name: 'harbour-docs', repos: [], sites: { docsaaaaaaaaaaaa: { repo: '', runMode: 'host', kind: 'http', enabled: true, name: 'docs', genName: 'docs.gen', hostServe: { mode: 'php', root: 'public', version } } } }, null, 2)); };
+writeFileSync(join(runtime, 'workspaces.json'), JSON.stringify([...spaces, { id: 'ws_harbour_docs', path: asleep, asleep: true, hibernatedName: 'harbour-docs' }]));
 
 /** What the vendor serves, held to its sha256 (`sha`), unpacked to `to`. */
 async function bring(url, sha, to, strip) {
@@ -61,12 +67,20 @@ const json = async (url) => (await fetch(url, { signal: AbortSignal.timeout(60_0
 const newest = (a, b) => b.split('.').map(Number).reduce((d, n, i) => d || n - Number(a.split('.')[i]), 0);
 const dirOf = (lang, v) => join(data, `${lang}-versions`, v);
 const program = { node: (v) => join(dirOf('node', v), WIN ? 'node.exe' : 'bin/node'), php: (v) => join(dirOf('php', v), WIN ? 'php-cgi.exe' : 'php-cgi'), python: (v) => join(dirOf('python', v), WIN ? 'python.exe' : 'bin/python3') };
-function pretend(lang, v) { const to = program[lang](v); mkdirSync(join(to, '..'), { recursive: true }); writeFileSync(to, '#!/bin/sh\nexit 0\n'.padEnd(3_000_000, '\n')); chmodSync(to, 0o755); }
+/** LINUX: the maker's source, held to the sha256 its maker gives, built by `configure` and `make` and put in place by `place`. */
+async function build(url, sha, configure, place) {
+    const from = mkdtempSync(join(root, 'source-')), began = Date.now();
+    await bring(url, sha, from, true);
+    const run = (command, args) => execFileSync(command, args, { cwd: from, env: { ...process.env, CFLAGS: '-O1 -std=gnu17' }, stdio: ['ignore', 'ignore', 'pipe'], timeout: 600_000, maxBuffer: 64 * 1024 * 1024 });
+    run('./configure', configure); run('make', ['-s', `-j${availableParallelism()}`]); place(from, run);
+    rmSync(from, { recursive: true, force: true });
+    console.log(`built ${url.split('/').at(-1)} in ${Math.round((Date.now() - began) / 1000)} s`);
+}
 
-// THE VERSIONS. Node: the newest line with three patches.
+// THE VERSIONS. Node: the newest line with four patches.
 const list = (await json('https://nodejs.org/dist/index.json')).filter((r) => r.lts).map((r) => r.version.slice(1)).sort(newest);
-const line = [...new Set(list.map((v) => v.split('.')[0]))].find((major) => list.filter((v) => v.startsWith(`${major}.`)).length >= 3);
-const NODE = list.filter((v) => v.startsWith(`${line}.`)).slice(0, 3);
+const line = [...new Set(list.map((v) => v.split('.')[0]))].find((major) => list.filter((v) => v.startsWith(`${major}.`)).length >= 4);
+const NODE = list.filter((v) => v.startsWith(`${line}.`)).slice(0, 4);
 for (const v of NODE) {
     const file = `node-v${v}-${WIN ? 'win' : 'linux'}-${process.arch}.${WIN ? 'zip' : 'tar.xz'}`;
     const sha = (await words(`https://nodejs.org/dist/v${v}/SHASUMS256.txt`)).split('\n').find((l) => l.endsWith(`  ${file}`))?.split(' ')[0];
@@ -77,28 +91,43 @@ for (const v of NODE) {
 // each is held to the one it had when this was written (that of 8.1.34 is its maker's own).
 const PHP_SHA = { '8.1.34': '9cfe246cb144076c16f5913a3ef88a474c3dd7e60f0f0c8bb95faf68674016cc', '8.1.33': 'da7b4209072731b6099858030f7db98bc040ed670758a288a0a6208bc691feb2', '8.1.32': 'd664428e1dee993c5e484f947d93dc9f5346e7d874b0964a498128f22a467b51' };
 const PHP = Object.keys(PHP_SHA);
-for (const v of PHP) { if (WIN) await bring(`https://downloads.php.net/~windows/releases/archives/php-${v}-nts-Win32-vs16-x64.zip`, PHP_SHA[v], dirOf('php', v), false); else pretend('php', v); }
+for (const v of PHP) { if (WIN) await bring(`https://downloads.php.net/~windows/releases/archives/php-${v}-nts-Win32-vs16-x64.zip`, PHP_SHA[v], dirOf('php', v), false); else {
+    const file = `php-${v}.tar.gz`, sha = (await json(`https://www.php.net/releases/index.php?json&version=${v}`)).source?.find((s) => s.filename === file)?.sha256;
+    if (!sha) throw new Error(`php.net names no sha256 for ${file}`);
+    await build(`https://www.php.net/distributions/${file}`, sha, ['-q', '--disable-all', '--disable-cli', '--disable-phpdbg', '--enable-cgi'], (from) => { mkdirSync(dirOf('php', v), { recursive: true }); copyFileSync(join(from, 'sapi', 'cgi', 'php-cgi'), program.php(v)); });
+} }
 writeFileSync(join(data, 'patch-failures.json'), JSON.stringify({ 'php:8.1.35': 'harbour.gen did not work on it (its PHP did not answer)' }));
-let PYTHON = ['3.14.3', '3.14.2', '3.14.1'];
+let PYTHON = [];
 if (WIN) {
     const all = [];
     for (let at = 'https://www.python.org/ftp/python/index-windows.json'; at;) { const page = await json(at); all.push(...page.versions); at = page.next ? new URL(page.next, at).href : null; }
     const mine = all.filter((v) => v.company === 'PythonCore' && /^3[.]14-64$/.test(v.tag) && /^3[.]14[.][0-9]+$/.test(v['sort-version']));
     PYTHON = [...new Set(mine.map((v) => v['sort-version']))].sort(newest).slice(0, 3);
     for (const v of PYTHON) { const one = mine.find((m) => m['sort-version'] === v); await bring(one.url, one.hash.sha256, dirOf('python', v), false); }
-    execFileSync(program.python(PYTHON[1]), ['-m', 'venv', '--without-pip', join(workspace, 'repos', 'api', '.venv')], { stdio: 'pipe', timeout: 120_000, windowsHide: true });
 } else {
-    for (const v of PYTHON) pretend('python', v);
-    mkdirSync(join(workspace, 'repos', 'api', '.venv'), { recursive: true });
-    writeFileSync(join(workspace, 'repos', 'api', '.venv', 'pyvenv.cfg'), `home = ${join(dirOf('python', PYTHON[1]), 'bin')}\ninclude-system-site-packages = false\nversion = ${PYTHON[1]}\n`);
+    const all = (await json('https://www.python.org/api/v2/downloads/release/?version=3&is_published=true&pre_release=false')).flatMap((one) => { const v = /^Python (3[.]14[.][0-9]+)$/.exec(one.name)?.[1]; return v ? [[v, one.resource_uri.split('/').filter(Boolean).at(-1)]] : []; });
+    PYTHON = all.map(([v]) => v).sort(newest).slice(0, 3);
+    for (const v of PYTHON) {
+        const url = `https://www.python.org/ftp/python/${v}/Python-${v}.tgz`, sha = (await json(`https://www.python.org/api/v2/downloads/release_file/?release=${all.find(([one]) => one === v)[1]}`)).find((f) => f.url === url)?.sha256_sum;
+        if (!sha) throw new Error(`python.org names no sha256 for ${url}`);
+        await build(url, sha, ['-q', `--prefix=${dirOf('python', v)}`, '--with-ensurepip=install', '--disable-test-modules'], (_from, run) => { run('make', ['-s', 'install']); });
+    }
 }
-console.log(`node ${NODE.join(' ')} (nodejs.org)  php ${PHP.join(' ')} (${WIN ? 'windows.php.net' : 'stand-ins'})  python ${PYTHON.join(' ')} (${WIN ? 'python.org' : 'stand-ins'})`);
+execFileSync(program.python(PYTHON[1]), ['-m', 'venv', '--without-pip', join(workspace, 'repos', 'api', '.venv')], { stdio: 'pipe', timeout: 120_000, windowsHide: true });
+for (const [lang, versions, args] of [['php', PHP, ['-n', '-v']], ['python', PYTHON, ['--version']], ['node', NODE, ['--version']]]) for (const v of versions) {
+    const says = execFileSync(program[lang](v), args, { encoding: 'utf8', timeout: 60_000, windowsHide: true });
+    if (!says.includes(v)) throw new Error(`${program[lang](v)} is not ${v}: ${says.slice(0, 80)}`);
+}
+docs(`=${PHP[1]}`);
+// Kept from an earlier Genie, and not run since this one started.
+writeFileSync(join(runtime, 'processes.json'), JSON.stringify({ processes: [{ id: 'proc_nightly', workspaceId: spaces[0].id, name: 'nightly', command: `"${program.node(NODE[3])}" report.js`, cwd: workspace, restart: 'never', wanted: true, changedAt: Date.now(), schedule: { cron: '0 3 29 2 *', kind: 'command' } }] }));
+console.log(`node ${NODE.join(' ')} (nodejs.org)  php ${PHP.join(' ')} (${WIN ? 'windows.php.net' : 'built from php.net'})  python ${PYTHON.join(' ')} (${WIN ? 'python.org' : 'built from python.org'})`);
 
 const out = openSync(log, 'a'), args = ['.', `--remote-debugging-port=${PORT}`, ...(WIN ? [] : ['--no-sandbox'])];
 if (!WIN && ['wayland', 'x11'].includes(process.env.XDG_SESSION_TYPE ?? '')) args.push(`--ozone-platform=${process.env.XDG_SESSION_TYPE}`);
 const using = [];
 /** A program of that Node that goes on running, as an agent's or a terminal's. */
-const use = async (v) => { using.push(spawn(program.node(v), ['-e', 'setTimeout(() => {}, 900000)'], { stdio: 'ignore', windowsHide: true })); await sleep(1_500); };
+const use = async (v) => { const one = spawn(program.node(v), ['-e', 'setTimeout(() => {}, 900000)'], { stdio: 'ignore', windowsHide: true }); using.push(one); await sleep(1_500); return `node (process ${one.pid}) still runs from it`; };
 let app = null, p = null;
 const hostPid = () => { try { return JSON.parse(readFileSync(join(home, '.genie', 'runtime', 'host.json'), 'utf8')).pid ?? null; } catch { return null; } };
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
@@ -133,7 +162,7 @@ async function panel(lang) {
 }
 
 try {
-    await use(NODE[1]);
+    const RUNS = await use(NODE[1]);
     app = spawn(createRequire(import.meta.url)('electron'), args, { env, stdio: ['ignore', out, out], detached: !WIN });
     const target = await until(async () => mainWindow(await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json()), 120_000, 500);
     if (!target) throw new Error('the window never appeared on its debugger port');
@@ -142,9 +171,16 @@ try {
     await p.evaluate(`window.location.hash = '#genie://settings/toolchain'; true`);
     if (!(await has(p, '[data-tool-card="php"]', 180_000))) throw new Error('the Toolchain never drew its cards');
 
-    // 1. PHP: TWO GO WITH ONE YES.
+    // 0. PHP: A SITE OF A SLEEPING WORKSPACE HOLDS ONE.
     await panel('php');
-    check(await has(p, BUTTON, 120_000) && await text(p, BUTTON) === 'Remove 2 older versions', '1a-one-button-for-both', await text(p, BUTTON));
+    check(await has(p, BUTTON, 120_000) && await text(p, BUTTON) === 'Remove 1 older version', '0a-the-one-a-sleeping-site-is-set-to-is-not-offered', await text(p, BUTTON));
+    check(await said('php', PHP[1]) === 'Still here: docs.gen is set to exactly this version.', '0b-its-row-names-the-site', await said('php', PHP[1]));
+    await pictures('0-php-held-by-a-sleeping-site', '[data-toolchain-panel="php"]');
+
+    // 1. PHP: TWO GO WITH ONE YES.
+    docs('8.1');
+    await p.evaluate(() => window.genieTest.features.act({ kind: 'toolchain.check', force: true }).then(() => true));
+    check(await until(async () => await text(p, BUTTON) === 'Remove 2 older versions', 120_000, 500) === true, '1a-one-button-for-both', await text(p, BUTTON));
     check(await text(p, '[data-patch-failed="php:8.1.35"]') === 'PHP 8.1.35 was taken away again: harbour.gen did not work on it (its PHP did not answer). PHP 8.1.34 stays in use.', '1b-a-patch-that-did-not-serve-is-said-with-the-reason', await text(p, '[data-patch-failed="php:8.1.35"]'));
     await pictures('1-php-older', '[data-toolchain-panel="php"]');
     check(await click(p, BUTTON) && await has(p, QUESTION, 5_000), '1c-it-asks-first');
@@ -161,15 +197,16 @@ try {
     // 2. NODE: IN USE.
     await panel('node');
     check(await has(p, BUTTON, 30_000) && await text(p, BUTTON) === 'Remove 1 older version', '2a-the-one-in-use-is-not-offered', await text(p, BUTTON));
-    check(await said('node', NODE[1]) === 'Still here: node still runs from it.', '2b-its-row-says-what-uses-it', await said('node', NODE[1]));
+    check(await said('node', NODE[1]) === `Still here: ${RUNS}.`, '2b-its-row-says-what-uses-it', await said('node', NODE[1]));
+    check(await said('node', NODE[3]) === 'Still here: nightly in riverside-studio is set to use it.', '2g-a-task-that-has-not-run-keeps-its-version', await said('node', NODE[3]));
     await pictures('4-node-in-use', '[data-toolchain-panel="node"]');
     await click(p, BUTTON); await has(p, QUESTION, 5_000);
-    await use(NODE[2]);
+    const RUNS_TOO = await use(NODE[2]);
     check(await click(p, YES), '2c-yes-to-one-that-came-into-use-meanwhile');
     const WHY = `[data-version-refusals] [data-node-refusal="${NODE[2]}"]`;
     const why = await has(p, WHY, 60_000) ? await text(p, '[data-version-refusals]') : null;
-    check(why !== null && why.includes(`Node ${NODE[2]} was not removed`) && why.includes('node still runs from it'), '2d-it-stayed-and-the-page-says-why', why);
-    check(existsSync(program.node(NODE[2])) && existsSync(program.node(NODE[1])) && await said('node', NODE[2]) === 'Still here: node still runs from it.', '2e-its-files-are-whole-and-its-row-says-it-too', await said('node', NODE[2]));
+    check(why !== null && why.includes(`Node ${NODE[2]} was not removed`) && why.includes(RUNS_TOO), '2d-it-stayed-and-the-page-says-why', why);
+    check(existsSync(program.node(NODE[2])) && existsSync(program.node(NODE[1])) && existsSync(program.node(NODE[3])) && await said('node', NODE[2]) === `Still here: ${RUNS_TOO}.`, '2e-its-files-are-whole-and-its-row-says-it-too', await said('node', NODE[2]));
     check(await gone(p, BUTTON, 5_000), '2f-nothing-is-left-to-offer');
     await pictures('5-node-stayed', '[data-toolchain-panel="node"]');
 

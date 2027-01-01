@@ -581,7 +581,7 @@ row_deck-card() { need_build && need_display && on_display timeout 420 node scri
 # Tynn #1240, #1238: a version removed with the mouse; the host answers while 40,000 files go.
 row_toolchain-remove() { need_build && need_display && on_display timeout 1080 node scripts/toolchain-remove-cdp.mjs; }
 # The older versions of a language, removed with one button; what uses one keeps it (Tynn #1780). Real downloads of nodejs.org.
-row_toolchain-older() { need_build && need_display && on_display timeout 780 node scripts/toolchain-older-cdp.mjs; }
+row_toolchain-older() { need_build && need_display && on_display timeout 1500 node scripts/toolchain-older-cdp.mjs; }
 # Tynn #1237: a new PHP patch takes the older one's place while its sites are asked ten times a second; one that does not serve goes again.
 row_toolchain-patch() { need_build && need_display && npx tsx scripts/fetch-caddy.ts && on_display timeout 2400 node scripts/toolchain-patch-cdp.mjs; }
 # Tynn #1396, #1283: Composer in the Toolchain, against the real getcomposer.org, on a PHP Genie's own installer makes (php.net's source).
@@ -1106,7 +1106,7 @@ ceiling() {
         agent-key-renew|tynn-tab) echo 1200 ;;
         agent-sync) echo 960 ;;
         toolchain-remove) echo 1200 ;;
-        toolchain-older) echo 900 ;;
+        toolchain-older) echo 1680 ;;
         toolchain-patch|composer-page) echo 2700 ;;
         toolchain-cli-found) echo 1020 ;;
         toolchain-offers) echo 600 ;;
