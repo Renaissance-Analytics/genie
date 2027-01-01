@@ -1,4 +1,5 @@
 import { WindowReceiver, type WindowCursor, type WindowRows } from '../core/mobile-wire.js';
+import { withMail } from '../core/mail-once.js';
 import type { OlderAsk, OlderReply } from '../core/older-chat.js';
 import { FRAME_TOO_LARGE } from '../core/remote-frame.js';
 import type { TimedEvent } from '../core/stream-view.js';
@@ -173,7 +174,8 @@ export class RemoteAgents {
     /** What an answer or a patch makes of the rows; `false` = it is on rows this window does not hold. */
     #take(a: Watched, push: Push, held: readonly TimedEvent[], after?: string): boolean {
         if (push.detail === null) { a.detail = null; a.rows = []; a.seq = push.seq; a.earlier = 0; return true; }
-        const { base, keep, append, prepend } = push.rows;
+        const { base, keep, append, prepend } = push.rows, detail = withMail(a.detail?.comms, push.detail);
+        if (detail === undefined) return false;
         let rows: readonly TimedEvent[];
         if (base === null) {
             rows = append;
@@ -190,7 +192,7 @@ export class RemoteAgents {
         }
         a.rows = rows;
         a.seq = push.seq;
-        a.detail = push.detail;
+        a.detail = detail;
         a.earlier = push.rows.earlier ?? (typeof base === 'number' ? a.earlier : null);
         return true;
     }

@@ -133,6 +133,7 @@ describe('issues', () => {
         await type(TITLE, 'New title');
         expect(Object.keys(disk)).toEqual([formKey(W, 'issue', 'i1')]);
         await press('[data-issue-action="delete"]');
+        await press('[data-issue-delete-yes]');
         expect(disk).toEqual({});
     });
 });

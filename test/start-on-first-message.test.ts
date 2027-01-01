@@ -44,7 +44,11 @@ describe('main: opening shows, a message starts', () => {
     });
 
     it('`prompt` (the composer) starts the agent on demand before it delivers', () => {
-        const prompt = between("case 'prompt':", "case 'resolvePrompt':");
+        // Every way through the call goes by the one function, once for each id (Tynn #1718).
+        const asked = between("case 'prompt':", "case 'resolvePrompt':");
+        expect(asked.match(/\bprompt\(args\)/g)).toHaveLength(2);
+        expect(asked).not.toMatch(/promptWith\(|startForYourMessage\(/);
+        const prompt = between('const prompt = async (args: unknown[])', "case 'openAgent':");
         expect(prompt).toMatch(/await deps\.startForYourMessage\(r\)/);
         expect(prompt.indexOf('startForYourMessage(')).toBeLessThan(prompt.indexOf('promptWith('));
         // The host API's dependency, as genie-host's answers give it (Tynn #898 step 2d-4b2: main builds no host API).

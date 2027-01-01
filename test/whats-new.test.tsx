@@ -89,11 +89,14 @@ describe('the setting and the wiring', () => {
         expect(SETTINGS.find((s) => s.key === 'whats_new_seen_version')).toMatchObject({ type: 'string', default: '', hidden: true });
     });
 
-    it('main answers what is new for ITS version; closing records that version as seen', () => {
+    it('main answers what is new for ITS version; closing records it as seen, and under the launcher the version of each part', () => {
         const main = readFileSync('src/main/main.ts', 'utf8');
         expect(readFileSync('src/main/genie-host.ts', 'utf8')).toContain("whatsNew: shown => whatsNewFor(hostAppVersion, String(settings.get('whats_new_seen_version') ?? ''), RELEASE_NOTES, shown)");
         const app = readFileSync('src/renderer/App.tsx', 'utf8');
         expect(app).toMatch(/<WhatsNewWindow\s+whatsNew=\{features\.whatsNew\}/);
-        expect(app).toMatch(/featureAct\(\{ kind: 'whatsNew\.close', version: features\.whatsNew!?\.version \}/);
+        expect(app).toContain("onClose={(seen) => { void featureAct({ kind: 'whatsNew.close', version: features.whatsNew!.version, ...(seen ? { seen } : {}) })");
+        const host = readFileSync('src/main/genie-host.ts', 'utf8'), machine = readFileSync('src/main/feature-machine.ts', 'utf8');
+        expect(machine).toContain("set('whats_new_seen_version', ports.whatsNewSeen?.(action.seen) ?? action.version)");
+        expect(host).toContain("whatsNewSeen: (shown) => seenWith(String(settings.get('whats_new_seen_version') ?? ''), shown ?? installedParts.now().builds)");
     });
 });

@@ -18,8 +18,8 @@ import type { Caller, ToolContext } from '../src/main/mcp-tools.js';
 const atlas: Caller = { agentId: mintAgentId(), agentName: 'atlas', workspaceId: 'tynn', workspacePath: '/w/tynn' };
 const ctx: ToolContext = { server: 'genie', tool: 'manageTerminals', headers: {} };
 
-function rig(options: { surface?: boolean | 'absent' } = {}) {
-    const surfaced: Array<{ workspaceId: string; terminalId: string; agentName: string }> = [];
+function rig(options: { surface?: boolean | 'absent'; dnd?: boolean } = {}) {
+    const surfaced: Array<{ workspaceId: string; terminalId: string; agentName: string; forPerson?: boolean }> = [];
     const listeners = new Set<(id: string, data: string) => void>();
     const port: TerminalsPort = {
         list: () => [],
@@ -34,6 +34,7 @@ function rig(options: { surface?: boolean | 'absent' } = {}) {
         terminals: port,
         approve: async () => 'allowed',
         resolveCaller: () => atlas,
+        quiet: () => options.dnd === true,
         ...(options.surface === 'absent' ? {} : { surface: (request: { workspaceId: string; terminalId: string; agentName: string }) => { surfaced.push(request); return options.surface !== false; } }),
     } as Parameters<typeof moreGenieTools>[0]);
     const create = async (args: JsonObject) => {
@@ -54,11 +55,18 @@ describe('the terminal tool says whether the terminal is on screen', () => {
     it('a terminal made for the person is put in front of them, in its workspace, and the result says what was done', async () => {
         const h = rig();
         const r = await h.create({ command: 'npm publish', forPerson: true });
-        expect(h.surfaced).toEqual([{ workspaceId: 'tynn', terminalId: 'term_1', agentName: 'atlas', reason: expect.any(String) }]);
+        expect(h.surfaced).toEqual([{ workspaceId: 'tynn', terminalId: 'term_1', agentName: 'atlas', reason: expect.any(String), forPerson: true }]);
         expect(r.visibility).toBe('offered');
         // Honest: a Show terminal button is in front of them; the terminal itself is not on screen until they click.
         expect(r.onScreen).toBe(false);
         expect(r.note).toMatch(/Show terminal/);
+    });
+
+    it('under Do Not Disturb the agent is told that the button comes when that ends, and not that it is there (Tynn #1768)', async () => {
+        const r = await rig({ dnd: true }).create({ command: 'npm publish', forPerson: true });
+        expect(r).toMatchObject({ visibility: 'held', onScreen: false });
+        expect(r.note).toMatch(/Do not disturb is on/);
+        expect(r.note).not.toMatch(/is now in front/);
     });
 
     it('control: no window connected means nothing was shown, and the result says background', async () => {
