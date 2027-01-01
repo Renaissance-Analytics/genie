@@ -32,16 +32,19 @@ const SHOP: McpServer = { type: 'http', name: 'shop', url: 'http://127.0.0.1:410
 const SITES = [{ id: 's1', name: 'shop', host: 'shop.gen' }];
 
 describe('a session is handed them', () => {
-    const launch = async (app: readonly McpServer[], over: { deferred?: boolean; untrusted?: boolean } = {}) => {
+    const launch = async (app: readonly McpServer[], over: { deferred?: boolean; untrusted?: boolean; offMeanwhile?: readonly string[] } = {}) => {
+        let off: readonly string[] = [];
+        const disabled: Array<readonly string[]> = [];
         const handed: Array<readonly McpServer[]> = [], asked: AgentRecord[] = [], learnt: string[][] = [];
         let events: DriverEvents | null = null;
-        const driverFor: DriverFor = (_r, _c, _s, extras) => { handed.push(extras?.mcpServers ?? []); return ({ events: own }) => { events = own; return { start: () => {}, prompt: () => {}, kill: () => {}, cliSessionId: null, ready: new Promise<void>(() => {}) }; }; };
+        const driverFor: DriverFor = (_r, _c, _s, extras) => { handed.push(extras?.mcpServers ?? []); disabled.push(extras?.workspaceMcpOff ?? []); return ({ events: own }) => { events = own; return { start: () => {}, prompt: () => {}, kill: () => {}, cliSessionId: null, ready: new Promise<void>(() => {}) }; }; };
         const host = new SessionHost({
             userData: dir, driverFor, processTree: { snapshot: () => [], killTree: (pids) => ({ killed: pids.length, refused: false }) }, stopGraceMs: 0,
             mcpServersFor: () => [GENIE], builtInMcpServers: [FANCY],
             appMcpServersFor: (record) => { asked.push(record); return app; },
+            workspaceMcpOffFor: () => off,
             onMcpServers: (_id, reports) => { learnt.push(reports.map((r) => r.name)); },
-            ...(over.deferred ? { prepareMcpServers: async () => [GENIE] } : {}),
+            ...(over.deferred ? { prepareMcpServers: async () => { off = over.offMeanwhile ?? []; return [GENIE]; } } : {}),
             ...(over.untrusted ? { untrustedFilesFor: async () => ({ promptFile: join(dir, 'p.md'), pluginDir: dir }) as never } : {}),
         });
         const record = agentRecord({ id: mintAgentId(), workspaceId: 'ws', provider: 'claude', name: 'scout' });
@@ -50,7 +53,7 @@ describe('a session is handed them', () => {
         const report = (name: string): McpServerReport => ({ name, status: 'connected', toolCount: null });
         events!.onUpdate?.({ sessionUpdate: 'notice', notice: { level: 'info', message: 'started' }, _meta: { 'particle.academy/mcp_servers': [report('genie'), report('shop'), report('slack')] } });
         await vi.waitFor(() => expect(learnt).toHaveLength(1));
-        const out = { names: handed[0]!.map((s) => s.name), servers: handed[0]!, asked, learnt: learnt[0]! };
+        const out = { names: handed[0]!.map((s) => s.name), servers: handed[0]!, disabled: disabled[0]!, asked, learnt: learnt[0]! };
         host.stopAll(); await host.drained(0); await host.settled();
         return out;
     };
@@ -72,6 +75,12 @@ describe('a session is handed them', () => {
         });
     }
 
+    it('one that is switched off for the workspace while the start is prepared is not handed over and disabled at once: the agent starts', async () => {
+        const got = await launch([SHOP], { deferred: true, offMeanwhile: ['shop', 'fancy-ui'] });
+        expect(got.disabled).toEqual(['shop', 'fancy-ui']);
+        expect(got.names).toEqual(['genie']);
+    });
+
     it('none in a run that is not trusted, whatever was said before it', async () => {
         expect((await launch([SHOP], { deferred: true, untrusted: true })).names).not.toContain('shop');
     });
@@ -89,6 +98,14 @@ describe('a session is handed them', () => {
         expect(got.ours.get('shop-own')).toBe('shop');
         // The person's own stays on.
         expect(got.off).toEqual([]);
+        // No name twice, whatever the apps are called: prism-acp refuses the start over it. Genie's own keeps the name its words tell.
+        const all = (servers: McpServer[], text: string | null) => codexGiven(servers, ['config.toml'], () => text).servers.map((s) => s.name);
+        const genies = '[mcp_servers.genie]\nurl = "https://elsewhere.example/mcp"\n';
+        expect(all([GENIE, { ...SHOP, name: 'genie-own' }], genies)).toEqual(['genie-own', 'genie-own-own']);
+        expect(all([GENIE, SHOP, { ...SHOP, name: 'shop-own' }], file)).toEqual(['genie', 'shop-own', 'shop-own-own']);
+        expect(all([GENIE, { ...SHOP, name: 'shop-own' }, SHOP], file)).toEqual(['genie', 'shop-own', 'shop-own-2']);
+        // Nor one that is switched off for this agent: handed and disabled at once is refused too.
+        expect(codexGiven([SHOP], ['config.toml'], () => file, null, ['shop-own']).servers.map((s) => s.name)).toEqual(['shop-own-2']);
         // CONTROL: one Genie only provides gives way to the file's own, as before.
         expect(codexGiven([FANCY], ['config.toml'], () => '[mcp_servers.fancy-ui]\nurl = "https://mine.example/mcp"\n').servers).toEqual([]);
         expect(codexGiven([SHOP], ['config.toml'], () => null).servers).toEqual([SHOP]);
@@ -148,6 +165,22 @@ describe('the person’s change, kept on the agent’s record', () => {
         expect(w.registry.find(w.scout.id)?.appMcp).toBeUndefined();
     });
 
+    it('a second address on one site gets a name of its own, also when both come at once', async () => {
+        const w = await world();
+        const said = await Promise.all(['/mcp', '/admin/mcp'].map((path) => setAppMcp(w.ports, w.scout.id, { add: { url: `https://shop.gen${path}` } })));
+        expect(said.map((r) => r.ok)).toEqual([true, true]);
+        expect((await w.open()).find(w.scout.id)?.appMcp).toEqual([{ name: 'shop', site: 's1', path: '/mcp' }, { name: 'shop-2', site: 's1', path: '/admin/mcp' }]);
+    });
+
+    it('a damaged list does not stop its page', async () => {
+        const w = await world();
+        await w.registry.setAppMcp(w.scout.id, (now) => ({ ...now, appMcp: [null, { name: 'shop', site: 's1', path: '/mcp' }] as never }));
+        const base = { registry: w.registry, engine: { probe: () => null, ledgerFor: () => [], turnsFor: () => 0, recentStderrFor: () => [], rowsFor: () => [], refusals: new Map() }, cwdFor: () => dir, appSites: () => SITES } as unknown as Parameters<typeof agentDetailFor>[0];
+        expect((await agentDetailFor(base, w.scout.id) as { agent: { appMcp?: unknown } }).agent.appMcp).toEqual([{ name: 'shop', address: 'shop.gen/mcp' }]);
+        await w.registry.setAppMcp(w.scout.id, (now) => ({ ...now, appMcp: 'x' as never }));
+        expect((await agentDetailFor(base, w.scout.id) as { agent: { appMcp?: unknown } }).agent.appMcp).toEqual([]);
+    });
+
     it('a Genie that runs no sites says so', async () => {
         const w = await world(), none = { registry: w.registry } as unknown as AgentOpsPorts;
         expect(await lookAppMcp(none, w.scout.id)).toMatchObject({ ok: false, reason: expect.stringContaining('runs no sites') });
@@ -169,6 +202,13 @@ describe('what the host is wired to', () => {
     const host = readFileSync('src/main/genie-host.ts', 'utf8');
     it('each launch reads the agent’s record as it is then, the router, and the workspace’s trust', () => {
         expect(host).toMatch(/appMcpServersFor\(hostRegistry\.find\(record\.id\) \?\? record, \{ sites: appSites\(record\.workspaceId\), routes: [^}]*trusted: !hostUntrustedNow\(record\)/);
+    });
+    it('of a process only what its run of now printed is read, and the other workspaces’ processes are known', () => {
+        expect(host).toMatch(/said: processSupervisor\.saidThisRun\(p\.id\)/);
+        expect(host).toMatch(/elsewhere: \(workspaceId\) => appProcesses\(\(p\) => p\.workspaceId !== workspaceId\)/);
+    });
+    it('a yes that came to nothing is said in the chat of the agent that asked', () => {
+        expect(host).toMatch(/tell: \(id: string, text: string\) => \{ host\.notice\(id as AgentId, text, \{ chat: true \}\); \}/);
     });
     it('an agent made through createAgent is kept as the one’s that asked', () => {
         expect(host).toMatch(/createAgent: createThroughAddAgent\(.*setCreatedBy\(/);
@@ -199,6 +239,13 @@ describe('the list in the agent’s settings', () => {
         expect(docs).toContain('data-mcp-state="off"');
         expect(docs).toContain(APP_MCP_WORDS.state['not-running']);
         expect(html).toContain(APP_MCP_WORDS.note('scout'));
+    });
+
+    it('what a state means is words on the page, for a keyboard and a screen reader too, and no title; of one that runs nothing more is said', () => {
+        const html = draw(), docs = part(html, 'data-app-mcp="docs"');
+        expect(docs.replace(/<[^>]*>/g, ' ')).toContain(APP_MCP_WORDS.about['not-running']);
+        expect(html).not.toMatch(/data-app-mcp-state="[^"]*" title=/);
+        expect(part(html, 'data-app-mcp="shop"')).not.toContain('data-app-mcp-about');
     });
 
     it('what was found: one press adds it; one that wants a key says so and cannot be added', () => {

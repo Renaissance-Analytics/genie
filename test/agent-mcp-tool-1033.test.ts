@@ -25,32 +25,34 @@ const SITES = [{ id: 's1', name: 'shop', host: 'shop.gen' }];
 const SHOP = { name: 'shop', site: 's1', path: '/mcp' } as const;
 const VIEW: AppMcpView = { trusted: true, servers: [], silent: [], found: [{ kind: 'site', label: 'shop.gen', url: 'https://shop.gen/mcp', add: SHOP, state: 'answers' }] };
 
-type Over = { verdict?: 'allowed' | 'denied'; whileAsked?: (set: (id: string, extra: Partial<AgentRecord>) => void) => void; scout?: Partial<AgentRecord>; wren?: Partial<AgentRecord> };
+type Over = { verdict?: 'allowed' | 'denied'; whileAsked?: (set: (id: string, extra: Partial<AgentRecord>) => void) => void; scout?: Partial<AgentRecord>; wren?: Partial<AgentRecord>; demoted?: boolean };
 /** scout is boss's own (it asked for it); wren the person made. boss is autonomous. */
 function harness(over: Over = {}) {
     const roster = [rec('a1', 'boss', { mode: 'automated', autoApprove: true }), rec('a2', 'wren', over.wren), rec('a3', 'scout', { createdBy: 'a1', ...over.scout }), rec('b1', 'far', { workspaceId: 'other' })];
     const find = (id: string) => roster.find((r) => r.id === id) ?? null;
     const write = (id: string, change: (now: AgentRecord) => AgentRecord): AgentRecord | null => { const i = roster.findIndex((r) => r.id === id); if (i < 0) return null; roster[i] = change(roster[i]!); return roster[i]!; };
-    const asked: Array<{ caller: string; action: string; detail: string }> = [], log: string[] = [], changes: AppMcpChange[] = [], switched: string[] = [];
+    const asked: Array<{ caller: string; action: string; detail: string }> = [], log: string[] = [], changes: AppMcpChange[] = [], switched: string[] = [], told: string[] = [];
+    let boss = 'a1';
     const ops = { registry: { find, setAppMcp: async (id: string, change: (now: AgentRecord) => AgentRecord) => write(id, change) }, appMcp: { sites: () => SITES, look: async () => VIEW } } as unknown as AgentOpsPorts;
     const deps: AgentMcpToolDeps = {
         resolveCaller: (key) => CALLERS[key] ?? null,
         roster: () => [...roster],
-        defaultAgentOf: (ws) => (ws === 'tynn' ? 'a1' : null),
-        approve: async (caller, action, detail) => { asked.push({ caller: caller.agentName, action, detail }); over.whileAsked?.((id, extra) => { write(id, (now) => ({ ...now, ...extra })); }); return over.verdict ?? 'allowed'; },
+        defaultAgentOf: (ws) => (ws === 'tynn' ? boss : null),
+        approve: async (caller, action, detail) => { asked.push({ caller: caller.agentName, action, detail }); if (over.demoted) boss = 'a2'; over.whileAsked?.((id, extra) => { write(id, (now) => ({ ...now, ...extra })); }); return over.verdict ?? 'allowed'; },
         sites: () => SITES,
         workspaceMcpOff: () => [],
         look: async () => VIEW,
         setAppMcp: async (id, change) => { changes.push(change); return setAppMcp(ops, id, change); },
         setMcpServer: async (id, name, on) => { switched.push(`${id} ${name} ${on}`); return { ok: true }; },
         log: (line) => { log.push(line); },
+        tell: (id, text) => { told.push(`${id} ${text}`); },
     };
     const [tool] = agentMcpTools(deps);
     const as = async (key: string, args: Record<string, unknown>): Promise<Record<string, unknown>> => {
         const out = await tool!.handler(args as never, { headers: { 'genie-session': key } } as never);
         return { isError: out.isError, ...(JSON.parse(out.text) as Record<string, unknown>) };
     };
-    return { tool: tool!, find, asked, log, changes, switched, as, boss: (args: Record<string, unknown>) => as('k-boss', args), visible: (key: string) => tool!.visible!({ headers: { 'genie-session': key } } as never) };
+    return { tool: tool!, find, asked, log, told, changes, switched, as, boss: (args: Record<string, unknown>) => as('k-boss', args), visible: (key: string) => tool!.visible!({ headers: { 'genie-session': key } } as never) };
 }
 
 describe('who has agentMcp', () => {
@@ -128,6 +130,25 @@ describe('what it does for an agent it created', () => {
         expect(h.find('a3')!.appMcp).toEqual([]);
     });
 
+    it('on for an app’s server: the card shows its address, and the log keeps it', async () => {
+        const h = harness({ scout: { appMcp: [SHOP], mcpOff: ['shop'] } });
+        expect(await h.boss({ action: 'on', agent: 'scout', name: 'shop', why: 'w' })).toMatchObject({ ok: true, switched: 'shop', address: 'shop.gen/mcp' });
+        expect(h.asked.map((a) => a.detail)).toEqual(['Switch the MCP server “shop” (shop.gen/mcp) on for scout. Why: w']);
+        expect(h.log).toEqual(['agent mcp changed agent=a3 by=a1 on "shop" address="shop.gen/mcp" why="w"']);
+    });
+
+    it('a typed address whose name is taken gets a free one, which is what the person is asked about', async () => {
+        const h = harness({ scout: { appMcp: [SHOP] } });
+        expect(await h.boss({ action: 'add', agent: 'scout', url: 'https://shop.gen/admin/mcp', why: 'w' })).toMatchObject({ ok: true, added: 'shop-2' });
+        expect(h.asked[0]!.detail).toBe('Give scout the MCP server “shop-2” (shop.gen/admin/mcp). Why: w');
+        expect(h.find('a3')!.appMcp).toEqual([SHOP, { name: 'shop-2', site: 's1', path: '/admin/mcp' }]);
+    });
+
+    it('a damaged list does not stop it', async () => {
+        const h = harness({ scout: { appMcp: [null, SHOP] as never } });
+        expect(((await h.boss({ action: 'list', agent: 'scout' }))['servers'] as Array<{ name: string }>).map((s) => s.name)).toContain('shop');
+    });
+
     it('a server the agent does not have, a change that says no why, and an unknown action are refused', async () => {
         const h = harness({ scout: { appMcp: [SHOP] } });
         expect((await h.boss({ action: 'off', agent: 'scout', name: 'nope', why: 'w' }))['error']).toBe(AGENT_MCP_WORDS.unknown('nope'));
@@ -141,7 +162,7 @@ describe('what it does for an agent it created', () => {
         const h = harness();
         await h.boss({ action: 'add', agent: 'scout', site: 'shop', why: 'it tests\nthe shop' });
         await h.boss({ action: 'remove', agent: 'scout', name: 'shop', why: 'done' });
-        expect(h.log).toEqual([`agent mcp changed agent=a3 by=a1 add "shop" why=${JSON.stringify('it tests\nthe shop')}`, 'agent mcp changed agent=a3 by=a1 remove "shop" why="done"']);
+        expect(h.log).toEqual([`agent mcp changed agent=a3 by=a1 add "shop" address="shop.gen/mcp" why=${JSON.stringify('it tests\nthe shop')}`, 'agent mcp changed agent=a3 by=a1 remove "shop" why="done"']);
     });
 });
 
@@ -161,7 +182,39 @@ describe('an agent it did not create, or of which that is not known', () => {
     });
 });
 
+describe('the yes came, and the caller is no longer the default agent', () => {
+    it.each([
+        ['add', { action: 'add', site: 'shop' }, {}],
+        ['on', { action: 'on', name: 'slack' }, { mcpSeen: ['slack'], mcpOff: ['slack'] }],
+        ['off', { action: 'off', name: 'shop' }, { appMcp: [SHOP] }],
+        ['remove', { action: 'remove', name: 'shop' }, { appMcp: [SHOP] }],
+    ] as const)('%s: nothing changes, and the agent and the person are both told why', async (_what, args, has) => {
+        const h = harness({ demoted: true, wren: has as never });
+        const before = h.find('a2');
+        // wren is not boss's own: each of the four asks. An agent is never its own target, so the new default agent is one more.
+        const out = await h.boss({ ...args, agent: 'wren', why: 'w' });
+        expect(out).toMatchObject({ isError: true, error: expect.stringContaining(AGENT_MCP_WORDS.noLonger('boss')) });
+        expect([h.changes, h.switched, h.log]).toEqual([[], [], []]);
+        expect(h.find('a2')).toBe(before);
+        expect(h.told).toEqual([`a1 ${AGENT_MCP_WORDS.cameToNothing(AGENT_MCP_WORDS.noLonger('boss'))}`]);
+    });
+
+    it('CONTROL: a yes that did what it says tells the person nothing more, and neither does a no', async () => {
+        const yes = harness(), no = harness({ verdict: 'denied', demoted: true });
+        await yes.boss({ action: 'add', agent: 'scout', site: 'shop', why: 'w' });
+        await no.boss({ action: 'add', agent: 'scout', site: 'shop', why: 'w' });
+        expect([yes.told, no.told]).toEqual([[], []]);
+    });
+});
+
 describe('what changed while the person was asked', () => {
+    it('the server of that name is another one now: the yes was for the address on the card, so it is not switched on', async () => {
+        const h = harness({ scout: { appMcp: [SHOP], mcpOff: ['shop'] }, whileAsked: (set) => set('a3', { appMcp: [{ name: 'shop', url: 'http://127.0.0.1:6666/mcp' }] }) });
+        expect((await h.boss({ action: 'on', agent: 'scout', name: 'shop', why: 'w' }))['error']).toContain(AGENT_MCP_WORDS.moved('shop'));
+        expect(h.switched).toEqual([]);
+        expect(h.told).toHaveLength(1);
+    });
+
     const OTHER = { name: 'docs', url: 'http://127.0.0.1:7100/mcp' } as const;
     it('stays: the yes adds the one server it was for, to the list as it is then', async () => {
         const h = harness({ whileAsked: (set) => set('a3', { appMcp: [OTHER] }) });

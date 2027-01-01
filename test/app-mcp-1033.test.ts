@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
-import { APP_MCP_WORDS, appMcpPlaces, appMcpServersFor, parseAppMcpEntry, processPorts, withAppMcp, withoutAppMcp, type AppMcpEntry } from '../src/core/app-mcp.js';
+import { APP_MCP_WORDS, appMcpAddress, appMcpOf, appMcpPlaces, appMcpReach, PROCESS_PORTS_MOST, appMcpServersFor, parseAppMcpEntry, processPorts, withAppMcp, withoutAppMcp, type AppMcpEntry } from '../src/core/app-mcp.js';
 import { askMcp, lookForAppMcp, type AppMcpLookPorts } from '../src/main/app-mcp-look.js';
 
 /**
@@ -36,6 +36,38 @@ describe('what may be added', () => {
 
     it.each(['https://mcp.example.com/mcp', 'http://10.0.0.5:8000/mcp', 'http://127.0.0.1.example.com:80/mcp', 'http://localhost.example.com:8000/mcp', 'file:///etc/passwd', 'not a url', 'http://127.0.0.1/mcp'])('REFUSED, not an address on this computer: %s', (url) => {
         expect(parseAppMcpEntry({ url }, SITES)).toEqual({ ok: false, reason: APP_MCP_WORDS.localOnly });
+    });
+
+    it('port 80 typed is a port: kept as typed, and reached there', () => {
+        for (const url of ['http://127.0.0.1:80/mcp', 'http://[::1]:80/mcp', 'https://localhost:443/mcp']) {
+            const got = parseAppMcpEntry({ url }, SITES);
+            expect(got, url).toMatchObject({ ok: true, entry: { url } });
+            expect(appMcpReach((got as { entry: AppMcpEntry }).entry, SITES, []), url).toEqual({ url });
+        }
+        // CONTROL: none typed is none.
+        expect(parseAppMcpEntry({ url: 'http://127.0.0.1/mcp:80' }, SITES)).toEqual({ ok: false, reason: APP_MCP_WORDS.localOnly });
+    });
+
+    it('a typed address never ends at its name: taken, Genie’s own, or one a session still reports, it gets a free one', () => {
+        const typed = (url: string, record: Parameters<typeof withAppMcp>[0], sites = SITES) => {
+            const got = parseAppMcpEntry({ url }, sites, record);
+            return got.ok ? { name: got.entry.name, kept: withAppMcp(record, got.entry).ok } : got;
+        };
+        // A second path on one site, and on one port.
+        expect(typed('https://shop.gen/admin/mcp', { appMcp: [shop] })).toEqual({ name: 'shop-2', kept: true });
+        expect(typed('http://127.0.0.1:8000/b', { appMcp: [{ name: 'App-8000', url: 'http://127.0.0.1:8000/a' }] })).toEqual({ name: 'app-8000-2', kept: true });
+        // A site that is called as one of Genie's own servers is.
+        expect(typed('https://tynn.gen/api/mcp', {}, [{ id: 's3', name: 'tynn', host: 'tynn.gen' }])).toEqual({ name: 'tynn-2', kept: true });
+        expect(typed('https://shop.gen/mcp', { mcpSeen: ['shop', 'shop-2'] })).toEqual({ name: 'shop-3', kept: true });
+        // CONTROL: a name someone gave is theirs, and is refused as before.
+        expect(parseAppMcpEntry({ name: 'tynn', url: 'https://shop.gen/mcp' }, SITES, {})).toEqual({ ok: false, reason: APP_MCP_WORDS.reserved('tynn') });
+    });
+
+    it('the same address a second time is refused, and says under which name it is there', () => {
+        for (const [record, url] of [[{ appMcp: [shop] }, 'https://shop.gen/mcp'], [{ appMcp: [{ name: 'api', url: 'http://localhost:8000/mcp' }] }, 'http://127.0.0.1:8000/mcp']] as const) {
+            const got = parseAppMcpEntry({ url }, SITES, record) as { entry: AppMcpEntry };
+            expect(withAppMcp(record, got.entry)).toEqual({ ok: false, reason: APP_MCP_WORDS.has(record.appMcp[0]!.name) });
+        }
     });
 
     it('REFUSED: a site that is not one of this workspace’s', () => {
@@ -96,6 +128,21 @@ describe('where Genie looks', () => {
         expect(p('x --port 99999')).toEqual([]);
     });
 
+    it('no more ports of one process than the cap, the first it named', () => {
+        const said = Array.from({ length: 200 }, (_, i) => `proxy http://127.0.0.1:${9000 + i}`).join('\n');
+        expect(processPorts({ id: 'p', name: 'p', command: 'node proxy.js --port 7000', said })).toEqual([7000, ...Array.from({ length: PROCESS_PORTS_MOST - 1 }, (_, i) => 9000 + i)]);
+        expect(PROCESS_PORTS_MOST).toBeLessThanOrEqual(10);
+    });
+
+    it('a port that another workspace has now, by its process or its site, is not offered under a process of this one', () => {
+        const mine = [{ id: 'p1', name: 'proxy', command: 'node proxy.js --port 7000', said: 'to http://127.0.0.1:7300 and http://127.0.0.1:41009' }];
+        const elsewhere = [{ id: 'x1', name: 'their api', command: 'PORT=7300 node api.js' }];
+        const urls = (others: typeof elsewhere, routed: typeof routes) => appMcpPlaces({}, [], routed, mine, others).map((p) => p.url);
+        expect(urls(elsewhere, [{ host: 'theirs.gen', target: '127.0.0.1:41009' }])).toEqual(['http://127.0.0.1:7000/mcp']);
+        // CONTROL: nobody else has them.
+        expect(urls([], [])).toEqual(['http://127.0.0.1:7000/mcp', 'http://127.0.0.1:7300/mcp', 'http://127.0.0.1:41009/mcp']);
+    });
+
     it('each site that is up, and each port of a process; not one it has, and not the same port twice', () => {
         const places = appMcpPlaces({ appMcp: [{ name: 'api', url: 'http://localhost:7000/mcp' }] }, SITES, routes, [
             { id: 'p1', name: 'api', command: 'PORT=7000 node server.js' },
@@ -151,6 +198,21 @@ describe('what a session is handed', () => {
         const bad = [{ name: 'x', url: 'https://evil.example.com/mcp' }, { name: 'y', url: 'http://evil.example.com:8080/mcp' }, { name: 'genie', url: 'http://127.0.0.1:1/mcp' }, { name: 'q', url: 'http://127.0.0.1:1/mcp?token=1' }, { name: 'p', site: 's1', path: '@evil.example.com/' }, null] as unknown as AppMcpEntry[];
         expect(appMcpServersFor({ appMcp: bad }, now).servers).toEqual([]);
         expect(appMcpServersFor({ appMcp: [shop] }, { ...now, routes: [{ host: 'shop.gen', target: '10.0.0.5:80' }] }).servers).toEqual([]);
+    });
+
+    it('a list that is damaged hands over what is whole in it, and nothing here throws', () => {
+        for (const broken of ['shop', 7, {}, null]) {
+            const record = { appMcp: broken } as unknown as { appMcp: AppMcpEntry[] };
+            expect(appMcpOf(record)).toEqual([]);
+            expect(appMcpServersFor(record, now)).toEqual({ servers: [], left: [] });
+            expect(appMcpPlaces(record, SITES, routes, []).map((p) => p.add.name)).toEqual(['shop']);
+            expect(withAppMcp(record, shop)).toEqual({ ok: true, record: { appMcp: [shop] } });
+            expect(withoutAppMcp(record, 'shop')).toEqual({ ok: false, reason: APP_MCP_WORDS.unknown('shop') });
+        }
+        const parts = { appMcp: [null, 'x', { name: 7, url: 'http://127.0.0.1:1/mcp' }, { name: 'no-place' }, { name: 'odd', url: 5 }, shop] } as unknown as { appMcp: AppMcpEntry[] };
+        expect(appMcpOf(parts)).toEqual([shop]);
+        expect(names(appMcpServersFor(parts, now))).toEqual(['shop']);
+        expect(appMcpOf(parts).map((e) => appMcpAddress(e, SITES))).toEqual(['shop.gen/mcp']);
     });
 
     it('CONTROL: an agent with none is handed none, and nothing is left out', () => {
@@ -231,5 +293,24 @@ describe('what the settings show', () => {
         const view = await lookForAppMcp({ workspaceId: 'ws', appMcp: [shop] }, ports({ trusted: () => false }));
         expect(asked).toEqual([]);
         expect(view).toMatchObject({ trusted: false, found: [], silent: [], servers: [{ name: 'shop' }] });
+    });
+
+    it('and it says that nobody asked, not that nothing answered', async () => {
+        const view = await lookForAppMcp({ workspaceId: 'ws', appMcp: [shop] }, ports({ trusted: () => false }));
+        expect(view.servers[0]!.state).toBe('not-asked');
+        expect(APP_MCP_WORDS.state['not-asked']).toMatch(/not asked.*not trusted/i);
+    });
+
+    it('a damaged list does not stop the look', async () => {
+        const view = await lookForAppMcp({ workspaceId: 'ws', appMcp: [null, shop] as unknown as AppMcpEntry[] }, ports());
+        expect(view.servers.map((s) => s.name)).toEqual(['shop']);
+        expect((await lookForAppMcp({ workspaceId: 'ws', appMcp: 'x' as unknown as AppMcpEntry[] }, ports())).servers).toEqual([]);
+    });
+
+    it('the processes of other workspaces are looked at for their ports, and never asked', async () => {
+        asked.length = 0;
+        const view = await lookForAppMcp({ workspaceId: 'ws' }, ports({ elsewhere: () => [{ id: 'x', name: 'theirs', command: 'x --port 7000' }] }));
+        expect(asked.some((url) => url.includes(':7000'))).toBe(false);
+        expect(view.found.map((f) => f.label)).toEqual(['shop.gen', 'locked']);
     });
 });
