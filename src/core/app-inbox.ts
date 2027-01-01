@@ -66,10 +66,18 @@ export function isAppSender(from: string): boolean {
 
 /**
  * Mail an app caused, for what limits apps: whether it starts a stopped agent, the wake cap, the backlog. A council's mail
- * is not (Tynn #866): it asks a member for a vote, so it wakes its agent as another agent's mail does.
+ * is not: Genie sends it, nothing limits how much of it is kept, and it has its own rule (`restsUntilWork`).
  */
 export function isAppCaused(from: string): boolean {
     return isAppSender(from) && from !== COUNCIL_SENDER;
+}
+
+/**
+ * Mail that starts nothing (Tynn #1868): a council's. It waits for a turn the agent has for another reason and is read in
+ * it, so a vote asked of twelve agents starts none of them.
+ */
+export function restsUntilWork(from: string): boolean {
+    return from === COUNCIL_SENDER;
 }
 
 const KIND_WORD: Readonly<Record<AppSourceKind, string>> = { site: 'site', process: 'proc', script: 'script', genie: 'genie' };

@@ -13,6 +13,7 @@ import { InboxStore } from '../src/main/inbox-store.js';
 import { SessionHost, type DriverFor } from '../src/main/session-host.js';
 import { SettingsStore } from '../src/main/settings-store.js';
 import { Store } from '../src/main/store.js';
+import { HeldWakes } from '../src/main/update-hold.js';
 import { rmHome, savedMail } from './helpers/mail.js';
 
 /**
@@ -47,7 +48,7 @@ const cleanups: Array<() => Promise<void> | void> = [];
 // The real clock first: a test that ran out of time never reaches its own `finally`, and every wait after it would stand still.
 afterEach(async () => { vi.useRealTimers(); for (const c of cleanups.splice(0).reverse()) await c(); fakes.clear(); });
 
-async function rig(options: { asleep?: boolean; cap?: string; sessionEvents?: boolean; provider?: 'claude' | 'codex' } = {}) {
+async function rig(options: { asleep?: boolean; cap?: string; sessionEvents?: boolean; provider?: 'claude' | 'codex'; held?: HeldWakes } = {}) {
     const dir = await mkdtemp(join(tmpdir(), 'host-wake-'));
     const ws = await mkdtemp(join(tmpdir(), 'host-wake-ws-'));
     const store = new Store(dir);
@@ -64,7 +65,7 @@ async function rig(options: { asleep?: boolean; cap?: string; sessionEvents?: bo
     // A quiet event source models an idle session that sends NO further events to the mail wake.
     const subscribe = options.sessionEvents === false ? vi.spyOn(host, 'subscribe').mockReturnValue(() => {}) : null;
     const log: string[] = [];
-    const off = wireHostMailWake({ inbox, host, registry, settings, osaDir: dir, log: (l) => log.push(l) });
+    const off = wireHostMailWake({ inbox, host, registry, settings, osaDir: dir, log: (l) => log.push(l), ...(options.held ? { held: options.held } : {}) });
     cleanups.push(async () => { off(); subscribe?.mockRestore(); host.stopAll(); await host.settled(); await rmHome(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); await rmHome(ws, { recursive: true, force: true }); });
     return { dir, inbox, host, atlas, other, log };
 }
@@ -124,6 +125,24 @@ describe('mail wakes an agent in genie-host', () => {
             await settle();
             expect(r.log).not.toEqual([]);
             expect(r.host.runOf(r.atlas.id)).toBeNull();
+        });
+
+        it('AFTER AN UPDATE, an agent whose other mail was read meanwhile is not started for the council’s alone (CONTROL: for an agent’s it is)', async () => {
+            const held = new HeldWakes();
+            const r = await rig({ held });
+            await council(r, 'round_opened');
+            held.makeUp([r.atlas.id]);
+            await settle();
+            expect(r.host.runOf(r.atlas.id)).toBeNull();
+            held.hold(() => {});
+            await r.inbox.send({ from: r.other.id, to: r.atlas.id, text: 'the build is red' });
+            await settle();
+            expect(r.host.runOf(r.atlas.id)).toBeNull();
+            const kept = held.kept();
+            expect(kept).toEqual([r.atlas.id]);
+            held.release();
+            held.makeUp(kept);
+            await vi.waitFor(() => { expect(said(r).join('\n')).toContain('the build is red'); }, { timeout: 5_000 });
         });
 
         it('A SITE’S MAIL to an idle agent is told as before, and takes the council’s with it', async () => {
