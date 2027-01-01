@@ -11,7 +11,7 @@ export function MoveFreshConfirm({ of, to, onConfirm, onCancel }: { /** The agen
         <div data-move-fresh-confirm="" role="alertdialog" aria-label={`Restart fresh on ${to}`}
             className="flex flex-col gap-1.5 rounded-md border border-[var(--warning)] bg-[var(--warning)]/10 p-2 text-xs text-[var(--fg-1)]">
             <span>{`Restart fresh on ${to}? It starts a new chat with what Genie recorded of this one. The rest of this chat is not carried over.`}</span>
-            <div className="flex gap-1.5">
+            <div className="flex flex-wrap gap-1.5">
                 <HostButton action="accounts.move-now" of={of} type="button" size="xs" data-action="move-fresh-confirm" run={onConfirm}>{`Start fresh on ${to}`}</HostButton>
                 <Button type="button" size="xs" variant="ghost" data-action="move-fresh-cancel" onClick={onCancel}>Cancel</Button>
             </div>

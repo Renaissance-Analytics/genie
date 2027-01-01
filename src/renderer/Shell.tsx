@@ -1439,6 +1439,7 @@ function ShellBody({
                                 chatSubject={parsed.chat}
                                 // The chat holds the side for good: when it is this agent's, the bar's Chat would open what is open.
                                 chatInView={chatThread?.agentId === agentDetail.agent.id}
+                                chatShown={chatThread?.agentId === agentDetail.agent.id && chatPlace !== 'folded'}
                                 onLanes={(next) => {
                                     const value = formatLanes(next);
                                     const base = `genie://agent/${agentDetail.agent.id}?tab=${parsed.tab}`;

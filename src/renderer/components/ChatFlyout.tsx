@@ -687,16 +687,16 @@ function ChatFlyoutBody({
      */
     const elsewhere = scope?.kind === 'elsewhere' ? scope.workspace : null;
     const elsewhereId = scope?.kind === 'elsewhere' ? scope.workspaceId : null;
-    const contextWords = thread?.context?.retryAt !== undefined ? <RetryCountdown at={thread.context.retryAt} /> : <ChatPlanLine text={thread?.context?.text ?? 'Working'} plan={thread?.context?.planView} />;
+    const few = thread?.context?.short ?? thread?.context?.brief;
+    const contextWords = thread?.context?.retryAt !== undefined ? <RetryCountdown at={thread.context.retryAt} /> : <ChatPlanLine text={few ?? thread?.context?.text ?? 'Working'} plan={thread?.context?.planView} />;
     /** Said in the status line, once (Tynn #1643): a line of its own is for what asks something, or says that the agent waits for room. */
     /** Its helpers or its commands hold the move (Tynn #1542). */
     const held = thread?.account?.holds !== undefined && thread.account.stays === undefined && thread.account.restarting !== true;
     const moves = thread?.activeOut?.moveNow ? thread.activeOut.words : held ? `${accountLine(thread!.account!).words}.` : null, switchNow = moves !== null && onSwitchNow ? { words: moves, run: onSwitchNow } : null;
     const asks = thread?.activeOut && (thread.activeOut.switchTo || !(thread.activeOut.moveNow || thread.activeOut.calm)) ? thread.activeOut : null;
-    /** One line, its words cut short where they do not fit (all of them are in the tooltips), unless it says what went wrong. */
-    const oneLine = thread?.account !== undefined && thread.account.stays === undefined && (thread.account.movesTo !== undefined || thread.account.restarting === true || ['ok', 'cool'].includes(thread.context?.tone ?? 'ok'));
-    // HELD FOR A LIMIT (Tynn #1735): with the day in it the time took a third line beside the account's column. One running text, two lines at most; whole on hover.
-    const running = !oneLine && thread?.account !== undefined && !thread.account.stays && thread.context?.tone === 'warn' && Boolean(thread.context.title) && thread.context.retryAt === undefined;
+    /** One line whatever the state (Tynn #1664): the state stands whole and the account gives way, unless it is a plan's long step; a long reason stands in the card at the end of the chat, why it did not move to another account in the
+        message that told so, and what does not fit is in the tooltips. */
+    const doing = <span data-chat-doing="" {...(thread?.context?.planView || (thread?.context?.title && few === undefined) ? {} : { title: [thread?.context?.text, thread?.context?.title].filter(Boolean).join('. ') })} className={`truncate ${(few ?? thread?.context?.text ?? '').length > 40 ? 'min-w-14 shrink-[4]' : 'max-w-full shrink-0'}`}>{contextWords}</span>;
     const blocked = scope?.kind === 'blocked' ? scope.reason : null;
     const sendKey = useSendKey();
     // Resolved after mount, as the title bar's hint is: reading `navigator` while rendering is a hydration mismatch.
@@ -859,16 +859,15 @@ function ChatFlyoutBody({
                 <div data-chat-context={thread?.context?.tone ?? 'ok'} {...(thread?.context?.title ? { title: thread.context.title } : {})} className={`flex min-h-9 shrink-0 items-center gap-2 border-b border-[var(--border-1)] bg-[var(--bg-1)] px-4 py-1.5 text-[12px] ${CONTEXT_TONE[thread?.context?.tone ?? 'ok']}`}>
                     {thread?.account ? (
                         // Both on one line of text (Tynn #1379): the account stands on the first line of a long one, not halfway down it.
-                        <span className={running ? 'line-clamp-2 min-w-0' : `flex min-w-0 items-baseline gap-2 ${oneLine ? 'whitespace-nowrap' : ''}`.trim()}>
-                            {oneLine ? <span data-chat-doing="" {...(thread.context?.planView || thread.context?.title ? {} : { title: thread.context?.text })} className="min-w-14 shrink-[4] truncate">{contextWords}</span> : contextWords}{running ? ' ' : null}
-                            {/* THE ACCOUNT IT IS REALLY ON (Tynn #1084), and each step of a move to another (Tynn #1248). Beside words that may take a second line its
-                                name gives way first, whole in the tooltip: a long one left them a column one word wide (Tynn #1643). */}
-                            <span data-chat-account="" {...(oneLine || running || thread.account.stays ? {} : { style: { minWidth: `min(${accountLine(thread.account).words.length + 2}ch, 6rem)` } })} className={`${running ? '' : oneLine ? 'min-w-0 truncate' : thread.account.stays ? 'min-w-24' : 'shrink-[9999] truncate'} ${accountLine(thread.account).warn || thread.account.stays ? 'text-[var(--warning-text)]' : 'text-[var(--fg-3)]'}`}
+                        <span className="flex min-w-0 items-baseline gap-2 whitespace-nowrap">
+                            {doing}
+                            {/* THE ACCOUNT IT IS REALLY ON (Tynn #1084), and each step of a move to another (Tynn #1248). */}
+                            <span data-chat-account="" className={`min-w-0 truncate ${accountLine(thread.account).warn || thread.account.stays ? 'text-[var(--warning-text)]' : 'text-[var(--fg-3)]'}`}
                                 title={thread.account.stays ? `It stays on ${thread.account.label}: ${thread.account.stays}` : `${moves ? `${moves} ` : ''}${accountLine(thread.account).title}`}>
                                 {thread.account.stays ? `· stays on ${thread.account.label}: ${thread.account.stays}` : `· ${accountLine(thread.account).words.replace(/^./, (c) => c.toLowerCase())}`}
                             </span>
                         </span>
-                    ) : contextWords}
+                    ) : doing}
                     {switchNow ? <span {...(held ? { 'data-chat-account-holds': '' } : {})} className="ml-auto flex shrink-0 items-center"><ChatSwitchNow of={thread?.agentId ?? ''} held={held} words={switchNow.words} chatWidth={width} run={switchNow.run} /></span> : null}
                     {onStopTurn ? <TurnStop of={thread?.agentId ?? ''} turn={turnName} onStop={onStopTurn} stopping={turnStopping} agentName={thread?.name} className={switchNow ? '' : 'ml-auto'} /> : switchNow ? <TurnStopPlace /> : null}
                     {onProviderLogin ? (
@@ -1048,8 +1047,8 @@ function ChatFlyoutBody({
                     <div data-chat-error="" className="border-y border-[var(--danger)] py-2">
                         <StartFailureCard key={thread.agentId} agentId={thread.agentId} programsAtWork={programsAtWork} failure={thread.context.start} onFix={onFixStart ? (fix) => onFixStart(thread.agentId, fix) : undefined} instead={startInstead} />
                     </div>
-                ) : thread?.context?.tone === 'bad' ? (
-                    <div data-chat-error="" className="flex items-start gap-2 border-y border-[var(--danger)] py-1.5 font-mono text-[11px] text-[var(--danger)]">
+                ) : thread?.context && (thread.context.tone === 'bad' || thread.context.short !== undefined) ? (
+                    <div data-chat-error="" className={`flex items-start gap-2 border-y py-1.5 font-mono text-[11px] [overflow-wrap:anywhere] ${thread.context.tone === 'bad' ? 'border-[var(--danger)] text-[var(--danger)]' : 'border-[var(--warning)] text-[var(--warning-text)]'}`}>
                         <FailureLine context={thread.context} />
                     </div>
                 ) : null}

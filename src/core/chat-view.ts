@@ -1,7 +1,7 @@
 import { keyRefusedWords } from './account-key.js';
 import { restartingWords, type MoveAfter } from './account-move.js';
 import type { MoveHold } from './move-hold.js';
-import { limitTitle, limitWords } from './limit-words.js';
+import { limitShort, limitTitle, limitWords } from './limit-words.js';
 import { chatPlanView, type ChatPlanView } from './chat-plan.js';
 import { planSteps } from './agent-view.js';
 import { isSleeping } from './agent-status.js';
@@ -194,6 +194,10 @@ export interface ChatContext {
     tone: 'ok' | 'warn' | 'bad' | 'muted' | 'cool';
     /** The hover: the full date and time a rate-limit hold resumes. Absent = no hover. */
     title?: string;
+    /** The state alone, where `text` gives a reason that can be long: what a header says. A card under it has the whole (Tynn #1664). */
+    short?: string;
+    /** The same where `text` is the whole of it: a header says these few words, and there is no card (Tynn #1664). */
+    brief?: string;
     /** `Working · Plan n/m`: the plan's open items, listed when the line is hovered (Tynn #703). Absent = no plan to list. */
     planView?: ChatPlanView;
     /** A turn its PROVIDER stopped (Tynn #859): the stop in words and how many times it has stopped for that reason. */
@@ -266,18 +270,18 @@ export function chatContext(detail: ChatDetail, coming?: ComingAgent | null): Ch
     // The row can lag the session: an agent that runs is not about to start.
     if (coming && s?.running !== true) {
         const { word, detail: words, tone } = comingStatus(coming).cell;
-        return { text: `${word} · ${words}`, tone, title: words };
+        return { text: `${word} · ${words}`, tone, title: words, ...(tone === 'bad' ? { short: word } : {}) };
     }
     if (!s) return { text: 'Not started', tone: 'muted' };
-    if (s.accountPaused) return { text: `Account paused · ${s.accountPaused.words}`, tone: 'bad' };
+    if (s.accountPaused) return { text: `Account paused · ${s.accountPaused.words}`, short: 'Account paused', tone: 'bad' };
     // CLAUDE CODE DID NOT START (Tynn #1218): its card says why and has the one button, signed out or not.
-    if (s.failure?.start) return { text: `Broken · ${s.failure.start.words}`, tone: 'bad', start: s.failure.start };
-    if (s.signedOut) return { text: 'Signed out · log in to continue', tone: 'warn' };
-    if (s.keyRefused) return { text: keyRefusedWords(s.keyRefused.label), tone: 'warn' };
+    if (s.failure?.start) return { text: `Broken · ${s.failure.start.words}`, short: 'Broken', tone: 'bad', start: s.failure.start };
+    if (s.signedOut) return { text: 'Signed out · log in to continue', brief: 'Signed out', tone: 'warn' };
+    if (s.keyRefused) return { text: keyRefusedWords(s.keyRefused.label), short: 'API key refused', tone: 'warn' };
     if (s.pendingApproval !== null) return { text: 'Parked · waiting on you', tone: 'warn' };
     // Held for its provider's limit (Tynn #794): until when, never Idle.
     const held = limitWords(s.limit);
-    if (held) { const title = limitTitle(s.limit); return { text: `Paused · ${held}`, tone: 'warn', ...(title ? { title } : {}) }; }
+    if (held) { const title = limitTitle(s.limit), few = limitShort(s.limit)!; return { text: `Paused · ${held}`, tone: 'warn', ...(s.limit?.state === 'needs-person' && s.limit.message ? { short: few } : { brief: few }), ...(title ? { title } : {}) }; }
     // AN OVERLOADED PROVIDER IS WAITED OUT (Tynn #1060): the retry's count-down, and Stop beside it.
     if (s.overloadRetry) return { text: overloadRetryWords(s.overloadRetry.at, Date.now()), tone: 'warn', retryAt: s.overloadRetry.at, title: `Try ${s.overloadRetry.attempt} of ${s.overloadRetry.of} (${s.overloadRetry.reason})` };
     // ENDED AS STALLED (Tynn #855): the line says so, with how long it was silent.
@@ -285,7 +289,7 @@ export function chatContext(detail: ChatDetail, coming?: ComingAgent | null): Ch
     if (s.failure !== null) {
         // A failure the PROVIDER's stop explains (Tynn #859): the red line says what it means and how often, not the bare code.
         const stop = s.providerStop && s.providerStop.code === s.failure.reason ? s.providerStop : null;
-        return { text: `Broken · ${s.failure.reason}`, tone: 'bad', ...(stop ? { stop: providerStopView(stop) } : {}), ...(s.failure.note ? { note: s.failure.note } : {}) };
+        return { text: `Broken · ${s.failure.reason}`, short: 'Broken', tone: 'bad', ...(stop ? { stop: providerStopView(stop) } : {}), ...(s.failure.note ? { note: s.failure.note } : {}) };
     }
     // COMING UP (q_04ce323c): its first message waits for the start, and the line says why.
     // A move to another account (Tynn #1248): between its two processes it is coming up, not stopped.
