@@ -112,6 +112,14 @@ export function useAtWork(): (ask: HostAsk) => boolean {
     return (ask) => work.theirs(ask.action, ask.of ?? '', at) || (work.on(keyOf(at, ask)) && !work.late(keyOf(at, ask)));
 }
 
+/** Why it was refused, until the next try or until that is put away: for the row its button stands in (Tynn #1771). */
+export function useWhyNot(): (ask: HostAsk) => string | null {
+    const [, draw] = useReducer((n: number) => n + 1, 0);
+    useLayoutEffect(() => work.subscribe(draw), []);
+    const at = useShownComputer();
+    return (ask) => { const why = work.failed(keyOf(at, ask)); return why === null ? null : refusalWords(why); };
+}
+
 /** The same work as the host lists it, where it is held up: for what draws its own button. `running`: also while it runs, where it can be ended. */
 export function useHeldUp(): (at: { readonly action: string; readonly of: string } | undefined, running?: boolean) => AtWork | null {
     const [, draw] = useReducer((n: number) => n + 1, 0);

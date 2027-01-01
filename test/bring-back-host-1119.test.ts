@@ -580,6 +580,24 @@ describe('a new process and the background work of the one before (Tynn #1119)',
         expect(words).toEqual(['- bwait2: Wait for the build']);
     });
 
+    it.each(['a restart', 'a crash of Genie'] as const)('a helper that its account’s limit ended, started again, and ended by the limit once more, then %s: asked for once, and not to wait for the reset (Tynn #1542, #1627)', async (what) => {
+        const limited = task({ event: 'ended', taskId: H1, status: 'failed', summary: "Agent terminated early due to an API error: You've hit your 5-hour limit · resets 1:23am (UTC) (error type rate_limit, HTTP 429)" });
+        const lines = (words: string) => words.split('\n').filter((l) => l.startsWith(`- ${H1}`) || l.startsWith(`- ${H2}`)).sort();
+        const wanted = [`- ${H1}: Fix the links (its account had reached its limit; do not wait for the reset, resume it now)`, `- ${H2}: Read the log`].sort();
+        let w = busy();
+        w.say(limited);
+        await w.restart();
+        expect(lines(await asked(w))).toEqual(wanted);
+        w.say(helper(H1, 'Fix the links'), helper(H2, 'Read the log'), limited);
+        if (what === 'a restart') await w.restart();
+        else { await w.host.settled(); w = world(); w.host.start(record, dir, { why: 'boot-restore' }); }
+        expect(lines(await asked(w))).toEqual(wanted);
+        // CONTROL: started again and not refused, it is asked for as any other.
+        w.say(helper(H1, 'Fix the links'), helper(H2, 'Read the log'));
+        await w.restart();
+        expect(lines(await asked(w))).toEqual([`- ${H1}: Fix the links`, `- ${H2}: Read the log`].sort());
+    });
+
     it('Genie ended without a word (a crash): what the saved rows say was running is asked for', async () => {
         const crashed = busy();
         await crashed.host.settled();

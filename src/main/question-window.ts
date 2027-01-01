@@ -118,6 +118,8 @@ export class QuestionWindow {
     readonly #left = new Map<string, DeckItem>();
     /** Answered, dismissed or closed by the person here: their going is no loss. */
     readonly #settled = new Set<string>();
+    /** The question whose answer the page says is kept (Tynn #1771): with nothing left to ask, the window stays for those words. */
+    #says: string | null = null;
 
     /** Drafts from the last run whose question has not been seen in this one, by the name they are kept under. */
     readonly #waiting: Map<string, QuestionDraft>;
@@ -167,6 +169,7 @@ export class QuestionWindow {
         // What the person has in front of them stays; then the live ones by priority; then one that only holds their words.
         const next = queue.find((i) => i.id === this.#current) ?? nextQuestion(items, parked, null) ?? kept.find((i) => !parked.has(i.id) && !this.#waiting.has(i.id)) ?? null;
         if (next === null) {
+            if (this.#says !== null && this.#says === this.#current && this.#window) return;
             this.#current = null;
             const closing = this.#window;
             // Let go FIRST: a question arriving before this window's `closed` opens a new one instead of being shown in
@@ -217,20 +220,24 @@ export class QuestionWindow {
     /**
      * The person is done with a question: their answer or Dismiss went through (the page sends those to genie-host itself),
      * their words went to its agent as a message, or they closed one no longer asked. Its draft goes, by their own hand.
+     * `says`: the page goes on to say that the answer is kept; called again without it once that is put away.
      */
-    done(id: string): void {
+    done(id: string, says = false): void {
+        const putAway = this.#says === id && !says;
+        this.#says = says ? id : null;
+        if (putAway) { if (this.#current === id) this.#current = null; this.changed(); return; }
         this.#drafts = dropDraft(this.#drafts, id);
         this.#keep(id, null);
         // Still in the Deck until the host says otherwise: its leaving is expected then.
         if (!this.#left.delete(id)) { this.#settled.add(id); return; }
-        if (this.#current === id) this.#current = null;
+        if (this.#current === id && !says) this.#current = null;
         this.changed();
     }
 
     /** The person answered a question — the one named, or the one shown. A refusal comes back as the reason; it stays. */
     /** `revision`: the older version they answered (Tynn #1250); absent = the question as it is now. */
     async answer(selections: string[][], notes: string[], id?: string, images: readonly QuestionImage[] = [], revision?: number): Promise<Outcome> {
-        return this.#settle(id, (item) => this.#deps.answer(revision === undefined ? item : { ...item, revision }, selections, notes, images));
+        return this.#settle(id, (item) => this.#deps.answer(revision === undefined ? item : { ...item, revision }, selections, notes, images), true);
     }
 
     /**
@@ -253,7 +260,7 @@ export class QuestionWindow {
         return this.#window ? this.#current : null;
     }
 
-    async #settle(id: string | undefined, act: (item: DeckItem) => Promise<void>): Promise<Outcome> {
+    async #settle(id: string | undefined, act: (item: DeckItem) => Promise<void>, answered = false): Promise<Outcome> {
         const target = id ?? this.#current;
         const item = this.#deps.items().find((i) => i.id === target);
         if (!item) { this.changed(); return { ok: false, reason: 'that question was already answered' }; }
@@ -266,7 +273,8 @@ export class QuestionWindow {
         this.#keep(item.id, null);
         if (!this.#left.delete(item.id)) this.#settled.add(item.id);
         // Answering ANOTHER question in the queue leaves the one the person is on where it is.
-        if (this.#current === item.id) this.#current = null;
+        this.#says = answered && item.stoppedByYou === true ? item.id : null;
+        if (this.#current === item.id && this.#says === null) this.#current = null;
         this.changed();
         return { ok: true };
     }
@@ -274,6 +282,7 @@ export class QuestionWindow {
     #closed(port: QuestionWindowPort | null): void {
         // A window we closed was let go already: its `closed` says nothing about the window on screen now.
         if (port === null || port !== this.#window) return;
+        this.#says = null;
         // The PERSON closed it: Later for the question they were shown — that one only. The ones queued behind it were
         // never seen, so the window comes back for the next at once.
         this.#window = null;

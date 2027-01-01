@@ -130,6 +130,7 @@ import { dndHeader, dndToggleAction } from '../core/dnd-header.js';
 import { onlyLook, onlyLookWords, type OnlyLook } from '../core/only-look.js';
 import { OnlyLookLine, OnlyLookProvider, useOnlyLook } from './only-look.js';
 import { useWeighBy, WeighContext } from './request-weights.js';
+import { KeptAnswer } from './components/KeptAnswer.js';
 import { insteadOfButton } from './start-fix.js';
 import { toolsAtWork } from './toolchain-view.js';
 import type { StartFailure } from '../core/claude-start-failure.js';
@@ -790,7 +791,7 @@ function ShellBody({
     const itemIds = scoped ? [] : [...toasts.view.shown, ...notices.view.shown].map((i) => i.id), told = cardAlerts?.length ?? 0;
     const cardIds = [...itemIds, ...(cardAlerts ?? []).map((t) => t.id).reverse()];
     // "+N more" and "Show fewer" are lines as well.
-    const toastLines = itemIds.length + Math.min(told, TOAST_LIMIT + 1) + (scoped ? 0 : [toasts.view, notices.view].filter((v) => v.more > 0 || v.expanded).length) - 1;
+    const counted = scoped ? 0 : [toasts.view, notices.view].filter((v) => v.more > 0 || v.expanded).length, toastLines = itemIds.length + Math.min(told, TOAST_LIMIT + 1) + counted - 1;
     const linked = parsed.surface === 'dashboard' ? parsed.item ?? null : null;
     const [foot, setFoot] = useState<HTMLElement | null>(null);
     const { room: toastRoom, page: toastPage } = useToastRoom(cardIds, toasts.view.shown.find((i) => refusedOn(refusedAnswer, i).refusal !== undefined)?.id ?? cardIds.find((id) => id === linked) ?? null);
@@ -1099,7 +1100,9 @@ function ShellBody({
             ) : null}
 
             {/* THE DOCK'S NOTICE (§4.4): a second pin replaces the first VISIBLY; a refusal says why and offers pop-out. */}
-            {dockNotice ? (
+            {dockNotice?.kind === 'kept' ? (
+                <KeptAnswer key={dockNotice.agentId} agentId={dockNotice.agentId} name={dockNotice.name} onStart={!readOnly && onStartAgent ? () => onStartAgent(dockNotice.agentId) : undefined} onClose={() => onDismissDockNotice?.()} />
+            ) : dockNotice ? (
                 <div data-dock-notice={dockNotice.kind} className="flex h-8 shrink-0 items-center gap-3 border-b border-[var(--border-1)] bg-[var(--bg-1)] px-4 text-[12px] text-[var(--fg-2)]">
                     <Icon name={dockNotice.kind === 'refused' ? 'circle-alert' : dockNotice.kind === 'held' ? 'loader' : 'arrow-right-left'} size="xs" className={dockNotice.kind === 'refused' ? 'text-[var(--warning)]' : dockNotice.kind === 'held' ? 'animate-spin text-[var(--fg-3)]' : 'text-[var(--fg-3)]'} />
                     <span className="min-w-0 flex-1 truncate">
@@ -1296,6 +1299,8 @@ function ShellBody({
                             onLocateFolder={onLocateFolder}
                             // The board's fix buttons act (`fixRoute`): two verbs Genie performs, else the agent's page.
                             onFix={readOnly ? undefined : (fix) => (fix.kind === 'restart' ? onRestartAgent?.(fix.agentId) : onTakeOver?.(fix.agentId))}
+                            onStopAgent={readOnly ? undefined : onStopAgent}
+                            onStartAgent={readOnly ? undefined : onStartAgent}
                             onOpenAgentPage={onOpenAgent}
                             takingOver={new Set(takeOvers.filter((t) => t.refused === null).map((t) => t.agentId))}
                             onChat={() => onNavigate(formatRoute({ ...parsed, chat: 'genie' }))}
@@ -1463,7 +1468,7 @@ function ShellBody({
                             />
                             </AgentTabsProvider>
                             </ErrorBoundary>
-                            {agentProblem || agentDetail.rowsPending === true ? <AgentReadLine key={`${parsed.agentId}:${agentProblem ? 'problem' : 'reading'}`} name={agentDetail.agent.name} problem={agentProblem} /> : null}
+                            {agentProblem || agentDetail.rowsPending === true || agentDetail.rowsKept === true ? <AgentReadLine key={`${parsed.agentId}:${agentProblem ? 'problem' : 'reading'}`} name={agentDetail.agent.name} problem={agentProblem} /> : null}
                         </div>
                     ) : null}
 
@@ -1605,7 +1610,7 @@ function ShellBody({
                 </KeptTabs>
                 </OnPageContext.Provider>
                 </PageFootContext.Provider>
-                <ToastColumn leaveRoom={parsed.surface === 'councils' || parsed.surface === 'mail' || toasts.view.total > 0} room={toastRoom} others={toastLines}>
+                <ToastColumn leaveRoom={parsed.surface === 'councils' || parsed.surface === 'mail' || toasts.view.total > 0} room={toastRoom} others={toastLines} counted={counted}>
                 {scoped ? null : <ErrorBoundary surface="Approvals">
                 <ApprovalToastStack
                     view={toasts.view}

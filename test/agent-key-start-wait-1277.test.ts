@@ -156,7 +156,7 @@ describe('the key it started on is refused later', () => {
             host: {
                 probe: () => ({ running: true, inTurn: live.inTurn }), subscribe: (listener) => { heard.push(listener); return () => {}; }, notice: () => true,
                 stop: () => { said.push('stopped'); return true; }, ended: async () => ({ verified: true, ended: 1 }) as never,
-                start: async () => { await begin(); return { ok: true }; }, deliverOwed: async () => 0, againTry: () => () => undefined, onlyTry: () => true,
+                start: async () => { await begin(); return { ok: true }; }, deliverOwed: async () => 0, againTry: () => ({ over: () => undefined, wanted: () => true }),
             },
             record: () => ({ ...atlas, threadId: 'thread-1' }), cwdFor: () => workspace,
         });

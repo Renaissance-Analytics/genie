@@ -20,6 +20,8 @@ import type { StartWhy } from '../core/start-why.js';
 import { parseIssueWatchSetting, type IssueWatchSetting } from '../core/issue-watch.js';
 import type { LiveSession } from '../core/roster.js';
 import type { StopVerdict } from '../core/session.js';
+import { stoppedFirst } from './agent-start.js';
+import type { AgainTry } from './session-host.js';
 import { switchTiming, type ModelChoices, type SessionModelState } from '../core/provider-models.js';
 import { agentFiles, type Trashed } from './agent-files.js';
 import { diagnoseAgent, type Diagnosis } from '../core/workspace-model.js';
@@ -65,7 +67,7 @@ export interface AgentOpsPorts {
         /** `again`: whoever stops it starts it again, so an update that comes in between brings it back (Tynn #1542). */
         stop(id: AgentRecord['id'], how?: { readonly again: true }): boolean | Promise<boolean>;
         /** Taken right after such a stop; called when that try is over, with a start or without. */
-        againTry?(id: AgentRecord['id']): () => void;
+        againTry?(id: AgentRecord['id']): AgainTry;
         /**
          * How the last stop ended, once it has (`SessionHost.ended`): a restart starts only after it. REQUIRED: it was
          * optional, main.ts never passed it, and every restart inside Claude's stop grace was refused "still stopping".
@@ -212,12 +214,13 @@ export async function restartAgent(ports: AgentRestartPorts, agentId: string, ki
      * BEFORE a fresh restart discards the thread.
      */
     await ports.host.stop(record.id, { again: true });
-    const over = ports.host.againTry?.(record.id);
+    const again = ports.host.againTry?.(record.id);
     try {
         const verdict = await ports.host.ended(record.id);
         if (verdict && !verdict.verified && verdict.survivors.length > 0) {
             return { ok: false, reason: `${record.name}'s previous run did not end, so it was not started again: ${verdict.reason}` };
         }
+        if (again?.wanted() === false) return { ok: false, reason: stoppedFirst(record.name) };
         if (plan.kind === 'graceful') {
             const started = await ports.host.start(record, ports.cwdFor(record), { why });
             if (!started.ok) return started;
@@ -235,7 +238,7 @@ export async function restartAgent(ports: AgentRestartPorts, agentId: string, ki
         if (!started.ok) return started;
         const cleared = ports.registry.clearThread(record.id);
         return (await cleared) ? { ok: true, kind: 'fresh', discarded: plan.discards } : UNKNOWN;
-    } finally { over?.(); }
+    } finally { again?.over(); }
 }
 
 /**

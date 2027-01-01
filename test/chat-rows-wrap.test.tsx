@@ -57,6 +57,8 @@ const thread: ChatThread = { agentId: 'agent_t', name: 'tynn', fidelity: 'declar
 
 const mount = (onOpenMail?: (id: string) => void) => {
     act(() => root.render(<ChatFlyout thread={thread} onSend={() => {}} onClose={() => {}} widthStorage={null} onOpenMail={onOpenMail} />));
+    // Mail is one line until it is opened (Tynn #1772).
+    act(() => host.querySelector<HTMLElement>('[data-action="mail-line"]')!.click());
     return host.querySelector<HTMLElement>('[data-chat-log]')!;
 };
 const classes = (el: Element) => (el.getAttribute('class') ?? '').split(/\s+/).filter(Boolean);
@@ -75,8 +77,9 @@ describe('the chat never scrolls sideways', () => {
     it('CONTROL: every row kind rendered, each with its long token (so the next rule counts real rows)', () => {
         const log = mount(() => {});
         const kinds = [...log.querySelectorAll('[data-chat-message]')].map((e) => e.getAttribute('data-who'));
-        expect(kinds).toEqual(['you', 'agent', 'mail', 'mail', 'system', 'stopped', 'thinking']);
+        expect(kinds).toEqual(['you', 'agent', 'mail', 'system', 'stopped', 'thinking']);
         // Mail deliberately caps its preview at160 characters; the refusal below retains the whole long token.
+        expect(log.querySelectorAll('[data-mail-entry]')).toHaveLength(2);
         expect(log.querySelector('[data-mail-preview="mail"]')!.textContent).toBe(`${LONG.slice(0, 159)}…`);
         expect(log.querySelector('[data-who="delivery"]')).toBeNull();
         expect(log.querySelector('[data-chat-error]')!.textContent).toContain(LONG);
@@ -96,7 +99,7 @@ describe('the chat never scrolls sideways', () => {
 
     it('the waiting card retains its sender and long refusal text without resurrecting the delivery nudge', () => {
         const log = mount(() => {});
-        const entry = log.querySelector('[data-chat-message="mail-waiting"]')!;
+        const entry = log.querySelector('[data-mail-entry="mail_2"]')!;
         expect(entry.textContent).toContain('tynn-slave → tynn');
         const refusal = entry.querySelector('[data-mail-refusal]');
         expect(refusal).not.toBeNull();
