@@ -115,6 +115,8 @@ export function seedLivedIn(home) {
     return { shop, notes };
 }
 
+/** From now on something in this folder runs by itself: until then there is nothing to trust in it, and Genie asks nobody. */
+export const runsSomething = (folder) => { mkdirSync(join(folder, '.claude'), { recursive: true }); writeFileSync(join(folder, '.claude', 'settings.json'), JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'command', command: 'node scripts/spell-check.mjs' }] }] } }, null, 2)); };
 /** What the stand-in Codex asks a yes for in its next turn. */
 export const asksFor = (command) => writeFileSync(join(tmpdir(), 'genie-stub-codex-command'), JSON.stringify({ owner: process.pid, command }));
 /** Which version the stand-in Codex is in a review, and a tool its own list does not name. */

@@ -1,4 +1,4 @@
-import { AGENTS, codexInReview, NOTES, SHOP } from './world.mjs';
+import { AGENTS, codexInReview, NOTES, runsSomething, SHOP } from './world.mjs';
 
 /**
  * EVERY PAGE AND STATE THE WALK SHOWS, one entry each (Tynn #1665). A page more, or a state somebody has to see before it ships, is
@@ -71,7 +71,7 @@ export const PAGES = [
 
     // The Agent files card (Tynn #1779): a file that is in the way, and the Trust button in the card itself, pressed once for real. Last, for it ends the trust of that workspace.
     { id: 'agent-files-in-the-way', route: workspace('settings'), ready: '[data-ws-agent-files]', see: '[data-agent-file][data-ok="false"] [data-agent-file-path]', once: async (kit) => { await kit.press('[data-action="ws-sync-agent-files"]'); await kit.until('[data-agent-file-path]'); } },
-    { id: 'agent-files-not-trusted', route: workspace('settings', NOTES), ready: '[data-ws-agent-files]', see: TRUST_HERE, once: async (kit) => { for (const it of ['[data-action="ws-untrust"]', TRUST_HERE, '[data-action="ws-untrust"]']) { await kit.until(it); await kit.press(it); } await kit.until(TRUST_HERE); } },
+    { id: 'agent-files-not-trusted', route: workspace('settings', NOTES), ready: '[data-ws-agent-files]', see: TRUST_HERE, once: async (kit) => { runsSomething(kit.folders.notes); for (const it of [TRUST_HERE, '[data-action="ws-untrust"]']) { await kit.until(it, 90_000); await kit.press(it); } await kit.until(TRUST_HERE); } },
 ];
 
 /** Words of an address that show no page of their own, each with the reason. */
