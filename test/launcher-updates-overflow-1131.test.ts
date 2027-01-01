@@ -128,6 +128,22 @@ describe('a tool used by many processes (#1131)', () => {
         expect(why.textContent).toBe(REASON);
         expect(why.classList.contains('bounded')).toBe(true);
     });
+
+    it('a long reason is opened in full by its own button, stays open across the redraws, and closes; a short one has none (#1833)', () => {
+        const p = load();
+        const now = () => p.row('php')!.querySelector('.why') as HTMLElement, button = () => p.row('php')!.querySelector('[data-act-reason]') as HTMLElement | null;
+        p.render(view({ warning: REASON }));
+        expect(button()!.textContent).toBe('Show the whole reason');
+        press(button());
+        p.render(JSON.parse(JSON.stringify(view({ warning: REASON }))));
+        expect(now().classList.contains('bounded')).toBe(false);
+        expect(now().textContent).toBe(REASON);
+        expect(button()!.textContent).toBe('Hide');
+        press(button());
+        expect(now().classList.contains('bounded')).toBe(true);
+        p.render(view({ warning: 'Restart them after the update.' }));
+        expect(button()).toBeNull();
+    });
 });
 
 describe('the window\'s list scrolls between its head and its foot (#1131)', () => {
@@ -148,11 +164,12 @@ describe('the window\'s list scrolls between its head and its foot (#1131)', () 
     it('a long list of agents in a host update scrolls too', () => {
         expect(rule('.body>.agents')).toContain('overflow-y:auto');
     });
-    it('the names list and every warning line are bounded', () => {
+    it('the names list and every warning line are bounded until opened', () => {
         expect(rule('.urow .affected')).toMatch(/max-height:\d+px/);
         expect(rule('.urow .affected')).toContain('overflow-y:auto');
-        expect(rule('.urow .why.bounded')).toMatch(/max-height:/);
-        expect(rule('.urow .why.bounded')).toContain('overflow-y:auto');
+        // Three lines, and no scroll bar of its own: its button shows the rest (#1833).
+        expect(rule('.urow .why.bounded')).toContain('-webkit-line-clamp:3');
+        expect(rule('.urow .why.bounded')).toContain('overflow:hidden');
     });
 });
 
