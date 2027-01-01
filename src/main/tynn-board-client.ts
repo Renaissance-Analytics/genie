@@ -26,6 +26,7 @@ import {
     type RepositoryOption,
     type SliceRefusalDetail,
 } from '../core/tynn-board.js';
+import type { ReleaseKind } from '../core/release-kind.js';
 import { tynnPagePath } from '../core/tynn-pages.js';
 
 /**
@@ -175,24 +176,35 @@ function bodyFor(action: string, raw: unknown): { body: unknown } | { refused: s
 }
 
 /**
+ * Every row of GET /releases, of one kind or of all. Tynn answers a page at a time and names the next one. A page that
+ * cannot be read refuses the whole list: what is there is never shown as all there is.
+ */
+export async function readReleaseRows(ports: TynnBoardPorts, projectId: string, kind: ReleaseKind | null = null): Promise<{ ok: true; rows: unknown[] } | TynnBoardRefusal> {
+    const rows: unknown[] = [], asked = new Set<string>();
+    for (let next: string | null = ''; next !== null;) {
+        if (asked.has(next)) return { ok: false, state: 'error', reason: 'Tynn gave the same page of its release list twice.' };
+        asked.add(next);
+        let res;
+        try { res = await ports.request(`/api/v1/projects/${encodeURIComponent(projectId)}/releases?limit=100${kind === null ? '' : `&kind=${kind}`}${next === '' ? '' : `&cursor=${encodeURIComponent(next)}`}`, { method: 'GET' }); }
+        catch (error) { return thrownRefusal(error); }
+        if (!res.ok) return refusal(res);
+        const body = (await bodyOf(res)) as { data?: unknown; paging?: { next?: unknown } } | null;
+        if (!Array.isArray(body?.data)) return { ok: false, state: 'error', reason: 'Tynn answered with something that is not its release list.' };
+        rows.push(...body.data);
+        next = typeof body.paging?.next === 'string' && body.paging.next !== '' ? body.paging.next : null;
+    }
+    return { ok: true, rows };
+}
+
+/**
  * The project's releases (GET /releases, the contract's `releases.list`), for the propose form's and the move's release
  * picker. Read through the board's own door, as the Assign picker's claimants are: no call of its own across the split.
  */
 async function readReleases(ports: TynnBoardPorts, projectId: string): Promise<{ ok: true; releases: ReleaseOption[] } | TynnBoardRefusal> {
     if (!ports.signedIn()) return SIGNED_OUT;
-    const rows: unknown[] = [], asked = new Set<string>();
-    // Tynn answers a page at a time and names the next one; a name it already gave ends it.
-    for (let next: string | null = ''; next !== null && !asked.has(next);) {
-        asked.add(next);
-        let res;
-        try { res = await ports.request(`/api/v1/projects/${encodeURIComponent(projectId)}/releases?limit=100${next === '' ? '' : `&cursor=${encodeURIComponent(next)}`}`, { method: 'GET' }); }
-        catch (error) { return thrownRefusal(error); }
-        if (!res.ok) return refusal(res);
-        const body = (await bodyOf(res)) as { data?: unknown; paging?: { next?: unknown } } | null;
-        if (Array.isArray(body?.data)) rows.push(...body.data);
-        next = typeof body?.paging?.next === 'string' && body.paging.next !== '' ? body.paging.next : null;
-    }
-    const releases = rows.flatMap((r): ReleaseOption[] => {
+    const all = await readReleaseRows(ports, projectId);
+    if (!all.ok) return all;
+    const releases = all.rows.flatMap((r): ReleaseOption[] => {
         const row = r as Record<string, unknown>;
         const id = typeof row.id === 'string' ? row.id : null;
         if (id === null) return [];

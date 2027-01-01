@@ -10,7 +10,7 @@ import { ALL_RELEASES, emptyReleaseWords, releaseChoices, releaseLabel, type Pic
  * of it: one at rest, which names the chosen release, and a fresh one while the person is in the field, with the whole list
  * and the chosen name as its hint. Leaving the field brings the first one back, whatever was typed.
  */
-export function ReleasePicker({ releases, chosen, all = false, shipped, loading = false, onPick, onShipped, onOpen }: {
+export function ReleasePicker({ releases, chosen, all = false, shipped, loading = false, unread = null, onPick, onShipped, onOpen }: {
     readonly releases: readonly PickableRelease[];
     /** The chosen one, named even when the list does not offer it; null for none (with `all`: every release). */
     readonly chosen: Pick<PickableRelease, 'id' | 'number' | 'title'> | null;
@@ -18,6 +18,8 @@ export function ReleasePicker({ releases, chosen, all = false, shipped, loading 
     readonly all?: boolean;
     readonly shipped: boolean;
     readonly loading?: boolean;
+    /** Why the list could not be read, or null. */
+    readonly unread?: string | null | undefined;
     /** The release chosen, or null for all of them. */
     readonly onPick: (id: string | null) => void;
     readonly onShipped: (on: boolean) => void;
@@ -54,6 +56,7 @@ export function ReleasePicker({ releases, chosen, all = false, shipped, loading 
                     onChange={pick} loading={loading} placeholder={named || 'Choose a release'} emptyMessage={emptyReleaseWords(releases, shipped)} />
             </span>
             <span data-include-shipped="" className="shrink-0"><Checkbox checked={shipped} onCheckedChange={onShipped} label="Include shipped" /></span>
+            {unread ? <span data-releases-unread="" role="status" className="min-w-0 text-[12px] text-[var(--warning)]">{`The list of releases could not be read: ${unread}`}</span> : null}
         </span>
     );
 }

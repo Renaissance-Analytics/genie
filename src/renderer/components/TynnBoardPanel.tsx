@@ -79,6 +79,8 @@ export interface TynnBoardPanelProps {
     readonly live?: LiveState | undefined;
     /** The project's releases for the propose and move pickers (PM GC-2): null until asked for, 'loading' while read. */
     readonly releases?: readonly ReleaseOption[] | 'loading' | null | undefined;
+    /** Why that list could not be read, or null. */
+    readonly releasesUnread?: string | null | undefined;
     readonly onLoadReleases?: (() => void) | undefined;
     /** The project's repositories for the picker (Tynn #1815); none while they are not known. */
     readonly repositories?: readonly RepositoryOption[] | undefined;
@@ -528,7 +530,7 @@ function without(scope: BoardScope, ...keys: Array<keyof BoardScope>): BoardScop
     return out as BoardScope;
 }
 
-function Board({ state, scope, onScope, onAction, onRefresh, onRetry, claimants, onLoadClaimants, live, releases, onLoadReleases, repositories = [], shipped = false, onShipped, reading = false }: Omit<TynnBoardPanelProps, 'state' | 'scope'> & { state: Extract<TynnBoardState, { state: 'ready' }>; scope: BoardScope }) {
+function Board({ state, scope, onScope, onAction, onRefresh, onRetry, claimants, onLoadClaimants, live, releases, releasesUnread, onLoadReleases, repositories = [], shipped = false, onShipped, reading = false }: Omit<TynnBoardPanelProps, 'state' | 'scope'> & { state: Extract<TynnBoardState, { state: 'ready' }>; scope: BoardScope }) {
     const { view, refused = null, refusedRule = null, refusedOn = null, detail = null, detailRefused = null, op = null } = state;
     // A refused step is drawn on the card it was pressed on, if the board shows that card; else on the board's line.
     const shownIds = useMemo(() => new Set([...view.columns.flatMap((c) => c.cards), ...view.proposed.cards].map((c) => c.id)), [view]);
@@ -638,7 +640,7 @@ function Board({ state, scope, onScope, onAction, onRefresh, onRetry, claimants,
                             <span data-tynn-repo={view.repository.id} className="font-medium text-[var(--fg-1)]">{view.repository.name}</span>
                         </span>
                     ) : <span data-tynn-repo="all" className="font-medium text-[var(--fg-1)]">All repositories</span>}
-                    <ReleasePicker all releases={offered} chosen={releaseShown} shipped={shipped} loading={releases === 'loading'} onOpen={onLoadReleases}
+                    <ReleasePicker all releases={offered} chosen={releaseShown} shipped={shipped} loading={releases === 'loading'} unread={releasesUnread} onOpen={onLoadReleases}
                         onPick={(id) => onScope({ ...without(scope, 'release', 'focus'), ...(id !== null ? { release: id } : {}) })} onShipped={(on) => onShipped?.(on)} />
                     {scope.release !== undefined ? (
                         <span data-tynn-release-filter={scope.release} className="inline-flex items-center gap-1 text-[11px] text-[var(--fg-2)]">
@@ -699,8 +701,8 @@ function Board({ state, scope, onScope, onAction, onRefresh, onRetry, claimants,
     );
 }
 
-export function TynnBoardPanel({ state, scope = {}, onScope, onAction, onRefresh, onRetry, claimants, onLoadClaimants, live, releases, onLoadReleases, repositories, shipped, onShipped, reading }: TynnBoardPanelProps) {
-    if (state.state === 'ready') return <Board state={state} scope={scope} onScope={onScope} onAction={onAction} onRefresh={onRefresh} onRetry={onRetry} claimants={claimants} onLoadClaimants={onLoadClaimants} live={live} releases={releases} onLoadReleases={onLoadReleases} repositories={repositories} shipped={shipped} onShipped={onShipped} reading={reading} />;
+export function TynnBoardPanel({ state, scope = {}, onScope, onAction, onRefresh, onRetry, claimants, onLoadClaimants, live, releases, releasesUnread, onLoadReleases, repositories, shipped, onShipped, reading }: TynnBoardPanelProps) {
+    if (state.state === 'ready') return <Board state={state} scope={scope} onScope={onScope} onAction={onAction} onRefresh={onRefresh} onRetry={onRetry} claimants={claimants} onLoadClaimants={onLoadClaimants} live={live} releases={releases} releasesUnread={releasesUnread} onLoadReleases={onLoadReleases} repositories={repositories} shipped={shipped} onShipped={onShipped} reading={reading} />;
     const line = state.state === 'loading'
         ? <><Icon name="loader" size="xs" /> Reading Tynn…</>
         : state.state === 'not-linked'
@@ -726,6 +728,7 @@ export function TynnBoardTab({ workspaceId, host }: { workspaceId: string; host:
     const [claimants, setClaimants] = useState<readonly Claimant[] | 'loading' | null>(null);
     // The project's releases for the propose and move pickers (PM GC-2), read when a form first needs them.
     const [releases, setReleases] = useState<readonly ReleaseOption[] | 'loading' | null>(null);
+    const [releasesUnread, setReleasesUnread] = useState<string | null>(null);
     const releasesRef = useRef(releases);
     releasesRef.current = releases;
     const loadReleases = useCallback(async (again = false) => {
@@ -733,7 +736,8 @@ export function TynnBoardTab({ workspaceId, host }: { workspaceId: string; host:
         // Read again, the list that is there stays until the new one is.
         setReleases((was) => (Array.isArray(was) ? was : 'loading'));
         const r = await host.act(workspaceId, { action: 'releases.list', ids: {} });
-        // A list Tynn will not show reads as no releases to pick, never a spinner that does not end.
+        // A list that could not be read is said; what was there stays, and the spinner ends.
+        setReleasesUnread(r.ok ? null : r.reason);
         setReleases((was) => (r.ok ? (r.releases ?? []) : Array.isArray(was) ? was : []));
         // The release kept from last time is gone from the project: the board is about all of them again.
         if (r.ok && r.releases && kept.release !== undefined && !r.releases.some((x) => x.id === kept.release)) setScope((s) => (s.release === kept.release ? without(s, 'release') : s));
@@ -853,6 +857,7 @@ export function TynnBoardTab({ workspaceId, host }: { workspaceId: string; host:
             onLoadClaimants={() => { void loadClaimants(); }}
             live={live}
             releases={releases}
+            releasesUnread={releasesUnread}
             onLoadReleases={() => { void loadReleases(true); }}
             repositories={repositories}
             shipped={shipped}
