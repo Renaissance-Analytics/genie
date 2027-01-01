@@ -70,6 +70,8 @@ export class Registry {
     #probe: SessionProbe = () => null;
     #observed: (id: AgentId) => TakeOverProbe | null = () => null;
     #coming: (id: AgentId) => ComingAgent | null = () => null;
+    #stoppedByPerson: (id: AgentId) => boolean = () => false;
+    #ending: (id: AgentId) => { readonly left?: string } | null = () => null;
     #waiting: (id: AgentId) => string | null = () => null;
     #tynnMissing: (id: AgentId) => string | null = () => null;
     #leaving: (workspaceId: string) => readonly LeavingAgent[] = () => [];
@@ -292,6 +294,9 @@ export class Registry {
         this.#coming = coming;
     }
 
+    /** Whether the person stopped it (Tynn #1771): part of its stopped row, in every snapshot. */
+    setStoppedByPerson(stopped: (id: AgentId) => boolean): void { this.#stoppedByPerson = stopped; }
+
     /** What an agent is missing of Tynn here, in words (Tynn #1016): part of its row, so a window draws it again when only that changed. */
     setTynnMissing(missing: (id: AgentId) => string | null): void {
         this.#tynnMissing = missing;
@@ -305,10 +310,15 @@ export class Registry {
     /** What an agent waits for, in words (Tynn #1377): beside its row, for the Active Plan column. */
     setWaiting(waiting: (id: AgentId) => string | null): void { this.#waiting = waiting; }
 
+    /** Whether its last run is still ending, or left programs running (Tynn #1771). */
+    setEnding(ending: (id: AgentId) => { readonly left?: string } | null): void { this.#ending = ending; }
+
     #withComing(row: AgentRow): AgentRow {
         const coming = row.state === 'stopped' ? this.#coming(row.id as AgentId) : null;
         const waiting = row.state === 'stopped' ? null : this.#waiting(row.id as AgentId);
-        return coming || waiting ? { ...row, ...(coming ? { coming } : {}), ...(waiting ? { waiting } : {}) } : row;
+        const stoppedByYou = row.state === 'stopped' && this.#stoppedByPerson(row.id as AgentId);
+        const ending = row.state === 'stopped' ? this.#ending(row.id as AgentId) : null;
+        return coming || waiting || stoppedByYou || ending ? { ...row, ...(coming ? { coming } : {}), ...(waiting ? { waiting } : {}), ...(stoppedByYou ? { stoppedByYou: true as const } : {}), ...(ending ? { ending } : {}) } : row;
     }
 
     /** An agent's last finished turn's handoff (the attention store's record), for the workspace dashboard (q_09d1f4a0). */

@@ -682,7 +682,7 @@ export class InboxStore {
         const next: MailFile = {
             // What else the file keeps stays: the highest seq given, and the named mail that was deleted.
             ...this.#mail,
-            messages: [...done.messages, ...this.#mail.messages],
+            messages: [...done.messages as readonly InboxMessage[], ...this.#mail.messages],
             cursors: { ...done.cursors, ...this.#mail.cursors },
             v1Import: { at: this.#now(), sawV1: true, imported: done.messages.length, kept: done.kept, notes },
         };
