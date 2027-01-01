@@ -46,8 +46,8 @@ const SHOP = { id: WORKSPACE, name: 'Shop front' };
 const COMES = 'a1B2'.repeat(16), GOES = 'c3D4'.repeat(16), GONE = 'e5F6'.repeat(16), FIRST = 'g7H8'.repeat(16);
 const NO_GOOD = 'This invitation does not work. Ask the person who sent it for a new one.';
 const offers = {
-    [COMES]: { from: { name: 'Tobias Renner', workstation: 'Workshop laptop' }, you_become: 'client', they_become: 'service', rights: { on: 'yours', capability: 'control', whole: true, workspaces: [], asked_each_visit: false }, agents: [agent('agent_s', 'site-care')], expires_at: at(6) },
-    [GOES]: { from: { name: 'Lena Voss', workstation: 'Gallery PC' }, you_become: 'service', they_become: 'client', rights: { on: 'theirs', capability: 'control', whole: false, workspaces: [{ id: 'gallery', name: 'Gallery site' }], asked_each_visit: false }, agents: [agent('agent_g', 'curator', 'gallery')], expires_at: at(6) },
+    [COMES]: { from: { name: 'Tobias Renner', email: 'tobias@example.com', workstation: 'Workshop laptop' }, you_become: 'client', they_become: 'service', rights: { on: 'yours', capability: 'control', whole: true, workspaces: [], asked_each_visit: false }, agents: [agent('agent_s', 'site-care')], expires_at: at(6) },
+    [GOES]: { from: { name: 'Lena Voss', email: 'lena@example.com', workstation: 'Gallery PC' }, you_become: 'service', they_become: 'client', rights: { on: 'theirs', capability: 'control', whole: false, workspaces: [{ id: 'gallery', name: 'Gallery site' }], asked_each_visit: false }, agents: [agent('agent_g', 'curator', 'gallery')], expires_at: at(6) },
 };
 offers[FIRST] = offers[GOES];
 const tynn = {
@@ -64,22 +64,35 @@ const tynn = {
 const newcomer = { made: 0, relations: [], invitations: [], accepted: null };
 const PAGE_CALLS = '/api/v1/this-workstation/relationships', HOST_CALLS = `/api/v1/workstations/${HOST_WORKSTATION}/relationships`;
 const refused = (status, error, message) => [status, { error, message }];
+/** Who invites, as Tynn names them: `email` null = nobody confirmed it; absent = a Tynn that does not say (Tynn #1696). */
+const inviter = { name: 'Alma Reyes', email: 'alma@example.com', workstation: 'Studio PC' };
+const BECOMES = { team: 'owner', service: 'client', client: 'service' };
 function page(t, method, rest, body) {
     if (method === 'GET' && rest === '') return [200, { relationships: t.relations, invitations: t.invitations }];
     if (method === 'POST' && rest === '') {
+        // As tynn.ai keeps an invitation: exactly what was sent, and refused where that is not enough.
+        const visits = body.role !== 'client', some = body.workspaces ?? [];
+        if (visits && body.whole !== true && some.length === 0) return refused(422, 'say_what', 'Choose what they may use of your workstation.');
+        if (!visits && (some.length > 0 || body.ask_each_visit !== undefined)) return refused(422, 'not_yours', 'A Client says these for their own workstation.');
         t.made += 1;
         const invitation = { id: `inv_${t.made}`, role: body.role, agents: body.agents, rights: { on: body.role === 'client' ? 'theirs' : 'yours', capability: body.role === 'team' ? 'readonly' : 'control', whole: body.whole === true, workspaces: (body.workspaces ?? []).map((id) => (id === WORKSPACE ? SHOP : { id, name: 'Atlas docs' })), asked_each_visit: body.ask_each_visit ?? false }, expires_at: at(7) };
         t.invitations = [...t.invitations, invitation];
-        return [201, { invitation, token: String(t.made).padStart(64, 'x') }];
+        const token = String(t.made).padStart(64, 'x');
+        offers[token] = { from: inviter, you_become: body.role, they_become: BECOMES[body.role], rights: { ...invitation.rights, on: visits ? 'theirs' : 'yours' }, agents: body.agents, expires_at: invitation.expires_at };
+        return [201, { invitation, token }];
     }
     const offer = offers[body?.token];
     if (['/open', '/accept', '/decline'].includes(rest) && !offer) return refused(404, 'invitation_not_found', NO_GOOD);
     if (rest === '/open') return [200, { invitation: offer }];
     if (rest === '/decline') { delete offers[body.token]; return [200, { declined: true }]; }
     if (rest === '/accept') {
+        // Never more than was offered (tynn.ai, WorkstationRelationships#agreed); which workspaces a Client gives is theirs to say.
+        const { on, whole, workspaces } = offer.rights, named = body.workspaces ?? [];
+        if (body.whole !== true && named.length === 0) return refused(422, 'say_what', 'Choose what they may use of your workstation.');
+        if ((body.whole === true && !whole) || (on === 'theirs' && !whole && named.some((id) => !workspaces.some((w) => w.id === id)))) return refused(422, 'more_than_offered', 'That is more than was offered.');
         delete offers[body.token];
         const spaces = (body.workspaces ?? []).map((id) => (id === WORKSPACE ? SHOP : { id, name: id }));
-        const made = relation('tobias', offer.they_become, offer.from.name, 'tobias@example.com', offer.from.workstation, offer.agents, { ...offer.rights, whole: body.whole === true, workspaces: spaces, asked_each_visit: body.ask_each_visit ?? false }, body.agents);
+        const made = relation('tobias', offer.they_become, offer.from.name, offer.from.email ?? '', offer.from.workstation, offer.agents, { ...offer.rights, whole: body.whole === true, workspaces: spaces, asked_each_visit: body.ask_each_visit ?? false }, body.agents);
         t.relations = [...t.relations, made];
         return [201, { relationship: made }];
     }
@@ -125,6 +138,11 @@ async function choose(p, label) {
 const ticked = (p, label) => p.evaluate((l) => { const at = [...document.querySelectorAll('label')].find((x) => x.textContent.trim() === l); return at ? document.getElementById(at.htmlFor)?.checked ?? null : null; }, label);
 const type = async (p, value) => { await click(p, '[data-invitation-typed] input'); await p.evaluate(() => { document.activeElement.select?.(); return true; }); await p.send('Input.insertText', { text: value }); };
 const wide = (p) => p.size(1440, 900);
+const escape = async (p) => { for (const type of ['keyDown', 'keyUp']) await p.send('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }); };
+const themeOf = async (p, to) => {
+    await p.evaluate((v) => (window.genieTest ?? window.genie).features.act({ kind: 'settings.set', key: 'theme', value: v }).then(() => true, String), to);
+    await until(() => p.evaluate((dark) => document.documentElement.classList.contains('dark') === dark, to === 'dark'), 10_000);
+};
 /** Nothing is cut off or runs out of the page, whatever its width. */
 const spills = (p) => p.evaluate(() => {
     const out = [];
@@ -232,6 +250,14 @@ try {
     const asked = said('POST ')[0];
     check(asked?.role === 'service' && JSON.stringify(asked.workspaces) === JSON.stringify([WORKSPACE]) && asked.whole === undefined && asked.agents.every((a) => a.id !== WRITER), '2f-what-was-ticked-was-sent-and-no-other-agent-named', JSON.stringify(asked));
     await pictures(p, '5d-the-link');
+    // SHOWN THIS ONCE: neither Escape nor a click beside the dialog takes it away.
+    const link = await text(p, '[data-invitation-link] code'), still = async () => await text(p, '[data-invitation-link] code') === link;
+    await escape(p); await sleep(600);
+    check(await still() && /Copy it first, or press Done/.test(await text(p, '[data-invitation-link]') ?? ''), '2e2-escape-does-not-lose-the-link', await text(p, '[data-invitation-link]'));
+    await pictures(p, '5f-the-link-stays');
+    for (const type of ['mousePressed', 'mouseReleased']) await p.send('Input.dispatchMouseEvent', { type, x: 20, y: 880, button: 'left', clickCount: 1 });
+    await sleep(600);
+    check(await still(), '2e3-nor-does-a-click-beside-it');
     await click(p, act('invite-close'));
     check(await has(p, '[data-invitation="inv_1"]') && !(await p.evaluate(() => document.documentElement.innerHTML.includes('/contacts/invitation#'))), '2g-it-waits-in-the-list-without-its-link');
     await pictures(p, '1b-an-invitation-waits');
@@ -263,6 +289,10 @@ try {
     await click(p, act('open-invitation'));
     check(/you can, on Gallery PC:.*open and change Gallery site.*Agents they can write to/.test(await until(() => text(p, '[data-invitation-offer]'), 10_000) ?? ''), '3g-where-i-go-there', await text(p, '[data-invitation-offer]'));
     await pictures(p, '4c-accept-where-i-go');
+    check(await p.evaluate(() => { const d = document.querySelector('[data-invitation-offer]').closest('[role="dialog"]'); return document.getElementById(d.getAttribute('aria-labelledby'))?.textContent; }) === 'You are invited', '3g2-it-has-a-name');
+    await click(p, act('not-now'));
+    check(await gone(p, '[data-invitation-offer]') && said('POST /decline').length === 0 && offers[GOES] !== undefined, '3g3-it-can-be-left-for-later');
+    await click(p, act('answer')); await has(p, '[data-invitation-typed]'); await type(p, GOES); await click(p, act('open-invitation')); await has(p, '[data-invitation-offer]');
     await click(p, act('decline'));
     check(await gone(p, '[data-invitation-offer]') && said('POST /decline').length === 1, '3h-declined');
 
@@ -697,6 +727,46 @@ try {
     check(await has(n, '[data-invitation-offer]', 5_000), '7e-and-the-invitation-is-still-open');
     await click(n, act('accept'));
     check(await has(n, `${LIST} [data-contact]`, 30_000) && JSON.stringify(newcomer.accepted?.agents) === '[]', '7f-accepted-without-an-agent', JSON.stringify(newcomer.accepted));
+
+    // ── AN INVITATION THE WHOLE WAY: made in one Genie, kept as that one sent it, accepted in the other. All three kinds. ──
+    tynn.mode = 'own';
+    const invite = async (label) => {
+        await go(p, 'genie://dashboard');
+        await click(p, '[data-dashboard-tab="contacts"]'); await has(p, PERSON('mara'), 30_000);
+        await until(() => p.evaluate((s) => document.querySelector(s)?.disabled === false, act('invite')), 30_000);
+        await click(p, act('invite')); await has(p, '[data-invite]');
+        await choose(p, label);
+        if (label !== 'Client' && await ticked(p, 'Shop front') !== true) await choose(p, 'Shop front');
+        await click(p, act('make-link')); await has(p, '[data-invitation-link]');
+        const made = await text(p, '[data-invitation-link] code');
+        await click(p, act('invite-close'));
+        return made;
+    };
+    const look = async (link) => {
+        if (await has(n, '[data-invitation-offer]', 300)) await click(n, act('not-now'));
+        await click(n, act('answer')); await has(n, '[data-invitation-typed]');
+        await type(n, link); await click(n, act('open-invitation'));
+        return await until(() => text(n, '[data-invitation-offer]'), 10_000) ?? '';
+    };
+    const both2 = async (name) => {
+        for (const [theme, width] of [['light', 1440], ['dark', 480]]) { await themeOf(n, theme); await n.size(width, 900); await sleep(600); const out = await spills(n); check(out.length === 0, `${name}-nothing-runs-out-at-${width}`, out.join(' | ')); await n.shot(join(OUT, `${name}-${width}-${theme}.png`)); }
+        await wide(n);
+    };
+    for (const [kind, label, says] of [['client', 'Client', /Alma asks for the whole workstation[.] You can give less/], ['team', 'Team Member', /look at Shop front/], ['service', 'Service Member', /open and change Shop front/]]) {
+        newcomer.relations = []; newcomer.accepted = null;
+        const link = await invite(label), offered = await look(link);
+        check(says.test(offered) && !/for nothing|names nothing/.test(offered) && offered.includes('alma@example.com') && offered.indexOf('alma@example.com') < offered.indexOf('If you accept'), `7g-${kind}-says-who-invites-and-what-is-asked`, offered);
+        await both2(`11-accept-${kind}`);
+        if (kind === 'client') { const whole = await n.evaluate(() => [...document.querySelectorAll('[data-may-use] label')].map((l) => l.textContent.trim()).find((w) => w.startsWith('The whole of ')) ?? null); check(whole !== null && await choose(n, whole) && await ticked(n, whole) === true, '7g2-the-whole-can-be-given-without-a-workspace'); }
+        await click(n, act('accept'));
+        check(await gone(n, '[data-invitation-offer]', 30_000) && await has(n, `${LIST} [data-contact]`, 30_000) && newcomer.relations.length === 1, `7h-${kind}-is-accepted`, JSON.stringify(newcomer.accepted));
+    }
+    for (const [name, email, says] of [['not-confirmed', { email: null }, 'Their email address is not confirmed'], ['not-said', { email: undefined }, 'Tynn does not say their email address yet']]) {
+        offers[FIRST] = { from: { ...inviter, ...email }, you_become: 'service', they_become: 'client', rights: { on: 'theirs', capability: 'control', whole: true, workspaces: [], asked_each_visit: false }, agents: [], expires_at: at(6) };
+        const offered = await look(FIRST);
+        check(offered.includes(says) && offered.indexOf(says) < offered.indexOf('If you accept'), `7i-the-address-${name}`, offered);
+        await both2(`11-accept-address-${name}`);
+    }
 } catch (error) {
     check(false, 'the-row-ran-to-its-end', `${error.stack ?? error}`);
     for (const x of live ? [live.host, live.viewer] : []) await x.page?.shot(join(OUT, `99-at-the-failure-${x.name}.png`)).catch(() => {});
