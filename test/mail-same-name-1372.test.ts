@@ -17,7 +17,7 @@ import { genieTools } from '../src/main/mcp-tools.js';
 import { Registry } from '../src/main/registry.js';
 import { Store } from '../src/main/store.js';
 import { EMPTY_SNAPSHOT, type GenieSnapshot } from '../src/renderer/bridge.js';
-import { useAlerts } from '../src/renderer/use-alerts.js';
+import { useSaidAlerts } from './helpers/small-notices.js';
 import { rmHome } from './helpers/mail.js';
 
 /**
@@ -109,7 +109,7 @@ describe('the window says the same address as the host', () => {
         const shown: string[] = [], base: GenieSnapshot = { ...EMPTY_SNAPSHOT, ...registry.snapshot(), deckItems: [] } as never;
         const asks = { ...base, deckItems: [{ id: 'q_1', source: 'agent-question', workspaceId: 'client', agentId: second.id, agentName: 'kestrel', title: 'May I?', blocking: true, priority: 'high', at: 1, answer: { kind: 'inline', options: [] }, forwardedFrom: null }] } as never as GenieSnapshot;
         vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-        const Window = ({ snapshot }: { snapshot: GenieSnapshot }) => { useAlerts(snapshot, { notification_sounds: false }, (t) => { shown.push(t.title); }, undefined); return null; };
+        const Window = ({ snapshot }: { snapshot: GenieSnapshot }) => { useSaidAlerts(snapshot, { notification_sounds: false }, (t) => { shown.push(t.title); }); return null; };
         const root = createRoot(document.createElement('div'));
         try {
             await act(async () => { root.render(createElement(Window, { snapshot: base })); });

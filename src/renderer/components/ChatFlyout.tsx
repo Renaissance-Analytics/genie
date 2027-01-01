@@ -619,8 +619,8 @@ function ChatFlyoutBody({
         return { waiting: yours.filter((m) => m.queued || (m.waiting !== undefined && m.delivered)).length, undelivered, sendable: undelivered.filter((m) => !m.reason) };
     })();
     // SEND ALL'S RESULTS SAY WHAT THE CHAT SAYS NOW (Tynn #1089): one handed over but waiting in the run (held on a limit)
-    // reads Waiting; one delivered reads Sent. A failure stays as reported.
-    const liveSending = sending ? { ...sending, results: sending.results.map((r) => {
+    // reads Waiting; one delivered reads Sent. A failure stays as reported. While the agent is held, what waits says until when (Tynn #1761).
+    const liveSending = sending ? { ...sending, ...(thread?.context?.held ? { held: thread.context.held } : {}), results: sending.results.map((r) => {
         if (r.outcome === 'failed') return r;
         const m = messages.find((x) => x.id === r.id);
         if (!m) return r;
