@@ -197,7 +197,10 @@ export class HangWatchdog {
                     if (w.droppedAt !== null) w.droppedAt = Math.min(now, w.droppedAt + stalled);
                 }
                 const rss = toMb(this.#safe(() => this.#o.hostRss(), 0));
-                this.#o.log(`hang watchdog: this host's clock jumped ms=${gap} cpu_ms=${cpuSpent ?? '-'} host_rss_mb=${rss} (asleep, or its loop held); ${slept ? 'the machine slept: the window waits start again from now' : `the window waits are judged again after ${STALL_GRACE_MS} ms`}`);
+                // It used the processor for most of that time, so it was awake: its own work held its loop (Tynn #1748).
+                const worked = cpuSpent !== null && cpuSpent >= gap / 2;
+                const why = worked ? "this host's loop was held by its own work" : slept ? 'the machine slept' : 'asleep, or its loop held';
+                this.#o.log(`hang watchdog: this host's clock jumped ms=${gap} cpu_ms=${cpuSpent ?? '-'} host_rss_mb=${rss} (${why}); ${slept ? 'the window waits start again from now' : `the window waits are judged again after ${STALL_GRACE_MS} ms`}`);
             }
             if (now - this.#lastRssAt >= (this.#o.rssEveryMs ?? RSS_EVERY_MS)) {
                 this.#lastRssAt = now;

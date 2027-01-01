@@ -8,6 +8,8 @@
  *   never blocks or hides the others.
  */
 
+import { fileNotWritten } from './file-help.js';
+
 export interface SyncTarget {
     readonly id: string;
     readonly label: string;
@@ -19,6 +21,9 @@ export interface SyncResult {
     readonly label: string;
     readonly ok: boolean;
     readonly error?: string;
+    /** Of one that was not written: what to look at, and what to do (file-help.ts). */
+    readonly path?: string;
+    readonly todo?: string;
     /** The file (from the workspace) that was written and could not be made the person's only. Absent = it is, or it holds no key. */
     readonly notPrivate?: string;
 }
@@ -34,7 +39,7 @@ export async function configSync(targets: readonly SyncTarget[], payload: Readon
                 await t.write(payload);
                 return { id: t.id, label: t.label, ok: true };
             } catch (error) {
-                return { id: t.id, label: t.label, ok: false, error: (error as Error).message };
+                return { id: t.id, label: t.label, ok: false, ...fileNotWritten(t.label, error) };
             }
         }),
     );

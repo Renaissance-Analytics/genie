@@ -590,7 +590,7 @@ function runsOf(w, from, hit) {
 const lum = (img, x, y) => { const k = (y * img.w + x) * 3; return (img.px[k] + img.px[k + 1] + img.px[k + 2]) / 3; };
 const YDOTOOL_SOCK = '/tmp/genie-ydotool.sock';
 let ydotoolUp = false;
-function ydotool(args) {
+export function ydotool(args) {
     if (!ydotoolUp) {
         // -Sy: the test image carries no sync database, and `pacman -S` alone answers "target not found" (the webkit rows in
         // scripts/ci/linux.sh install the same way). What it said is printed: a silent failure cost L5 its tray menu shot.

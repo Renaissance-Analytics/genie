@@ -1,5 +1,6 @@
 import type { ApprovalAnswered } from '../core/approval-answering.js';
 import type { AnswerReply, GuidesReply, RecordReply, ReportReply, ReviewsReply, RunReply, ScopeReply } from '../core/compliance-view.js';
+import type { AppMcpView } from '../core/app-mcp.js';
 import type { ActivityFeed } from '../core/activity-feed.js';
 import type { ActivityCleared } from '../core/activity-log.js';
 import { SHARED_SITES_EVENT, type SharedSitesAnswer } from '../core/shared-sites.js';
@@ -884,6 +885,8 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
             setManageTabs: (agentId, on) => answer('agents.setManageTabs', agentId, on),
             setDrivePages: (agentId, on) => answer('agents.setDrivePages', agentId, on),
             setMcpServer: (agentId, name, on) => answer('agents.setMcpServer', agentId, name, on),
+            setAppMcp: (agentId, change) => answer('agents.setAppMcp', agentId, change),
+            appMcp: async (agentId) => { const r = await call('agents.appMcp', agentId); return r.ok ? (r.value as AppMcpView | { ok: false; reason: string }) : { ok: false, reason: r.reason }; },
             setSkill: (agentId, name, on) => answer('agents.setSkill', agentId, name, on),
             setIssueWatch: (agentId, setting) => answer('agents.setIssueWatch', agentId, setting),
             setPermissions: (agentId, permissions) => answer('agents.setPermissions', agentId, permissions),

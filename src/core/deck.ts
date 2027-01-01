@@ -163,12 +163,15 @@ export interface DeckItem {
 
 export type NoticeClass = 'info' | 'action';
 
+/** An approval that ran out of time: its agent was told so and waits for nothing. It is there to be read and dismissed (Tynn #1768). */
+export const ranOut = (item: DeckItem): boolean => item.id.startsWith('apprx_');
+
 /**
  * A notice's class (Tynn #1068). Only Genie's own items say `info`; anything else waiting is the person's to act on. An
  * item of Genie's with no class read is ACTION NEEDED: a notice is never quietly timed out because its producer forgot.
  */
 export function noticeClass(item: DeckItem): NoticeClass {
-    return item.source === 'genie' && item.notice === 'info' ? 'info' : 'action';
+    return (item.source === 'genie' && item.notice === 'info') || ranOut(item) ? 'info' : 'action';
 }
 
 /** Whether it waits on the person: ACTION NEEDED itself, or listed in a notice that is (Tynn #1195). */

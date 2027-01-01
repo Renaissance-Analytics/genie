@@ -2,6 +2,8 @@ import './process-start.js';
 import './close-inherited-fds.js';
 // ^ FIRST but for process-start, which opens nothing: close inherited handles before a contributor opens its own.
 import { BUILT_IN_MCP_SERVERS } from '../core/agent-mcp.js';
+import { appMcpServersFor, type AppMcpChange, type AppMcpView } from '../core/app-mcp.js';
+import { lookForAppMcp } from './app-mcp-look.js';
 import { SecurityNoticeBook } from '../core/security-notices.js';
 import { SecurityAlertsHost } from './security-alerts-host.js';
 import { awakeProjects } from './awake-projects.js';
@@ -104,6 +106,7 @@ import { LIMIT_ALERTS_SETTING, LimitAlertService, LimitNoticeBook, parseLimitAle
 import { StalledTurnBook } from '../core/hung-call.js';
 import { mailClosedDeckItem } from '../core/mail-closed.js';
 import { mailLostDeckItem } from '../core/mail-lost.js';
+import { devicesLostDeckItem, devicesUnreadDeckItem } from '../core/paired-devices-notice.js';
 import { MAIL_COPY_SYSTEM_STOP } from './mail-copy.js';
 import { notSavedDeckItem } from '../core/not-saved.js';
 import { AccountStaysNotices, type FailedMove } from '../core/account-stays.js';
@@ -1042,6 +1045,9 @@ async function main(): Promise<void> {
         if (!hostRegistry.workspace(record.workspaceId)) return false;
         return hostingStack?.trust.view(record.workspaceId)?.trusted !== true;
     };
+    const NOT_YET = { ok: false as const, reason: 'Genie’s agents are still starting' };
+    const appSites = (workspaceId: string) => hostingStack?.sites.list(workspaceId) ?? [];
+    const appProcesses = (which: (p: { readonly workspaceId: string }) => boolean) => (processBookNow?.kept() ?? []).filter((p) => which(p) && processSupervisor.status(p.id)?.state === 'running').map((p) => ({ id: p.id, name: p.name, command: p.command, said: processSupervisor.saidThisRun(p.id) }));
     /**
      * THE VERDICT READ NOW (Tynn #364), for what acts on it at once (a Playwright install): the person's own yes stands as it
      * is; anything else is read again. A folder in no workspace here is as `hostUntrustedNow` has it; with no hosting, none is.
@@ -1559,7 +1565,7 @@ async function main(): Promise<void> {
     // WHERE A SLOW ANSWER WAITS (genie-test-windows, job Q0): the window's watchdog, on the host's own loop and on every call
     // a window makes. Its lines go to the shared lifecycle log marked as the host's. No stack profiler here: its own start
     // cost seconds on that machine (stall-profile.ts).
-    // What held it for five seconds or more is read from a second thread, which asks nothing of this one before that (Tynn #1629).
+    // What held it for a second or more is read from a second thread, which asks nothing of this one before that (Tynn #1629).
     const holds = watchHolds({ file: join(runtime, 'lifecycle.log') });
     const hostWatchdog = new StallWatchdog({ log: (line) => lifecycleLog(`host ${line}`), routeOf: () => null, onBeat: () => holds.beat() });
     hostWatchdog.start();
@@ -3035,6 +3041,12 @@ async function main(): Promise<void> {
         endToolCalls: (agentId, intent) => toolCalls.end(agentId, intent),
         // What the agent's workspace has off by default (Tynn #628), read from the registry at each launch.
         workspaceMcpOffFor: (record) => hostRegistry.workspaceMcpOff(record.workspaceId),
+        // THE MCP SERVERS OF ITS WORKSPACE'S APPS (Tynn #1033), from its record as it is now, each where the router has its site now.
+        appMcpServersFor: (record) => {
+            const { servers, left } = appMcpServersFor(hostRegistry.find(record.id) ?? record, { sites: appSites(record.workspaceId), routes: hostingStack?.sites.routes() ?? [], trusted: !hostUntrustedNow(record), workspaceOff: hostRegistry.workspaceMcpOff(record.workspaceId) });
+            for (const one of left) lifecycleLog(`app mcp left out agent=${record.id} server=${one.name}: ${one.why}`);
+            return servers;
+        },
         // A WORKSPACE NOT TRUSTED (genie#1519): its agent gets Genie's own words, never the folder's — and with no hosting
         // to read a verdict, no workspace is trusted.
         untrustedFilesFor: async (record) => {
@@ -3401,6 +3413,11 @@ async function main(): Promise<void> {
     const mailClosed = () => { const closed = own.inbox.closed(); return closed ? [mailClosedDeckItem(closed)] : []; };
     // That it was damaged, until the person closes it (Tynn #1684).
     const mailLost = () => { const lost = own.inbox.lost(); return lost ? [mailLostDeckItem(lost)] : []; };
+    // The list of paired devices: damaged, until the person closes it, or not readable while that is so (Tynn #1733).
+    const pairedDevices = () => {
+        const { remote } = remoteAccessHost, lost = remote.devicesLost(), unread = remote.devicesUnread();
+        return [...(lost ? [devicesLostDeckItem(lost, remote.hostName)] : []), ...(unread ? [devicesUnreadDeckItem(unread, remote.hostName)] : [])];
+    };
     // What somebody else let an agent do, while it waits for the person's word (Tynn #1277).
     const waitsSeen = Date.now();
     const agentsWider = () => settingsQueue.waiting().flatMap((w) => { const agent = hostRegistry.find(w.agentId); return agent ? [widerDeckItem(agent, w, waitsSeen)] : []; });
@@ -3411,7 +3428,7 @@ async function main(): Promise<void> {
         // What its hosting asks, and what waits for a window to ask it in (WindowElevation): before the split a window read the
         // latter from the hosting replica's dump; genie-host's own Deck says it now, to deck.watch and every client (2g-4d E2b).
         trust: [...(hostingStack?.trustDeckItems() ?? []), ...hostingElevation.deckItems()],
-        notices: [...attachHost.items(), ...limitNotices.items(Date.now()), ...playwrightInstaller.items(), ...phpPatchNotices.items(), ...notStarted.items(), ...cutMoves(), ...movesTold(), ...stalledTurns.items(), ...chatsNotSaved(), ...mailClosed(), ...mailLost(), ...accountStays.items(), ...agentsWider(), ...diskNotices(), ...securityNotices.items(), ...complianceHeld.items(), ...councilNotices.notices()],
+        notices: [...attachHost.items(), ...limitNotices.items(Date.now()), ...playwrightInstaller.items(), ...phpPatchNotices.items(), ...notStarted.items(), ...cutMoves(), ...movesTold(), ...stalledTurns.items(), ...chatsNotSaved(), ...mailClosed(), ...mailLost(), ...pairedDevices(), ...accountStays.items(), ...agentsWider(), ...diskNotices(), ...securityNotices.items(), ...complianceHeld.items(), ...councilNotices.notices()],
         attention: own.attention,
         inbox: own.inbox,
         agents: phoneAgents(), workspaceColor: path => workspaceColors.colorOf(path),
@@ -3426,6 +3443,10 @@ async function main(): Promise<void> {
     phpPatchNotices.onChange(() => phoneRegistry.touch());
     notStarted.onChange(() => phoneRegistry.touch());
     own.inbox.onLost(() => phoneRegistry.touch());
+    // The same for the notices about the list of paired devices, and only when one of them changed (Tynn #1733).
+    const devicesNow = () => pairedDevices().map((item) => `${item.id} ${item.why}`).join(' ');
+    let devicesSaid = devicesNow();
+    remoteAccessHost.remote.onChange(() => { const now = devicesNow(); if (now !== devicesSaid) { devicesSaid = now; phoneRegistry.touch(); } });
     // Open again: what an earlier run promised an agent is sent now, as at a start.
     own.inbox.onOpen((open) => { phoneRegistry.touch(); if (open) void complianceMail.tellLost(); });
     // A security alert raised, handled by an agent or dismissed (Tynn #1118) is on the Deck at once.
@@ -3770,6 +3791,7 @@ async function main(): Promise<void> {
             saveChat: (agentId) => host.saveChat(agentId as AgentId),
             deferDiskNotice: () => kept.notNow(),
             mailLost: { kept: () => own.inbox.lost()?.kept ?? null, dismiss: () => own.inbox.dismissLost() },
+            pairedDevices: { readAgain: () => remoteAccessHost.remote.readDevicesAgain(), dismissLost: () => remoteAccessHost.remote.dismissDevicesLost() },
             openMail: (empty) => (empty ? own.inbox.startEmpty() : own.inbox.openNow()),
             // A stalled turn's Stop / Restart / Dismiss (Tynn #855): on this host's session host; Restart is the one Restart.
             stalledTurns: { act: async (agentId, action) => {
@@ -3976,6 +3998,17 @@ async function main(): Promise<void> {
             hasKey: (id) => agentKeys.hasKey(id),
             bound: async (id) => { const agent = phoneRegistry.find(id as AgentId); return agent ? ((await agentKeys.bindings(agent)) ?? []).map((b) => b.remoteId) : []; },
         },
+        // THE MCP SERVERS ITS APPS SERVE (Tynn #1033): asked of the sites that are up and the background processes that run.
+        ...(hostingStack ? { appMcp: {
+            sites: appSites,
+            look: (record: AgentRecord) => lookForAppMcp(record, {
+                sites: appSites,
+                routes: () => hostingStack.sites.routes(),
+                processes: (workspaceId) => appProcesses((p) => p.workspaceId === workspaceId),
+                elsewhere: (workspaceId) => appProcesses((p) => p.workspaceId !== workspaceId),
+                trusted: (workspaceId) => !hostUntrustedNow({ workspaceId }),
+            }),
+        } } : {}),
         archive,
         // WHERE AN AGENT'S SETTINGS STAND WITH TYNN (Tynn #1005), and the click that settles a difference.
         startSession: startAgent,
@@ -4523,7 +4556,16 @@ async function main(): Promise<void> {
         registry: hostRegistry,
         // createAgent, once the person approved (Tynn #1015): this host's own Add agent (project.json, AGENT.md, its registry),
         // with or without a window.
-        createAgent: createThroughAddAgent((method, args) => (phoneApi ? phoneApi.invoke(method, args) : Promise.resolve({ ok: false, reason: 'Genie’s agents are still starting' })), (id) => phoneRegistry.find(id as AgentId)),
+        createAgent: createThroughAddAgent((method, args) => (phoneApi ? phoneApi.invoke(method, args) : Promise.resolve({ ok: false, reason: 'Genie’s agents are still starting' })), (id) => phoneRegistry.find(id as AgentId), (id, by) => phoneRegistry.setCreatedBy(id as AgentId, by)),
+        // agentMcp, the default agent's (Tynn #1033): through the same operations as an agent's settings.
+        ...(hostingStack ? { agentMcp: {
+            sites: appSites,
+            tell: (id: string, text: string) => { host.notice(id as AgentId, text, { chat: true }); },
+            workspaceMcpOff: (workspaceId: string) => hostRegistry.workspaceMcpOff(workspaceId),
+            look: async (id: string) => (await phoneApi?.invoke('agents.appMcp', [id]) ?? NOT_YET) as AppMcpView | typeof NOT_YET,
+            setAppMcp: async (id: string, change: AppMcpChange) => (await phoneApi?.invoke('agents.setAppMcp', [id, change]) ?? NOT_YET) as { ok: true } | typeof NOT_YET,
+            setMcpServer: async (id: string, name: string, on: boolean) => (await phoneApi?.invoke('agents.setMcpServer', [id, name, on]) ?? NOT_YET) as { ok: true } | typeof NOT_YET,
+        } } : {}),
         approvedInTynn: async (workspaceId, name) => { const projectId = workspaceTynnProject(workspaceId); return projectId === null ? null : tynnApprovedAgent(tynnRequest, projectId, name); },
         probe: (id) => host.probe(id),
         lastRowAt: (id) => host.rowsFor(id).at(-1)?.at ?? null,

@@ -264,8 +264,10 @@ describe('ACTIVITY SOUNDS ARE A CLIENT SETTING (the owner): genie-host only says
         const app = code(src('src/renderer/App.tsx'));
         // Which sound is the settings' choice; how loud is this client's own level (Tynn #1022): both read in the window.
         // (The window only plays since Tynn #1139: genie-host keeps the history, main/activity-log-host.ts.)
-        expect(app).toContain('if (ALERT_KINDS.some((k) => k.kind === action.kind)) playAlertSound(alertSound(action.kind as AlertKind, soundSettings.current ?? {}), alertVolume(action.kind as AlertKind, clientSoundValues()));');
-        expect(SETTING.test(app)).toBe(true);
+        expect(app).toContain('if (ALERT_KINDS.some((k) => k.kind === action.kind)) raise({ sound: action.kind as AlertKind });');
+        const heard = code(src('src/renderer/small-notices.ts'));
+        expect(heard).toContain('playAlertSound(alertSound(sound, values), alertVolume(sound, clientSoundValues()))');
+        expect(SETTING.test(heard)).toBe(true);
         // The module that hears the things and says them: its only import is the kinds' type.
         const things = code(src('src/core/thing-sounds.ts'));
         expect([...things.matchAll(/^import .*$/gm)].map((m) => m[0].trim())).toEqual(["import type { AlertKind } from './alerts.js';"]);

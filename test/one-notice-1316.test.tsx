@@ -10,7 +10,8 @@ import { EMPTY_FEATURES } from '../src/renderer/features.js';
 import { EMPTY_SNAPSHOT, NO_FILES, type GenieSnapshot } from '../src/renderer/bridge.js';
 import type { ChatThread } from '../src/renderer/components/ChatFlyout.js';
 import { Shell, type ShellProps } from '../src/renderer/Shell.js';
-import { useAlerts, useAlertToasts } from '../src/renderer/use-alerts.js';
+import { useAlertToasts } from '../src/renderer/use-alerts.js';
+import { useSaidAlerts } from './helpers/small-notices.js';
 
 /**
  * ONE REQUEST, ONE NOTICE (Tynn #1316). An approval has its card, or stands in the open chat: the small "Waits for approval" is
@@ -37,7 +38,7 @@ const nothing = (): void => {};
 function Window({ items, dnd, chat, page, talk }: Shown) {
     const snapshot = { ...base, deckItems: items };
     const { alertToasts, dismissAlert, showAlert } = useAlertToasts(snapshot.deckItems, snapshot.agents);
-    useAlerts(snapshot, { notification_sounds: true, do_not_disturb: dnd }, showAlert, undefined);
+    useSaidAlerts(snapshot, { notification_sounds: true, do_not_disturb: dnd }, showAlert);
     const [answering, setAnswering] = useState<readonly ApprovalAnswering[]>([]);
     // What stands on the page after every draw, not only the last one.
     useLayoutEffect(() => { const now = small(); if (now.length > 0) drawn.push(now); });
@@ -93,21 +94,14 @@ describe('an approval that arrives', () => {
 });
 
 describe('under Do Not Disturb no card is drawn', () => {
-    it('so the small notice is the one that is said', () => {
+    it('nor a small notice; the card is there when it goes off, and is the one notice then (Tynn #1768)', () => {
         draw({ dnd: true, chat: null });
         draw({ items: [BIRCH] });
         expect(cards()).toEqual([]);
-        expect(small()).toHaveLength(1);
-        expect(small()[0]).toContain('npm publish');
-    });
-
-    it('and not when the open chat has it; another agent’s is', () => {
-        draw({ dnd: true });
-        draw({ items: [ATLAS] });
-        expect(small()).toEqual([]);
-        draw({ items: [ATLAS, BIRCH] });
-        expect(small()).toHaveLength(1);
-        expect(small()[0]).toContain('npm publish');
+        expect(drawn).toEqual([]);
+        draw({ dnd: false });
+        expect(cards()).toEqual(['approval:a2']);
+        expect(drawn).toEqual([]);
     });
 });
 
