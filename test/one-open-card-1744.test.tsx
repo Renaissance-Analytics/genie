@@ -200,6 +200,9 @@ describe('something more urgent behind the open card', () => {
         expect([open(), above()]).toEqual([['appr_1'], ['appr_8', 'appr_9']]);
         const line = q('[data-toast-line="appr_9"]')!;
         expect([line.hasAttribute('data-urgent'), line.textContent!.startsWith('Urgent: ')]).toEqual([true, true]);
+        // The kit's button has a fill of its own under the mouse, one for each theme: the last word here is the line's.
+        const fills = [...line.classList].filter((c) => /(^|:)bg-/.test(c)), of = (state: string) => fills.filter((c) => c.replace(/bg-.*$/, '') === state).map((c) => c.slice(state.length));
+        for (const state of ['', 'dark:', 'hover:', 'dark:hover:']) expect([state, of(state).every((c) => c.includes('--warning')), of(state).length]).toEqual([state, true, 1]);
         expect(q('[data-toast-more]')!.textContent).toContain('+2');
         openLine('appr_9');
         expect(open()).toEqual(['appr_9']);
