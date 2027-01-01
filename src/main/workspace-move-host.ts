@@ -292,9 +292,11 @@ export class WorkspaceMoves {
         if (record.step === 'cut') { await this.#ask(record); return; }
         if (hold) { this.#cutIs(workspaceId, { ...this.#cutOf(record), what: 'waits' }); return; }
         const control: MoveControl = { asked: [], abort: new AbortController(), cancellable: false, cancelled: false, refresh: () => {} };
+        const before = this.#cut.get(workspaceId);
         this.#take(workspaceId);
         this.#control.set(workspaceId, control);
-        const run = this.#takeUpOne(record, control).then(() => { if (this.#cut.get(workspaceId)?.pressed !== undefined) this.#cutIs(workspaceId, null); }, (error: unknown) => {
+        // What it asked before is answered by now, by a press or by the disk that is back, unless it asks anew.
+        const run = this.#takeUpOne(record, control).then(() => { if (before !== undefined && this.#cut.get(workspaceId) === before) this.#cutIs(workspaceId, null); }, (error: unknown) => {
             // Its record is there still: it can be asked for again, now or at the next start.
             this.#ports.log?.(`workspace move ${workspaceId}: could not be taken up: ${reasonOf(error)}`);
             this.#cutIs(workspaceId, { ...this.#cutOf(record), what: 'waits', refused: `Genie could not go on with this move: ${reasonOf(error)}.` });
@@ -467,9 +469,10 @@ export class WorkspaceMoves {
             at = await p.disk.trash(cut.target, { workspaceId, to: cut.source });
             size = this.#cut.get(workspaceId)?.left ?? size;
         } catch (error) { return not(`The unfinished copy at ${cut.target} could not be put in the trash: ${reasonOf(error)}.`); } finally { this.#free(workspaceId); this.#removing.delete(workspaceId); }
+        // The question goes before the answer is told: nobody can press it again in between.
+        this.#cut.delete(workspaceId);
         this.#tell({ workspaceId, at: (p.now ?? Date.now)(), what: 'removed', path: at, cutOff: false, size, notes: [] });
         this.#drop(workspaceId);
-        this.#cutIs(workspaceId, null);
         return answer === 'again' ? this.start(workspaceId, record.destination) : { ok: true };
     }
 

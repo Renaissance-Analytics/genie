@@ -358,8 +358,8 @@ export const CUT_MOVE_DECK_PREFIX = 'genie:workspace-move:';
 const sizeWords = (size: MoveSize | null | undefined): string => (size ? `: ${size.atLeast ? 'at least ' : ''}${size.files.toLocaleString('en-US')} ${size.files === 1 ? 'file' : 'files'}, ${bytesWords(size.bytes)}` : '');
 const option = (id: CutMoveAnswer | 'dismiss', label: string) => ({ id, label, tone: 'neutral' as const });
 const DOING: Readonly<Record<CutMoveAnswer, string>> = { again: 'Moving the copy to the trash', remove: 'Moving the copy to the trash', leave: 'Leaving it', go: 'Going on with it', look: 'Looking' };
-const moveNotice = (id: string, workspaceId: string, at: number): Pick<DeckItem, 'id' | 'source' | 'notice' | 'agentId' | 'agentName' | 'workspaceId' | 'blocking' | 'priority' | 'at' | 'forwardedFrom'> =>
-    ({ id, source: 'genie', notice: 'action', agentId: null, agentName: null, workspaceId, blocking: false, priority: 'normal', at, forwardedFrom: null });
+const moveNotice = (id: string, workspaceId: string, at: number): Pick<DeckItem, 'id' | 'source' | 'notice' | 'agentId' | 'agentName' | 'workspaceId' | 'blocking' | 'priority' | 'at' | 'forwardedFrom' | 'whileAsleep'> =>
+    ({ id, source: 'genie', notice: 'action', agentId: null, agentName: null, workspaceId, blocking: false, priority: 'normal', at, forwardedFrom: null, whileAsleep: true });
 
 /** The notice about it. `why` is read without opening it: where the workspace is, what is left and how much, and what it waits for. */
 export function cutMoveItem(cut: CutMove, name: string): DeckItem {
