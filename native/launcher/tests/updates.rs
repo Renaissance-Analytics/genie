@@ -1489,6 +1489,94 @@ fn while_the_old_host_stops_the_update_says_what_it_is_at() {
     assert_ne!(ok(&w.call("launcher.updates", json!([])))["hostUpdate"]["said"], "Saving a copy of the agents' mail.");
 }
 
+// --- an update taken and not carried out: one host runs in the end, and says who is back (Tynn #1146) ---------------------
+
+/// The swap as a host asks it while it still runs everything: its agents and sites stop after the launcher's yes.
+fn taken(w: &mut Wire, r: &Roots, old: u32) {
+    std::fs::write(r.data.join("fake-activity.json"), json!({"agents": 2, "agentNames": ["Researcher", "Reviewer"], "safeMode": false}).to_string()).unwrap();
+    ok(&w.call("launcher.apply", json!([{"track": "host", "afterPid": old}])));
+}
+
+#[test]
+fn a_build_that_is_gone_when_the_host_stops_ends_on_the_host_of_before() {
+    // The old host was still going as the launcher asked for a host: it was found alive, and nobody started one after it.
+    let _one = one_at_a_time();
+    let (_base, r, _key, _feed, _l, mut w, old) = host_update_ready("u-taken-gone", &[], None);
+    std::fs::remove_dir_all(r.build_dir(Track::Host, NEW).unwrap()).unwrap();
+    taken(&mut w, &r, old);
+    std::thread::sleep(Duration::from_secs(3));
+    assert_eq!(host_pid(&r), Some(old), "the host that stops is left to stop");
+    kill(old);
+    wait_for("the host of before runs again", 30, || host_build(&r).as_deref() == Some(OLD) && host_pid(&r).map_or(false, |p| p != old));
+    wait_for("it is said", 20, || ok(&w.call("launcher.updates", json!([])))["hostUpdate"]["phase"] == "failed");
+    let said = ok(&w.call("launcher.updates", json!([])))["hostUpdate"]["said"].as_str().unwrap_or("").to_string();
+    assert!(said.contains(&format!("Genie runs on {OLD} again.")), "that it runs again: {said}");
+    assert_eq!(verbs(&r).iter().filter(|v| *v == "boot").count(), 2, "one host was started, once: {:?}", journal(&r));
+}
+
+#[test]
+fn a_launcher_ended_after_its_yes_is_followed_by_one_that_does_the_swap() {
+    let _one = one_at_a_time();
+    let (_base, r, key, feed, mut l, mut w, old) = host_update_ready("u-taken-launcher", &[], None);
+    taken(&mut w, &r, old);
+    let (_l2, mut w2) = launcher_again(&mut l, &r, &key, &feed);
+    // The host asks again right before it ends (launcher-updates.ts `beforeExit`).
+    ok(&w2.call("launcher.apply", json!([{"track": "host", "afterPid": old}])));
+    kill(old);
+    wait_for("the new host runs", 60, || host_build(&r).as_deref() == Some(NEW));
+    wait_for("the swap is done", 20, || ok(&w2.call("launcher.updates", json!([])))["hostUpdate"]["phase"] == "done");
+    assert_eq!(verbs(&r).iter().filter(|v| *v == "boot").count(), 2, "{:?}", journal(&r));
+}
+
+#[test]
+fn a_host_that_stops_is_waited_for_while_its_stop_moves_and_ended_once_it_stands_still() {
+    let _one = one_at_a_time();
+    let (_base, r, _key, _feed, _l, mut w, old) = host_update_ready("u-taken-slow", &[("GENIE_LAUNCHER_HOST_GONE_MS", "4000")], None);
+    taken(&mut w, &r, old);
+    let moves = |left: u32| std::fs::write(r.runtime_dir().join("host-stopping.json"), json!({"pid": old, "step": "processes", "remaining": left, "at": 0}).to_string()).unwrap();
+    for left in (0..10).rev() {
+        moves(left);
+        std::thread::sleep(Duration::from_secs(1));
+        assert!(pid_alive(old), "ended while it still moved, {left} left");
+    }
+    wait_for("the one that stands still is ended", 15, || !pid_alive(old));
+    wait_for("the new host runs", 60, || host_build(&r).as_deref() == Some(NEW));
+}
+
+#[test]
+fn a_program_left_over_in_the_old_folder_keeps_its_files_and_neither_way_ends_in_half_a_version() {
+    // A version is a folder of its own: the swap writes into none of them, so a file that is held there stops nothing.
+    let _one = one_at_a_time();
+    for (name, mode, build, phase) in [("u-held-on", None, NEW, "done"), ("u-held-back", Some("hang"), OLD, "rolled-back")] {
+        let (_base, r, _key, _feed, _l, mut w, _old) = host_update_ready(name, &[("GENIE_LAUNCHER_HOST_READY_MS", "4000")], mode);
+        let files = |dir: &Path| -> Vec<(PathBuf, u64)> {
+            let (mut all, mut dirs) = (Vec::new(), vec![dir.to_path_buf()]);
+            while let Some(d) = dirs.pop() {
+                for e in std::fs::read_dir(d).unwrap().flatten() {
+                    if e.path().is_dir() { dirs.push(e.path()) } else { all.push((e.path(), e.metadata().unwrap().len())) }
+                }
+            }
+            all.sort();
+            all
+        };
+        let dir = r.build_dir(Track::Host, OLD).unwrap();
+        let before = files(&dir);
+        let held: Vec<std::fs::File> = before.iter().map(|(p, _)| {
+            let mut open = std::fs::OpenOptions::new();
+            open.read(true);
+            // As a program that runs from there holds it: others may read it, nobody may write or remove it.
+            #[cfg(windows)]
+            std::os::windows::fs::OpenOptionsExt::share_mode(&mut open, 1);
+            open.open(p).unwrap()
+        }).collect();
+        assert_eq!(swapped(&mut w)["phase"], phase, "{name}");
+        assert_eq!(host_build(&r).as_deref(), Some(build), "{name}");
+        assert_eq!(files(&dir), before, "{name}: the old version is whole");
+        assert_eq!(current(&r, "client"), build, "{name}: the client is of the same version");
+        drop(held);
+    }
+}
+
 #[test]
 fn a_launcher_started_again_still_says_why_the_host_update_failed_until_it_is_asked_again() {
     let _one = one_at_a_time();
