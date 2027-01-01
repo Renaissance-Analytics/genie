@@ -407,6 +407,9 @@ describe('the copy older versions read', () => {
         while (Date.now() - began < 1_900) { await send(store, a, b, 'x'); await new Promise((r) => { setTimeout(r, 50); }); }
         expect(made.length).toBe(1);
         expect(made[0]! - began).toBeGreaterThanOrEqual(1_400);
+        // One that began late has read all of it, and then no second is owed: what comes after it is in place is in no copy yet.
+        await vi.waitFor(() => { expect(existsSync(json())).toBe(true); }, COPY_WAIT_MS);
+        await send(store, a, b, 'after the first');
         await vi.waitFor(() => { expect(made.length).toBe(2); expect(JSON.parse(readFileSync(json(), 'utf8')).messages).toHaveLength(store.all().length); }, COPY_WAIT_MS);
         await new Promise((r) => { setTimeout(r, 900); });
         expect(made.length).toBe(2);

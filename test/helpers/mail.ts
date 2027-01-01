@@ -17,15 +17,18 @@ export const COPY_WAIT_MS = MAIL_COPY_BEGINS_MS + 10_000;
 export function waitsForTheCopy(starts = 4): void { vi.setConfig({ testTimeout: starts * COPY_WAIT_MS, hookTimeout: starts * COPY_WAIT_MS }); }
 
 let heard: number | null = null;
-/** A worker of the copy, whose first word, or whose end, {@link tookSinceHeard} counts from. */
+let turn = 0;
+/** A worker of the copy, whose first word, or whose end, {@link tookSinceHeard} counts from: the end of one from before it does not count. */
 export function heardOf(worker: Worker): Worker {
-    const now = (): void => { heard ??= Date.now(); };
+    const mine = turn;
+    const now = (): void => { if (mine === turn) heard ??= Date.now(); };
     return worker.once('message', now).once('exit', now);
 }
 /** How long `what` took: `all` of it, and `since` the copy's worker was first heard of. With none heard of, both are all of it. */
 export async function tookSinceHeard(what: () => Promise<unknown>): Promise<{ readonly all: number; readonly since: number }> {
     const from = Date.now();
     heard = null;
+    turn += 1;
     await what();
     const end = Date.now();
     return { all: end - from, since: end - (heard ?? from) };
