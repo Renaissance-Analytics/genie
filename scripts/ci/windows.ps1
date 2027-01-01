@@ -468,7 +468,7 @@ function Row-toolchain-remove { Need-Build; Need-TestMachine; Run 'toolchain-rem
 function Row-toolchain-older { Need-Build; Need-TestMachine; Run 'toolchain-older-cdp' { node scripts/toolchain-older-cdp.mjs } }
 # Tynn #1239, #1241: nothing older than the version in use is offered, and Update only with a newer version.
 function Row-toolchain-cli-found { Need-Build; Need-TestMachine; Run 'toolchain-cli-found-cdp' { node scripts/toolchain-cli-found-cdp.mjs } }
-function Row-toolchain-offers { Need-Build; Need-TestMachine; Run 'toolchain-offers-cdp' { node scripts/toolchain-offers-cdp.mjs } }
+function Row-toolchain-offers { Need-Build; Need-TestMachine; Run 'toolchain-offers-cdp' { node scripts/toolchain-offers-cdp.mjs }; Run 'toolchain-offers-cdp --still' { node scripts/toolchain-offers-cdp.mjs --still } }
 # Tynn issue #770: the Genie row above the table, open; a notice leaves at its window's reset; Dismiss clears it.
 # Its Reach ACTION toast needs Genie's front door: the pinned Caddy fetched first (build\runtime), placed by the script (Tynn #1068).
 function Row-dashboard-notices { Need-Build; Need-TestMachine; Run 'fetch-caddy' { npx tsx scripts/fetch-caddy.ts }; Run 'dashboard-notices-cdp' { node scripts/dashboard-notices-cdp.mjs } }
@@ -937,7 +937,7 @@ function Ceiling([string]$name) {
         'toolchain-remove' { return 1500 }
         'toolchain-older' { return 1080 }
         'toolchain-cli-found' { return 1200 }
-        'toolchain-offers' { return 720 }
+        'toolchain-offers' { return 1560 }
         { $_ -in 'dashboard-notices', 'mail-html' } { return 600 }
         'chat-long-lines' { return 480 }
         'chat-end' { return 480 }
