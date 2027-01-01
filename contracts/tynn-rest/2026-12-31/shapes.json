@@ -1,0 +1,219 @@
+{
+    "about": "What the REST contract dated below changed: a workstation has no role, and no call sets one. Every other body is the one of the date in `bodies_of`. `held`: this person is on the list and is not let in yet. `several_workspaces`: their access names more than one workspace, which Genie does not let in. Each body has an example, and its shape lists every key path with its JSON type; a list is described by all its rows ([]), \"empty\" is an empty list or object. tests/Feature/Workstation/AccessContractTest.php holds the live answers to this file, and Genie holds what it reads to its copy.",
+    "contract": "2026-12-31",
+    "header": "Tynn-Version",
+    "bodies_of": "2026-12-01",
+    "bodies": {
+        "workstation.me": {
+            "request": "GET /api/v1/workstations/me",
+            "status": 200,
+            "shape": {
+                "workstation.id": "string",
+                "workstation.name": "string",
+                "workstation.is_local": "boolean",
+                "removed": "boolean"
+            },
+            "example": {
+                "workstation": {
+                    "id": "01mc0000000000000000000001",
+                    "name": "Studio",
+                    "is_local": true
+                },
+                "removed": false
+            }
+        },
+        "this_workstation": {
+            "request": "GET /api/v1/this-workstation",
+            "status": 200,
+            "shape": {
+                "workstation.id": "string",
+                "workstation.name": "string",
+                "workstation.is_local": "boolean",
+                "workstation.status": "string",
+                "manage_url": "string",
+                "shares[]": "list",
+                "shares[].id": "string",
+                "shares[].grantee_id": "string",
+                "shares[].grantee_name": "string",
+                "shares[].grantee_email": "string",
+                "shares[].capability": "string",
+                "shares[].scopes[]": "list",
+                "shares[].all_workspaces": "boolean",
+                "shares[].workspace_ids[]": "list",
+                "shares[].site_permissions": "empty",
+                "shares[].policy_version": "number",
+                "shares[].revoked_at": "null",
+                "shares[].created_at": "string",
+                "shares[].held": "boolean",
+                "shares[].several_workspaces": "boolean",
+                "shares[].workspace_ids": "empty",
+                "accepted_invites[]": "list",
+                "accepted_invites[].id": "string",
+                "accepted_invites[].email": "string",
+                "accepted_invites[].capability": "string",
+                "accepted_invites[].scopes[]": "list",
+                "accepted_invites[].all_workspaces": "boolean",
+                "accepted_invites[].workspace_ids": "empty",
+                "accepted_invites[].site_permissions": "empty",
+                "accepted_invites[].expires_at": "string",
+                "accepted_invites[].created_at": "string",
+                "accepted_invites[].claimed": "boolean",
+                "accepted_invites[].held": "boolean",
+                "links[]": "list",
+                "links[].id": "string",
+                "links[].email": "null",
+                "links[].capability": "string",
+                "links[].scopes[]": "list",
+                "links[].all_workspaces": "boolean",
+                "links[].workspace_ids[]": "list",
+                "links[].site_permissions": "empty",
+                "links[].expires_at": "string",
+                "links[].created_at": "string",
+                "links[].claimed": "boolean",
+                "links[].state": "string",
+                "links[].claimed_by": "null",
+                "links[].claimed_at": "null",
+                "links[].last_seen_at": "null",
+                "links[].ended_at": "null",
+                "links[].cancelled_at": "null"
+            },
+            "example": {
+                "workstation": {
+                    "id": "01mc0000000000000000000001",
+                    "name": "Studio",
+                    "is_local": true,
+                    "status": "active"
+                },
+                "manage_url": "https://tynn.example/workstations/01mc0000000000000000000001?tab=access",
+                "shares": [
+                    {
+                        "id": "01mc0000000000000000000011",
+                        "grantee_id": "01md0000000000000000000011",
+                        "grantee_name": "Kim Harbour",
+                        "grantee_email": "kim@example.com",
+                        "capability": "control",
+                        "scopes": [
+                            "workspace:design",
+                            "workspace:books"
+                        ],
+                        "all_workspaces": false,
+                        "workspace_ids": [
+                            "design",
+                            "books"
+                        ],
+                        "site_permissions": [],
+                        "policy_version": 1,
+                        "revoked_at": null,
+                        "created_at": "2026-12-31T10:00:00+00:00",
+                        "held": true,
+                        "several_workspaces": true
+                    },
+                    {
+                        "id": "01mc0000000000000000000012",
+                        "grantee_id": "01md0000000000000000000012",
+                        "grantee_name": "Robin Vale",
+                        "grantee_email": "robin@example.com",
+                        "capability": "control",
+                        "scopes": [
+                            "host:all"
+                        ],
+                        "all_workspaces": true,
+                        "workspace_ids": [],
+                        "site_permissions": [],
+                        "policy_version": 1,
+                        "revoked_at": null,
+                        "created_at": "2026-12-31T10:00:00+00:00",
+                        "held": false,
+                        "several_workspaces": false
+                    }
+                ],
+                "accepted_invites": [
+                    {
+                        "id": "01mc0000000000000000000021",
+                        "email": "ada@example.com",
+                        "capability": "control",
+                        "scopes": [
+                            "host:all"
+                        ],
+                        "all_workspaces": true,
+                        "workspace_ids": [],
+                        "site_permissions": [],
+                        "expires_at": "2027-01-01T10:00:00+00:00",
+                        "created_at": "2026-12-31T10:00:00+00:00",
+                        "claimed": false,
+                        "held": true
+                    }
+                ],
+                "links": [
+                    {
+                        "id": "01mc0000000000000000000031",
+                        "email": null,
+                        "capability": "readonly",
+                        "scopes": [
+                            "workspace:design"
+                        ],
+                        "all_workspaces": false,
+                        "workspace_ids": [
+                            "design"
+                        ],
+                        "site_permissions": [],
+                        "expires_at": "2027-01-07T10:00:00+00:00",
+                        "created_at": "2026-12-31T10:00:00+00:00",
+                        "claimed": false,
+                        "state": "unclaimed",
+                        "claimed_by": null,
+                        "claimed_at": null,
+                        "last_seen_at": null,
+                        "ended_at": null,
+                        "cancelled_at": null
+                    }
+                ]
+            }
+        },
+        "workstations.connectable": {
+            "request": "GET /api/v1/workstations/connectable",
+            "status": 200,
+            "shape": {
+                "workstations[]": "list",
+                "workstations[].id": "string",
+                "workstations[].name": "string",
+                "workstations[].status": "string",
+                "workstations[].is_local": "boolean",
+                "workstations[].relay_endpoint": "string",
+                "workstations[].connectable": "boolean",
+                "workstations[].capability": "string",
+                "workstations[].scopes[]": "list",
+                "workstations[].source": "string",
+                "workstations[].registered_by_you": "boolean",
+                "workstations[].share_origin": "null",
+                "workstations[].access_until": "null",
+                "workstations[].session_only": "boolean",
+                "workstations[].online": "null",
+                "workstations[].not_reachable": "null"
+            },
+            "example": {
+                "workstations": [
+                    {
+                        "id": "01mc0000000000000000000001",
+                        "name": "Studio",
+                        "status": "active",
+                        "is_local": true,
+                        "relay_endpoint": "wss://relay.example/abc",
+                        "connectable": true,
+                        "capability": "control",
+                        "scopes": [
+                            "host:all"
+                        ],
+                        "source": "owner",
+                        "registered_by_you": true,
+                        "share_origin": null,
+                        "access_until": null,
+                        "session_only": false,
+                        "online": null,
+                        "not_reachable": null
+                    }
+                ]
+            }
+        }
+    }
+}

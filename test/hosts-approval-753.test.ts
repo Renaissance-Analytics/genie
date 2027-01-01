@@ -279,7 +279,7 @@ describe('the agents’ `sites` and `services` act only in a trusted workspace',
         await call(tools, 'sites', { action: 'update', site: 'shop', name: 'store' });
         await call(tools, 'sites', { action: 'remove', site: 'store' });
         expect(approvals.map((a) => a.split(':')[0])).toEqual(['sites.update', 'sites.remove']);
-        for (const a of approvals) expect(a).toContain('Genie then asks you in the Deck for administrator permission to update the hosts file');
+        for (const a of approvals) expect(a).toContain('Genie then asks you on the Dashboard for administrator permission to update the hosts file');
     });
 
     it('the `sites` tool tells the agent the person is asked, and that Genie never raises the prompt on its own', () => {

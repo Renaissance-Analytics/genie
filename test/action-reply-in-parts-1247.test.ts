@@ -17,7 +17,7 @@ const PIN = 'invented-pin-4821', DEVICE = 'invented-device';
 const LARGE = 'word '.repeat(200_000);
 const reply = (text: string) => ({ seq: 1, mail: { unread: 0, available: true, changed: 0, message: { id: 'm2', text } }, remote: { enabled: true, pin: PIN, devices: [{ id: DEVICE }], connections: [], pairRequests: [{ id: DEVICE }] } });
 const without = (offer: ProtocolOffer): ProtocolOffer => ({ ...offer, capabilities: offer.capabilities.filter((c) => !c.startsWith('answer-parts@')) });
-const guestOfAll = (cap: 'control' | 'readonly') => ({ sub: 'guest_1', aud_role: GUEST_OF_TYNN.aud_role, src: 'share', share_origin: 'link', cap, scope: ['host:all'] });
+const guestOfAll = (cap: 'control' | 'readonly') => ({ sub: 'guest_1', src: 'share', share_origin: 'link', cap, scope: ['host:all'] });
 
 let g: Genies;
 let acted: unknown[];

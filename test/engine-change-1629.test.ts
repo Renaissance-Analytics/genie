@@ -71,11 +71,22 @@ async function lookUnderWay(x: Awaited<ReturnType<typeof host>>, name: string): 
     await vi.waitFor(() => expect(x.d.asked()).toBeGreaterThan(0));
 }
 
-describe('a service changed in Genie while Docker is still answering an older question (Tynn #1629)', () => {
+/**
+ * Only what goes out from the moment Genie begins to change a service is kept. Between the press and that moment the service is still what it
+ * was, and a picture that was on its way then says so, rightly.
+ */
+function onlyFromTheChange(x: Awaited<ReturnType<typeof host>>): void {
+    const off = x.r.stack.engines.onChanging(() => { off(); x.pushed.length = 0; });
+}
+
+/** Each test builds genie-host's real hosting. Alone that takes under a second; with ten of these at once on Windows, 3.9 s and up to 4.7 s. */
+const LIMIT = 20_000;
+
+describe('a service changed in Genie while Docker is still answering an older question (Tynn #1629)', { timeout: LIMIT }, () => {
     it('Stop: the answer to the press does not say that it runs, and the last picture says that it has ended', async () => {
         const x = await host(), id = x.r.stack.engines.list()[0]!.id;
         await lookUnderWay(x, PG);
-        x.pushed.length = 0;
+        onlyFromTheChange(x);
         const older = x.d.asked();
         const answer = await x.features.act({ kind: 'services.stop', serviceId: id });
         expect(said(answer)).toEqual({ postgres: 'reading' });
@@ -96,7 +107,7 @@ describe('a service changed in Genie while Docker is still answering an older qu
         let over = (): void => {};
         const wait = new Promise<void>((r) => { over = r; });
         x.d.stopTakes(() => wait);
-        x.pushed.length = 0;
+        onlyFromTheChange(x);
         const pressed = x.features.act({ kind: 'services.stop', serviceId: id });
         try {
             // Everyone who looks is told, without anything else happening.
@@ -119,11 +130,12 @@ describe('a service changed in Genie while Docker is still answering an older qu
         await x.features.act({ kind: 'services.stop', serviceId: id });
         await settled();
         await lookUnderWay(x, PG);
-        x.pushed.length = 0;
+        onlyFromTheChange(x);
         expect(said(await x.features.act({ kind: 'services.start', serviceId: id }))).toEqual({ postgres: 'reading' });
         x.d.slow(PG, false);
         x.d.land();
         await settled();
+        expect(x.pushed.length).toBeGreaterThan(0);
         expect(x.pushed.map((p) => said(p)['postgres'])).not.toContain('exited');
         expect(said(x.pushed.at(-1))).toEqual({ postgres: 'running' });
     });

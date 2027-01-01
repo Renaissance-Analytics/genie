@@ -35,18 +35,10 @@ describe('the entry', () => {
 });
 
 describe('the Command Window offers the two ways in (the owner: paste a link, or find my workstations)', () => {
-    it('a pilot: "Open a share link…" and "Connect to my workstations"', () => {
+    it('"Open a share link…" and "Connect to my workstations"', () => {
         expect(OPEN_SHARE_LINK_ACTION).toEqual({ id: 'open-share-link', label: 'Open a share link…' });
         expect(CONNECT_WORKSTATIONS_ACTION).toEqual({ id: 'connect-workstations', label: 'Connect to my workstations' });
-        expect(connectPaletteActions('pilot')).toEqual([OPEN_SHARE_LINK_ACTION, CONNECT_WORKSTATIONS_ACTION]);
-    });
-
-    it('signed out (no Tynn role): both, so the person finds the way and is told to sign in', () => {
-        expect(connectPaletteActions(null)).toEqual([OPEN_SHARE_LINK_ACTION, CONNECT_WORKSTATIONS_ACTION]);
-    });
-
-    it('a drone: both, like any machine — the role gates no connecting out (Tynn #423)', () => {
-        expect(connectPaletteActions('drone')).toEqual([OPEN_SHARE_LINK_ACTION, CONNECT_WORKSTATIONS_ACTION]);
+        expect(connectPaletteActions()).toEqual([OPEN_SHARE_LINK_ACTION, CONNECT_WORKSTATIONS_ACTION]);
     });
 });
 

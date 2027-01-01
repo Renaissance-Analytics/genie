@@ -34,7 +34,6 @@ import type { StartForWork as StartForWorkAnswer } from './start-on-demand.js';
 import { attachmentKind, type Attachment } from '../core/prompt-content.js';
 import type { BytesResult, FileOpResult, OpenResult } from './files-host.js';
 import type { TreeNode } from '../core/files-panel.js';
-import type { TynnRole } from '../core/tynn-role.js';
 import { decideConnectLink } from '../core/connect-link.js';
 import type { AppSourceKind } from '../core/app-inbox.js';
 import type { AppInboxCardState } from '../renderer/components/AppInboxCard.js';
@@ -83,7 +82,6 @@ export interface LocalOwnerDeps {
     tynnNetwork: {
         hasAccount(): boolean;
         signedIn(): boolean;
-        role(): TynnRole | null;
         workstations(): Promise<TynnWorkstationList>;
         /** The Tynn this host is signed in to (Tynn #896, 2b-4); absent or null = none known. */
         host?(): string | null;
@@ -341,6 +339,9 @@ export interface HostApiDeps {
         setMcpServer(agentId: string, name: unknown, on: unknown): Promise<unknown>;
         /** One skill on or off for this agent (Tynn #1114); checked by the operation itself, which refuses in words. */
         setSkill(agentId: string, name: unknown, on: unknown): Promise<unknown>;
+        /** One app's MCP server given to this agent or taken away, and what the apps of its workspace serve now (Tynn #1033). */
+        setAppMcp(agentId: string, change: unknown): Promise<unknown>;
+        appMcp(agentId: string): Promise<unknown>;
         setIssueWatch(agentId: string, setting: unknown): Promise<unknown>;
         setPermissions(agentId: string, permissions: AgentPermissions): Promise<unknown>;
         setModel(agentId: string, model: string | null): Promise<unknown>;
@@ -488,14 +489,14 @@ export function buildHostApi(deps: HostApiDeps): HostApi {
             case 'tynnNetwork.workstations': {
                 const network = owner().tynnNetwork;
                 if (!network.hasAccount()) return { ok: false, reason: 'this Genie has no Tynn account' };
-                // Any role lists (Tynn #423): Tynn decides what this account may open.
+                // Every machine lists (Tynn #423): Tynn decides what this account may open.
                 return network.workstations();
             }
-            // A pasted share link, decided HERE with the host's Tynn and the role Tynn gave it; the window opens it (2b-4).
+            // A pasted share link, decided HERE with the host's Tynn; the window opens it (2b-4).
             case 'tynnNetwork.classifyLink': {
                 const network = owner().tynnNetwork;
                 const host = network.hasAccount() && network.signedIn() ? network.host?.() ?? null : null;
-                return decideConnectLink(str(args[0]), host, network.role());
+                return decideConnectLink(str(args[0]), host);
             }
             case 'tynnNetwork.shares.list': return owner().tynnNetwork.shares.list(typeof args[0] === 'string' ? args[0] : null);
             case 'tynnNetwork.shares.mint': {
@@ -638,6 +639,10 @@ export function buildHostApi(deps: HostApiDeps): HostApi {
             case 'agents.setMcpServer':
                 if (typeof args[0] !== 'string') return { ok: false, reason: 'Name the MCP server, and say on or off.' };
                 return deps.agentOps.setMcpServer(args[0], args[1], args[2]);
+            case 'agents.setAppMcp':
+                return typeof args[0] === 'string' ? deps.agentOps.setAppMcp(args[0], args[1]) : { ok: false, reason: 'unknown agent' };
+            case 'agents.appMcp':
+                return typeof args[0] === 'string' ? deps.agentOps.appMcp(args[0]) : { ok: false, reason: 'unknown agent' };
             case 'agents.setSkill':
                 if (typeof args[0] !== 'string') return { ok: false, reason: 'Name the skill, and say on or off.' };
                 return deps.agentOps.setSkill(args[0], args[1], args[2]);
@@ -1085,6 +1090,7 @@ export function buildHostApi(deps: HostApiDeps): HostApi {
             return live ?? terminalWorkspaces.get(terminalId) ?? null;
         },
         workspacePaths: () => Object.fromEntries((deps.snapshot().workspaces ?? []).map((w) => [w.id, w.path])),
+        workspaceName: (id) => deps.snapshot().workspaces?.find((w) => w.id === id)?.name ?? null,
         onEvent: (listener, options) => {
             let featuresRevision = 0;
             /*

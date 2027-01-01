@@ -1,3 +1,4 @@
+import { followDrag } from '../drag-edge.js';
 import { waitingWords } from '../../core/unsaved-files.js';
 import { LostEdits } from './LostEdits.js';
 import type { ActivityFeed } from '../../core/activity-feed.js';
@@ -209,7 +210,7 @@ export interface WorkspaceProps {
     /** Live site panels (beta.35 item 36, step 5): main places each site panel's page over its box. Absent = not live here. */
     sitePanels?: GenieBridge['sitePanels'] | undefined;
     /** Tynn #1103: a site panel's "Open in your browser" — this machine's host sets it up when due, then this window's normal browser. */
-    onOpenSiteInYourBrowser?: ((host: string) => Promise<{ readonly ok: true } | { readonly ok: false; readonly error: string }>) | undefined;
+    onOpenSiteInYourBrowser?: ((host: string, page?: string) => Promise<{ readonly ok: true } | { readonly ok: false; readonly error: string }>) | undefined;
     /** The same, as the host lists it (Tynn #1285). */
     yoursOf?: ((host: string) => AtWork) | undefined;
     /** Each agent's activity feed, pushed by the host (beta.33 item 10): the lanes' heartbeat, plan and feed. Absent = none yet. */
@@ -482,9 +483,7 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
             const next = dragSplit(from, index, delta);
             set('panel_splits', serializeSplits(String(ops?.settings?.values?.panel_splits ?? ''), layout, axis === 'columns' ? { columns: next, rows: splits.rows } : { columns: splits.columns, rows: next }));
         };
-        const onUp = () => { window.removeEventListener('pointermove', onMove); window.removeEventListener('pointerup', onUp); };
-        window.addEventListener('pointermove', onMove);
-        window.addEventListener('pointerup', onUp);
+        followDrag(e, { move: onMove });
     };
     // Handles sit between tracks in the columns and rows arrangements; the 2×2 grid keeps equal tracks until it earns its own handles.
     const handleAxis: 'columns' | 'rows' | null = layout === 'columns' ? 'columns' : layout === 'rows' ? 'rows' : null;
@@ -1112,7 +1111,7 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
                                 onRefused: (key: string, listener: (why: { readonly error: string; readonly locked?: boolean } | null) => void) => siteWebviewLayerFor(sitePanels).onRefused(key, listener),
                                 onRestart: () => { void sitePanels.restart(); },
                                 onPopped: (key: string, listener: (out: boolean) => void) => siteWebviewLayerFor(sitePanels).onPopped(key, listener),
-                                ...(onOpenSiteInYourBrowser ? { onOpenInYourBrowser: onOpenSiteInYourBrowser } : {}),
+                                ...(onOpenSiteInYourBrowser ? { onOpenInYourBrowser: (host: string) => onOpenSiteInYourBrowser(host, siteWebviewLayerFor(sitePanels).pageOf(panelKey(workspace.id, tab.id, at)) ?? undefined) } : {}),
                                 ...(yoursOf && p.ref !== null ? { yours: yoursOf(p.ref) } : {}),
                             } : undefined;
                             return <SitePanel host={p.ref} live={live} onPick={(host) => (at >= 0 ? saveTabs(placePanel(designed, tab.id, at, { kind: 'site', ref: host })) : undefined)} />;

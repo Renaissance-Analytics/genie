@@ -19,14 +19,22 @@ import { isNo } from './HostChoice.js';
  * - an answer that did not land says why and offers Retry; one that does not come in 30 s says so, and can be given again (Tynn #1285).
  */
 
-type Outcome = { kind: 'allowed' | 'denied' | 'expired' | 'gone'; label: string; host: string; guest: boolean };
+type Outcome = { kind: 'allowed' | 'denied' | 'expired' | 'gone'; label: string; host: string; guest: boolean; own: boolean };
 
 const OUTCOME_MS = 8000;
 // Above every modal (react-fancy's backdrop is `fixed inset-0 z-50`): an open dialog must never hide Allow and Deny behind
 // its backdrop for the two minutes the prompt lives (found live on omarchy-test, 2026-10-31, with What's new open).
 
 function outcomeWords(o: Outcome): string {
-    // A share-link guest (Tynn #731) is let in or not; a device is paired or not.
+    // Who came through Tynn (Tynn #731, #1117) is let in or not; a device is paired or not.
+    if (o.own) {
+        switch (o.kind) {
+            case 'allowed': return 'Your device is connected.';
+            case 'denied': return 'Denied: that device was not let in.';
+            case 'expired': return 'Nobody answered in time: that device was not let in.';
+            case 'gone': return 'That device left before you answered.';
+        }
+    }
     if (o.guest) {
         switch (o.kind) {
             case 'allowed': return `${o.label} is connected.`;
@@ -43,10 +51,12 @@ function outcomeWords(o: Outcome): string {
     }
 }
 
-/** What a share-link guest could reach once let in (Tynn #731). */
-function guestReachWords(guest: NonNullable<PairRequest['guest']>): string {
-    if (guest.workspace === null && !guest.readonly) return 'They would have full control of this computer: every workspace, its settings, files, terminals and accounts. Their agents could message yours.';
-    const what = guest.workspace === null ? 'this whole machine' : `the ${guest.workspace} workspace`;
+const EVERYTHING = 'every workspace, its settings, files, terminals and accounts.';
+
+/** What a guest could reach once let in (Tynn #731). `machine`: its name, when this window is not on it. */
+function guestReachWords(guest: NonNullable<PairRequest['guest']>, machine: string | null): string {
+    if (guest.workspace === null && !guest.readonly) return `They would have full control of ${machine ?? 'this computer'}: ${EVERYTHING} Their agents could message yours.`;
+    const what = guest.workspace === null ? (machine === null ? 'this whole machine' : `the whole of ${machine}`) : `the ${guest.workspace} workspace`;
     return `They could ${guest.readonly ? 'see' : 'see and use'} ${what}.${guest.readonly ? '' : ' Their agents could message yours.'}`;
 }
 
@@ -54,11 +64,13 @@ export interface PairPromptProps {
     readonly requests: readonly PairRequest[];
     /** Allow (`true`) or Deny (`false`) one request; resolves once main has it, rejects or answers `ok: false` with why it did not. */
     readonly onAnswer: (id: string, allow: boolean) => Promise<unknown>;
+    /** This window shows another machine, a cloud workstation its owner answers for: the card names it. */
+    readonly elsewhere?: boolean | undefined;
     /** The clock, for tests; absent = the real one, ticking while a request is up. */
     readonly now?: number | undefined;
 }
 
-export function PairPrompt({ requests, onAnswer, now: fixedNow }: PairPromptProps) {
+export function PairPrompt({ requests, onAnswer, elsewhere = false, now: fixedNow }: PairPromptProps) {
     const request = requests[0] ?? null;
     const now = useNow(request !== null, fixedNow);
     // One question, one answer, whichever of its buttons gives it and in whichever window.
@@ -76,7 +88,7 @@ export function PairPrompt({ requests, onAnswer, now: fixedNow }: PairPromptProp
         // deadline, the request lapsed rather than its device leaving.
         const clock = fixedNow ?? Date.now();
         const kind: Outcome['kind'] = allow === true ? 'allowed' : allow === false ? 'denied' : clock >= r.expiresAt - 1500 ? 'expired' : 'gone';
-        setOutcome({ kind, label: r.label, host: r.host, guest: r.guest !== undefined });
+        setOutcome({ kind, label: r.label, host: r.host, guest: r.guest !== undefined, own: r.own === true });
     };
 
     useEffect(() => {
@@ -142,13 +154,18 @@ export function PairPrompt({ requests, onAnswer, now: fixedNow }: PairPromptProp
         <div className="pointer-events-none fixed bottom-4 right-4 z-[60]">
             <div data-pair-prompt={request.id} role="alertdialog" aria-modal="false" aria-labelledby={`pair-title-${request.id}`} className={`${card} flex flex-col gap-2 border-[var(--warning)]`}>
                 <div className="flex items-baseline gap-2">
-                    <h2 id={`pair-title-${request.id}`} className="text-[15px] font-semibold">{request.guest ? `Let ${request.label} in?` : 'Pair this device?'}</h2>
+                    <h2 id={`pair-title-${request.id}`} className="text-[15px] font-semibold">{request.own ? 'Let this device in?' : request.guest ? `Let ${request.label} in?` : 'Pair this device?'}</h2>
                     <span data-pair-countdown="" className="ml-auto font-mono text-xs text-[var(--fg-3)]">{timeLeftWords(request.expiresAt - now)}</span>
                 </div>
-                {request.guest ? (
+                {request.own ? (
                     <>
-                        <p>{`${request.label} opened a share link to ${request.host}.`}</p>
-                        <p className="text-xs text-[var(--fg-3)]">{guestReachWords(request.guest)}</p>
+                        <p>{`It wants to connect to ${request.host}. It is signed in to Tynn as ${request.label} and is not one of your registered computers.`}</p>
+                        <p className="text-xs text-[var(--fg-3)]">{`It would have full control of ${elsewhere ? request.host : 'this computer'}: ${EVERYTHING} Allow only if this is you.`}</p>
+                    </>
+                ) : request.guest ? (
+                    <>
+                        <p>{request.guest.given ? `${request.label} wants to connect to ${request.host}, with the access you gave.` : `${request.label} opened a share link to ${request.host}.`}</p>
+                        <p className="break-words text-xs text-[var(--fg-3)]">{guestReachWords(request.guest, elsewhere ? request.host : null)}</p>
                     </>
                 ) : (
                     <>
