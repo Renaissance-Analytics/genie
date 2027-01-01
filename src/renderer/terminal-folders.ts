@@ -10,16 +10,18 @@ export interface TerminalPlace { readonly folder?: string | undefined; readonly 
 /** Each terminal's place, asked for when they come on screen and again once they have printed. `ids` are those on screen ('' = none), `printed` moves with their output. */
 export function useTerminalFolders(terminals: Pick<GenieBridge['terminals'], 'list'>, workspaceId: string, ids: string, printed: number): Readonly<Record<string, TerminalPlace>> {
     const [folders, setFolders] = useState<Readonly<Record<string, TerminalPlace>>>({});
-    /** The workspace whose folders have been asked for since its terminals came on screen: the first time does not wait. */
+    /** The terminals whose folders have been asked for since they came on screen: the first time does not wait, nor does one that comes. */
     const asked = useRef<string | null>(null);
     useEffect(() => {
         if (ids === '') { asked.current = null; return; }
+        const these = `${workspaceId} ${ids}`;
         const timer = setTimeout(() => {
-            asked.current = workspaceId;
-            // An answer counts though more was printed meanwhile; none at all leaves what was known, and the next output asks again.
-            terminals.list(workspaceId).then((list) => { if (asked.current === workspaceId) setFolders(Object.fromEntries(list.map(({ id, folder, number }) => [id, { folder, number }]))); }, () => {});
-        }, asked.current === workspaceId ? FOLDERS_AFTER_MS : 0);
+            asked.current = these;
+            // An answer counts though more was printed meanwhile; none at all leaves what was known, and the next output asks again. One that has ended
+            // is not in it and keeps what was known of it.
+            terminals.list(workspaceId).then((list) => { if (asked.current === these) setFolders((known) => ({ ...known, ...Object.fromEntries(list.map(({ id, folder, number }) => [id, { folder, number }])) })); }, () => {});
+        }, asked.current === these ? FOLDERS_AFTER_MS : 0);
         return () => clearTimeout(timer);
-    }, [terminals, workspaceId, ids === '', printed]);
+    }, [terminals, workspaceId, ids, printed]);
     return folders;
 }

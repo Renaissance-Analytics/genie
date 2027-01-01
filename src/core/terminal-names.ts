@@ -23,13 +23,15 @@ export interface TerminalName {
 /** The parts of a path, whichever system it is from. */
 const partsOf = (path: string): string[] => path.split(/[\\/]/).filter(Boolean);
 const lastOf = (path: string): string => partsOf(path).pop() ?? path;
+/** The program a shell is, as a person says it. */
+export const programOf = (shell: string): string => lastOf(shell).replace(/[.]exe$/i, '');
 
 /**
  * One name each: the folder; with as much of its path as tells it from another folder of that name; with the program where two are in one folder, and
  * with its number where the program is the same too. `root` is the folder they are started in, for one whose shell reports none.
  */
 export function terminalNames(terminals: readonly FolderTerminal[], root: string): ReadonlyMap<string, TerminalName> {
-    const all = terminals.map((t) => { const path = t.folder ?? root, parts = partsOf(path); return { t, path, parts, key: parts.join('/'), program: lastOf(t.shell) }; });
+    const all = terminals.map((t) => { const path = t.folder ?? root, parts = partsOf(path); return { t, path, parts, key: parts.join('/'), program: programOf(t.shell) }; });
     const end = (parts: readonly string[], n: number): string => parts.slice(-n).join('/');
     return new Map(all.map((one) => {
         const elsewhere = all.filter((o) => o.key !== one.key), here = all.filter((o) => o.key === one.key);
@@ -37,7 +39,8 @@ export function terminalNames(terminals: readonly FolderTerminal[], root: string
         while (n < one.parts.length && elsewhere.some((o) => end(o.parts, n) === end(one.parts, n))) n += 1;
         const number = one.t.number ?? 1, alike = here.filter((o) => o.program === one.program).length > 1;
         const name = `${end(one.parts, n) || one.path}${here.length > 1 ? ` · ${one.program}` : ''}${alike && number > 1 ? ` ${number}` : ''}`;
-        return [one.t.id, { name, short: one.program, title: `${one.t.folder ?? 'Started in the workspace’s folder'} · ${one.program} (pid ${one.t.pid}) · ${one.t.id}` }];
+        const short = `${one.program}${number > 1 && all.some((o) => o !== one && o.program === one.program) ? ` ${number}` : ''}`;
+        return [one.t.id, { name, short, title: `${one.t.folder ?? 'Started in the workspace’s folder'} · ${one.program} (pid ${one.t.pid}) · ${one.t.id}` }];
     }));
 }
 

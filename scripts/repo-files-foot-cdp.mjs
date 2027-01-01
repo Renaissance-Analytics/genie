@@ -271,6 +271,9 @@ try {
         await size([1440, 900]);
         for (let n = await many(TAB); n < wanted; n += 1) { await pressAt(await spot([ADDS[0], 0])); if (!(await until(async () => (await many(TAB)) > n, 30_000, 200))) break; }
         if (!check((await many(TAB)) === wanted, `CONTROL-${wanted}-terminals`, String(await many(TAB)))) break;
+        // Terminals of one program are told apart by their number, each in its own tab.
+        const names = () => page((s) => [...document.querySelectorAll(`${s} button span[title]`)].map((e) => e.textContent), TAB);
+        check(await until(async () => new Set(await names()).size === wanted, 10_000, 200), `${wanted}-terminals-each-has-a-name-of-its-own`, await names());
         for (const width of [480, 760, 1000, 1440]) {
             const at = `${wanted}-terminals-${width}`;
             await size([width, 900]);

@@ -45,7 +45,7 @@ describe('the strip of tabs', () => {
         const html = draw(['t1', 't2', 't3'].reduce((s, id) => terminalHidden(s, id), opened('t1', 't2', 't3', 't4'))), list = from(html, 'data-terminal-hidden-list');
         expect(classes(list)).toEqual(expect.arrayContaining(['flex-wrap', 'min-w-0', 'max-w-full']));
         const show = from(list, 'data-terminal-show="t1"');
-        expect(tag(show)).toContain(`title="Show ${LONG} (pid 7)"`); expect(classes(show)).toContain('max-w-full');
+        expect(tag(show)).toContain(`title="Show ${LONG}: /usr/local/bin/${LONG}"`); expect(classes(show)).toContain('max-w-full');
         expect(show.slice(0, show.indexOf('</button>'))).toMatch(/class="[^"]*\btruncate\b/);
     });
 });

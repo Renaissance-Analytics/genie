@@ -20,7 +20,7 @@ import type { IssueWatchPanelView } from '../../core/issue-watch.js';
 import { FormRefused, useSend } from '../typed.js';
 import { useCallback, useContext, useEffect, useRef, useState, type ComponentType, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { DesignedTab } from './DesignedTab.js';
-import { terminalNames } from '../../core/terminal-names.js';
+import { programOf, terminalNames } from '../../core/terminal-names.js';
 import { useTerminalFolders } from '../terminal-folders.js';
 import { WorkspaceTabs } from './WorkspaceTabs.js';
 import { SitePanel } from './SitePanel.js';
@@ -467,12 +467,17 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
         }));
         return () => { batch.close(); for (const stop of stops) stop(); };
     }, [terminals, workspace.id, terminalMembership]);
-    // The head of a terminal in a tab of one's own says its folder (Tynn #1723).
+    // The head of a terminal in a tab of one's own says its folder; the tabs over the terminals say which of one program it is (Tynn #1723).
+    const everyTerminal = [...state.terminals, ...(state.hidden ?? [])];
     const inTab = onScreen.startsWith('tab:') ? JSON.parse(terminalMembership) as string[] : [];
-    const folders = useTerminalFolders(terminals, workspace.id, inTab.join(' '), inTab.reduce((n, id) => n + terminalOutput(state, id).end, 0));
+    const named = onScreen === 'terminals' ? everyTerminal.map((t) => t.id) : inTab;
+    const folders = useTerminalFolders(terminals, workspace.id, named.join(' '), named.reduce((n, id) => n + terminalOutput(state, id).end, 0));
     // A host from before the numbers does not say the folders either: the head stays as it was.
     const olderHost = Object.values(folders).some((place) => place.number === undefined);
-    const inTabNames = terminalNames([...state.terminals, ...(state.hidden ?? [])].filter((t) => inTab.includes(t.id)).map((t) => ({ id: t.id, shell: t.shell, pid: t.pid, ...folders[t.id] })), workspace.path);
+    const withPlace = everyTerminal.map((t) => ({ id: t.id, shell: t.shell, pid: t.pid, ...folders[t.id] }));
+    const inTabNames = terminalNames(withPlace.filter((t) => inTab.includes(t.id)), workspace.path), tabNames = terminalNames(withPlace, workspace.path);
+    /** A terminal as its tab, the hidden list and the question before it is closed say it. */
+    const saidAs = (t: { readonly id: string; readonly shell: string }) => { const said = tabNames.get(t.id); return said && folders[t.id]?.number !== undefined ? { name: said.short, title: said.title } : { name: programOf(t.shell), title: t.shell }; };
     // SPLITS (§4.6): remembered per workspace and per arrangement; a stored split that does not fit is equal panes.
     const splits = splitsFrom(ops?.settings?.values ?? {}, layout, shown.length);
     const template = gridTemplate(layout, shown.length, splits);
@@ -523,7 +528,7 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
                         >
                             <Button variant="ghost" size="xs" labelClassName="contents" type="button" onClick={() => setState((s) => activate(s, t.id))} className="flex h-auto min-w-0 items-center gap-2 rounded-none p-0 text-[12px] font-normal text-inherit hover:bg-transparent">
                                 <Icon name="square-terminal" className="h-3.5 w-3.5 shrink-0" />
-                                <span title={t.shell} className="min-w-0 truncate font-mono">{t.shell.split(/[\\/]/).pop()}</span>
+                                <span title={saidAs(t).title} className="min-w-0 truncate font-mono">{saidAs(t).name}</span>
                                 {/*
                                  * An ended shell says so, with its code. `0` is an exit too: the
                                  * attribute is present for any number and absent only while
@@ -584,8 +589,8 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
                         <Icon name="eye-off" className="h-3 w-3" />
                         <span>{(state.hidden ?? []).length} hidden</span>
                         {(state.hidden ?? []).map((h) => (
-                            <Button variant="ghost" size="xs" key={h.id} type="button" data-terminal-show={h.id} title={`Show ${h.shell.split(/[\\/]/).pop()} (pid ${h.pid})`} onClick={() => setState((s) => terminalShown(s, h.id))} labelClassName="contents" className="h-auto max-w-full rounded px-1 py-0 font-mono text-[11px] font-normal text-inherit hover:bg-[var(--bg-3)] hover:text-[var(--fg-1)]">
-                                <span className="min-w-0 truncate">{h.shell.split(/[\\/]/).pop()}</span>
+                            <Button variant="ghost" size="xs" key={h.id} type="button" data-terminal-show={h.id} title={`Show ${saidAs(h).name}: ${saidAs(h).title}`} onClick={() => setState((s) => terminalShown(s, h.id))} labelClassName="contents" className="h-auto max-w-full rounded px-1 py-0 font-mono text-[11px] font-normal text-inherit hover:bg-[var(--bg-3)] hover:text-[var(--fg-1)]">
+                                <span className="min-w-0 truncate">{saidAs(h).name}</span>
                             </Button>
                         ))}
                     </div>
@@ -658,7 +663,7 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
             </div>
             {closing ? (
                 <div data-terminal-close-confirm={closing.id} className="flex shrink-0 items-center gap-3 border-b border-[var(--warning)] bg-[var(--bg-1)] px-4 py-2 text-xs">
-                    <span><span className="font-semibold">Close {closing.shell.split(/[\\/]/).pop()}?</span> Its shell is ended — whatever is running in it stops.</span>
+                    <span><span className="font-semibold">Close {saidAs(closing).name}?</span> Its shell is ended — whatever is running in it stops.</span>
                     <Button size="xs" color="red" type="button" data-action="confirm-close-terminal" onClick={() => closeTerminal(closing.id)} className="ml-auto rounded-lg px-3 py-1 text-xs">Close terminal</Button>
                     <Button size="xs" type="button" data-action="cancel-close-terminal" onClick={() => setState((s) => closeCancelled(s))} className="rounded-lg border border-[var(--border-1)] px-3 py-1 text-xs">Cancel</Button>
                 </div>
