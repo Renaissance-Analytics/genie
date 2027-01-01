@@ -54,6 +54,7 @@ ROWS=(
     full-control shared-listed link-end-date who-has-access who-gets-in contacts only-look title-bar-menus guest-sites guest-mail browser-workstation browser-windows remote-long-chat inbox-answers account-key
     actions-show actions-everywhere feature-actions long-install machine-pages dashboard-buttons workspace-buttons add-workspace inbox-buttons git-address inbox-narrow browser-buttons site-inside files-buttons agent-key-renew-guest agent-keys-again alerts-awake mail-closed machine-lock lock-this-machine cloud-never-locks phone-pages phone-start phone-pinned
     toolchain
+    full-disk-start
     client-only-update
     host-update
     host-update-rollback
@@ -1011,6 +1012,21 @@ row_client-only-update() { need_build && need_tracks && need_display && on_displ
 # autostart file read back (Exec, Hidden, and what systemd's xdg-autostart generator makes of it), the setting switched
 # live with no restart, and the four logon cases.
 row_logon() { need_tracks && need_display && timeout 840 bash scripts/vm-logon-launcher-linux.sh table; }
+# A START ON A FULL DISK (Tynn #1852): the installed programs, with Genie's data on a disk of 600 MB of its own that is filled to the last
+# byte. btrfs where this machine can make one, as Omarchy's own disk is.
+row_full-disk-start() {
+    need_build && need_tracks && need_display || return 1
+    local img at=/mnt/genie-small-disk kind=ext4 code=0
+    mkdir -p .row-homes && img="$PWD/.row-homes/small-disk.img"
+    rm -f "$img" && truncate -s 600M "$img" || { block 'no room for a small disk'; return 1; }
+    if command -v mkfs.btrfs >/dev/null 2>&1; then kind=btrfs; mkfs.btrfs -q "$img"; else mkfs.ext4 -qF "$img"; fi || { block "the small disk could not be made ($kind)"; return 1; }
+    sudo mkdir -p "$at" && sudo mount -o loop "$img" "$at" && sudo chown "$(id -u):$(id -g)" "$at" || { block "the small disk could not be mounted ($kind)"; return 1; }
+    echo "--- a small disk: $(df -h --output=source,fstype,size,target "$at" | tail -1)"
+    on_display timeout 960 env SMALL_DISK="$at" LAUNCHER_ROW_OUT="$OUT/full-disk-start" CDP_PORT=9441 node scripts/full-disk-start-row.mjs || code=$?
+    for _ in 1 2 3 4 5; do sudo umount "$at" && break; sleep 2; done
+    rm -f "$img"
+    return "$code"
+}
 # A host update drains and swaps (Tynn #1036 P6-2), from the launcher since L6; and its rollback (see client-only-update).
 row_host-update() { need_build && need_tracks && need_display && on_display timeout 1320 env LAUNCHER_ROW_OUT="$OUT/host-update" LAUNCHER_ROW_KEY_DIR="$SETUP" CDP_PORT=9416 LAUNCHER_ROW_DEADLINE_MS=1200000 node scripts/launcher-updates-row.mjs --row host-update; }
 row_host-update-rollback() { need_build && need_tracks && need_display && on_display timeout 1320 env LAUNCHER_ROW_OUT="$OUT/host-update-rollback" LAUNCHER_ROW_KEY_DIR="$SETUP" CDP_PORT=9417 LAUNCHER_ROW_DEADLINE_MS=1200000 node scripts/launcher-updates-row.mjs --row host-update-rollback; }
@@ -1163,6 +1179,7 @@ ceiling() {
         packed-tree-client|packed-tree-browser|packed-tree-host|track-manifest) echo 300 ;;
         launcher-install) echo 900 ;;
         client-no-host) echo 900 ;;
+        full-disk-start) echo 1080 ;;
         client-only-update|host-update|host-update-rollback|host-update-slow-tools|host-update-rollback-hung) echo 1500 ;;
         launcher-self-update) echo 2400 ;;
         migrate-single-install) echo 3300 ;;

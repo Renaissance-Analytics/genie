@@ -1220,6 +1220,7 @@ pub fn swap_host(shared: &Shared, roots: &Roots, after_pid: u32) -> Option<Value
                 host::StartFault::Exited => "closed as it started",
                 host::StartFault::Ended => "did not answer in time",
                 host::StartFault::NotStarted => "could not be started",
+                host::StartFault::NoRoom => "had no room on the disk",
             };
             let why = why.words;
             eprintln!("genie: the new host {to} did not come up ({why}); going back");

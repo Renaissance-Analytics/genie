@@ -133,6 +133,8 @@ pub fn failure_view(why: &str) -> Value {
         ("Genie is already installed", "This version of Genie is already on this computer.".to_string(), false)
     } else if why.contains("needs a newer launcher") {
         ("This installer needs a newer Genie", "Update Genie first, then run this installer again.".to_string(), false)
+    } else if why.contains("so Genie could not start. ") {
+        ("There is no room for Genie", why[why.find("The disk ").unwrap_or(0)..].to_string(), true)
     } else if why.contains("host did not start") || why.contains("host exited before") {
         ("Genie’s host didn’t start", "Genie is installed, but its host didn’t start. Try again; if it keeps happening, the host’s log is under Show details.".to_string(), true)
     } else {

@@ -104,6 +104,10 @@ fn main() {
         journal(&home, &format!("exit-at-boot {me}"));
         std::process::exit(3);
     }
+    // Its disk is full, or cannot be written: genie-host's exit codes for it (Tynn #1852).
+    if let Some(code) = mode.strip_prefix("no-room-") {
+        std::process::exit(code.parse().expect("no-room-<exit code>"));
+    }
     if mode == "hang" {
         journal(&home, &format!("hang {me}"));
         loop {

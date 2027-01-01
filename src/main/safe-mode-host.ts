@@ -9,6 +9,9 @@ import {
     type ComingBack, type SafeModeItem, type SafeModeRecord, type SafeModeView, type SuddenEnds,
 } from '../core/safe-mode.js';
 
+/** Where a start keeps what it replaced, until it serves (Tynn #1852). */
+const asideOf = (dir: string, name: string): string => join(dir, `${name}.before`);
+
 type Beat = { at: number; pid: number; agents: string[]; midTurn?: string[] };
 
 /**
@@ -85,11 +88,15 @@ export class SafeMode {
         // REMOVED AT BOOT: from here on, only this run's own clean end can write it again. genie-host removes it once it SERVES
         // (`untilServed`, its build; Tynn #1153): until then it is signed, so that a launcher that ends this host and starts
         // the build before it finds that build's clean end still there.
+        for (const name of [CLEAN_EXIT_FILE, SAFE_MODE_FILE]) rmSync(asideOf(runtimeDir, name), { force: true });
+        mode.#starting = options.untilServed !== undefined;
         if (cleanExit !== null && options.untilServed !== undefined) {
             mode.#holdsMarker = true;
-            mode.#writeAtomic(CLEAN_EXIT_FILE, { at: cleanExit.at, reason: cleanExit.reason, pid: cleanExit.pid, boot: { pid: mode.#pid, build: options.untilServed, at: now() } });
-        } else rmSync(join(runtimeDir, CLEAN_EXIT_FILE), { force: true });
-        mode.#writeRecord();
+            mode.#replace(CLEAN_EXIT_FILE, { at: cleanExit.at, reason: cleanExit.reason, pid: cleanExit.pid, boot: { pid: mode.#pid, build: options.untilServed, at: now() } });
+        } else if (mode.#starting) mode.#putAside(CLEAN_EXIT_FILE);
+        else rmSync(join(runtimeDir, CLEAN_EXIT_FILE), { force: true });
+        if (mode.#starting) mode.#replace(SAFE_MODE_FILE, mode.#record);
+        else mode.#writeRecord();
         if (view.active) log(`safe mode: the last run did not end cleanly${decision.crashLoop ? ' (a crash loop: kept until the person leaves it)' : ''}; nothing starts by itself`);
         if (mode.#comingBack) log(`the last run did not end cleanly; its ${mode.#comingBack.running.length} agents go on by themselves (${mode.#comingBack.midTurn.length} mid-turn)`);
         return mode;
@@ -124,6 +131,9 @@ export class SafeMode {
 
     /** This host serves from now on: the marker of the run before it goes, and an end without its own is a crash. */
     served(): void {
+        this.#starting = false;
+        for (const name of this.#aside.keys()) rmSync(asideOf(this.#dir, name), { force: true });
+        this.#aside.clear();
         if (!this.#holdsMarker) return;
         this.#holdsMarker = false;
         rmSync(join(this.#dir, CLEAN_EXIT_FILE), { force: true });
@@ -131,6 +141,43 @@ export class SafeMode {
 
     /** This process exits by itself. Before it served, and with no clean end of its own, that is a crash: it takes the marker along. */
     endedBeforeServing(): void { this.served(); }
+
+    /** From its boot until it serves: what this start replaced is kept beside it, whole (`true`), or was not there (`false`). */
+    #starting = false;
+    readonly #aside = new Map<string, boolean>();
+
+    /**
+     * THE DISK DID NOT LET THIS START THROUGH (Tynn #1852): no crash, and no start either. What it replaced goes back by its name alone,
+     * which needs no room, so the next start decides as this one did. Once it serves there is nothing to go back to.
+     */
+    neverBegan(): void {
+        if (!this.#starting) return;
+        this.#starting = false;
+        this.#holdsMarker = false;
+        for (const [name, there] of this.#aside) {
+            try {
+                if (there) renameOverSync(asideOf(this.#dir, name), join(this.#dir, name), { remove: () => {} });
+                else rmSync(join(this.#dir, name), { force: true });
+            } catch (error) { this.#log(`safe mode: ${name} could not be put back: ${error instanceof Error ? error.message : String(error)}`); }
+        }
+        this.#aside.clear();
+    }
+
+    #putAside(name: string): void {
+        try {
+            renameOverSync(join(this.#dir, name), asideOf(this.#dir, name), { remove: () => {} });
+            this.#aside.set(name, true);
+        } catch (error) {
+            if ((error as NodeJS.ErrnoException).code === 'ENOENT') { this.#aside.set(name, false); return; }
+            // Not put aside, so nothing to put back: gone, as it has to be.
+            rmSync(join(this.#dir, name), { force: true });
+        }
+    }
+
+    /** `#writeAtomic`, with what was there put aside. Where the new one cannot be written the old one stays in its place. */
+    #replace(name: string, value: unknown): void {
+        this.#writeAtomic(name, value, () => { this.#putAside(name); });
+    }
 
     active(): boolean {
         return this.#view.active;
@@ -232,6 +279,7 @@ export class SafeMode {
     /** The LAST step of the host's own end. Synchronous: the process exits right after it. */
     writeCleanExit(reason: string): void {
         this.#holdsMarker = false;
+        this.served();
         try {
             writeFileSync(join(this.#dir, CLEAN_EXIT_FILE), JSON.stringify({ at: this.#now(), reason, pid: this.#pid }), 'utf8');
         } catch (error) {
@@ -243,11 +291,12 @@ export class SafeMode {
         this.#writeAtomic(SAFE_MODE_FILE, this.#record);
     }
 
-    #writeAtomic(name: string, value: unknown): void {
+    #writeAtomic(name: string, value: unknown, before?: () => void): void {
         const file = join(this.#dir, name);
         const temp = `${file}.${this.#pid}.tmp`;
         try {
             writeFileSync(temp, JSON.stringify(value), 'utf8');
+            before?.();
             renameOverSync(temp, file);
         } catch (error) {
             rmSync(temp, { force: true });

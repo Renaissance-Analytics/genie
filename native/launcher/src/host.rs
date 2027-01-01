@@ -159,6 +159,8 @@ pub enum StartFault {
     Exited,
     /// This launcher ended it: it stood still, or passed the maximum.
     Ended,
+    /// It ended because its disk is full or cannot be written (Tynn #1852): no crash, and it left everything as it was.
+    NoRoom,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -247,6 +249,9 @@ pub fn ensure_host_within(roots: &Roots, keys: &[VerifyingKey], bounds: StartBou
     let mut last: Option<String> = None;
     loop {
         if !pid_alive(pid) {
+            if let Some(full) = crate::spawn::exit_code(pid).and_then(no_room) {
+                return Err(StartError { fault: StartFault::NoRoom, pid: Some(pid), words: no_room_words(&roots.data, full) });
+            }
             return Err(StartError { fault: StartFault::Exited, pid: Some(pid), words: format!("The new host exited before it answered. The host's log: {}", log.display()) });
         }
         if let Some(rec) = read_record(roots).filter(|r| r.pid == pid) {
@@ -275,6 +280,59 @@ pub fn ensure_host_within(roots: &Roots, keys: &[VerifyingKey], bounds: StartBou
         }
         std::thread::sleep(Duration::from_millis(100));
     }
+}
+
+/// What genie-host ends with when its disk did not let it start (src/core/no-room.ts).
+const EXIT_DISK_FULL: i32 = 28;
+const EXIT_DISK_READ_ONLY: i32 = 30;
+
+/// `true`: full; `false`: it cannot be written.
+fn no_room(code: i32) -> Option<bool> {
+    match code {
+        EXIT_DISK_FULL => Some(true),
+        EXIT_DISK_READ_ONLY => Some(false),
+        _ => None,
+    }
+}
+
+/// For the person: which disk, and that Genie comes up as usual after it (the hosts window knows these words: src/core/host-directory.ts).
+pub fn no_room_words(data: &std::path::Path, full: bool) -> String {
+    let disk = disk_of(data);
+    if full {
+        format!("The disk {disk} is full, so Genie could not start. Make some room on it, then start Genie again: it comes up as usual, with the agents that ran.")
+    } else {
+        format!("The disk {disk} cannot be written, so Genie could not start. Once it can be, start Genie again: it comes up as usual, with the agents that ran.")
+    }
+}
+
+/// The disk a folder is on, as a person knows it: `D:`, or the folder it is mounted at.
+#[cfg(windows)]
+pub fn disk_of(path: &std::path::Path) -> String {
+    use std::path::{Component, Prefix};
+    let real = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    match real.components().next() {
+        Some(Component::Prefix(p)) => match p.kind() {
+            Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) => format!("{}:", letter as char),
+            Prefix::UNC(server, share) | Prefix::VerbatimUNC(server, share) => format!("{} on {}", share.to_string_lossy(), server.to_string_lossy()),
+            _ => real.display().to_string(),
+        },
+        _ => real.display().to_string(),
+    }
+}
+
+#[cfg(unix)]
+pub fn disk_of(path: &std::path::Path) -> String {
+    use std::os::unix::fs::MetadataExt;
+    let real = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let device = |p: &std::path::Path| std::fs::metadata(p).ok().map(|m| m.dev());
+    let (mut at, of) = (real.as_path(), device(&real));
+    while let Some(above) = at.parent() {
+        if of.is_none() || device(above) != of {
+            break;
+        }
+        at = above;
+    }
+    at.display().to_string()
 }
 
 /// `<runtime>/host-starting.json` as genie-host writes it (src/core/start-progress.ts): the boot step that ended last, when

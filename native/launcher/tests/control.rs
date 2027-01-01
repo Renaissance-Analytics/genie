@@ -247,6 +247,37 @@ fn a_host_that_exits_at_boot_is_said_in_words_and_not_waited_for() {
     assert!(t.elapsed() < Duration::from_secs(30), "not the whole minute");
 }
 
+/// Tynn #1852: the host's log is on the full disk too, so its exit code says it, and the person reads which disk it is.
+#[test]
+fn a_host_that_finds_no_room_on_its_disk_is_said_with_the_disk_and_what_helps() {
+    let _one = one_at_a_time();
+    let (base, r, key) = setup("host-no-room");
+    install_fakes(&r, &key, &base);
+    let disk = genie_launcher::host::disk_of(&r.data);
+    for (mode, says) in [("no-room-28", format!("The disk {disk} is full, so Genie could not start.")), ("no-room-30", format!("The disk {disk} cannot be written, so Genie could not start."))] {
+        let out = run(genie_in(&r, &key).arg("ensure-host").env("FAKE_HOST_MODE", mode));
+        assert_eq!(out.status.code(), Some(125), "{}", text(&out));
+        assert!(text(&out).contains(&says), "{}", text(&out));
+        assert!(text(&out).contains("it comes up as usual, with the agents that ran"), "{}", text(&out));
+        assert!(!text(&out).contains("exited before"), "{}", text(&out));
+    }
+    // Once there is room, the next start is one like any other.
+    let out = run(genie_in(&r, &key).arg("ensure-host"));
+    assert!(out.status.success(), "{}", text(&out));
+}
+
+#[test]
+fn a_disk_is_named_as_a_person_knows_it() {
+    let here = std::env::temp_dir();
+    let disk = genie_launcher::host::disk_of(&here);
+    if cfg!(windows) {
+        assert!(disk.len() == 2 && disk.ends_with(':') && disk.as_bytes()[0].is_ascii_uppercase(), "{disk}");
+    } else {
+        assert!(std::path::Path::new(&disk).is_dir() && std::fs::canonicalize(&here).unwrap().starts_with(&disk), "{disk}");
+        assert_eq!(genie_launcher::host::disk_of(std::path::Path::new("/proc/self")), "/proc");
+    }
+}
+
 #[test]
 fn open_window_starts_the_current_client_and_start_browser_the_current_browser() {
     let _one = one_at_a_time();
