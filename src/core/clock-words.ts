@@ -39,3 +39,8 @@ export function timeOrDate(at: number, now: number): string {
 export function shortDateTime(at: number): string {
     return plain(new Date(at).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true }));
 }
+
+/** The reader's day and time zone, as one word: what was written for another one is written again (Tynn #1735). */
+export function readersDay(now: number = Date.now()): string {
+    return `${new Date(now).toDateString()} ${Intl.DateTimeFormat().resolvedOptions().timeZone}`;
+}

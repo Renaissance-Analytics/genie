@@ -1412,7 +1412,7 @@ export function ChatMessages({ readProblem, messages, thread, refs: replyRefs, m
                         <div key={m.id} data-chat-message={m.id} data-who="system" className="flex items-center gap-2 font-mono text-[11px] text-[var(--fg-3)]">
                             {m.runsSince !== undefined ? <ChatRunning words={m.text} since={m.runsSince} /> : <>
                                 <span className="text-[var(--violet-400)]"><Icon name="arrow-right-left" size="xs" /></span>
-                                <span>{personLine(m.text)}</span>
+                                <span>{personLine(readTimed(m.text, m.times))}</span>
                             </>}
                         </div>
                     );

@@ -1,8 +1,8 @@
-import { fullDateTime, timeOrDate } from './clock-words.js';
+import { fullDateTime } from './clock-words.js';
 import { planName } from './plan-name.js';
 import { providerLogin } from './provider-login.js';
 import type { SaveNote } from './save-note.js';
-import { timedText, type TimedText } from './timed-text.js';
+import { readTimed, timedText, type TimedText } from './timed-text.js';
 import type { StreamEvent } from './stream-event.js';
 import type { TimedEvent } from './stream-view.js';
 
@@ -190,9 +190,15 @@ export const rateLimitWarning = (...of: Parameters<typeof rateLimitNotice>): str
  * account the reading is (Tynn #1084): `Max · 67% of 7d window left on wish+ai@ · resets Tue, Jan 5, 6:30 PM`, the day where it is not today.
  */
 export function headroomLine(h: Headroom, account: string | null = null, nowMs: number = Date.now()): string {
+    const { text, times } = headroomTimed(h, account);
+    return readTimed(text, times, nowMs);
+}
+
+/** The same, for a window to word its time. */
+export function headroomTimed(h: Headroom, account: string | null = null): TimedText {
     const share = h.over ? `over the ${h.window} window` : `${h.leftPct}% of ${h.window} window left`;
     const plan = planName(h.plan);
-    return `${plan ? `${plan} · ` : ''}${share}${account ? ` on ${account}` : ''} · resets ${timeOrDate(h.resetsAtMs, nowMs)}`;
+    return timedText(`${plan ? `${plan} · ` : ''}${share}${account ? ` on ${account}` : ''} · resets `, { at: h.resetsAtMs });
 }
 
 /** The hover on that line: the full date and time the window resets. */

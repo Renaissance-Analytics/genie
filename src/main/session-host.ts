@@ -23,6 +23,7 @@ import { askedLine, askWords, BringBack, GO_ON, leftOpen, lostWords, mergeCut, n
 import { cutWork, cutWorkWords, onlyTheTurn, type CutWork, type MoveCut, waitedFor } from '../core/cut-work.js';
 import { agentActionOf, type AgentActionKind } from '../core/agent-actions.js';
 import { RateLimitGate, type GateView, type LimitReading } from '../core/rate-limit-gate.js';
+import { asNotice } from '../core/active-out.js';
 import { timedText, type TimedText } from '../core/timed-text.js';
 import { resetsIn, type Headroom, type LimitWindow, type ReadingStamp, type RefusedWindow } from '../core/headroom.js';
 import type { SaveNote } from '../core/save-note.js';
@@ -2557,7 +2558,7 @@ export class SessionHost {
             if (this.#gate.limitedByReading(this.#runLogin(entry), this.#clock())) {
                 session.hold();
                 const held = this.#heldWords(this.#runLogin(entry));
-                session.notice(held.text, { whole: true, times: held.times });
+                session.notice(held.text, held.times.length > 0 ? { whole: true, times: held.times } : {});
             }
         } catch (error) {
             this.#running.delete(record.id);
@@ -2889,7 +2890,7 @@ export class SessionHost {
         else this.#activeOut.set(provider, view);
         for (const [id, entry] of this.#running) {
             if (entry.provider !== provider) continue;
-            if (view !== null && this.#heldOnActiveRun(entry, provider)) entry.session.notice(view.words, { whole: true, ...(view.times ? { times: view.times } : {}) });
+            if (view !== null && this.#heldOnActiveRun(entry, provider)) entry.session.notice(view.words, asNotice(view));
             this.#emit(id);
         }
     }
@@ -4396,7 +4397,7 @@ export class SessionHost {
                 if (got !== null && await this.#settleUnread(agentId, got.rows)) got = await this.#inTime(read);
             }
             catch (error) {
-                this.#running.get(agentId)?.session.notice(`Genie could not read this chat (${(error as NodeJS.ErrnoException).code ?? (error instanceof Error ? error.message : String(error))}), so a message that waited here may not have been sent. Press Restart to send it.`, { chat: true, whole: true });
+                this.#running.get(agentId)?.session.notice(`Genie could not read this chat (${(error as NodeJS.ErrnoException).code ?? (error instanceof Error ? error.message : String(error))}), so a message that waited here may not have been sent. Press Restart to send it.`, { chat: true });
                 return 0;
             }
             if (got === null) return 0;

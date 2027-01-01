@@ -214,7 +214,7 @@ describe('Genie brings the tools back', () => {
         w.recovery.heard('a', [failed()]);
         await w.clock.go(25_999);
         expect(w.restarts).toEqual([]);
-        expect(w.notices).toEqual([['a', 'The tools of tynn are not there yet: too many requests. Genie connects again at 14:05.']]);
+        expect(w.notices).toEqual([['a', 'The tools of tynn are not there yet: too many requests. Genie connects again at Mon, Dec 28, 2:05 PM.']]);
         full = false;
         await w.clock.go(1);
         expect(w.restarts).toEqual([{ id: 'a', at: 26_000 }]);
@@ -234,7 +234,7 @@ describe('Genie brings the tools back', () => {
         const w = world({ inTurn: true, says: () => (full ? { status: 429, header: '40' } : { status: 200 }) });
         w.recovery.heard('a', [failed()]);
         await w.clock.go(39_999);
-        expect([w.notices, w.between]).toEqual([[['a', 'The tools of tynn are not there yet: too many requests. Genie connects again at 14:06, after this turn, or in 5 minutes between two steps.']], []]);
+        expect([w.notices, w.between]).toEqual([[['a', 'The tools of tynn are not there yet: too many requests. Genie connects again at Mon, Dec 28, 2:06 PM, after this turn, or in 5 minutes between two steps.']], []]);
         full = false;
         await w.clock.go(1);
         expect(w.between.map((b) => b.afterMs)).toEqual([TOOLS_BACK_BOUND_MS]);

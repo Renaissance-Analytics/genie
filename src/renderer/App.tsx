@@ -78,7 +78,7 @@ import { useActivityLog } from './use-activity-log.js';
 import { PinsContext, usePins } from './use-pins.js';
 import { isAlertUrl } from '../core/security-notices.js';
 import { cueHandledOf, SoundCuesContext, type CueHandled, type SoundCuesView } from './sound-cues-context.js';
-import { readTimed } from '../core/timed-text.js';
+import { limitToast } from '../core/limit-alerts.js';
 import { accountSwitchOutcomeOf, accountSwitchToast } from '../core/account-switch.js';
 import type { AccountKeyRequest, KeepKeyResult } from '../core/account-key.js';
 import { PAID_PER_USE, PAYMENT_UNKNOWN } from '../core/account-payment.js';
@@ -1637,7 +1637,7 @@ function DesktopApp({ bridge }: AppProps) {
             // A RATE-LIMIT ALERT the person set (Tynn #748): its own sound, held by Do not disturb, and a notice naming the account.
             if (action.kind === 'limit-alert' && action.title && action.body) {
                 // Its notice is a toast of its own (Tynn #1068): with Genie in front, no second, passing one.
-                raise({ sound: { limit: action.sound ?? 'synth' }, toast: { title: action.title, body: readTimed(action.body, action.times), osOnly: true } });
+                raise({ sound: { limit: action.sound ?? 'synth' }, toast: limitToast({ title: action.title, body: action.body, times: action.times }) });
                 return;
             }
             // MAIL FROM ANOTHER WORKSTATION (Tynn #1111): the exchange shows on the title bar's right side; its sound below.

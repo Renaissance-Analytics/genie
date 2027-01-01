@@ -1020,7 +1020,7 @@ export class AgentSession {
         } catch (error) {
             // The same session refused it (prism-acp: `session_exited` once the agent is gone): reloaded and sent again.
             if (!this.running || (error as { code?: unknown } | null)?.code === 'session_exited') { this.#reloadForRetry(failed); return; }
-            void this.#emitRow({ kind: 'notice', level: 'warning', message: `Genie could not send the last message again: ${error instanceof Error ? error.message : String(error)}.`, whole: true });
+            void this.#emitRow({ kind: 'notice', level: 'warning', message: `Genie could not send the last message again: ${error instanceof Error ? error.message : String(error)}.` });
             this.#flushAfterTurn();
             this.#changed();
             return;
@@ -1681,7 +1681,7 @@ export class AgentSession {
                 // One message started a turn. The rest still wait, including after a provider hold resumes.
                 if (this.#inTurn) return;
                 this.#leaveQueuedAsDrafts();
-                void this.#emitRow({ kind: 'notice', level: 'error', message: `Queued input was not delivered: ${error instanceof Error ? error.message : String(error)}`, whole: true });
+                void this.#emitRow({ kind: 'notice', level: 'error', message: `Queued input was not delivered: ${error instanceof Error ? error.message : String(error)}` });
                 return;
             }
             void this.#emitRow({ kind: 'prompt_delivery', id: next.id, status: 'sent' });
@@ -3521,7 +3521,7 @@ export class AgentSession {
             this.#failure = null;
             this.#failedAt = null;
             this.#held = true;
-            void this.#emitRow({ kind: 'notice', level: 'warning', message: `The provider is overloaded (${outcome.failure?.reason ?? 'overloaded'}). Genie retries in ${Math.round(ms / 1000)} s (attempt ${this.#overloads} of ${OVERLOAD_RETRY_MS.length}); anything you send meanwhile goes then.`, whole: true });
+            void this.#emitRow({ kind: 'notice', level: 'warning', message: `The provider is overloaded (${outcome.failure?.reason ?? 'overloaded'}). Genie retries in ${Math.round(ms / 1000)} s (attempt ${this.#overloads} of ${OVERLOAD_RETRY_MS.length}); anything you send meanwhile goes then.` });
             // prism-acp 0.48.0: the failed prompt is what goes again (none for a turn the provider started itself). `resumable`
             // is the driver's claim: true = the same session; false = the agent is gone, reload; absent = unknown, so the same
             // session is tried once and a refusal (session_exited) reloads.
@@ -3537,7 +3537,7 @@ export class AgentSession {
             this.#failure = null;
             this.#failedAt = null;
             this.#accountPaused = paused;
-            void this.#emitRow({ kind: 'notice', level: 'warning', message: `Account paused: ${paused.words} (${paused.reason}). Check the subscription and its billing with the provider, then use "Try again".`, whole: true });
+            void this.#emitRow({ kind: 'notice', level: 'warning', message: `Account paused: ${paused.words} (${paused.reason}). Check the subscription and its billing with the provider, then use "Try again".` });
         } else if (bySignOut) {
             // SIGNED OUT, not Broken: nothing about the agent is wrong; its provider's login is. The header and
             // the chat offer `Log in`, and a successful login brings it back (main/login-host.ts).
@@ -3547,7 +3547,7 @@ export class AgentSession {
             this.#signedOut = true;
             const refusal = this.#options.keyRefusal?.();
             void this.#emitRow({ kind: 'notice', level: 'warning', message: refusal !== undefined ? `${refusal} (${outcome.failure?.reason ?? 'auth'}) Use "Replace key"; Genie brings this agent back once there is another one.`
-                : `Signed out: the provider refused this login (${outcome.failure?.reason ?? 'auth'}). Use "Log in" above; Genie brings this agent back once you are signed in.`, whole: true });
+                : `Signed out: the provider refused this login (${outcome.failure?.reason ?? 'auth'}). Use "Log in" above; Genie brings this agent back once you are signed in.` });
         } else if (endedByStop) {
             // Stopped, as the person asked: idle, nothing Broken and nothing held.
             this.#turnState = 'idle';

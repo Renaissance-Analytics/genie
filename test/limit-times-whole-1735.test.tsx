@@ -1,12 +1,24 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { activityFeed } from '../src/core/activity-feed.js';
+import { accountsView } from '../src/core/accounts-view.js';
 import { accountSwitchNote } from '../src/core/account-switch.js';
-import { activeOutView, type ActiveOut } from '../src/core/active-out.js';
-import { shortDateTime, timeOrDate } from '../src/core/clock-words.js';
+import { activeOutView, asNotice, type ActiveOut } from '../src/core/active-out.js';
+import { chatMessages } from '../src/core/chat-view.js';
+import { readersDay, shortDateTime, timeOrDate } from '../src/core/clock-words.js';
 import { rateLimitNotice, type Headroom } from '../src/core/headroom.js';
-import { limitAlertWords, limitNoticeDeckItem, LimitNoticeBook } from '../src/core/limit-alerts.js';
-import { ledgerRow } from '../src/core/stream-view.js';
-import { readTimed, timedText } from '../src/core/timed-text.js';
+import { limitAction, limitAlertWords, limitNoticeDeckItem, LimitNoticeBook, limitToast } from '../src/core/limit-alerts.js';
+import { refusedWords } from '../src/core/mcp-wait.js';
+import { findRows, ledgerRow, LedgerRowCache, type TimedEvent } from '../src/core/stream-view.js';
+import { firstLineOf, readTimed, timedText } from '../src/core/timed-text.js';
+import { workspaceDashboard } from '../src/core/workspace-dashboard.js';
+import { AccountsChip } from '../src/renderer/components/AccountsChip.js';
+import { ChatFlyout } from '../src/renderer/components/ChatFlyout.js';
+import { FlowRunOverlay } from '../src/renderer/components/FlowEditorWindow.js';
+import { Stream } from '../src/renderer/components/Stream.js';
 import { drawDeck } from './helpers/deck-on-dashboard.js';
 import { here, zoneBack } from './helpers/time-zone.js';
 
@@ -126,5 +138,153 @@ describe('each of the limit’s words', () => {
         london();
         const { text } = timedText('Resets ', { at: MOMENT }, '.');
         expect([typeof text, text]).toEqual(['string', `Resets ${shortDateTime(MOMENT)}.`]);
+    });
+});
+
+describe('what the window is given, and where it says it', () => {
+    const MOMENT = at('2027-01-01T04:10:00Z'), NOW = at('2026-12-31T23:00:00Z');
+    const HOST = 'Fri, Jan 1, 4:10 AM', TOKYO = nb('1:10 PM');
+    const line = (event: object, id = 'n'): TimedEvent => ({ id, at: NOW, event: { kind: 'notice', level: 'warning', ...event } }) as never;
+    const out = { kind: 'no-room', active: { id: 'a', label: 'Harbour' }, resetsAtMs: MOMENT, first: null } as unknown as ActiveOut;
+    const readHere = () => { tokyo(); vi.useFakeTimers({ toFake: ['Date'], now: NOW }); };
+
+    describe('a lane on the workspace Dashboard', () => {
+        const row = { id: 'a', name: 'atlas', provider: 'claude', workspaceId: 'w', fidelity: 'declared', state: 'working', duration: null, ask: null, reason: null, fixes: [], step: null, target: null, activity: null, delivery: null, collaborators: null, commsAgeSeconds: null, contextUsed: null, contextSize: null } as never;
+        const lane = (feed: unknown) => workspaceDashboard({ rows: [row], workspaceId: 'w', deckItems: [], feeds: { a: feed as never }, now: NOW }).lanes[0]!.feed.map((i) => i.text);
+        const made = (rows: TimedEvent[]) => { london(); return sent(activityFeed({ agentId: 'a', rows, session: null, now: NOW })); };
+        it('the host sends the full date and the instant; the lane says the reader’s', () => {
+            const view = sent(activeOutView(out)!), feed = made([line({ message: view.words, ...asNotice(view) })]);
+            expect(feed.items[0]!.text, 'an older window reads this').toContain(`Harbour is out until ${HOST}.`);
+            expect(lane(feed)[0], 'CONTROL: on the host’s own clock').toContain(`Harbour is out until ${nb('Fri, Jan 1, 4:10 AM')}.`);
+            tokyo();
+            expect(lane(feed)[0]).toContain(`Harbour is out until ${TOKYO}.`);
+        });
+        it('a usage line too', () => {
+            const feed = made([line({ message: 'raw', headroom: { plan: null, window: '5h', leftPct: 4, resetsAtMs: MOMENT, over: false, windows: [] } })]);
+            expect(feed.items[0]!.text).toBe(`4% of 5h window left · resets ${HOST}`);
+            tokyo();
+            expect(lane(feed)).toEqual([`4% of 5h window left · resets ${TOKYO}`]);
+        });
+        it('an older host sends no instants: its words', () => {
+            const feed = made([line({ message: `Out until ${HOST}.` })]);
+            tokyo();
+            expect(lane(feed)).toEqual([`Out until ${HOST}.`]);
+        });
+        it('the first line, cut, keeps its places', () => {
+            london();
+            const t = timedText('\n  first ', { at: MOMENT }, ` ${'x'.repeat(300)}\nsecond `, { at: MOMENT });
+            const first = firstLineOf(t, 200);
+            expect([first.text.length, first.times.length, first.text.slice(first.times[0]!.from, first.times[0]!.to)]).toEqual([200, 1, HOST]);
+            const late = firstLineOf(timedText('y'.repeat(190), ' ', { at: MOMENT }, ' more'), 200);
+            expect(late.text.endsWith(HOST), 'a time at the cut is whole').toBe(true);
+            expect(late.times).toHaveLength(1);
+        });
+    });
+
+    it('the system’s notice of an alert, from the host to the window', () => {
+        london();
+        const words = limitAlertWords({ alert: { thresholdPct: 90 }, usedPct: 95, window: '7d', resetsAtMs: MOMENT } as never);
+        const action = sent(limitAction({ ...words, sound: 'alert-vega' })!);
+        expect(action).toMatchObject({ kind: 'limit-alert', sound: 'alert-vega', body: `Passed your 90% alert. Resets ${HOST}.` });
+        tokyo();
+        expect(limitToast(action, NOW)).toEqual({ title: words.title, body: `Passed your 90% alert. Resets ${TOKYO}.`, osOnly: true });
+        expect(limitToast({ title: 't', body: words.body }, NOW).body, 'of an older host').toBe(words.body);
+        expect(limitAction({ title: 'x' })).toBeNull();
+    });
+
+    it('the line at the Accounts chip, and the line in the chat', () => {
+        london();
+        const { words, times } = sent(activeOutView(out)!);
+        const thread = { agentId: 'a1', name: 'atlas', fidelity: 'declared', unread: null, context: null, messages: [], activeOut: { words, times } } as never;
+        const a = `account_${'a'.repeat(32)}`, view = { ...accountsView([{ id: a, provider: 'claude', label: 'Harbour', identity: { email: null, plan: null }, configDir: '/g/a', method: 'subscription' as const }], [], { claude: a }, {})[0]!, activeOut: { words, times } } as never;
+        readHere();
+        const chat = renderToStaticMarkup(<ChatFlyout thread={thread} onSend={() => {}} onClose={() => {}} onSwitchAccount={() => {}} />);
+        expect(chat).toContain(`Harbour is out until ${TOKYO}.`);
+        expect(chat).not.toContain(HOST);
+        const box = document.createElement('div'); document.body.append(box);
+        (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+        const root = createRoot(box);
+        act(() => { root.render(<AccountsChip view={view} offer={null} now={NOW} onSwitch={() => {}} onAccountsAct={async () => ({ ok: true })} />); });
+        expect(document.body.innerHTML).toContain(`Harbour is out until ${TOKYO}.`);
+        expect(document.body.innerHTML).not.toContain(HOST);
+        act(() => root.unmount()); box.remove();
+    });
+
+    it('tools that are not there yet: the chat and the stream', () => {
+        london();
+        const words = sent(refusedWords('tynn', MOMENT - 20_000, false));
+        expect(words.text).toBe(`The tools of tynn are not there yet: too many requests. Genie connects again at ${HOST}.`);
+        const event = line({ message: words.text, times: words.times, whole: true, chat: true, tools: { state: 'missing', names: ['tynn'] } });
+        const [message] = chatMessages({ agent: { id: 'a1', name: 'atlas' }, ledger: [event], rows: [event], session: null } as never);
+        expect(message).toMatchObject({ who: 'system', text: words.text, times: words.times });
+        const thread = { agentId: 'a1', name: 'atlas', fidelity: 'declared', unread: null, context: null, messages: [message] } as never;
+        readHere();
+        expect(renderToStaticMarkup(<ChatFlyout thread={thread} onSend={() => {}} onClose={() => {}} />)).toContain(`Genie connects again at ${TOKYO}.`);
+        expect(ledgerRow(event).main).toContain(`Genie connects again at ${TOKYO}.`);
+    });
+
+    it('a flow’s log: the line has the instant, the window the reader’s time', () => {
+        const iso = new Date(MOMENT).toISOString(), said = timedText('paused: atlas is at its provider limit', '; it resumes at ', { at: MOMENT, as: iso });
+        expect(said.text).toBe(`paused: atlas is at its provider limit; it resumes at ${iso}`);
+        const run = { at: new Date(NOW).toISOString(), endedAt: new Date(NOW).toISOString(), trigger: 'manual', outcome: 'ran', nodes: {}, log: ['first', said.text], logTimes: [[], said.times] } as never;
+        const flow = { id: 'f', name: 'nightly', workspaceId: 'w', document: { version: 1, graph: { nodes: [], edges: [] } }, runs: [run] } as never;
+        readHere();
+        const html = renderToStaticMarkup(<FlowRunOverlay flow={flow} run={run} Viewer={(() => null) as never} />);
+        expect(html).toContain(`first\npaused: atlas is at its provider limit; it resumes at ${TOKYO}`);
+        expect(html).not.toContain(iso);
+    });
+
+    it('Find finds a time as it is typed', () => {
+        london();
+        const t = timedText('Harbour is out until ', { at: at('2027-01-08T04:06:00Z') }, '.'), rows = [line({ message: t.text, times: t.times, whole: true }), line({ message: 'Other' }, 'o')];
+        for (const typed of ['Jan 8', '4:06 AM', `Jan${NB}8`, 'until fri']) expect(findRows(rows, typed).map((r) => r.id), typed).toEqual(['n']);
+        expect(findRows(rows, 'Jan 9')).toEqual([]);
+    });
+
+    it('another program’s words after it open on a click, and are found', () => {
+        london();
+        const view = sent(activeOutView({ kind: 'failed', active: { id: 'a', label: 'Harbour' }, resetsAtMs: MOMENT, other: { id: 'b', label: 'Lab', leftPct: 40 }, reason: `the server said ${'no '.repeat(60)}end` } as never)!);
+        const event = line({ message: view.words, ...asNotice(view) });
+        tokyo(); vi.useFakeTimers({ toFake: ['Date'], now: NOW });
+        const drawn = ledgerRow(event);
+        expect([drawn.main, drawn.clamp, drawn.expandable]).toEqual([`Harbour is out until ${TOKYO}. …`, false, true]);
+        expect(drawn.full).toContain(`until ${TOKYO}. Genie could not switch to Lab: the server said no`);
+        expect(findRows([event], 'could not switch')).toHaveLength(1);
+        const foreign = ledgerRow(line({ message: `Queued input was not delivered: ${'x'.repeat(200)}` }));
+        expect([foreign.clamp, foreign.expandable]).toEqual([true, true]);
+    });
+
+    describe('a window that stays open', () => {
+        it('over midnight the day is said from then on; within the day a row stays the same object', () => {
+            london();
+            const four = at('2026-12-31T16:00:00Z'), t = timedText('Out until ', { at: four }, '.'), event = line({ message: t.text, times: t.times, whole: true }), cache = new LedgerRowCache();
+            vi.useFakeTimers({ toFake: ['Date'], now: at('2026-12-31T12:00:00Z') });
+            const first = cache.row(event, { day: readersDay() });
+            expect(first.main).toBe(`Out until ${nb('4:00 PM')}.`);
+            vi.setSystemTime(at('2026-12-31T23:59:00Z'));
+            expect(cache.row(event, { day: readersDay() })).toBe(first);
+            vi.setSystemTime(at('2027-01-01T00:01:00Z'));
+            expect(cache.row(event, { day: readersDay() }).main).toBe(`Out until ${nb('Thu, Dec 31, 4:00 PM')}.`);
+        });
+        it('the stream does it by itself, and its own times follow the computer’s zone', async () => {
+            london();
+            (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+            vi.useFakeTimers({ now: at('2026-12-31T23:58:30Z') });
+            const four = at('2026-12-31T16:00:00Z'), t = timedText('Out until ', { at: four }, '.');
+            const rows = [{ ...line({ message: t.text, times: t.times, whole: true }), at: at('2026-12-31T12:07:08Z') }];
+            const box = document.createElement('div'); document.body.append(box);
+            const root = createRoot(box), said = () => (box.textContent ?? '').replace(/\u00a0/g, ' ');
+            act(() => { root.render(<Stream rows={rows} lanes={null} at={null} selectedId={null} onSelect={() => {}} agentName="atlas" />); });
+            await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+            expect(said()).toContain('Out until 4:00 PM.');
+            expect(said()).toMatch(/12:07:08/);
+            await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
+            expect(said()).toContain('Out until Thu, Dec 31, 4:00 PM.');
+            tokyo();
+            await act(async () => { await vi.advanceTimersByTimeAsync(61_000); });
+            expect(said()).toContain('Out until 1:00 AM.');
+            expect(said()).toMatch(/21:07:08/);
+            act(() => root.unmount()); box.remove();
+        });
     });
 });

@@ -1,7 +1,7 @@
 import { SOUND_CHOICES, soundFile, type AlertSound } from './alerts.js';
 import type { DeckItem } from './deck.js';
 import type { AccountHeadroom } from './headroom-board.js';
-import { timedText, type TimeInText } from './timed-text.js';
+import { readTimed, timedText, type TimeInText } from './timed-text.js';
 
 /**
  * RATE-LIMIT ALERTS THE PERSON ADDS (Tynn #748; the owner, 2026-11-15: "I want to add a new sound event for Rate limit
@@ -380,3 +380,13 @@ export class LimitNoticeBook {
         this.#changed();
     }
 }
+
+/** What a limit alert of the host's is to a window: its sound, and its words with the times in them. `null`: it says nothing. */
+export function limitAction(signal: { readonly title?: unknown; readonly body?: unknown; readonly sound?: unknown; readonly bodyTimes?: unknown }): { readonly agentId: null; readonly kind: 'limit-alert'; readonly sound: string; readonly title: string; readonly body: string; readonly times?: unknown } | null {
+    if (typeof signal.title !== 'string' || typeof signal.body !== 'string') return null;
+    return { agentId: null, kind: 'limit-alert', sound: typeof signal.sound === 'string' ? signal.sound : 'synth', title: signal.title, body: signal.body, times: signal.bodyTimes };
+}
+
+/** The system's notice of it, in the time of whoever sits at this window. */
+export const limitToast = (action: { readonly title: string; readonly body: string; readonly times?: unknown }, nowMs: number = Date.now()): { readonly title: string; readonly body: string; readonly osOnly: true } =>
+    ({ title: action.title, body: readTimed(action.body, action.times, nowMs), osOnly: true });

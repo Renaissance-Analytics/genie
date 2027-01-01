@@ -235,3 +235,6 @@ export class ActiveOutService {
         this.#ports.tell(provider, out);
     }
 }
+
+/** How its line goes into an agent's stream: the sentence that says until when is never cut, and its times go with it. */
+export const asNotice = (view: ActiveOutView): { readonly whole: true; readonly times?: readonly TimeInText[] } => ({ whole: true, ...(view.times ? { times: view.times } : {}) });
