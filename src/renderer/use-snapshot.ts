@@ -77,6 +77,14 @@ export function useSnapshot(bridge: Pick<GenieBridge, 'snapshot' | 'subscribe'> 
         if (!bridge) return;
         let live = true;
         let pushedYet = false;
+        // The first answer of another computer is its own, also when it says the same as the one before's (Tynn #1768): who asks whose the
+        // list is goes by the object (shown-computer.ts).
+        let first = true;
+        const taken = (s: GenieSnapshot): GenieSnapshot => {
+            const next = share(store.latest, s), again = first && Object.is(next, store.latest);
+            first = false;
+            return again ? { ...next } : next;
+        };
         const store = new PushedState<GenieSnapshot>(shown.current, (read, urgent) => {
             if (!live) return;
             if (urgent) setSnapshot(read); else pushed(() => setSnapshot(read));
@@ -95,14 +103,14 @@ export function useSnapshot(bridge: Pick<GenieBridge, 'snapshot' | 'subscribe'> 
         const read = (): void => {
             const from = pushedYet;
             try {
-                void bridge.snapshot().then((s) => { if (live && (from || !pushedYet)) store.offer(share(store.latest, s), true); }).catch((error: unknown) => {
+                void bridge.snapshot().then((s) => { if (live && (from || !pushedYet)) store.offer(taken(s), true); }).catch((error: unknown) => {
                     const reason = error instanceof Error ? error.message : '';
                     if (reason !== '' && !reason.includes('the connection closed')) said(reason);
                 });
             } catch { /* The bridge can refuse before returning a promise; keep the push subscription below. */ }
         };
         read();
-        const off = bridge.subscribe((s) => { if (!live) return; pushedYet = true; store.offer(share(store.latest, s)); }, said);
+        const off = bridge.subscribe((s) => { if (!live) return; pushedYet = true; store.offer(taken(s)); }, said);
 
         return () => { live = false; problemNow.current?.(null); off(); if (state.current === store) state.current = null; };
     }, [bridge]);
