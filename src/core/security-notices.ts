@@ -173,20 +173,21 @@ export function severityWords(severity: string | null): string {
 
 const and = (names: readonly string[]): string => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
 
+const OPEN_TOO = ' (still open on GitHub)';
+
 /** What is said beside the alert: GitHub's word first; an agent's word beside it, never instead of it; else who has it. */
 export function securityStateLine(alert: Pick<SecurityAlert, 'handled' | 'github' | 'hands'>): string | null {
     const mark = alert.handled;
     const said = mark ? (mark.note.trim() || `${mark.verb} it`) : null;
     if (alert.github?.state === 'closed') return `Closed on GitHub (${alert.github.reason ?? 'closed'})${mark ? ` · ${mark.by}: ${said}` : ''}`;
-    const open = '(still open on GitHub)';
-    if (mark) return mark.verb === NEEDS_PERSON ? `${mark.by} needs you: ${said} ${open}` : `${mark.by} says: ${said} ${open}`;
+    if (mark) return mark.verb === NEEDS_PERSON ? `${mark.by} needs you: ${said}${OPEN_TOO}` : `${mark.by} says: ${said}${OPEN_TOO}`;
     const at = (stage: HandStage): string[] => (alert.hands ?? []).filter((h) => h.stage === stage).map((h) => h.name);
     const has = at('has');
-    if (has.length > 0) return `${and(has)} ${has.length === 1 ? 'has' : 'have'} it ${open}`;
+    if (has.length > 0) return `${and(has)} ${has.length === 1 ? 'has' : 'have'} it${OPEN_TOO}`;
     const giving = at('giving');
-    if (giving.length > 0) return `Told ${and(giving)} ${open}`;
+    if (giving.length > 0) return `Told ${and(giving)}${OPEN_TOO}`;
     const queued = at('queued');
-    return queued.length > 0 ? `Waiting for ${and(queued)} ${open}` : null;
+    return queued.length > 0 ? `Waiting for ${and(queued)}${OPEN_TOO}` : null;
 }
 
 /** Its day is over. When it arrived is said by the window, from {@link DeckItem.arrivedAt}. */
@@ -218,8 +219,8 @@ export function securityDeckItem(alert: SecurityAlert, asks: string | null, grou
     const closed = alert.github?.state === 'closed';
     const handled = securityStateLine(alert);
     const toast = asks !== null && !grouped;
-    // The reason already says these two: a second line would only repeat it.
-    const beside = alert.handled?.verb === NEEDS_PERSON && alert.kind !== 'secret-scanning' ? null : handled?.startsWith('Waiting for ') ? null : handled;
+    // What the reason already says is not said again.
+    const beside = alert.handled?.verb === NEEDS_PERSON && alert.kind !== 'secret-scanning' ? null : handled?.startsWith('Waiting for ') ? null : asks === STILL_OPEN ? handled?.replace(OPEN_TOO, '') ?? null : handled;
     return {
         id: securityDeckId(alert),
         source: 'genie',
