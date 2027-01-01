@@ -1,5 +1,7 @@
+import type { ClientRequest } from 'node:http';
 import { appMcpAddress, appMcpOf, appMcpPlaces, appMcpReach, type AppMcpAnswer, type AppMcpState, type AppMcpView, type AppProcess, type AppRoute, type AppSite } from '../core/app-mcp.js';
 import type { AgentRecord } from '../core/identity.js';
+import { askLocal, openLocal } from './local-http.js';
 
 /**
  * WHICH MCP SERVERS THE APPS OF A WORKSPACE SERVE NOW (Tynn #1033): each address is asked the first question of MCP
@@ -22,31 +24,39 @@ function isAnswer(text: string): boolean {
     });
 }
 
-export async function askMcp(url: string, ask: typeof fetch = fetch, ms = ASK_MS): Promise<AppMcpAnswer> {
-    const ends = new AbortController(), timer = setTimeout(() => ends.abort(), ms);
-    try {
-        const response = await ask(url, { method: 'POST', redirect: 'manual', signal: ends.signal, headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' }, body: QUESTION });
-        if (response.status === 401 || response.status === 403) return 'locked';
-        if (!response.ok || response.body === null) return 'silent';
-        const reader = response.body.getReader(), decoder = new TextDecoder();
-        let text = '';
-        for (;;) {
-            const { done, value } = await reader.read();
-            text += decoder.decode(value, { stream: !done });
-            if (isAnswer(text)) {
-                // The session it opened for the question is closed again.
-                const session = response.headers.get('mcp-session-id');
-                if (session !== null) void ask(url, { method: 'DELETE', redirect: 'manual', signal: AbortSignal.timeout(ms), headers: { 'mcp-session-id': session } }).catch(() => {});
-                return 'answers';
-            }
-            if (done || text.length > MOST) return 'silent';
-        }
-    } catch {
-        return 'silent';
-    } finally {
-        clearTimeout(timer);
-        ends.abort();
-    }
+/**
+ * Asked as every server on this computer is (local-http.ts): straight, never through a proxy, with the certificates this computer
+ * trusts, and a redirect is an answer that nobody follows. Read as it comes: a stream that holds the answer is not waited out.
+ */
+export function askMcp(url: string, { ms = ASK_MS, roots }: { readonly ms?: number; readonly roots?: () => readonly string[] } = {}): Promise<AppMcpAnswer> {
+    const trust = roots ? { roots } : {};
+    return new Promise((done) => {
+        let asked: ClientRequest | null = null;
+        const end = (said: AppMcpAnswer): void => { clearTimeout(limit); done(said); asked?.destroy(); };
+        const limit = setTimeout(() => { end('silent'); }, ms);
+        try {
+            asked = openLocal(url, { ...trust, method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'content-length': Buffer.byteLength(QUESTION) } }, (answer) => {
+                const status = answer.statusCode ?? 0;
+                answer.on('error', () => { end('silent'); });
+                if (status === 401 || status === 403) { end('locked'); return; }
+                if (status < 200 || status > 299) { end('silent'); return; }
+                let text = '';
+                answer.setEncoding('utf8');
+                answer.on('data', (part: string) => {
+                    text += part;
+                    if (isAnswer(text)) { closeSession(url, answer.headers['mcp-session-id'], ms, trust); end('answers'); } else if (text.length > MOST) end('silent');
+                });
+                answer.on('end', () => { end('silent'); });
+            });
+            asked.on('error', () => { end('silent'); });
+            asked.end(QUESTION);
+        } catch { end('silent'); }
+    });
+}
+
+/** The session it opened for the question is closed again. */
+function closeSession(url: string, session: string | string[] | undefined, timeoutMs: number, trust: { readonly roots?: () => readonly string[] }): void {
+    if (typeof session === 'string') void askLocal(url, { ...trust, method: 'DELETE', headers: { 'mcp-session-id': session }, timeoutMs, maxBytes: MOST });
 }
 
 export interface AppMcpLookPorts {
@@ -61,7 +71,7 @@ export interface AppMcpLookPorts {
 }
 
 export async function lookForAppMcp(record: Pick<AgentRecord, 'workspaceId' | 'appMcp' | 'mcpSeen'>, ports: AppMcpLookPorts): Promise<AppMcpView> {
-    const sites = ports.sites(record.workspaceId), routes = ports.routes(), ask = ports.ask ?? askMcp;
+    const sites = ports.sites(record.workspaceId), routes = ports.routes(), ask = ports.ask ?? ((url: string) => askMcp(url));
     const trusted = ports.trusted(record.workspaceId);
     const state = async (at: ReturnType<typeof appMcpReach>): Promise<AppMcpState> => ('why' in at ? at.why : trusted ? ask(at.url) : 'not-asked');
     // Nothing is asked of the apps of a workspace nobody trusts.

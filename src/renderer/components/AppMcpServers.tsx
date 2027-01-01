@@ -97,7 +97,7 @@ export function AppMcpServers({ agentId, agentName, servers, choices, workspaceO
             {view !== null && view.silent.length > 0 ? <p data-app-mcp-silent={view.silent.length} className="mt-2 max-w-[80ch] break-words text-[11px] leading-normal text-[var(--fg-3)]">{W.silentHere(view.silent)}</p> : null}
             <form className="mt-2 flex min-w-0 flex-wrap items-center gap-2" onSubmit={(event) => { event.preventDefault(); }}>
                 <div className="min-w-0 max-w-[26rem] flex-1 basis-60"><Input data-field="app-mcp-url" size="sm" aria-label={W.urlLabel} title={W.urlLabel} value={address} placeholder={W.urlPlaceholder} onChange={(event) => setAddress(event.target.value)} className="w-full font-mono text-[12px]" /></div>
-                <HostButton action="agent.app-mcp" of={`${agentId} add-address`} type="submit" size="xs" icon="plus" data-action="app-mcp-add-address" disabled={address.trim() === ''} run={() => change({ add: { url: address.trim() } }, () => setAddress(''))}>{W.add}</HostButton>
+                <HostButton action="agent.app-mcp" of={`${agentId} add-address`} type="submit" size="xs" icon="plus" data-action="app-mcp-add-address" disabled={address.trim() === ''} run={() => change({ add: { url: address.trim() } }, () => setAddress((now) => (now === address ? '' : now)))}>{W.add}</HostButton>
             </form>
             {saved ? <p data-app-mcp-saved="" role="status" className="mt-2 text-[11px] text-[var(--fg-2)]">{W.saved(agentName)}</p> : null}
         </section>
