@@ -946,6 +946,9 @@ interface CutBefore { readonly cut: CutWork; readonly paused: boolean; readonly 
 /** `cut`: they say that its turn was cut, with whatever else. */
 interface OwedWords { readonly id: string; readonly text: string; readonly by: string | null; readonly turn?: true; readonly cut?: true; keep?: true }
 
+/** So many ids of messages taken are kept, for one that is sent again because its answer was lost. */
+const TAKEN_KEPT = 500;
+
 /** Every helper a cut run's work names: those cut, those that were over with work of their own, and those that started one of its tasks. */
 const helpersIn = (cut: CutWork): ReadonlySet<string> => new Set([...cut.subagents.flatMap((s) => [s.id, s.owner ?? s.id]), ...(cut.over ?? []).map((s) => s.id), ...cut.tasks.flatMap((t) => t.owner ?? [])]);
 
@@ -1019,8 +1022,10 @@ export class SessionHost {
     readonly #betweenRuns = new Map<AgentId, LiveSession>();
     /** What a move cut, until its new run is up: said again to the run it goes back to when it is not (Tynn #1248). */
     readonly #cutByMove = new Map<AgentId, CutBefore & { readonly of: MoveCut }>();
+    /** What was taken under a window's id, the newest of them, with its answer (Tynn #1718). */
+    readonly #taken = new Map<string, Sent | Promise<Sent>>();
     /** A provider's command typed to an agent that moves first (Tynn #1480): it runs where the agent is then. */
-    readonly #commandAfterMove = new Map<AgentId, { readonly name: string; readonly text: string; readonly by: string | null }>();
+    readonly #commandAfterMove = new Map<AgentId, { readonly name: string; readonly text: string; readonly by: string | null; readonly sendId?: string | undefined }>();
     /** Messages an ended run left that are a provider's command (Claude's `/compact`): the next run sends each alone, so it is run and not read. */
     readonly #commandsLeft = new Set<string>();
     /** One agent starts moving every MOVE_GAP_MS on this machine: until then the others wait here, still working. */
@@ -3588,7 +3593,7 @@ export class SessionHost {
         const command = this.#commandAfterMove.get(agentId), entry = this.#running.get(agentId);
         if (!command || !entry || entry.sayRunning === true || entry.session.starting || (this.#moving.has(agentId) && !this.#moveStarted.has(agentId))) return;
         this.#commandAfterMove.delete(agentId);
-        const refused = entry.session.runCommand(command.name, command.text, command.by);
+        const refused = entry.session.runCommand(command.name, command.text, command.by, command.sendId);
         if (refused !== null) entry.session.notice(refused, { level: 'warning', chat: true });
         this.#emit(agentId);
     }
@@ -4133,18 +4138,32 @@ export class SessionHost {
      * Your message WITH files (the composer's attach): sent as prompt content blocks, or refused with the reason —
      * naming the file — when the provider cannot take one. Never sent without the files it was written about.
      */
-    promptWith(agentId: AgentId, text: string, attachments: readonly Attachment[], by: string | null = 'you'): Sent | Promise<Sent> {
+    promptWith(agentId: AgentId, text: string, attachments: readonly Attachment[], by: string | null = 'you', sendId?: string): Sent | Promise<Sent> {
+        if (sendId === undefined) return this.#promptOnce(agentId, text, attachments, by);
+        // ONCE FOR EACH ID (Tynn #1718): one whose answer was lost with the connection is sent again under the same id, and is here already.
+        const key = `${agentId} ${sendId}`, has = this.#taken.get(key);
+        if (has !== undefined) return has;
+        const answer = this.#promptOnce(agentId, text, attachments, by, sendId);
+        if (answer instanceof Promise) {
+            this.#taken.set(key, answer);
+            answer.then((r) => { if (!r.ok) this.#taken.delete(key); }, () => { this.#taken.delete(key); });
+        } else if (answer.ok) this.#taken.set(key, answer);
+        for (const old of this.#taken.keys()) { if (this.#taken.size <= TAKEN_KEPT) break; this.#taken.delete(old); }
+        return answer;
+    }
+
+    #promptOnce(agentId: AgentId, text: string, attachments: readonly Attachment[], by: string | null, sendId?: string): Sent | Promise<Sent> {
         const entry = this.#running.get(agentId);
         // Answered once it is written down: refused, it stays where it was typed.
-        if (this.#endedReady.has(agentId) || ((!entry || !entry.session.running) && by === 'you' && this.#moving.has(agentId))) return this.#keepCarried(agentId, text, attachments, by, entry?.accepts);
+        if (this.#endedReady.has(agentId) || ((!entry || !entry.session.running) && by === 'you' && this.#moving.has(agentId))) return this.#keepCarried(agentId, text, attachments, by, sendId, entry?.accepts);
         if (!entry || !entry.session.running) return { ok: false, reason: null };
-        const command = this.#yourCommand(agentId, entry, text, by, attachments.length > 0);
+        const command = this.#yourCommand(agentId, entry, text, by, attachments.length > 0, sendId);
         if (command !== null) return command;
         const built = promptContent(text, attachments, entry.accepts, (bytes) => Buffer.from(bytes).toString('base64'));
         if (!built.ok) return { ok: false, reason: built.reason };
         if (by === 'you') this.#onPersonTurn?.(agentId);
         try {
-            entry.session.deliver(text, by, attachments.length === 0 ? null : { content: typeof built.content === 'string' ? [{ type: 'text', text: built.content }] : built.content, attachments: built.names });
+            entry.session.deliver(text, by, attachments.length === 0 ? null : { content: typeof built.content === 'string' ? [{ type: 'text', text: built.content }] : built.content, attachments: built.names }, { sendId });
         } catch (error) {
             return { ok: false, reason: error instanceof Error ? error.message : String(error) };
         }
@@ -4158,7 +4177,7 @@ export class SessionHost {
      * as chat. One it advertised goes to a provider that runs commands (`runsCommands`: Codex) as that command, taking
      * no arguments; to one that does not (Claude), it is the prompt text as before (`null` here), and its CLI runs it.
      */
-    #yourCommand(agentId: AgentId, entry: Running, text: string, by: string | null, withFiles: boolean): { ok: true } | { ok: false; reason: string } | null {
+    #yourCommand(agentId: AgentId, entry: Running, text: string, by: string | null, withFiles: boolean, sendId?: string): { ok: true } | { ok: false; reason: string } | null {
         if (by !== 'you') return null;
         const unsupported = unsupportedSlashCommand(text, entry.session.extensions, reportsCommandsFor(entry.provider));
         if (unsupported !== null) return { ok: false, reason: unsupported };
@@ -4166,15 +4185,15 @@ export class SessionHost {
         if (command === null) return null;
         // A CLI that runs its commands from the prompt (Claude): the command goes alone, so it is run, not read (Tynn #702).
         if (!entry.session.runsCommands) {
-            if (withFiles || !isProviderCommand(text, entry.session.extensions, entry.provider) || !entry.session.promptCommand(text.trim(), by)) return null;
+            if (withFiles || !isProviderCommand(text, entry.session.extensions, entry.provider) || !entry.session.promptCommand(text.trim(), by, sendId)) return null;
             this.#emit(agentId);
             return { ok: true };
         }
         if (command.args || withFiles) return { ok: false, reason: `/${command.name} was not sent: it takes no arguments here.` };
-        const { session } = entry, refused = session.runCommand(command.name, text.trim(), by);
+        const { session } = entry, refused = session.runCommand(command.name, text.trim(), by, sendId);
         // It moves for this, as for a message (Tynn #1480), and runs it there.
         const moves = refused !== null && entry.heldForMove === true && session.running && !session.inTurn && !session.starting && !session.held && !session.workWaiting && session.pendingApproval === null && !this.#commandAfterMove.has(agentId);
-        if (moves) { this.#commandAfterMove.set(agentId, { name: command.name, text: text.trim(), by }); if (by === 'you') session.resumeAfterStop(); }
+        if (moves) { this.#commandAfterMove.set(agentId, { name: command.name, text: text.trim(), by, sendId }); if (by === 'you') session.resumeAfterStop(); }
         this.#emit(agentId);
         return refused === null || moves ? { ok: true } : { ok: false, reason: refused };
     }
@@ -4300,7 +4319,7 @@ export class SessionHost {
      * A message for an agent between two runs, kept as carried: its next run gets it, and the chat says that it waits. Answered when it is
      * written, or refused with why it could not be (Tynn #1535): then the text stays where it was typed.
      */
-    async #keepCarried(agentId: AgentId, text: string, attachments: readonly Attachment[], by: string | null, accepts = this.#endedReady.get(agentId)?.accepts): Promise<Sent> {
+    async #keepCarried(agentId: AgentId, text: string, attachments: readonly Attachment[], by: string | null, sendId?: string, accepts = this.#endedReady.get(agentId)?.accepts): Promise<Sent> {
         const yours = by === null || by === 'you';
         if (yours && slashCommandOf(text) !== null) return { ok: false, reason: `${this.#shutdownPending ? 'Genie is about to stop' : 'The agent is about to start again'}, so this command was not sent. Send it once the agent is back.` };
         const built = attachments.length === 0 ? null : accepts ? promptContent(text, attachments, accepts, (bytes) => Buffer.from(bytes).toString('base64')) : undefined;
@@ -4308,7 +4327,7 @@ export class SessionHost {
         if (built?.ok === false) return { ok: false, reason: built.reason };
         if (by === 'you') this.#onPersonTurn?.(agentId);
         const sent = built === null ? null : { content: typeof built.content === 'string' ? [{ type: 'text' as const, text: built.content }] : built.content, attachments: built.names };
-        try { await this.#writeKept(agentId, randomUUID(), text, by, sent); return { ok: true }; }
+        try { await this.#writeKept(agentId, randomUUID(), text, by, sent, undefined, sendId); return { ok: true }; }
         catch (error) { return { ok: false, reason: `Genie could not write this message down for the agent’s next run (${error instanceof Error ? error.message : String(error)}), so it was not sent. Send it again in a moment.` }; }
     }
 
@@ -4331,14 +4350,14 @@ export class SessionHost {
     }
 
     /** Into the agent's chat as carried, in its turn; tried again for a moment when the file is held. `words`: what is owed until then, and not written when it was handed over meanwhile. */
-    async #writeKept(agentId: AgentId, id: string, text: string, by: string | null, sent: { content: readonly PromptBlock[]; attachments: readonly string[] } | null, words?: OwedWords): Promise<void> {
+    async #writeKept(agentId: AgentId, id: string, text: string, by: string | null, sent: { content: readonly PromptBlock[]; attachments: readonly string[] } | null, words?: OwedWords, sendId?: string): Promise<void> {
         const waits = this.#endedReady.get(agentId), yours = by === null || by === 'you', run = randomUUID();
         if (waits) waits.writing += 1;
         const write = async (): Promise<void> => {
             for (let tried = 0; words === undefined || this.#owedWords.get(agentId)?.has(words) === true; tried += 1) {
                 try {
                     await openAgentThread(this.#store(), agentId).record([
-                        { kind: 'message', speaker: yours ? 'you' : 'peer', peerName: yours ? null : by, text, ...(sent ? { attachments: [...sent.attachments] } : {}), pending: { id, content: sent ? JSON.parse(JSON.stringify(sent.content)) : null }, [RUN_FIELD]: run },
+                        { kind: 'message', speaker: yours ? 'you' : 'peer', peerName: yours ? null : by, text, ...(sent ? { attachments: [...sent.attachments] } : {}), ...(sendId === undefined ? {} : { sendId }), pending: { id, content: sent ? JSON.parse(JSON.stringify(sent.content)) : null }, [RUN_FIELD]: run },
                         { kind: 'prompt_delivery', id, status: 'carried', [RUN_FIELD]: run },
                     ]);
                     if (words) this.#owedNoMore(agentId, words);

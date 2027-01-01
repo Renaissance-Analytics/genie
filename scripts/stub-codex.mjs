@@ -110,6 +110,8 @@ function planScript() {
  * `{ owner, command }` with a live owner pid, the next turn asks for approval of exactly that command. The file is taken
  * away by the turn that reads it, so one agent asks, once. Without the file nothing below changes. The same in
  * `<that file>-next` is asked as soon as an approval has its answer (scripts/approval-request-cdp.mjs, Tynn #1332).
+ * With `says: true` in it, the one that waits for its answer goes on writing, as an agent with a helper at work does: the words in
+ * `<that file>-says` are one message of it (scripts/message-stays-cdp.mjs, Tynn #1718).
  */
 function commandScript(which = '') {
     const marker = join(tmpdir(), `genie-stub-codex-command${which}`);
@@ -119,8 +121,20 @@ function commandScript(which = '') {
         process.kill(script.owner, 0);
         if (typeof script.command !== 'string') return null;
         rmSync(marker);
+        if (script.says === true) saysWhileItWaits(`${marker}-says`);
         return script.command;
     } catch { return null; }
+}
+function saysWhileItWaits(from) {
+    const timer = setInterval(() => {
+        if (!existsSync(from)) return;
+        let text;
+        try { text = JSON.parse(readFileSync(from, 'utf8')).text; } catch { return; }
+        clearInterval(timer);
+        rmSync(from);
+        send({ jsonrpc: '2.0', method: 'item/completed', params: { threadId, turnId: TURN_ID, item: { type: 'agentMessage', id: `stub_says_${Date.now()}`, text } } });
+    }, 200);
+    timer.unref();
 }
 /**
  * REPLY MODE (scripts/chat-long-lines-cdp.mjs, Tynn #784): while `<tmpdir>/genie-stub-codex-reply` holds `{ owner, text }`

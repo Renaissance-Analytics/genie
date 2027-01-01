@@ -176,7 +176,7 @@ describe('asking an agent for one', () => {
         expect(at<HTMLTextAreaElement>('[data-mobile-composer] textarea').value).toBe(ASK_FOR_COUNCIL.text);
         expect(onSend).not.toHaveBeenCalled();
         await press('[data-action="send-prompt"]');
-        expect(onSend).toHaveBeenCalledWith(ASK_FOR_COUNCIL.text, []);
+        expect(onSend).toHaveBeenCalledWith(ASK_FOR_COUNCIL.text, [], expect.any(String));
     });
 });
 
