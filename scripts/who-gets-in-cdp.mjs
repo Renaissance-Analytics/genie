@@ -10,7 +10,7 @@
  * Every press is a real mouse press. WHO ANSWERS: the stand-in Tynn of two-genies-relay.mjs; the names are made up.
  * `### who-gets-in <check>=PASS|FAIL`, then `### who-gets-in=`.
  */
-import { copyFileSync, mkdirSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { click, gone, has, text, uncover } from './cdp-hands.mjs';
 import { closeWhatsNew } from './cdp-whats-new.mjs';
@@ -72,9 +72,13 @@ const signAt = (p, where) => p.evaluate((s) => {
     return { text: e.textContent, whole: e.scrollWidth <= e.clientWidth + 1 && b.left >= 0 && b.right <= innerWidth && top !== null && (e.contains(top) || top.contains(e)), named, at: [Math.round(b.left), Math.round(b.top)] };
 }, where);
 
+/** The shop's name, longer than a card's line: it is said whole. */
+const SHOP_NAME = 'Riverside Print Works storefront, spring catalogue and wholesale orders';
+const nameShop = (root) => { const file = join(root, 'riverside-print-works-storefront', 'project.json'); writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), name: SHOP_NAME }, null, 2)); };
+
 async function ownComputer() {
     const env = {};
-    const g = live = await twoGenies({ out: OUT, say, tynn: answers, grant: REGISTERED, host: { env, seed: (d) => seedLivedIn({ root: dirname(d.home), home: d.home, genie: d.genieHome, env }) } });
+    const g = live = await twoGenies({ out: OUT, say, tynn: answers, grant: REGISTERED, host: { env, seed: (d) => { const world = seedLivedIn({ root: dirname(d.home), home: d.home, genie: d.genieHome, env }); nameShop(dirname(d.home)); return world; } } });
     g.state.local = true;
     await g.host.start(); await g.viewer.start();
     const mine = g.host.page;
@@ -117,8 +121,14 @@ async function ownComputer() {
     await uncover(g.host);
     check(await has(mine, CARD, 60_000), '3-a-person-given-access-asks');
     const person = await text(mine, CARD) ?? '';
-    check(/Let Visiting Person in\?/.test(person) && /wants to connect to .*, with the access you gave\./.test(person) && /the riverside-print-works-storefront workspace/.test(person), '3b-the-card-says-who-and-what-they-reach', person);
-    await shot(mine, '04-a-person-asks');
+    check(/Let Visiting Person in\?/.test(person) && /wants to connect to .*, with the access you gave\./.test(person) && person.includes(`the ${SHOP_NAME} workspace`), '3b-the-card-says-who-and-what-they-reach', person);
+    for (const [width, height] of [[1440, 900], [390, 844]]) {
+        await mine.size(width, height); await sleep(500);
+        const over = await mine.evaluate((s) => { const e = document.querySelector(s); return [e.scrollWidth - e.clientWidth, document.documentElement.scrollWidth - innerWidth]; }, CARD);
+        check(over.every((n) => n <= 1), `3b-a-long-name-stays-in-the-card-${width}`, JSON.stringify(over));
+        for (const to of ['light', 'dark']) { await theme(mine, to); await shot(mine, `04-a-person-asks-${width}-${to}`, width); }
+    }
+    await mine.size(1440, 900); await sleep(300);
     check(!(await isIn(there)), '3c-they-are-not-in');
     check(await click(mine, DENY) && await until(async () => /did not let you in/.test(await text(there, 'body') ?? ''), 30_000), '3d-after-Deny-they-are-told', await text(there, 'body'));
     await uncover(g.viewer, there); await shot(there, '05-denied');

@@ -165,7 +165,7 @@ export function PairPrompt({ requests, onAnswer, elsewhere = false, now: fixedNo
                 ) : request.guest ? (
                     <>
                         <p>{request.guest.given ? `${request.label} wants to connect to ${request.host}, with the access you gave.` : `${request.label} opened a share link to ${request.host}.`}</p>
-                        <p className="text-xs text-[var(--fg-3)]">{guestReachWords(request.guest, elsewhere ? request.host : null)}</p>
+                        <p className="break-words text-xs text-[var(--fg-3)]">{guestReachWords(request.guest, elsewhere ? request.host : null)}</p>
                     </>
                 ) : (
                     <>

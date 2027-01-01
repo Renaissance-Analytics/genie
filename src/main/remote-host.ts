@@ -170,6 +170,8 @@ export interface HostApi {
     workspaceOfTerminal?(terminalId: string): string | null;
     /** Each workspace's folder on this host — how far a guest may browse (Tynn #835). Absent = a guest browses nothing. */
     workspacePaths?(): Readonly<Record<string, string>>;
+    /** A workspace's name, as its person reads it. Absent or null = it is called by its folder. */
+    workspaceName?(workspaceId: string): string | null;
     /** What this machine's own windows watch per view (Tynn #564): a detail is built only for an agent a view shows. */
     readonly localAgents?: { detailFor(agentId: string): LocalAgentDetail | null; onChanged(listener: (agentId: string) => void): () => void };
     /** A TUI started for another machine's Take Over window is done with: its window closed, or never came (Tynn #529 A). */
@@ -1870,9 +1872,11 @@ export class RemoteHost {
         return { seq: next.state.seq, detail: rest, rows: next.rows };
     }
 
-    /** What a guest's "Let it in?" names: its workspace's folder name (the id when the folder is not known), or null = the whole host. */
+    /** What a guest's "Let it in?" names: its workspace's name, else its folder's (the id when neither is known), or null = the whole host. */
     #workspaceName(workspaceId: string | null): string | null {
         if (workspaceId === null) return null;
+        const called = this.#api.workspaceName?.(workspaceId)?.trim();
+        if (called) return called;
         const folder = this.#api.workspacePaths?.()[workspaceId];
         const name = folder ? folder.replace(/[/\\]+$/, '').split(/[/\\]/).pop() : undefined;
         return name || workspaceId;

@@ -46,6 +46,8 @@ export interface HostRemoteApiPorts {
     readonly workspaceOfTerminal?: (terminalId: string) => string | null;
     /** Each workspace's folder (Tynn #691): how far a guest may browse. Absent = a guest browses nothing. */
     readonly workspacePaths?: () => Readonly<Record<string, string>>;
+    /** A workspace's name: what the question about a guest calls it (Tynn #1117). */
+    readonly workspaceName?: (workspaceId: string) => string | null;
     /**
      * GENIE-HOST'S REGISTRY, FROM THE START (Tynn #1007, 2g-4e; registry-protocol.ts hostRegistryAnswers): what main's own
      * client says registry.read and registry.watch for, and the local-registry event, ahead of the built answers (main's
@@ -153,6 +155,7 @@ export function hostRemoteApi(ports: HostRemoteApiPorts): HostApi {
         ...(ports.remote ? { remoteWatch: () => ports.remote!.now() } : {}),
         ...(ports.workspaceOfTerminal ? { workspaceOfTerminal: ports.workspaceOfTerminal } : {}),
         ...(ports.workspacePaths ? { workspacePaths: ports.workspacePaths } : {}),
+        ...(ports.workspaceName ? { workspaceName: ports.workspaceName } : {}),
         ...(ports.takeOverEnded ? { takeOverEnded: ports.takeOverEnded } : {}),
     };
     // Read when RemoteHost asks, so a port genie-host builds after this API (at boot) is the one it gets; absent until then.

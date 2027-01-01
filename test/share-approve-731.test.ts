@@ -55,7 +55,8 @@ function fakeApi(requests: () => readonly PairRequest[]) {
         onEvent: (listener) => { emit = listener; return () => { emit = null; }; },
         workspaceOfAgent: () => 'tynn',
         workspaceOfTerminal: () => 'tynn',
-        workspacePaths: () => ({ tynn: '/w/Tynn App' }),
+        workspacePaths: () => ({ tynn: '/w/tynn-app', plain: '/w/Plain Folder/' }),
+        workspaceName: (id) => (id === 'tynn' ? 'Tynn App' : null),
     };
     return { api, invoked, acted, emit: (channel: string, payload: unknown) => emit?.(channel, payload) };
 }
@@ -125,6 +126,12 @@ describe('RemoteHost — a share-link guest waits at the door for Allow (Tynn #7
         expect(approvals.requests()).toMatchObject([{ label: 'wren', host: 'alphar', guest: { workspace: 'Tynn App', readonly: false } }]);
         expect(host.connections()).toEqual([]);
         expect(guest.pending()).toBe(0);
+    });
+
+    it('a workspace without a name of its own is named by its folder, and one that is not known by what it was called', async () => {
+        await connect({ ...WORKSPACE_GUEST, workspaceId: 'plain' }).hello({ kind: 'relay' });
+        await connect({ ...WORKSPACE_GUEST, workspaceId: 'gone' }).hello({ kind: 'relay' });
+        expect(approvals.requests().map((r) => r.guest?.workspace)).toEqual(['Plain Folder', 'gone']);
     });
 
     it('while it waits NOTHING gets through: every call is refused, the host API is never called, and no event reaches it', async () => {

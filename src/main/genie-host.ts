@@ -2057,6 +2057,7 @@ async function main(): Promise<void> {
             // A workspace share's terminals and folders (Tynn #691): from this host's own terminal host and registry.
             workspaceOfTerminal: terminalWorkspaceOf(terminalHost),
             workspacePaths: workspaceFolders(() => hostRegistry.listWorkspaces()),
+            workspaceName: workspaceNamed,
         }),
     });
     // The password prompt's way to a window (Tynn #973), from the moment there can be one.

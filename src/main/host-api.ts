@@ -1083,6 +1083,7 @@ export function buildHostApi(deps: HostApiDeps): HostApi {
             return live ?? terminalWorkspaces.get(terminalId) ?? null;
         },
         workspacePaths: () => Object.fromEntries((deps.snapshot().workspaces ?? []).map((w) => [w.id, w.path])),
+        workspaceName: (id) => deps.snapshot().workspaces?.find((w) => w.id === id)?.name ?? null,
         onEvent: (listener, options) => {
             let featuresRevision = 0;
             /*
