@@ -889,6 +889,9 @@ pub fn run_resident(data_dir: PathBuf) -> Result<(), String> {
         forget_shown(surface);
         if slot.take().is_some() {
             surface.open_flag().store(false, std::sync::atomic::Ordering::SeqCst);
+            if surface == Surface::Panel {
+                crate::tray::panel_changed();
+            }
             ui_say!("genie: {} closed", surface.name());
         }
     }
@@ -910,6 +913,7 @@ pub fn run_resident(data_dir: PathBuf) -> Result<(), String> {
                 match surface_window(target, &mut context, &proxy, Surface::Panel, panel_html(&model)) {
                     Ok((window, webview)) => {
                         Surface::Panel.open_flag().store(true, std::sync::atomic::Ordering::SeqCst);
+                        crate::tray::panel_changed();
                         keep_current(Surface::Panel, std::sync::Arc::clone(&ctx), proxy.clone());
                         panel = Some(OpenSurface { window, webview, ctx, anchor, focused: false, shown: false, size: (300.0, 470.0) });
                     }
