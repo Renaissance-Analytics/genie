@@ -4,9 +4,11 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseBoard, parseDetail, type TynnBoardHost } from '../src/core/tynn-board.js';
 import { parseIssueQueue } from '../src/core/tynn-issues.js';
+import { parseSpikeGroup } from '../src/core/tynn-spikes.js';
 import { TynnBoardPanel, TynnBoardTab } from '../src/renderer/components/TynnBoardPanel.js';
 import { TynnIssuesPanel } from '../src/renderer/components/TynnIssuesPanel.js';
 import { TynnSlicePanel } from '../src/renderer/components/TynnSlicePanel.js';
+import { TynnSpikesPanel } from '../src/renderer/components/TynnSpikesPanel.js';
 import { boardJson, card, sliceJson } from './tynn-board-fixture.js';
 
 /**
@@ -35,7 +37,7 @@ const draw = (ui: React.ReactElement) => act(async () => { root.render(ui); awai
 const CHANGES = [
     '[data-tynn-verb]', '[data-tynn-pull-next]', '[data-tynn-new]', '[data-tynn-new-release]', '[data-tynn-release-edit]',
     '[data-tynn-slice-edit]', '[data-tynn-slice-move]', '[data-tynn-slice-delete]', '[data-tynn-accept]', '[data-tynn-reject]',
-    '[data-tynn-task-new]', '[data-tynn-task-edit]', '[data-tynn-task-verb]',
+    '[data-tynn-task-new]', '[data-tynn-task-edit]', '[data-tynn-task-verb]', '[data-tynn-assign]',
 ];
 const offered = () => CHANGES.filter((sel) => $(sel) !== null);
 const REVIEW = { open: true, checklist: [{ key: 'tasks', label: 'All tasks done or archived', met: true }], can_review: true, review_problem: null, urls: { accept: 'https://tynn.test/a', reject: 'https://tynn.test/r' } };
@@ -97,6 +99,39 @@ describe('a person who may only read', () => {
     });
 });
 
+describe('a Spike group, for a person who may only read', () => {
+    const group = (over: Record<string, unknown>) => parseSpikeGroup({ spike_group: {
+        id: 'g7', number: 7, question: 'Which one keeps up?', state: 'open', revision: 4, hidden_spikes: 0, memo: null, signoff: { label: 'the project owner', url: null },
+        spikes: [{ id: 's61', number: 61, title: 'Watcher', state: 'awaiting_review', state_label: 'Awaiting review', results: [{ id: 'e1', note: 'Rescan 1.4 s', url: null, at: null }] }], ...over,
+    } })!;
+    const withList = (over: Record<string, unknown>) => draw(<TynnSpikesPanel state={{ state: 'ready', view: {
+        groups: [{ id: 'g7', number: 7, question: 'Which one keeps up?', state: 'open', timeboxEndsAt: null, overdue: false, spikeCount: 1, hiddenSpikes: 0, awaitingReview: 1 }], chosen: 7, group: group(over), groupRefused: null,
+    } }} decide={null} onGroup={noop} onDecide={noop} />);
+
+    it('offers no Decide, says Read only, and the Spikes are still there to read', async () => {
+        await withList({ can_act: false });
+        expect($('[data-spike-decide-open]')).toBeNull();
+        expect($('[data-spike-read-only]')?.textContent).toMatch(/Read only/);
+        expect($('[data-spike-group="7"]')?.textContent).toContain('Rescan 1.4 s');
+    });
+
+    it('CONTROL: offers Decide to a person who may, and where Tynn does not say', async () => {
+        for (const over of [{ can_act: true }, {}]) {
+            await withList(over);
+            expect($('[data-spike-decide-open]'), JSON.stringify(over)).not.toBeNull();
+            expect($('[data-spike-read-only]')).toBeNull();
+        }
+    });
+
+    it('an open Decide form goes when Tynn says read only', async () => {
+        await withList({ can_act: true });
+        click('[data-spike-decide-open]');
+        expect($('[data-spike-decide-form]')).not.toBeNull();
+        await withList({ can_act: false });
+        expect($('[data-spike-decide-form]')).toBeNull();
+    });
+});
+
 describe('deleting a proposed Slice', () => {
     it('says it goes to the Archive and can be restored, never that it cannot be undone', async () => {
         const detail = parseDetail(sliceJson('s1', { state: 'proposed', state_label: 'Proposed' }))!;
@@ -106,6 +141,8 @@ describe('deleting a proposed Slice', () => {
         expect(words).toMatch(/Archive/);
         expect(words).toMatch(/restored/);
         expect(words).not.toMatch(/cannot be undone/i);
+        // Tynn refuses to delete one with history and cancels nothing by itself.
+        expect(words).toContain("A Slice with history can't be deleted; cancel it instead.");
     });
 });
 
@@ -137,6 +174,28 @@ describe('deleting an issue', () => {
         click('[data-issue-delete-keep]');
         expect($('[data-issue-delete-confirm]')).toBeNull();
         expect($('[data-issue-action="delete"]')).not.toBeNull();
+        expect(onAction).not.toHaveBeenCalled();
+    });
+
+    it('by keyboard: the question takes the focus, on Keep; Escape keeps, and the focus goes back to Delete', async () => {
+        const onAction = vi.fn();
+        for (const leave of ['escape', 'keep']) {
+            await draws('i1', onAction);
+            click('[data-issue-action="delete"]');
+            expect(document.activeElement, leave).toBe($('[data-issue-delete-keep]'));
+            if (leave === 'keep') click('[data-issue-delete-keep]');
+            else {
+                const outside = vi.fn();
+                window.addEventListener('keydown', outside);
+                act(() => { document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); });
+                window.removeEventListener('keydown', outside);
+                // The Escape was the question's own: nothing behind it hears it.
+                expect(outside).not.toHaveBeenCalled();
+            }
+            expect($('[data-issue-delete-confirm]'), leave).toBeNull();
+            expect($('[data-issue-form="i1"]')).not.toBeNull();
+            expect(document.activeElement, leave).toBe($('[data-issue-action="delete"]'));
+        }
         expect(onAction).not.toHaveBeenCalled();
     });
 

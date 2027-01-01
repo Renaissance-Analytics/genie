@@ -49,13 +49,18 @@ const shapes = JSON.parse(readFileSync(new URL('../contracts/tynn-rest/2026-12-0
 /** A gap with a door in Tynn names the Slice that brings it, or says where the thing is shown instead. */
 const NAMED = /Tynn #[0-9]+/;
 /**
- * The actions the tab can really send (Tynn #1816: an action without a button is no action): every id its components
- * hand on as an action (not the words for its progress, a comparison, or a lookup of how one went), with the steps a card
- * and the Slice panel offer by state, and those a task offers by status.
+ * The actions the tab can really send (Tynn #1816: an action without a button is no action): every id its components hand
+ * on as `action: '…'`, or choose for a form's one send, with the steps a card and the Slice panel offer by state, and those
+ * a task offers by status. An id that is only quoted (progress words, a comparison, a lookup, a label) is no button.
  */
+const ID = "'((?:slice|task|release|board)[.][a-z-]+)'";
+const handedOn = (src: string): string[] => [
+    ...[...src.matchAll(new RegExp(`(?<![A-Za-z0-9_.])action: ${ID}`, 'g'))].map((m) => m[1]!),
+    ...[...src.matchAll(/const action = [^;]*;/g)].flatMap((m) => [...m[0].matchAll(new RegExp(ID, 'g'))].map((x) => x[1]!)),
+];
 const SOURCES = ['TynnBoardPanel', 'TynnBoardForms', 'TynnSlicePanel'].map((f) => readFileSync(new URL(`../src/renderer/components/${f}.tsx`, import.meta.url), 'utf8'));
 const sendable = new Set([
-    ...SOURCES.flatMap((src) => [...src.replace(/opFor\([^)]*\)/g, '').matchAll(/(?<!=== )'((?:slice|task|release|board)\.[a-z-]+)'(?!:)/g)].map((m) => m[1]!)),
+    ...SOURCES.flatMap(handedOn),
     ...Object.values(SLICE_VERBS).flat().map((verb) => `slice.${verb}`),
     ...['backlog', 'doing', 'qa', 'done', 'blocked'].flatMap((status) => taskSteps(status)).map((verb) => `task.${verb}`),
     // `slice.claim-start` is claim, then run; opening a card reads its Slice.
@@ -107,6 +112,9 @@ describe('the Tynn tab\'s board, against the contract (0.17.0)', () => {
         // CONTROL: the scan finds a plain button, a step and a form, and is not fooled by the words for a step's progress.
         for (const id of ['slice.assign', 'slice.run', 'task.start', 'release.edit', 'slice.propose']) expect(sendable.has(id), id).toBe(true);
         for (const id of ['task.unclaim', 'task.assign', 'release.archive']) expect(sendable.has(id), id).toBe(false);
+        // CONTROL: an id that is only quoted is no button; one that is handed on is.
+        expect(handedOn("const W = { 'task.claim': { running: 'x' } }; const k = ['task.claim', 'task.move']; opFor(op, 'task.claim'); if (op.action === 'task.claim') {} step={{ actionId: 'task.claim' }} refused?.action !== 'task.move'")).toEqual([]);
+        expect(handedOn("onAction({ action: 'task.claim', ids }); const action = editing ? 'release.edit' : 'release.create';")).toEqual(['task.claim', 'release.edit', 'release.create']);
     });
 
     it('the Slice evidence panel\'s accept and reject are offered (PM GC-2), each at the contract\'s door', () => {
