@@ -173,7 +173,7 @@ describe('what the person can say to a half copy', () => {
     it('the notice says where the workspace is, what is left and how much, and offers three things', async () => {
         const { moves } = await cutAt('copy', false);
         const item = cutMoveItem(moves.cut()[0]!, 'orbit');
-        expect(item).toMatchObject({ id: 'genie:workspace-move:orbit', source: 'genie', notice: 'action', workspaceId: 'orbit', title: 'Moving orbit to another folder was cut off' });
+        expect(item).toMatchObject({ id: 'genie:workspace-move:orbit', source: 'genie', notice: 'action', workspaceId: 'orbit', title: 'Workspace move cut off: orbit' });
         expect(item.detail).toBe(`Genie stopped before every file was copied. orbit runs from ${OLD}, as before. An unfinished copy is at ${NEW}: 1 file, 10 B. Move again removes it and starts from the beginning. Genie removes it only when ${OLD} has everything that is in it.`);
         expect(item.answer).toEqual({ kind: 'inline', options: [
             { id: 'again', label: 'Move again', tone: 'neutral' },

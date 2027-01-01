@@ -10,7 +10,7 @@ import { answerDeck } from '../src/main/deck-answer.js';
 import { MoveRecords } from '../src/main/workspace-move-records.js';
 
 /** What stands around a move that may be cut off (Tynn #1778): the update that waits for it, its file, and its notice's answer. */
-const settled = async (p: Promise<void>) => { let done = false; void p.then(() => { done = true; }); await new Promise((r) => setTimeout(r, 0)); return done; };
+const settled = async (p: Promise<unknown>) => { let done = false; void p.then(() => { done = true; }); await new Promise((r) => setTimeout(r, 0)); return done; };
 
 describe('an update waits for a move', () => {
     it('until the last one has ended, and names those it waits for', async () => {
@@ -33,6 +33,18 @@ describe('an update waits for a move', () => {
         const waits = over.wait();
         if (!early) { expect(await settled(waits)).toBe(false); over.force(); }
         expect(await settled(waits)).toBe(true);
+    });
+
+    it('says whether the update goes on: not when it was called off while it waited, so nobody is held or stopped for it', async () => {
+        let moving = ['orbit'];
+        const over = new MovesOver(() => moving);
+        const calledOff = over.wait(); over.release();
+        expect(await calledOff).toBe(false);
+        const forced = over.wait(); over.force();
+        expect(await forced).toBe(true);
+        over.release();
+        const ended = over.wait(); moving = []; over.changed();
+        expect([await ended, await over.wait()]).toEqual([true, true]);
     });
 
     it('no move begins from then on, and one may again when the update came to nothing; its "Proceed now" does not count for the next', async () => {
@@ -100,7 +112,8 @@ describe('the notice’s answer', () => {
 
 it('genie-host waits for the moves before the agents, counts them against its idle exit, and takes up what was cut off after its agents are back', () => {
     const host = readFileSync('src/main/genie-host.ts', 'utf8').replace(/\s+/g, ' ');
-    expect(host).toMatch(/movesOver\.wait\([^;]*; \}\)\.then\(\(\) => agentShutdown\.begin\(reason, progress\)\)/);
+    // Nothing is held while only a move is waited for, and nothing at all when the update is called off then.
+    expect(host).toMatch(/movesOver\.wait\([^;]*; \}\)\.then\(\(goesOn\) => \{ if \(!goesOn\) return \{ interrupted: \[\], forced: false, timedOut: false \}; updateHold\.begin\(reason\); holdWaiting\(\); return agentShutdown\.begin\(reason, progress\); \}\)/);
     expect(host).toContain('refusal: () => movesOver.refusal()');
     expect(host.match(/own\.inbox\.startIsOver\(\); void workspaceMoves\.takeUp\(\);/g)).toHaveLength(2);
     expect(host).toContain('workspaceMoves.onRunning(() => { movesOver.changed(); pokeSummary(); });');
