@@ -87,6 +87,13 @@ describe('the page', () => {
         expect(about).toContain(`title="${LONG}"`);
     });
 
+    it('the description is words in the row, not a filled bar: nothing behind it until the pointer is over it', () => {
+        const about = row(draw(), 'fancy-ui:building-apps').match(/<[a-z]+[^>]*data-command-about=""[^>]*>/)?.[0] ?? '';
+        const classes = /class="([^"]*)"/.exec(about)![1]!.split(/[ ]+/);
+        expect(classes.filter((c) => /^(?:dark:)?(?:bg-(?!transparent)|border$|shadow)/.test(c))).toEqual([]);
+        expect(classes.some((c) => /hover:bg-/.test(c))).toBe(true);
+    });
+
     it('opened, the whole description wraps under no cut', () => {
         const r = row(draw({ initiallyOpen: ['fancy-ui:building-apps'] }), 'fancy-ui:building-apps');
         const about = r.match(/<[a-z]+[^>]*data-command-about=""[^>]*>/)?.[0] ?? '';

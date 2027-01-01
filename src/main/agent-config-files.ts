@@ -1,7 +1,8 @@
 import { lstat, open, readdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { parse } from 'smol-toml';
-import { saidInWords } from './persons-file.js';
+import type { FileHelp } from '../core/file-help.js';
+import { saidInWords, toDo } from './persons-file.js';
 import { isOwnerOnlyFile, temporaryCredentialName } from './private-credentials.js';
 import { leftByPrivateWrite, makePrivate, writeTextPrivate } from './store.js';
 
@@ -26,9 +27,20 @@ const WORDS: Record<ConfigFileProblem, string> = {
     unavailable: 'It could not be opened or saved.',
 };
 
+const TO_DO: Record<Exclude<ConfigFileProblem, 'unavailable'>, string> = {
+    'own-entry': 'Rename or remove that entry, then press Sync now.',
+    invalid: 'Correct what is in it, then press Sync now.',
+    link: 'Put a file or folder of this workspace there, then press Sync now.',
+};
+
 /** Fixed words only: a parser's error quotes the file, and the file can hold a credential. `why`: the system's, in words (persons-file.ts). */
 export class ConfigFileError extends Error {
-    constructor(readonly problem: ConfigFileProblem, why?: string) { super(why === undefined ? WORDS[problem] : `It ${why}.`); }
+    /** What to do about it (Tynn #1779). */
+    readonly help: FileHelp;
+    constructor(readonly problem: ConfigFileProblem, why?: string) {
+        super(why === undefined ? WORDS[problem] : `It ${why}.`);
+        this.help = { todo: problem === 'unavailable' ? toDo(why ?? '') : TO_DO[problem] };
+    }
 }
 /** Reads or writes the file at `path`: what the system refuses is said with why (Tynn #1308). */
 export const configFile = <T>(done: 'read' | 'written', path: string, run: () => Promise<T>): Promise<T> => saidInWords(done, path, run, (why) => new ConfigFileError('unavailable', why));
@@ -77,6 +89,9 @@ export function nodeConfigFs(workspacePath: string): ConfigFs {
     const inspect = async (path: string, directory: boolean) => {
         try {
             const stat = await lstat(path);
+            // No link, and yet not what it must be: said as what is in the way (persons-file.ts).
+            if (directory && stat.isFile()) throw Object.assign(new Error('a file is where its folder has to be'), { code: 'ENOTDIR' });
+            if (!directory && stat.isDirectory()) throw Object.assign(new Error('a folder has its name'), { code: 'EISDIR' });
             if (stat.isSymbolicLink() || (directory ? !stat.isDirectory() : !stat.isFile())) throw new ConfigFileError('link');
         } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
     };
