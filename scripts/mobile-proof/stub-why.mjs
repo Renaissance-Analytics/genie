@@ -40,8 +40,17 @@ if (codex) {
     if (Array.isArray(why.says)) { process.stderr.write(`${why.says.join('\n')}\n`, () => process.exit(1)); }
     else {
         const response = { models: [{ value: 'default', displayName: 'Default (recommended)', description: 'Use the default model', resolvedModel: 'claude-opus-5-5' }], claude_code_version: '2.1.330' };
+        // The limits of a tool setting: it has the rules it was launched with and the settings it is given, and says so when asked, as the real one does.
+        const at = args.indexOf('--managed-settings'), policy = at >= 0 ? JSON.parse(args[at + 1]) : {};
+        let flags = {};
+        const answers = {
+            initialize: () => response,
+            list_permission_rules: () => ({ state: { managedOnly: false, rules: (policy.permissions?.deny ?? []).map((rule) => ({ rule, source: 'policySettings', behavior: 'deny' })) } }),
+            apply_flag_settings: (request) => { flags = request.settings ?? {}; return {}; },
+            get_settings: () => ({ effective: { disableSkillShellExecution: flags.disableSkillShellExecution === true, sandbox: flags.sandbox ?? {} } }),
+        };
         frames((f) => {
-            if (f.type === 'control_request') send({ type: 'control_response', response: { subtype: 'success', request_id: f.request_id, response: f.request?.subtype === 'initialize' ? response : {} } });
+            if (f.type === 'control_request') send({ type: 'control_response', response: { subtype: 'success', request_id: f.request_id, response: answers[f.request?.subtype]?.(f.request) ?? {} } });
             if (f.type === 'user') send({ type: 'system', subtype: 'init', session_id: '5f0c2a4e-8b1d-4c3a-9e7f-122000000001', claude_code_version: '2.1.330', model: 'claude-opus-5-5', tools: [], mcp_servers: [], cwd: process.cwd(),
                 plugins: [{ name: 'cc-plugin-sec-default', path: 'builtin', source: 'cc-plugin-sec-default@builtin' }, ...(why.plugin ? [why.plugin] : [])] });
         });

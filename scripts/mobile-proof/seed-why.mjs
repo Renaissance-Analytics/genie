@@ -1,6 +1,6 @@
 /**
  * TEN AGENTS THAT DO NOT START, EACH WITH A CONVERSATION BEHIND IT (Tynn #1220), as Genie had left them before this start. `WHY` says of
- * each what its program does, and what the phone then has to say: drive-why.mjs reads it. Every name is made up.
+ * each what its program does (`quoted`: what Genie shows of it, without the lines of a stack or anything out of the damaged file), and what the phone then has to say: drive-why.mjs reads it. Every name is made up.
  */
 import { createHash } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -15,8 +15,8 @@ export const WHY = [
     { is: 'too-old', name: 'storefront-checkout', says: ["error: unknown option '--include-partial-messages'"], cause: 'too-old', words: /too old for Genie/, button: 'Update Claude Code' },
     { is: 'no-conversation', name: 'docs-writer', says: ['No conversation found with session ID: 7d1c2b3a-4e5f-4a6b-8c7d-122000000002'], cause: 'no-conversation', words: /could not find this chat/, button: 'Start a new conversation' },
     { is: 'settings', name: 'release-and-migrations', says: [`Error processing settings: ${homedir()}/mobile-ws/.claude/settings.json: permissions.allow: Expected array, received string`], cause: 'settings', words: /refused a settings file/, button: 'Try again' },
-    { is: 'unknown', name: 'supplier-price-import', says: ['node:internal/modules/cjs/loader:1404', "Error: Cannot find module '/opt/riverside-print-works/shared-tools/node_modules/price-list-reader/dist/index.js'", '    at Module._resolveFilename (node:internal/modules/cjs/loader:1401:15)', "  code: 'MODULE_NOT_FOUND'"], cause: 'unknown', words: /./, button: 'Try again' },
-    { is: 'repair', name: 'support-triage', says: [`Claude configuration file at ${homedir()}/.claude.json is corrupted: Unexpected end of JSON input`], cause: 'unknown', words: /[.]claude[.]json, is damaged/, button: 'Repair it' },
+    { is: 'unknown', name: 'supplier-price-import', says: ['node:internal/modules/cjs/loader:1404', "Error: Cannot find module '/opt/riverside-print-works/shared-tools/node_modules/price-list-reader/dist/index.js'", '    at Module._resolveFilename (node:internal/modules/cjs/loader:1401:15)', "  code: 'MODULE_NOT_FOUND'"], quoted: ['node:internal/modules/cjs/loader:1404', "Error: Cannot find module '/opt/riverside-print-works/shared-tools/node_modules/price-list-reader/dist/index.js'", "code: 'MODULE_NOT_FOUND'"], cause: 'unknown', words: /./, button: 'Try again' },
+    { is: 'repair', name: 'support-triage', says: [`Claude configuration file at ${homedir()}/.claude.json is corrupted: Unexpected end of JSON input`], quoted: [`Claude configuration file at ${homedir()}/.claude.json is corrupted`], cause: 'unknown', words: /[.]claude[.]json, is damaged/, button: 'Repair it' },
     { is: 'plugin', name: 'spring-catalogue', permissions: 'ask', plugin: { name: PLUGIN, path: join(homedir(), '.claude', 'plugins', 'cache', MARKET, PLUGIN, '1.4.0'), source: `${PLUGIN}@${MARKET}` }, cause: 'unknown', words: /loaded the plugin/, button: 'Start without this plugin' },
     { is: 'switch-off', name: 'api-reviewer', provider: 'codex', cause: 'unknown', words: /is not valid TOML/, button: 'Start without the damaged entry' },
     { is: 'signed-out', name: 'reviewer', says: ['Not logged in · Please run /login'], cause: 'signed-out', words: /signed out/, button: null },

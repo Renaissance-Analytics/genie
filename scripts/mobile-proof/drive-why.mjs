@@ -107,7 +107,7 @@ async function drive(g, page) {
         await pictures(page, w.is, (s, width) => {
             check(`${w.is} at ${width}: the reason, in the host's own words, and not "running"`, s !== null && s.words === got.start?.words && s.cause === w.cause && s.state !== 'running', JSON.stringify(s)?.slice(0, 900));
             if (s === null) return;
-            if (w.says) check(`${w.is} at ${width}: what Claude Code said is quoted`, w.says.every((line) => s.said.includes(line.trim())), s.said);
+            if (w.says) check(`${w.is} at ${width}: what Claude Code said is quoted`, s.said === (w.quoted ?? w.says).join('\n'), s.said);
             if (w.button === null) check(`${w.is} at ${width}: nothing to press, and the machine to do it on by its name`, s.buttons.length === 0 && s.instead === `Sign in again in Genie on ${hostname()}.`, `${s.instead}`);
             else check(`${w.is} at ${width}: its one button, in one line and for a thumb`, s.buttons.length === 1 && s.buttons[0].text === w.button && s.buttons[0].high >= 44 && s.buttons[0].lines === 1, JSON.stringify(s.buttons));
             check(`${w.is} at ${width}: some of the conversation stands above it, and nothing runs out of the screen`, s.talk > 0 && s.out === 0 && s.wide <= 0, JSON.stringify({ talk: s.talk, out: s.out, wide: s.wide, below: s.below }));
