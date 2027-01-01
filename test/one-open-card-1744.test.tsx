@@ -730,7 +730,7 @@ describe('a card that is higher than its room', () => {
         // 456 px is the most the column takes of a page of 600: 120 of the alert, 36 of the line and 220 of the answers would leave 80.
         Object.assign(room, { page: 600, high: 456, line: 28, alert: 112, foot: 220, card: 1000, step: 400 });
         const plan = [{ ...approval(1), deploy } as DeckItem, approval(5, { priority: 'urgent' })], flows = () => card().hasAttribute('data-foot-flows');
-        show(plan, { alerts: [told('t1')] }); openLine('appr_1'); later();
+        show(plan, { alerts: [told('t1')] }); more(); openLine('appr_1'); later();
         expect([held()[0], flows(), foot() - top() >= 200]).toEqual([false, false, true]);
         // Answers so high that the alert is not what takes the room stand after the text.
         room.foot = 300; drawnAgain();

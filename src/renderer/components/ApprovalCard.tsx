@@ -133,7 +133,7 @@ export function ApprovalCard(props: ApprovalCardProps) {
     // One that may only look reads what is asked (Tynn #1265): no answer, no note, no trust step (an alert's page opens on this machine). A note begun is still there after.
     const looking = useOnlyLook() !== null;
     const fields = useWeightFields(props.weights);
-    const { off, pressed } = useApprovalHold(props.heldAs ?? approvalKey(props.approval)), held = useHeldWords();
+    const { off, pressed } = useApprovalHold(props.heldAs ?? approvalKey(props.approval));
     const answered = (optionId: string, words: string): void => { pressed(); props.onAnswer(optionId, words); };
     const shown = looking ? { ...props, approval: { ...props.approval, options: props.approval.options.filter((o) => isAlertUrl(o.link)) }, noNote: true, onTrustWorkspace: undefined, refusal: null } : props;
     return <ApprovalCardView {...shown} onAnswer={answered} off={off} note={note} onNote={setNote} trust={trust} onTrust={pressTrust} noteOpen={noteOpen} onOpenNote={() => setNoteOpen(true)} whole={whole} onWhole={(on) => { if (on) setSeen(lines); setWhole(on); }} seenAll={whole || seen === lines} fields={fields} mayWeigh={!looking && fields !== null && fields.may} />;
@@ -148,6 +148,7 @@ export function ApprovalText({ text, parts }: { text: string; parts?: readonly A
 }
 
 export function ApprovalCardView({ approval, lines: given, fields = null, mayWeigh = false, answering, refusal = null, onAnswer, agentName, note, onNote, onTrustWorkspace, trust = 'idle', onTrust, flat = false, noNote = false, noteHint, compact = false, read, growsUp = false, bounded = false, keys = !flat && !compact, off = false, noteOpen = false, onOpenNote, whole = false, onWhole, seenAll = whole }: ApprovalCardProps & { fields?: WeightFields | null; mayWeigh?: boolean; /** All of it was on screen once. */ seenAll?: boolean; off?: boolean; note: string; onNote: (note: string) => void; trust?: CardTrustPhase; onTrust?: () => void; noteOpen?: boolean; onOpenNote?: () => void; whole?: boolean; onWhole?: (whole: boolean) => void }) {
+    const held = useHeldWords();
     const command = approval.command && approval.command !== approval.question ? approval.command : null;
     // Said in the fields, so not in a line as well.
     const lines = fields ? given?.filter((l) => !l.weights) : given;

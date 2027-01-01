@@ -71,13 +71,14 @@ const NOTHING_TYPED: Readonly<Record<string, string>> = {};
 
 export function DeployPlanCard(props: DeployPlanCardProps) {
     const [typed, setTyped] = useKeptWords<Readonly<Record<string, string>>>('typed', NOTHING_TYPED);
-    const { off, pressed } = useApprovalHold(heldAs(props.item)), held = useHeldWords();
+    const { off, pressed } = useApprovalHold(heldAs(props.item));
     return <DeployPlanCardView {...props} typed={typed} onType={(name, text) => setTyped((was) => ({ ...was, [name]: text }))} off={off} looking={useOnlyLook() !== null}
         onAnswer={(item, optionId) => { pressed(); props.onAnswer(item, optionId); }} />;
 }
 
 /** Hook-free, so a test can press it. */
 export function DeployPlanCardView({ item, plan, onAnswer, refusal = null, answering = null, bounded = false, touch = false, typed, onType, off, looking }: DeployPlanCardProps & { typed: Readonly<Record<string, string>>; onType: (name: string, text: string) => void; off: boolean; looking: boolean }) {
+    const held = useHeldWords();
     const destroyed = plan.steps.filter((step) => step.destroys), waits = plan.type.some((name) => typed[name]?.trim() !== name), size = touch ? 'md' : 'sm', doubt = plan.pricesUrls.length > 0;
     const sources = plan.sources.map((source) => <span key={source} data-deploy-source="" className={MUTED}>{source}</span>);
     const names = looking ? null : plan.type.map((name) => (

@@ -563,7 +563,8 @@ try {
             return true;
         }, MORE);
         const electron = (what) => main.evaluate(`(() => { const { BrowserWindow } = process.getBuiltinModule('module').createRequire(process.cwd() + '/')('electron'); ${what}; return true; })()`);
-        await electron("globalThis.front1744 = BrowserWindow.getAllWindows().find((w) => w.isVisible()); front1744.focus()");
+        const own = await page.evaluate(() => location.href.split('#')[0]);
+        await electron(`globalThis.front1744 = BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().split('#')[0] === ${JSON.stringify(own)}); if (!front1744) throw new Error('no window of ' + BrowserWindow.getAllWindows().map((w) => w.webContents.getURL())); front1744.show(); front1744.focus()`);
         await until('the window in front', () => page.evaluate(() => window.back1744.focused()), 20_000).catch(() => null);
         await page.evaluate(() => { Object.assign(window.back1744, { left: 0, came: 0, again: 0 }); return true; });
         await electron("globalThis.other1744 = new BrowserWindow({ width: 300, height: 200, show: true }); other1744.focus()");
