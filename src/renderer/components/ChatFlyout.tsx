@@ -448,7 +448,7 @@ export function ComposerSendError({ chat, name = 'The agent', error: sendError, 
     return (
         <div data-chat-send-error={chat} role="alert" className="flex items-center gap-1.5 px-1 pt-1.5 text-[12px] text-[var(--danger)]">
             <Icon name="circle-alert" size="xs" />
-            <span>{unknown ? 'Genie cannot tell whether it arrived' : 'Not sent'}: {error}</span>
+            <span>{unknown ? 'Genie cannot tell whether it arrived: ' : error.includes(' was not sent') ? '' : 'Not sent: '}{error}</span>
             {provider !== null ? <ProviderProgramChoice provider={provider} reason={error} onChoose={() => onChooseProviderProgram!(provider)} /> : null}
         </div>
     );

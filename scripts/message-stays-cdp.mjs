@@ -13,7 +13,7 @@
  *
  * One picture of each state, light and dark. `### message-stays <check>=PASS|FAIL`, then `### message-stays=`.
  */
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -120,6 +120,14 @@ async function send(page, mark, at) {
     await sleep(200);
     if (!(await until(() => page.evaluate((s) => { const b = document.querySelector(s); if (!b || b.disabled) return false; b.click(); return true; }, at.send), 10_000))) throw new Error(`not sent: ${mark}`);
 }
+/** A small picture into the box, as a person picks one. */
+const attach = (page, at) => page.evaluate((field, png) => {
+    const input = document.querySelector(field)?.closest('[data-react-fancy-prompt-input]')?.querySelector('input[type="file"]');
+    if (!input) return false;
+    const dt = new DataTransfer(); dt.items.add(new File([Uint8Array.from(atob(png), (c) => c.charCodeAt(0))], 'header.png', { type: 'image/png' }));
+    input.files = dt.files; input.dispatchEvent(new Event('change', { bubbles: true }));
+    return true;
+}, at.field, 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==');
 /** What the chat and its box have of these words now, once the page is there. */
 const standing = (page, mark, at) => page.evaluate((words, where) => {
     const box = document.querySelector(where.field), its = [...document.querySelectorAll(`${where.chat} [data-chat-message][data-who="you"]`)].filter((m) => m.querySelector('[data-chat-user-text]')?.textContent.includes(words));
@@ -431,6 +439,37 @@ try {
     await sleep(3_000);
     check(reached(mid) === 1, '5-and-the-agent-has-it-once', reached(mid));
     await picture('5-loaded-again-before-the-answer', remote);
+
+    // ONE BEHIND AN EARLIER ONE WITH A FILE, whose answer is not there yet: it says so, and both arrive in the order they were pressed in.
+    const ahead = 'The header as it is now.', behind = 'Is that the right blue?';
+    g.relay.hold('answers');
+    check(await attach(remote, bolt), '5-CONTROL-a-picture-is-attached');
+    await sleep(1_000);
+    await send(remote, ahead, bolt);
+    await send(remote, behind, bolt);
+    const waits = await until(async () => { const now = await standing(remote, behind, bolt); return now?.state === 'behind' ? now : null; }, 10_000, 100);
+    check(waits?.rows === 1 && !waits.box, '5-behind-an-earlier-one-it-says-so', waits ?? await standing(remote, behind, bolt));
+    await picture('5-goes-after-the-one-before-it', remote);
+    check(reached(behind) === 0, '5-and-has-not-gone-before-it');
+    g.relay.release();
+    check(Boolean(await until(() => reached(ahead) === 1 && reached(behind) === 1, 60_000, 200)), '5-both-arrive-once', [reached(ahead), reached(behind)]);
+    const order = received().map((r) => r.text);
+    check(order.findIndex((t) => t.includes(ahead)) < order.findLastIndex((t) => t.includes(behind)), '5-in-the-order-they-were-pressed-in');
+    check(Boolean(await until(async () => (await standing(remote, behind, bolt))?.state === 'row', 30_000, 200)), '5-and-the-hosts-row-takes-its-place', await standing(remote, behind, bolt));
+
+    // GONE, THE LINE CUT, AND THE PAGE LOADED AGAIN: the host never had it, and the window cannot tell. It says that, and sends nothing by itself.
+    const untold = 'Nobody can say whether this arrived.';
+    g.relay.hold('both');
+    await send(remote, untold, bolt);
+    check(Boolean(await until(async () => (await standing(remote, untold, bolt))?.state === 'sending', 10_000, 50)), '5-CONTROL-it-is-on-its-way', await standing(remote, untold, bolt));
+    g.relay.drop();
+    check(await reload(remote, { ...bolt, route: `#genie://agent/${BOLT}?tab=stream` }, () => { void g.allow().catch(() => false); }), '5-CONTROL-the-page-is-there-after-the-cut');
+    const unsure = await until(async () => { const now = await standing(remote, untold, bolt); return now?.rows === 1 ? now : null; }, 20_000, 200);
+    check(unsure?.state === 'refused' && (unsure.says ?? '').startsWith('Genie cannot tell whether it arrived') && !unsure.box, '5-loaded-again-it-says-that-it-cannot-tell', unsure ?? await standing(remote, untold, bolt));
+    await sleep(3_000);
+    check(reached(untold) === 0, '5-and-sends-nothing-by-itself');
+    await picture('5-loaded-again-and-cannot-tell', remote);
+    await press(remote, bolt, 'remove-send');
     const edited = '/nosuch from another computer';
     await go(remote, `#genie://agent/${ROOK}?tab=stream`); await sleep(1_500);
     await send(remote, edited, rook);
@@ -466,7 +505,24 @@ try {
         await picture('6-loaded-again-while-edited', phone);
     }
 
+    // 7. TO AN AGENT WHOSE RUN ENDED BY ITSELF: kept in its chat as not delivered, with its button, and still there when the page is loaded again.
     clearInterval(mail);
+    // Both stand-ins for Codex go, as a program that crashes does. On a test machine nothing else has their names.
+    const killed = WIN ? spawnSync('taskkill', ['/F', '/T', '/IM', 'codex.exe'], { encoding: 'utf8' }) : spawnSync('pkill', ['-KILL', '-f', 'stub-codex'], { encoding: 'utf8' });
+    say(`the stand-ins were ended: ${killed.status}`);
+    await inFront(g.host.port, p, say);
+    await go(p, `#genie://agent/${ROOK}?tab=stream`); await sleep(3_000);
+    const kept7 = 'Written while nobody was there.';
+    await send(p, kept7, rook);
+    const undelivered = (page) => page.evaluate((s, words) => { const m = [...document.querySelectorAll(`${s} [data-chat-message][data-who="you"]`)].filter((x) => x.textContent.includes(words)); return { rows: m.length, says: m[0]?.textContent ?? null, held: m[0]?.hasAttribute('data-chat-held') ?? null, buttons: [...(m[0]?.querySelectorAll('button') ?? [])].map((b) => b.dataset.action ?? b.textContent) }; }, rook.chat, kept7).catch(() => null);
+    await sleep(3_000);
+    const before7 = await undelivered(p);
+    check(before7?.rows === 1 && before7.held === false && before7.buttons.length > 0, '7-CONTROL-kept-as-not-delivered-with-its-button', before7);
+    check(await reload(p, rook), '7-CONTROL-the-page-is-there-again');
+    const after7 = await until(async () => { const now = await undelivered(p); return now?.rows === 1 ? now : null; }, 20_000, 200);
+    check(after7?.says === before7?.says && after7?.buttons.join() === before7?.buttons.join(), '7-loaded-again-it-is-kept-as-it-was', after7);
+    await picture('7-kept-and-loaded-again');
+
     check(Date.now() - began > 60_000 && taken.filter((s) => s === 'sent').length >= 40, '7-CONTROL-more-than-a-minute-of-mail-arrived', { seconds: Math.round((Date.now() - began) / 1000), posted, answers: Object.fromEntries([...new Set(taken)].map((s) => [s, taken.filter((x) => x === s).length])) });
 } catch (error) {
     check(false, 'the-run-finished', error instanceof Error ? error.stack : String(error));

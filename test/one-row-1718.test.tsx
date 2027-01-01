@@ -136,6 +136,33 @@ describe('the chat: one row from the press to the end', () => {
     });
 });
 
+describe('one that waits behind an earlier one with a file', () => {
+    const file = () => ({ id: 'f1', name: 'header.png', type: 'image/png', size: 3, file: new File([Uint8Array.from([1, 2, 3])], 'header.png', { type: 'image/png' }) });
+    const submit = (text: string, files: unknown[]) => act(async () => { void (seen.at(-1)!['onSubmit'] as (t: string, f: unknown[]) => unknown)(text, files); await new Promise((r) => setTimeout(r, 5)); });
+    const says = (text: string) => mine(text)[0]?.querySelector('[data-chat-send-state]');
+    it('says so, with nothing counted down and nothing to press but Undo, and goes when the earlier one has its answer', async () => {
+        desktop.show();
+        await submit('with a picture', [file()]);
+        await submit('and this about it', []);
+        expect(sent.map((c) => c[0]), 'CONTROL: only the first has gone').toEqual(['with a picture']);
+        expect(says('and this about it')?.getAttribute('data-chat-send-state')).toBe('behind');
+        expect(says('and this about it')?.textContent).toBe('Goes after the one before itUndo');
+        expect([...says('and this about it')!.querySelectorAll('[data-action]')].map((b) => b.getAttribute('data-action'))).toEqual(['undo-send']);
+        await tell({ kind: 'sent' });
+        expect(sent.map((c) => c[0])).toEqual(['with a picture', 'and this about it']);
+        expect(says('and this about it')?.getAttribute('data-chat-send-state')).toBe('sending');
+    });
+    it('Undo takes it back before it went: it is never sent', async () => {
+        desktop.show();
+        await submit('with a picture', [file()]);
+        await submit('and this about it', []);
+        await click('undo-send');
+        expect(mine('and this about it')).toHaveLength(0);
+        await tell({ kind: 'sent' });
+        expect(sent.map((c) => c[0])).toEqual(['with a picture']);
+    });
+});
+
 describe('the list begins after the message', () => {
     it('an agent starts, and only the first rows of its new run are there: the message stays, before them, until its own row comes', async () => {
         desktop.show();
