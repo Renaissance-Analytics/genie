@@ -141,7 +141,7 @@ export function FlowPills({ live, ended, now, workspaceId, onOpen, onStop, away 
             {more.length > 0 ? (
                 <Popover placement="bottom-end" open={open} onOpenChange={setOpen}>
                     <Popover.Trigger>
-                        <Button ref={plus} size="xs" type="button" data-flow-more={more.length} aria-label={one ? many : `${more.length} more flows`} title={one ? many : undefined} labelClassName={one ? 'contents' : undefined} className={`[-webkit-app-region:no-drag] shrink-0 rounded-full border border-[var(--border-1)] bg-[var(--bg-1)] py-0 text-[11px] text-[var(--fg-2)] hover:bg-[var(--bg-2)] ${one ? 'flex size-6 items-center justify-center p-0' : far ? 'w-[30px] justify-center px-0' : 'px-2'}`}>
+                        <Button ref={plus} size="xs" type="button" data-flow-more={more.length} aria-label={one ? many : `${more.length} more flows`} {...(one ? { title: many, labelClassName: 'contents' } : {})} className={`[-webkit-app-region:no-drag] shrink-0 rounded-full border border-[var(--border-1)] bg-[var(--bg-1)] py-0 text-[11px] text-[var(--fg-2)] hover:bg-[var(--bg-2)] ${one ? 'flex size-6 items-center justify-center p-0' : far ? 'w-[30px] justify-center px-0' : 'px-2'}`}>
                             {one ? <StateIcon state={all[0]!.state} /> : `+${more.length}`}
                         </Button>
                     </Popover.Trigger>

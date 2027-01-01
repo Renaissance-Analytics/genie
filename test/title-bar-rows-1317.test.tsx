@@ -174,6 +174,10 @@ describe('one row or two', () => {
 describe('the names and the badge', () => {
     it('a name longer than its room is cut with all of it on hover, the visited machine’s as well; no button of the badge is', () => {
         window_ = 480; draw(AWAY);
+        // So narrow a window has no room for the workspace's name beside the flows: it is not drawn rather than cut to nothing (Tynn #1737).
+        expect(q('[data-title-workspace]')).toBeNull();
+        for (const b of q('[data-remote-badge]').querySelectorAll('button')) expect(b.className.split(' '), b.outerHTML.slice(0, 90)).toContain('shrink-0');
+        window_ = 720; draw(AWAY);
         for (const [at, name] of [['[data-title-workspace]', 'shop.example'], ['[data-workstation-health]', 'station']] as const) {
             expect(q(at).getAttribute('title')).toBe(name);
             expect(q(at).className.split(' ')).toContain('min-w-0');
