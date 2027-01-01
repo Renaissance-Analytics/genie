@@ -1753,8 +1753,8 @@ async function main(): Promise<void> {
     let letsPeopleIn!: () => void;
     let addAgainNow: AddAgain | null = null;
     const relayHostService: RelayHostService = new RelayHostService({
-        addingAgain: () => addAgainNow?.view() ?? {},
         ready: new Promise<void>((resolve) => { letsPeopleIn = resolve; }),
+        addingAgain: () => addAgainNow?.view() ?? {},
         managed: managed !== null,
         account: () => tynnAccountNow,
         workstation: workstationService,
