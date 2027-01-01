@@ -96,7 +96,9 @@ describe('whose lateness a genie-host gap is: Genie\'s, or the machine\'s (beta.
     const stallFrozen = { startedMs: 605, endedMs: 745, ms: 130 };
     const genie = { startedMs: 800, endedMs: 970, ms: 160 };
     const outside = { startedMs: 2000, endedMs: 2150, ms: 140 };
-    const cause = (g: { startedMs: number; endedMs: number }) => hostGapCause(index, g.startedMs, g.endedMs);
+    // The machine had no processor free (Tynn #1629): a moment without a sample is its own.
+    const machine = { processors: 8, free: 0, stolenMs: 0, silentMs: 0, busy: true };
+    const cause = (g: { startedMs: number; endedMs: number }) => hostGapCause(index, g.startedMs, g.endedMs, { machine });
 
     it('counts the deliberate busy block and Genie\'s own code (GC included) as Genie\'s', () => {
         expect(cause(control).cause).toBe('genie');

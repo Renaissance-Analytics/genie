@@ -70,6 +70,8 @@ export interface DeckAnswerPorts {
     readonly attach?: { answer(id: string, optionId: string): Promise<void> };
     /** The notice of a damaged mail database (Tynn #1684): the name of the old file while it is there, and putting the notice away. */
     readonly mailLost?: { kept(): string | null; dismiss(): Promise<boolean> };
+    /** The list of paired devices (Tynn #1733): read again, a refusal thrown in words; and the notice that it was damaged put away. */
+    readonly pairedDevices?: { readAgain(): Promise<void>; dismissLost(): Promise<boolean> };
     /** Open the agents' mail now, or an empty one in place of a damaged file (Tynn #1257); a refusal is thrown in words. */
     readonly openMail?: (empty: boolean) => Promise<{ readonly ok: true } | { readonly ok: false; readonly reason: string }>;
     /** The person's word on what somebody else let an agent do (Tynn #1277); a refusal is thrown in words. Absent or undefined = this caller may not say it. */
@@ -319,6 +321,14 @@ export async function answerDeck(action: DeckAnswerAction, ports: DeckAnswerPort
         case 'dismiss-mail-lost':
             if (!ports.mailLost) throw new Error(NEEDS_WINDOW('putting this away'));
             if (!(await ports.mailLost.dismiss())) throw new Error(DECK_ITEM_GONE);
+            break;
+        case 'read-devices':
+            if (!ports.pairedDevices) throw new Error(NEEDS_WINDOW('reading the list again'));
+            await ports.pairedDevices.readAgain();
+            break;
+        case 'dismiss-devices-lost':
+            if (!ports.pairedDevices) throw new Error(NEEDS_WINDOW('putting this away'));
+            if (!(await ports.pairedDevices.dismissLost())) throw new Error(DECK_ITEM_GONE);
             break;
         case 'stalled-turn':
             // A turn Genie ended as stalled (Tynn #855): the agent is stopped or restarted on its conversation here, on its host.
