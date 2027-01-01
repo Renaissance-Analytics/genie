@@ -73,6 +73,15 @@ describe('a person who may only read', () => {
         expect(offered()).toContain('[data-tynn-slice-edit]');
     });
 
+    it('a card that asked why closes its question when Tynn says read only', async () => {
+        await draw(boardOf({ can_act: true }));
+        const asks = ['[data-tynn-card="b"] [data-tynn-verb="slice.block"]', 'input[aria-label^="Why: "]'] as const;
+        click(asks[0]);
+        expect($(asks[1])).not.toBeNull();
+        await draw(boardOf({ can_act: false }));
+        expect($(asks[1])).toBeNull();
+    });
+
     it('a Slice Tynn says is not theirs to change offers nothing, whatever the board said', async () => {
         await draw(boardOf({ can_act: true }, { ...WAITING, can_act: false }));
         expect(offered().filter((sel) => $('[data-tynn-detail]')!.querySelector(sel) !== null)).toEqual([]);
