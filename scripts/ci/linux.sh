@@ -803,8 +803,8 @@ row_agent-narrow() { app_check 420 agent-narrow scripts/agent-narrow-cdp.mjs "$O
 row_narrow-window() { app_check 600 narrow-window scripts/narrow-window-cdp.mjs "$OUT/narrow-window"; }
 # Words and buttons in a narrow column, in its four places (#1306).
 row_narrow-words() { app_check 840 narrow-words scripts/ci/each-way.mjs queued,first-run,tabs,notice scripts/narrow-words-cdp.mjs {} "$OUT/narrow-words/{}"; }
-# Notices in a narrow window (#1306, #1435).
-row_notices-narrow() { app_check 600 notices-narrow scripts/notices-narrow-cdp.mjs "$OUT/notices-narrow"; }
+# Notices in a narrow window, and a form in one (#1306, #1435, #1744).
+row_notices-narrow() { app_check 600 notices-narrow scripts/ci/each-way.mjs notices,form scripts/notices-narrow-cdp.mjs --{} "$OUT/notices-narrow/{}"; }
 # A notice under Do Not Disturb, and the letters that answer a request (#1342).
 row_notices-letters() { app_check 600 notices-letters scripts/notices-letters-cdp.mjs "$OUT/notices-letters"; }
 # An approval's buttons stay under the mouse (#1332).
