@@ -1145,6 +1145,13 @@ describe('called off, and its new start waits', { timeout: 30_000 }, () => {
         off();
         drop.mockRestore();
     });
+    it('that it is to be told is said at once, so the sign of life has it', async () => {
+        const { g } = await waiting();
+        let said = 0;
+        ends.push(g.host.subscribe(() => { said += 1; }));
+        void g.host.deliverKept(atlas.id, { text: 'GO ON', by: 'genie', turn: true });
+        expect(said).toBe(1);
+    });
     it('stopped by the person there: it stays stopped', async () => {
         const { g } = await waiting();
         g.host.stop(atlas.id);
