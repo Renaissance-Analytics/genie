@@ -89,11 +89,14 @@ export function rootsOfThisMachine(): readonly string[] {
 
 /** A route that could not carry the call, named: the account says "unreachable through <proxy>", and never "signed out". */
 export class ProxyRouteError extends Error {
-    constructor(message: string, readonly proxy: string) { super(message); this.name = 'ProxyRouteError'; }
+    /** `wrong`: the proxy itself is what does not work, so its setting is to be put right; not one that carried the call and lost the connection. */
+    constructor(message: string, readonly proxy: string, readonly wrong: boolean) { super(message); this.name = 'ProxyRouteError'; }
 }
 
 /** Connection-level: the proxy could not carry it. A certificate failure is not on this list, on purpose. */
 const ROUTE_FAILURES = new Set(['ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH', 'EPIPE']);
+/** Nothing answers at the address the setting names. */
+const NO_PROXY_THERE = new Set(['ECONNREFUSED', 'ENOTFOUND']);
 const codeOf = (error: unknown): string => String((error as { code?: unknown } | null)?.code ?? '');
 const isRouteFailure = (error: unknown): boolean => ROUTE_FAILURES.has(codeOf(error)) || codeOf(error).startsWith('ERR_PROXY');
 const explicitOf = (env: NodeJS.ProcessEnv, name: string): string | undefined => env[name] || env[name.toLowerCase()] || undefined;
@@ -207,7 +210,7 @@ export function hostHttpsFetch(options: HostHttpsOptions = {}): (...asked: Param
             if (route.kind === 'unsupported') {
                 failure = new ProxyRouteError(route.port === 0
                     ? `The OS's proxy answer could not be read (${route.host}), so ${target.host} was not called.`
-                    : `The OS names a ${route.scheme.toUpperCase()} proxy (${labelOf(route)}), which the host cannot use, so ${target.host} could not be reached.`, labelOf(route));
+                    : `The OS names a ${route.scheme.toUpperCase()} proxy (${labelOf(route)}), which the host cannot use, so ${target.host} could not be reached.`, labelOf(route), true);
             } else {
                 try {
                     return await send(target, init, agentFor(route));
@@ -216,7 +219,7 @@ export function hostHttpsFetch(options: HostHttpsOptions = {}): (...asked: Param
                     const message = error instanceof Error ? error.message : String(error);
                     failure = new ProxyRouteError(/\b407\b/.test(message)
                         ? `${target.host} could not be reached: the proxy ${labelOf(route)} asks for a sign-in (407), and the host has no prompt to answer it with.`
-                        : `${target.host} could not be reached through the proxy ${labelOf(route)} (${codeOf(error)}).`, labelOf(route));
+                        : `${target.host} could not be reached through the proxy ${labelOf(route)} (${codeOf(error)}).`, labelOf(route), /\b407\b/.test(message) || NO_PROXY_THERE.has(codeOf(error)));
                 }
             }
             if (!next) throw failure;

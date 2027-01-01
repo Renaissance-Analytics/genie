@@ -60,11 +60,11 @@ describe('resolveDeckForm', () => {
     });
 
     it('a question with NEITHER an option nor a note is refused by name, with what it needs', () => {
-        expect(resolveDeckForm(item, [[], ['unit']], ['', ''])).toEqual({ kind: 'refused', reason: 'Workers needs an option or a note' });
+        expect(resolveDeckForm(item, [[], ['unit']], ['', ''])).toEqual({ kind: 'refused', reason: 'Workers needs an option, a note or an image' });
         // A blank note is no note.
-        expect(resolveDeckForm(item, [['4'], []], ['', '  \n '])).toEqual({ kind: 'refused', reason: 'Scope needs an option or a note' });
+        expect(resolveDeckForm(item, [['4'], []], ['', '  \n '])).toEqual({ kind: 'refused', reason: 'Scope needs an option, a note or an image' });
         // An overall note does not answer a question: the per-question rule is the rule.
-        expect(resolveDeckForm(item, [[], ['unit']], ['', ''], 'overall')).toEqual({ kind: 'refused', reason: 'Workers needs an option or a note' });
+        expect(resolveDeckForm(item, [[], ['unit']], ['', ''], 'overall')).toEqual({ kind: 'refused', reason: 'Workers needs an option, a note or an image' });
     });
 
     it('refuses two picks on a single-select (even with a note), a label that is not an option, more notes than questions, or an item that is not a form — each with the reason', () => {

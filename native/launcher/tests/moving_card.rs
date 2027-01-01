@@ -26,7 +26,7 @@ fn the_bridge_appimage_shows_the_card_from_its_first_act_and_the_installer_start
     assert!(main.contains("Some(\"moving-card\")"), "`genie moving-card` is a mode of its own (the Windows installer's)");
     let nsh = source("../../build/launcher-installer.nsh");
     let exec = nsh.find("Genie.exe\" moving-card").expect("the installer starts the card");
-    let install = nsh.find("Genie.exe\" install --profile").expect("the installer's install");
+    let install = nsh.find("Genie.exe\" install$GenieProfile").expect("the installer's install");
     assert!(exec < install, "on an update the card is up before the packages install");
     assert!(nsh[..exec].contains("${isUpdated}"), "only on an update (the single app's updater ran it)");
 }

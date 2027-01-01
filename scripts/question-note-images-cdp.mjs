@@ -236,7 +236,7 @@ try {
     }
 
     // THE ASK: the agent's turn calls ForceTheQuestion with its own key and its visuals, and ends.
-    writeFileSync(ASK_MARKER, JSON.stringify({ owner: process.pid, questions: QUESTIONS }));
+    writeFileSync(ASK_MARKER, JSON.stringify({ owner: process.pid, questions: QUESTIONS, quiet: true }));
     await main.evaluate((id) => window.genieTest.agents.restart(id, 'graceful').then((r) => JSON.stringify(r)), AGENT.id);
     await waitOn(main, `${AGENT.key}'s session`, [(id) => window.genieTest.agentDetail(id).then((d) => d?.session?.running === true), AGENT.id], 60_000);
     await main.evaluate((id) => window.genieTest.prompt(id, 'ask me which layout to use').then((r) => JSON.stringify(r)), AGENT.id);
@@ -311,6 +311,36 @@ try {
     await main.evaluate((hash) => { window.location.hash = hash; return true; }, `genie://dashboard?inbox=${encodeURIComponent(key)}`);
     proof.notes.push(`the Inbox shows the attachment: ${await waitOn(main, 'the attachment in the Inbox', `document.body.innerText.includes('question-1-image-1.png')`, 15_000)}`);
     await shot(main, '05-agent-mail');
+
+    // AN IMAGE ALONE IS AN ANSWER (Tynn #1763): the same agent asks again; nothing is picked and nothing is written.
+    ask.close();
+    ask = null;
+    for (const f of [`${ASK_MARKER}.asked`, `${ASK_MARKER}.result`]) rmSync(f, { force: true });
+    writeFileSync(ASK_MARKER, JSON.stringify({ owner: process.pid, questions: QUESTIONS, quiet: true }));
+    await main.evaluate((id) => window.genieTest.prompt(id, 'ask me once more').then((r) => JSON.stringify(r)), AGENT.id);
+    let again = null;
+    for (const until = Date.now() + 60_000; !again && Date.now() < until;) { try { again = await questionTarget(); } catch { /* not up */ } if (!again) await sleep(500); }
+    if (!check('17. the agent asked again', again !== null)) throw new Error('no second question window');
+    ask = await Cdp.connect(again.webSocketDebuggerUrl);
+    await ask.send('Runtime.enable');
+    await ask.send('Page.enable');
+    await ask.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+    await waitOn(ask, 'the notes box', `Boolean(document.querySelector('[data-question-note="0"]'))`, 20_000);
+    const waits = await ask.evaluate(`({ disabled: document.querySelector('[data-action="deck-submit"]')?.disabled, said: document.querySelector('[data-question-remaining]')?.textContent ?? null })`);
+    check('18. CONTROL: with nothing in it Answer waits, and says the three ways', waits.disabled === true && /needs an option, a note or an image/.test(waits.said ?? ''), waits);
+    await ask.evaluate(handIn('paste', small, 'mockup.png', 'image/png', '[data-question-note="0"]'));
+    check('19. with an image alone Answer can be pressed', await waitOn(ask, 'Answer to be offered', `document.querySelector('[data-action="deck-submit"]')?.disabled === false && !document.querySelector('[data-question-remaining]')`, 15_000));
+    await shot(ask, '06-image-alone');
+    check('20. and takes a click', await click(ask, '[data-action="deck-submit"]'));
+    let second = null;
+    for (const until = Date.now() + 30_000; !second && Date.now() < until;) {
+        const data = JSON.parse(await main.evaluate((key) => window.genieTest.features.act({ kind: 'inbox.thread', key, limit: 20 }).then((d) => JSON.stringify(d?.inbox?.thread ?? null)), key));
+        second = (data?.messages ?? []).find((m) => m.from === 'human' && /the answer is the image/.test(m.text ?? '')) ?? null;
+        if (!second) await sleep(500);
+    }
+    check('21. the agent is told that the answer is the image, and has it', second !== null && second.text.includes('(no option chosen: the answer is the image)') && second.text.includes('Images: question-1-image-1.png') && second.attachments?.length === 1 && second.attachments[0].size === small.length, second && { text: second.text, attachments: second.attachments });
+    await sleep(1_500);
+    await shot(main, '07-agent-mail-image-alone');
 
 } catch (error) {
     failed = true;

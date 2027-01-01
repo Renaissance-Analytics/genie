@@ -1,5 +1,6 @@
 import { HostButton } from './HostButton.js';
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { followDrag } from '../drag-edge.js';
 import { accountLine, type MoveAfter } from '../../core/account-move.js';
 import type { MoveHold } from '../../core/move-hold.js';
 import type { SwitchWay } from '../../core/account-settings.js';
@@ -22,6 +23,7 @@ import { useSendKey } from '../send-key-store.js';
 import type { Approval } from '../../core/approval.js';
 import { toPromptCmds, type ProviderCommand } from '../../core/provider-commands.js';
 import { chatLinkTarget, type ChatRefs } from '../../core/chat-markup.js';
+import { ChatMailLine, ChatMailRow } from './ChatMail.js';
 import { PinMessage } from './PinMessage.js';
 import { ChatProse } from './ChatProse.js';
 import { PERSON_MESSAGE, PERSON_TEXT } from '../prose-contain.js';
@@ -33,7 +35,8 @@ import { ApprovalCard, ApprovalMarker } from './ApprovalCard.js';
 import type { Fidelity } from '../../core/dashboard-view.js';
 import { CHAT_LIVE_LINES, chatWindowStart } from '../../core/chat-window.js';
 import { personLine } from '../../core/person-text.js';
-import { chatFollowKey, mailSubject, overloadRetryWords, waitingStepLabel, type ChatActivity, type ChatContext, type ChatMessage, type ChatWaitingOn } from '../../core/chat-view.js';
+import { withMailLines } from '../../core/mail-line.js';
+import { chatFollowKey, overloadRetryWords, waitingStepLabel, type ChatActivity, type ChatContext, type ChatMessage, type ChatWaitingOn } from '../../core/chat-view.js';
 import { toolIcon } from '../../core/stream-view.js';
 import { AgentReadLine, AgentReadState, type AgentReadProblem } from './AgentReadState.js';
 import { ago } from '../../core/inbox-threads.js';
@@ -91,7 +94,7 @@ import { DANGER_IN_DARK, WARNING_IN_DARK } from './button-tints.js';
  */
 
 /** One message as the chat draws it (`core/chat-view.ts`'s `ChatMessage`, its optional parts optional). */
-export type ChatThreadMessage = Pick<ChatMessage, 'id' | 'from' | 'text' | 'delivered'> & Partial<Pick<ChatMessage, 'who' | 'at' | 'read' | 'attachments' | 'reason' | 'resend' | 'mailId' | 'mail' | 'waiting' | 'queued' | 'queuedForProvider' | 'queuedForStart' | 'queuedForReading' | 'queuedForUpdate' | 'queuedForBackground' | 'silentSince' | 'attachmentRefs' | 'promptId' | 'draftProblem' | 'draftHeld' | 'carried' | 'withdrawn' | 'unsure' | 'movingTo' | 'switchNamed' | 'queuedForReturn' | 'keptForStart' | 'putBackFrom' | 'switchedOff' | 'helper' | 'runsSince'>>;
+export type ChatThreadMessage = Pick<ChatMessage, 'id' | 'from' | 'text' | 'delivered'> & Partial<Pick<ChatMessage, 'person' | 'subject' | 'oldest' | 'who' | 'at' | 'read' | 'attachments' | 'reason' | 'resend' | 'mailId' | 'mail' | 'waiting' | 'queued' | 'queuedForProvider' | 'queuedForStart' | 'queuedForReading' | 'queuedForUpdate' | 'queuedForBackground' | 'silentSince' | 'attachmentRefs' | 'promptId' | 'draftProblem' | 'draftHeld' | 'carried' | 'withdrawn' | 'unsure' | 'movingTo' | 'switchNamed' | 'queuedForReturn' | 'keptForStart' | 'putBackFrom' | 'switchedOff' | 'helper' | 'runsSince'>>;
 
 export interface ChatThread {
     /** Tynn #1084: the account the agent is really on, and the one it moves to (core/account-move.ts). */
@@ -235,44 +238,6 @@ function ChatQueuedNoteLive(props: Omit<Parameters<typeof ChatQueuedNote>[0], 'n
 function ChatWaitingLive(props: Omit<Parameters<typeof ChatWaiting>[0], 'now'>) {
     const now = useNow(true);
     return <ChatWaiting {...props} now={now} />;
-}
-
-/**
- * A PIECE OF AGENTINBOX MAIL in the chat (beta.33 items 7 + 18; the owner: "I need to be able to see the context in
- * agentInbox deliveries … click an inbox post and have it open the agent inbox"). Who to whom and when, then a short
- * preview (2026-10-21: no longer the whole message) — an FTQ answer reads as its question's header, the option chosen and
- * the note, on one line. The head opens that
- * message in the AgentInbox; with nowhere to open it (the doctor window), it is plain text, never a dead button.
- * Hook-free, so a test can press it.
- */
-export function ChatMailRow({ m, agentId, onOpenMail }: { m: ChatThreadMessage; agentId?: string | undefined; onOpenMail?: ((messageId: string) => void) | undefined }) {
-    const head = (
-        <>
-            <Icon name="mail" size="xs" />
-            <span>{m.from}</span>
-            <span className="text-[var(--fg-4)]">· AgentInbox{m.at !== null && m.at !== undefined ? <> · <span data-chat-time={m.at}>{clock(m.at)}</span></> : null}</span>
-        </>
-    );
-    const mailId = m.mailId ?? m.id;
-    return (
-        <div data-chat-message={m.id} data-who="mail" className="flex min-w-0 max-w-[94%] flex-col gap-1 rounded-lg border border-[var(--border-1)] bg-[var(--bg-1)] px-2.5 py-2">
-            <div className="flex min-w-0 items-center gap-2">
-            {onOpenMail ? (
-                <Button size="xs" type="button" data-open-mail={mailId} title="Open this message in the AgentInbox" onClick={() => onOpenMail(mailId)} className="flex items-center gap-1.5 self-start font-mono text-[11px] text-[var(--violet-400)]">
-                    {head}
-                </Button>
-            ) : (
-                <div className="flex items-center gap-1.5 font-mono text-[11px] text-[var(--violet-400)]">{head}</div>
-            )}
-            {agentId !== undefined ? <PinMessage id={m.id} agentId={agentId} who="mail" at={m.at} text={m.text} from={m.from} /> : null}
-            </div>
-            {/* A SHORT PREVIEW, not the message (the owner, 2026-10-21: "I don't need to see so much content, that is what the
-                link to open it is for"): one plain line of it, at most two lines tall; the head opens it in full. */}
-            <p data-mail-preview={m.id} className="line-clamp-2 text-[13px] text-[var(--fg-2)]">{mailSubject(personLine(m.text))}</p>
-            <span data-mail-receipt={m.delivered ? 'delivered' : 'waiting'} className="font-mono text-[11px] text-[var(--fg-3)]">{m.delivered ? 'Delivered' : 'Waiting'}</span>
-            {!m.delivered && m.reason ? <p data-mail-refusal={mailId} className="text-[12px] text-[var(--warning)]">{personLine(m.reason)}</p> : null}
-        </div>
-    );
 }
 
 /**
@@ -548,7 +513,7 @@ function ChatFlyoutBody({
     const setWidth =(w: number) => { setOwnDockWidth(w); onDockWidth?.(w); };
 
     /**
-     * Drag the LEFT edge (the panel is anchored right). Pointer capture keeps the drag alive over whatever is underneath;
+     * Drag the LEFT edge (the panel is anchored right), also over a hosted site (drag-edge.ts);
      * the width is clamped so the view keeps its room, handed up live so the reserve follows, and written once, when the
      * drag ends.
      */
@@ -559,13 +524,10 @@ function ChatFlyoutBody({
         let last = from;
         const onMove = (ev: PointerEvent) => { const next = clampChatDockWidth(from + (startX - ev.clientX), window.innerWidth, dockKeep); if (next === last) return; last = next; setWidth(last); };
         const onUp = () => {
-            window.removeEventListener('pointermove', onMove);
-            window.removeEventListener('pointerup', onUp);
             // A drag that never moved the edge (it was already at the window's limit) leaves the saved width alone (Tynn #787).
             if (last !== from) writeChatDockWidth(storage, last);
         };
-        window.addEventListener('pointermove', onMove);
-        window.addEventListener('pointerup', onUp);
+        followDrag(e, { move: onMove, done: onUp });
     };
     /** The same separator from the keyboard: arrows move the edge 16px, and the width is kept. */
     const keyResize = (e: ReactKeyboardEvent<HTMLDivElement>) => {
@@ -584,7 +546,7 @@ function ChatFlyoutBody({
      * new messages do not drag them back down. Opening a thread starts at its end.
      */
     const scrollRef = useRef<HTMLDivElement>(null);
-    const { on: followRef, toEnd, scrolled } = useFollowEnd(scrollRef);
+    const { on: followRef, toEnd, scrolled, hold } = useFollowEnd(scrollRef);
     /*
      * UNDO SEND (Tynn #745, core/send-grace.ts): a message typed to a busy agent waits out the window here, drawn at the end
      * of its thread with Undo and Send now; then it goes as any send does. Nothing typed is lost when the chat goes away.
@@ -731,6 +693,8 @@ function ChatFlyoutBody({
     const asks = thread?.activeOut && (thread.activeOut.switchTo || !(thread.activeOut.moveNow || thread.activeOut.calm)) ? thread.activeOut : null;
     /** One line, its words cut short where they do not fit (all of them are in the tooltips), unless it says what went wrong. */
     const oneLine = thread?.account !== undefined && thread.account.stays === undefined && (thread.account.movesTo !== undefined || thread.account.restarting === true || ['ok', 'cool'].includes(thread.context?.tone ?? 'ok'));
+    // HELD FOR A LIMIT (Tynn #1735): with the day in it the time took a third line beside the account's column. One running text, two lines at most; whole on hover.
+    const running = !oneLine && thread?.account !== undefined && !thread.account.stays && thread.context?.tone === 'warn' && Boolean(thread.context.title) && thread.context.retryAt === undefined;
     const blocked = scope?.kind === 'blocked' ? scope.reason : null;
     const sendKey = useSendKey();
     // Resolved after mount, as the title bar's hint is: reading `navigator` while rendering is a hydration mismatch.
@@ -893,11 +857,11 @@ function ChatFlyoutBody({
                 <div data-chat-context={thread?.context?.tone ?? 'ok'} {...(thread?.context?.title ? { title: thread.context.title } : {})} className={`flex min-h-9 shrink-0 items-center gap-2 border-b border-[var(--border-1)] bg-[var(--bg-1)] px-4 py-1.5 text-[12px] ${CONTEXT_TONE[thread?.context?.tone ?? 'ok']}`}>
                     {thread?.account ? (
                         // Both on one line of text (Tynn #1379): the account stands on the first line of a long one, not halfway down it.
-                        <span className={`flex min-w-0 items-baseline gap-2 ${oneLine ? 'whitespace-nowrap' : ''}`.trim()}>
-                            {oneLine ? <span data-chat-doing="" {...(thread.context?.planView || thread.context?.title ? {} : { title: thread.context?.text })} className="min-w-14 shrink-[4] truncate">{contextWords}</span> : contextWords}
+                        <span className={running ? 'line-clamp-2 min-w-0' : `flex min-w-0 items-baseline gap-2 ${oneLine ? 'whitespace-nowrap' : ''}`.trim()}>
+                            {oneLine ? <span data-chat-doing="" {...(thread.context?.planView || thread.context?.title ? {} : { title: thread.context?.text })} className="min-w-14 shrink-[4] truncate">{contextWords}</span> : contextWords}{running ? ' ' : null}
                             {/* THE ACCOUNT IT IS REALLY ON (Tynn #1084), and each step of a move to another (Tynn #1248). Beside words that may take a second line its
                                 name gives way first, whole in the tooltip: a long one left them a column one word wide (Tynn #1643). */}
-                            <span data-chat-account="" {...(oneLine || thread.account.stays ? {} : { style: { minWidth: `min(${accountLine(thread.account).words.length + 2}ch, 6rem)` } })} className={`${oneLine ? 'min-w-0 truncate' : thread.account.stays ? 'min-w-24' : 'shrink-[9999] truncate'} ${accountLine(thread.account).warn || thread.account.stays ? 'text-[var(--warning-text)]' : 'text-[var(--fg-3)]'}`}
+                            <span data-chat-account="" {...(oneLine || running || thread.account.stays ? {} : { style: { minWidth: `min(${accountLine(thread.account).words.length + 2}ch, 6rem)` } })} className={`${running ? '' : oneLine ? 'min-w-0 truncate' : thread.account.stays ? 'min-w-24' : 'shrink-[9999] truncate'} ${accountLine(thread.account).warn || thread.account.stays ? 'text-[var(--warning-text)]' : 'text-[var(--fg-3)]'}`}
                                 title={thread.account.stays ? `It stays on ${thread.account.label}: ${thread.account.stays}` : `${moves ? `${moves} ` : ''}${accountLine(thread.account).title}`}>
                                 {thread.account.stays ? `· stays on ${thread.account.label}: ${thread.account.stays}` : `· ${accountLine(thread.account).words.replace(/^./, (c) => c.toLowerCase())}`}
                             </span>
@@ -1041,6 +1005,7 @@ function ChatFlyoutBody({
                     refs={replyRefs}
                     mailOnly={mailOnly}
                     onOpenMail={onOpenMail}
+                    onHold={(draw) => { hold(draw); setAtEnd(followRef.current); if (scrollRef.current) keepPlace(scrollRef.current); }}
                     onDiscardDraft={onDiscardDraft}
                     onSendAgain={onSendAllKept ? (m) => { setAgain(m.id); onSendAllKept([{ id: m.id, text: m.text }]); } : undefined}
                     sendingKept={sending?.running === true}
@@ -1307,6 +1272,8 @@ export interface ChatMessagesProps {
     /** An observed agent (a Take Over window): your mail shows whether it was read. */
     readonly mailOnly: boolean;
     readonly onOpenMail?: ((messageId: string) => void) | undefined;
+    /** Draws what a press opens or closes here without moving what is read (follow-end.ts `hold`). */
+    readonly onHold?: ((draw: () => void) => void) | undefined;
     readonly onDiscardDraft?: ((draftId: string) => unknown) | undefined;
     /** Send again, on your message that may not have been read (Tynn #1214). Absent: not offered. */
     readonly onSendAgain?: ((message: ChatThreadMessage) => void) | undefined;
@@ -1326,6 +1293,8 @@ export interface ChatMessagesProps {
     readonly onOpenHelper?: ((helperId: string) => void) | undefined;
     /** Read one image a sent message kept, for THIS thread's agent (Tynn #642): the pill's thumbnail. Absent: images are named only. */
     readonly loadAttachment?: ((attachmentId: string) => Promise<AttachmentReply>) | undefined;
+    /** Drawn for a finger (the phone page): what is pressed is a finger high. */
+    readonly touch?: boolean | undefined;
 }
 
 export interface ChatEarlierProps {
@@ -1377,7 +1346,7 @@ export function ChatEarlier({ thread, undrawn, behind, onShow, onRetry, touch = 
  * same rows as here, never a phone summary). The scroller, the history window, the queue bar and the composer are the
  * surface's own.
  */
-export function ChatMessages({ readProblem, messages, thread, refs: replyRefs, mailOnly, onOpenMail, onDiscardDraft, onSendAgain, sendingKept = false, sendingAgain = null, onQueuedAction, queuedBusy, queuedProblems, loadAttachment, entriesOff, onPutBackEntry, onOpenHelper }: ChatMessagesProps) {
+export function ChatMessages({ readProblem, messages, thread, refs: replyRefs, mailOnly, onOpenMail, onHold, onDiscardDraft, onSendAgain, sendingKept = false, sendingAgain = null, onQueuedAction, queuedBusy, queuedProblems, loadAttachment, entriesOff, onPutBackEntry, onOpenHelper, touch }: ChatMessagesProps) {
     return (
         <>
             {/*
@@ -1392,7 +1361,10 @@ export function ChatMessages({ readProblem, messages, thread, refs: replyRefs, m
                     <div className="h-4 w-4/5 animate-pulse rounded-md bg-[var(--bg-2)]" />
                 </div>
             ) : null}
-            {messages.map((m) => {
+            {withMailLines(messages, mailOnly).map((entry) => {
+                // Agents' mail between two messages: one line, however many (Tynn #1772).
+                if (entry.mails) return <ChatMailLine key={entry.id} id={entry.id} mails={entry.mails} agentId={thread?.agentId} onOpenMail={onOpenMail} onHold={onHold} touch={touch} />;
+                const m = entry.m;
                 const who = m.who ?? (m.from === 'you' ? 'you' : 'agent');
                 const stamp = m.at !== null && m.at !== undefined ? <span data-chat-time={m.at} className="font-mono">{clock(m.at)}</span> : null;
                 // The agent's mail with another agent (the board): one mono line, the arrows icon — no bubble, no speaker.

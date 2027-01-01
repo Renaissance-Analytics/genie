@@ -175,7 +175,7 @@ export type Want =
 /** `with`: exactly what `apply` sends, without secret values. It is part of the hash: what the person approved is what is sent. */
 export interface ProviderStep extends PlanStep { readonly with: Json; /** The variables whose values `apply` asks for with `secret`. All of them must be there before the first step of the plan is sent. Left out counts as every variable of the plan; one that is not named here is not given. */ readonly asks?: readonly string[]; /** What goes with it when it is destroyed, in plain words. */ readonly loses?: string; /** What else it brings about there ("It stops deploying by itself"), shown before the approval. */ readonly alsoMeans?: readonly string[]; readonly price: StepPrice }
 /** What only the person can do, at the provider's page. The plan cannot be approved before it is done, and reading again says so. */
-export interface PersonFirst { readonly what: string; readonly pageUrl: string }
+export interface PersonFirst { readonly what: string; readonly pageUrl: string | null }
 export interface PlanReading { readonly steps: readonly ProviderStep[]; /** What the provider's own trial run said, for the person. */ readonly trial: string | null; readonly first: readonly PersonFirst[] }
 
 /* ---------- doing it ---------- */

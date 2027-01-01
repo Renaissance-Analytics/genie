@@ -70,12 +70,12 @@ describe('S9: a sign-in in a terminal that is put away', () => {
         const scratch = mkdtempSync(join(tmpdir(), 'genie-switch-482-'));
         roots.push(scratch);
         const closed: string[] = [];
-        const statuses: string[] = [];
+        const statuses: unknown[] = [];
         const signedIn: string[] = [];
         let n = 0;
         const host = new LoginHost({ scratch: () => scratch, openWindow: () => {},
             terminals: { open: () => ({ id: `t${++n}`, pid: 1, shell: 'sh' }), close: (id: string) => { closed.push(id); return true; }, onExit: () => () => {} } as never,
-            runStatus: async (command) => { statuses.push(command); return statusExit; }, onSignedIn: (provider) => { signedIn.push(provider); } });
+            runStatus: async (run) => { statuses.push(run); return statusExit; }, onSignedIn: (provider) => { signedIn.push(provider); } });
         return { host, closed, statuses, signedIn };
     }
     it('cancelling one asks no status and signs nobody in', async () => {

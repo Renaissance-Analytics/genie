@@ -15,16 +15,17 @@
 //!                                 (Genie stays down until it is opened), else the host and, unless start-minimised, a
 //!                                 window, and the launcher stays in the tray
 //!   genie setup --from <folder> [--channel stable|dev]
-//!                                 the setup window (direction C): choose, install with its progress, ready, Open Genie.
+//!                                 the setup window (direction C): Install, install with its progress, ready, Open Genie.
 //!                                 `genie` alone does the same on a machine with nothing installed and packages\ beside
-//!                                 the launcher (the NSIS installer's bare install). Without a webview: the default
-//!                                 profile, installed bare, said on the console
+//!                                 the launcher (the NSIS installer's bare install). Without a webview:
+//!                                 installed bare, said on the console
 //!   genie --doctor                Genie's doctor mode: the client's --doctor, nothing else started
 //!   genie uninstall [--yes]       stop the host gracefully and remove the programs folder (the data root is kept)
 //!   genie over [look] --from <manifests> [--folder <installer's folder>] [--hand <folder> --installer <pid>] [--silent] [--damaged]
 //!                                 the downloaded installer over a Genie that is here (Windows; src/over.rs): `look` says with
 //!                                 its exit code whether there is one, else the question, the update and its end
 //!   genie install --from <folder> [--profile both|client] [--channel stable|dev] [--yes]
+//!                                 `--profile` is for the tests: without it, what this computer has
 //!   genie status [--json]         what is installed and running
 //!   genie ensure-host             adopt the running host or start the current one
 //!   genie stop-host               the graceful stop
@@ -283,13 +284,13 @@ fn packages_beside_me() -> Option<PathBuf> {
     dir.is_dir().then_some(dir)
 }
 
-/// The setup window (`ui`), or without one the default profile installed bare. On Linux the program running it is the
+/// The setup window (`ui`), or without one the same installed bare. On Linux the program running it is the
 /// downloaded launcher, so once installed it hands over to the installed one (its own track's folder) and exits.
 fn cmd_setup(roots: &Roots, from: PathBuf, channel: String, beside: bool) -> Result<(), String> {
     std::fs::create_dir_all(&roots.code).map_err(|e| format!("the programs folder {} could not be made: {e}", roots.code.display()))?;
     secure::check_private(&roots.code)?;
     let keys = keys::trusted_keys(roots);
-    let options = install::InstallOptions { from: from.clone(), profile: install::Profile::Both, channel, launcher_build: LAUNCHER_BUILD.to_string() };
+    let options = install::InstallOptions { from: from.clone(), profile: install::kept_profile(roots), channel, launcher_build: LAUNCHER_BUILD.to_string() };
     #[cfg(feature = "ui")]
     let shown: Result<bool, String> = genie_launcher::ui::run_setup(roots, options.clone(), keys.clone()).map(|o| matches!(o, genie_launcher::ui::SetupOutcome::Opened(_)));
     #[cfg(not(feature = "ui"))]
@@ -298,7 +299,7 @@ fn cmd_setup(roots: &Roots, from: PathBuf, channel: String, beside: bool) -> Res
         Ok(true) => {}
         Ok(false) => return Err("Genie was not set up: the setup window was closed before Genie was installed.".to_string()),
         Err(why) => {
-            eprintln!("genie: {why}; installing Genie with this computer as a host, without the window");
+            eprintln!("genie: {why}; installing Genie without the window");
             for d in install::install_from(roots, &options, &keys)? {
                 println!("installed {} {}", d.track.as_str(), d.build);
             }
@@ -514,7 +515,7 @@ fn private_code_root(roots: &Roots) -> Result<(), String> {
 
 fn cmd_install(roots: &Roots, rest: &[String]) -> ExitCode {
     let mut from: Option<PathBuf> = None;
-    let mut profile = install::Profile::Both;
+    let mut profile = install::kept_profile(roots);
     let mut channel = "stable".to_string();
     let mut i = 0;
     while i < rest.len() {
@@ -527,7 +528,7 @@ fn cmd_install(roots: &Roots, rest: &[String]) -> ExitCode {
             "--profile" => {
                 match value.as_deref().and_then(install::Profile::parse) {
                     Some(p) => profile = p,
-                    None => return fail("--profile is both or client"),
+                    None => return fail(&format!("install: unknown profile '{}'", value.unwrap_or_default())),
                 }
                 i += 2;
             }
@@ -740,7 +741,7 @@ fn bridge_installed(r: &Roots) -> Option<String> {
 /// asked it to exit after the install).
 #[cfg(unix)]
 fn bridge_install(roots: &Roots, packages: &std::path::Path, text: Vec<String>, exit_after: bool) -> ExitCode {
-    let done = cmd_install(roots, &["--from".to_string(), packages.display().to_string(), "--profile".to_string(), "both".to_string(), "--yes".to_string()]);
+    let done = cmd_install(roots, &["--from".to_string(), packages.display().to_string(), "--yes".to_string()]);
     if bridge_installed(roots).is_none() {
         genie_launcher::migrate::log_line(roots, "the bridge's install did not complete");
         return done;
