@@ -114,7 +114,7 @@ describe('the Updates window says what a host update does to the agents, the sam
     it('they pause briefly; no line says they keep working through it', () => {
         const { document } = load('updates', UPDATES);
         const list = document.getElementById('s-list')!;
-        expect(document.querySelector('[data-track="host"] .host-note')!.textContent).toBe('Includes a client update · your agents pause briefly');
+        expect(document.querySelector('[data-track="host"] .host-note')!.textContent).toBe('Includes a client update · agents pause briefly');
         expect(list.textContent).toContain('Only the host pauses your agents, briefly.');
         expect(list.textContent).not.toMatch(/keep working/);
     });

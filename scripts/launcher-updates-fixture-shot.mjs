@@ -161,7 +161,7 @@ app.whenReady().then(async () => {
                 const box = (e) => { if (!e) return null; const r = e.getBoundingClientRect(); return { top: Math.round(r.top), bottom: Math.round(r.bottom), height: Math.round(r.height) }; };
                 const list = document.getElementById('\${s.list}'), body = list.parentElement;
                 return { vh: innerHeight, docHeight: document.documentElement.scrollHeight, body: { client: body.clientHeight, scroll: body.scrollHeight }, list: { ...box(list), scrollTop: list.scrollTop, client: list.clientHeight, scroll: list.scrollHeight, rows: list.children.length }, last: box(list.lastElementChild),
-                    hero: box(body.querySelector('.hero')), heroWant: parseFloat(getComputedStyle(body.querySelector('.hero')).height), bar: box(body.querySelector('.bar')), foot: box(body.querySelector('.foot')), button: box(body.querySelector('.foot button')), buttons: [...body.querySelectorAll('.foot button')].map((b) => ({ ...box(b), text: b.textContent, fits: b.scrollWidth <= b.clientWidth })), said: box(body.querySelector('p')) };
+                    hero: box(body.querySelector('.hero')), heroWant: parseFloat(getComputedStyle(body.querySelector('.hero')).height), bar: box(body.querySelector('.bar')), foot: box(body.querySelector('.foot')), button: box(body.querySelector('.foot button')), buttons: [...body.querySelectorAll('.foot .btn')].map((b) => ({ ...box(b), text: b.textContent, fits: b.scrollWidth <= b.clientWidth })), said: box(body.querySelector('p')) };
             })()\`);
             fs.writeFileSync(path.join(out, s.name + '.png'), (await w.webContents.capturePage()).toPNG());
             measured.push({ ...s, view: undefined, scrolled, ...seen });

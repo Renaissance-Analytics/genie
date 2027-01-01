@@ -207,7 +207,7 @@ html,body{height:100%;overflow:hidden;user-select:none}
     title.appendChild(el('span', 'ver', ver));
     g.appendChild(title);
     if (t.state === 'ready') {
-      if (t.track === 'host') g.appendChild(el('div', 'note host-note', 'Includes a client update · your agents pause briefly'));
+      if (t.track === 'host') g.appendChild(el('div', 'note host-note', 'Includes a client update · agents pause briefly'));
       else if (t.track === 'launcher') g.appendChild(el('div', 'note', 'Updates first · nothing stops'));
       else g.appendChild(el('div', 'note', 'No restart of your host'));
       var notes = firstLine(t.offer && t.offer.notes);

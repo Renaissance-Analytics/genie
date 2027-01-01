@@ -54,7 +54,7 @@ const s0 = await state();
 if (!s0 || s0.screen !== 's-choose') fail(`the window did not open on the choice (it shows ${JSON.stringify(s0)})`);
 await sleep(1500);
 await shot('launcher-setup-choose.png');
-const first = await js(`({ text: document.getElementById('s-choose').innerText, press: [...document.querySelectorAll('#s-choose button, #s-choose label, #s-choose a, #s-choose input')].map((b) => b.innerText.trim()) })`);
+const first = await js(`({ text: document.getElementById('s-choose').innerText, press: [...document.querySelectorAll('#s-choose :is(button, label, a, input):not(.tb-ctl *)')].map((b) => b.innerText.trim()) })`);
 console.log(`the first screen: ${JSON.stringify(first)}`);
 if (JSON.stringify(first.press) !== JSON.stringify(['Install'])) fail(`the first screen offers more than Install: ${JSON.stringify(first.press)}`);
 if (/Genie only|choose|change it later/i.test(first.text)) fail(`the first screen speaks of a choice: ${first.text}`);
