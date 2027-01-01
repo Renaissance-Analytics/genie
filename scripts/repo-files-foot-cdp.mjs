@@ -305,7 +305,7 @@ try {
 
     // ── A TAB OF ONE'S OWN with two terminals: each is headed by its folder, and they are told apart; the id is only on hover ──
     const ids = await page((s) => [...document.querySelectorAll(s)].slice(0, 2).map((e) => e.getAttribute('data-terminal-tab')), TAB);
-    const own = { tabs: [{ id: 'shells', name: 'Shells', layout: 'columns', cells: ids.map((ref) => ({ kind: 'terminal', ref })) }] };
+    const own = { tabs: [{ id: 'shells', name: 'Shells', layout: 'columns-2', cells: ids.map((ref) => ({ kind: 'terminal', ref })) }] };
     const where = await page((id) => window.genieTest.snapshot().then((s) => s.workspaces.find((w) => w.id === id)?.path ?? ''), SHOP);
     await page((id, tabs) => window.genieTest.workspaces.setSetting(id, 'workspace_tabs', tabs).then(() => true), SHOP, JSON.stringify(own));
     await page((id) => { window.location.hash = `#genie://workspace/${id}?view=tab:shells`; return true; }, SHOP);
