@@ -260,8 +260,6 @@ export function startRelayHost(input: {
     onRemoved?: () => void;
     /** Whether this workstation has that relationship (Tynn #1556): what mail of a contact's workstation is let in by. */
     knowsContact?: import('./relay-grant.js').KnowsContact;
-    /** Tynn's last word on this machine is that it lets only the owner's machines and share links in (Tynn #1293). */
-    restrictedNow?: () => boolean;
     reconnect?: { minMs: number; maxMs: number };
     /** How long to wait before asking Tynn again for a first ticket that failed: doubling from `minMs` up to `maxMs`. */
     ticketRetry?: { minMs: number; maxMs: number };
@@ -330,7 +328,6 @@ export function startRelayHost(input: {
             validateGrant: grantValidator({ workstationId: input.workstationId, keys: () => input.ports.keys(), introspect: (t) => input.ports.introspect(t) }),
             signedInHere: input.signedInHere,
             ...(input.knowsContact ? { knowsContact: input.knowsContact } : {}),
-            ...(input.restrictedNow ? { restrictedNow: input.restrictedNow } : {}),
             ...(input.reconnect ? { reconnect: input.reconnect } : {}),
             ...(input.site ? { site: input.site } : {}),
             onState: (state, detail) => {

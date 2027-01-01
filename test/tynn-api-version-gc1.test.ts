@@ -25,6 +25,8 @@ import { fakeTynnStorage, PAIRING_SCOPES, PAIRING_TOKEN, plainCredentialStore } 
  * `GET /api/meta` (no sign-in) lists the dates it speaks. Genie speaks exactly one date, with no older dialect kept.
  */
 
+/** The refusals of 2026-12-01 are pinned; the date Genie speaks left them as they were. */
+const FIXTURE_DATE = '2026-12-01';
 const fixtureBytes = readFileSync(new URL('../contracts/tynn-rest/2026-12-01/shapes.json', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 const fixture = JSON.parse(fixtureBytes) as {
     contract: string; header: string;
@@ -34,20 +36,20 @@ const fixture = JSON.parse(fixtureBytes) as {
 const pin = JSON.parse(readFileSync(new URL('../contracts/tynn-rest.pin.json', import.meta.url), 'utf8')) as Record<string, string>;
 
 describe("Tynn's REST fixture, pinned", () => {
-    it('is the bytes tynn.ai published for the date Genie speaks', () => {
+    it('is the bytes tynn.ai published for its date', () => {
         expect(pin.repository).toBe('Renaissance-Analytics/tynn.ai');
         expect(pin.contract).toBe('rest');
-        expect(pin.version).toBe(TYNN_API_VERSION);
-        expect(pin.path).toBe(`contracts/rest/${TYNN_API_VERSION}/shapes.json`);
+        expect(pin.version).toBe(FIXTURE_DATE);
+        expect(pin.path).toBe(`contracts/rest/${FIXTURE_DATE}/shapes.json`);
         expect(pin.commit).toMatch(/^[0-9a-f]{40}$/);
         expect(createHash('sha256').update(fixtureBytes).digest('hex')).toBe(pin.sha256);
     });
 
     it("names the date and the header Genie sends", () => {
-        expect(fixture.contract).toBe(TYNN_API_VERSION);
+        expect(fixture.contract).toBe(FIXTURE_DATE);
         expect(fixture.header).toBe(TYNN_VERSION_HEADER);
         expect(TYNN_VERSION_HEADER).toBe('Tynn-Version');
-        expect(TYNN_API_VERSION).toBe('2026-12-01');
+        expect(TYNN_API_VERSION).toBe('2026-12-31');
     });
 
     it('holds every key Genie reads from a refusal to the shape Tynn serves', () => {
@@ -68,26 +70,26 @@ describe("Tynn's REST fixture, pinned", () => {
 
 describe('the header', () => {
     it('is added to whatever headers a caller already sends, and replaces a stale value', () => {
-        expect(withTynnVersion({ Accept: 'application/json' })).toEqual({ Accept: 'application/json', 'Tynn-Version': '2026-12-01' });
-        expect(withTynnVersion({ 'tynn-version': '1999-01-01' })).toEqual({ 'Tynn-Version': '2026-12-01' });
-        expect(withTynnVersion()).toEqual({ 'Tynn-Version': '2026-12-01' });
+        expect(withTynnVersion({ Accept: 'application/json' })).toEqual({ Accept: 'application/json', 'Tynn-Version': '2026-12-31' });
+        expect(withTynnVersion({ 'tynn-version': '1999-01-01' })).toEqual({ 'Tynn-Version': '2026-12-31' });
+        expect(withTynnVersion()).toEqual({ 'Tynn-Version': '2026-12-31' });
     });
 });
 
 describe("judging Tynn's /api/meta", () => {
-    const meta = (over: Record<string, unknown> = {}) => ({ current: '2026-12-01', versions: [{ date: '2026-12-01', sunset: null }], min_genie: '2.0.0-beta.66', ...over });
+    const meta = (over: Record<string, unknown> = {}) => ({ current: '2026-12-31', versions: [{ date: '2026-12-31', sunset: null }], min_genie: '2.0.0-beta.66', ...over });
     const now = Date.parse('2026-12-02T00:00:00Z');
 
     it('is satisfied when Tynn lists the date Genie speaks', () => {
         expect(TYNN_META_PATH).toBe('/api/meta');
         expect(judgeTynnMeta(200, meta(), now)).toBeNull();
-        expect(judgeTynnMeta(200, meta({ current: '2027-03-01', versions: [{ date: '2026-12-01', sunset: '2027-06-01' }, { date: '2027-03-01', sunset: null }] }), now)).toBeNull();
+        expect(judgeTynnMeta(200, meta({ current: '2027-03-01', versions: [{ date: '2026-12-31', sunset: '2027-06-01' }, { date: '2027-03-01', sunset: null }] }), now)).toBeNull();
     });
 
     it('says a NEWER Tynn no longer speaks this Genie, naming both dates, and the Genie it wants when this one is below it', () => {
         const why = judgeTynnMeta(200, meta({ current: '2027-03-01', versions: [{ date: '2027-03-01', sunset: null }], min_genie: '2.0.0-beta.80' }), now, '2.0.0-beta.67');
         expect(why).toMatch(/needs a matching Tynn/);
-        expect(why).toMatch(/2026-12-01/);
+        expect(why).toMatch(/2026-12-31/);
         expect(why).toMatch(/2027-03-01/);
         expect(why).toMatch(/Update Genie/);
         expect(why).toMatch(/2\.0\.0-beta\.80/);
@@ -99,7 +101,7 @@ describe("judging Tynn's /api/meta", () => {
     });
 
     it('treats a date past its sunset as not spoken', () => {
-        expect(judgeTynnMeta(200, meta({ versions: [{ date: '2026-12-01', sunset: '2026-12-01' }] }), now)).toMatch(/needs a matching Tynn/);
+        expect(judgeTynnMeta(200, meta({ versions: [{ date: '2026-12-31', sunset: '2026-12-31' }] }), now)).toMatch(/needs a matching Tynn/);
     });
 
     it("holds Genie to Tynn's min_genie when Genie knows its own version", () => {
@@ -168,7 +170,7 @@ describe('the mismatch says who must update, and quotes min_genie only when this
     });
 
     it('the same date and a Genie below min_genie is Genie\'s to update', () => {
-        expect(tynnMetaVerdict(200, { current: '2026-12-01', versions: [{ date: '2026-12-01', sunset: null }], min_genie: '2.0.0-beta.80' }, now, '2.0.0-beta.67')?.kind).toBe('update-genie');
+        expect(tynnMetaVerdict(200, { current: '2026-12-31', versions: [{ date: '2026-12-31', sunset: null }], min_genie: '2.0.0-beta.80' }, now, '2.0.0-beta.67')?.kind).toBe('update-genie');
     });
 });
 
@@ -228,7 +230,7 @@ function cutoverTynn(opts: { meta?: { status: number; body: unknown }; genieVers
     const jar = new Map<string, string>();
     const calls: Array<{ method: string; path: string; headers: Record<string, string>; credentials: string }> = [];
     let sessionLive = false;
-    const state = { meta: opts.meta ?? { status: 200, body: { current: '2026-12-01', versions: [{ date: '2026-12-01', sunset: null }], min_genie: '2.0.0-beta.66' } } };
+    const state = { meta: opts.meta ?? { status: 200, body: { current: '2026-12-31', versions: [{ date: '2026-12-31', sunset: null }], min_genie: '2.0.0-beta.66' } } };
     const ports: TynnAccountPorts = {
         ...fakeTynnStorage(),
         credentials: plainCredentialStore,
@@ -246,7 +248,7 @@ function cutoverTynn(opts: { meta?: { status: number; body: unknown }; genieVers
             const answer = (status: number, body: unknown) => ({ ok: status < 300, status, text: async () => JSON.stringify(body) });
             if (path === '/api/meta') return typeof state.meta.body === 'string' ? { ok: state.meta.status < 300, status: state.meta.status, text: async () => String(state.meta.body) } : answer(state.meta.status, state.meta.body);
             if (init.headers['Tynn-Version'] === undefined) return answer(426, { code: 'update_genie', message: 'This Genie is older than Tynn. Update Genie to keep using Tynn. Scripts: send a Tynn-Version header.', min_genie: '2.0.0-beta.66' });
-            if (init.headers['Tynn-Version'] !== '2026-12-01') return answer(400, { code: 'version', supported: ['2026-12-01'] });
+            if (init.headers['Tynn-Version'] !== '2026-12-31') return answer(400, { code: 'version', supported: ['2026-12-31'] });
             const bearer = init.headers.Authorization === `Bearer ${PAIRING_TOKEN}` && sessionLive;
             if (path === '/api/v1/me') {
                 if (init.credentials === 'include' && !sessionLive && jar.get('genie_token') === CODE) {
@@ -272,7 +274,7 @@ describe('TynnAccount speaks the dated contract', () => {
         expect(await account.projects()).toEqual([{ id: '42', name: 'Tynn.ai' }]);
         const tynnCalls = t.calls.filter((c) => c.path.startsWith('/api/v1/'));
         expect(tynnCalls.length).toBeGreaterThanOrEqual(2);
-        for (const c of tynnCalls) expect(c.headers['Tynn-Version']).toBe('2026-12-01');
+        for (const c of tynnCalls) expect(c.headers['Tynn-Version']).toBe('2026-12-31');
         expect(account.mismatch()).toBeNull();
     });
 
@@ -331,7 +333,7 @@ describe('TynnAccount speaks the dated contract', () => {
         expect(account.mismatch()).toMatch(new RegExp(`Genie could not check Tynn’s version.*${status}`));
         expect(account.mismatch()).not.toMatch(/older|newer|Update Genie|needs a matching/);
         // Asked again soon, not in minutes: "Check again" is on the screen.
-        t.state.meta = { status: 200, body: { current: '2026-12-01', versions: [{ date: '2026-12-01', sunset: null }] } };
+        t.state.meta = { status: 200, body: { current: '2026-12-31', versions: [{ date: '2026-12-31', sunset: null }] } };
         at += 20_000;
         expect(await account.projects()).toHaveLength(1);
         expect(account.mismatch()).toBeNull();
@@ -362,7 +364,7 @@ describe('TynnAccount speaks the dated contract', () => {
         await account.startSignIn();
         await account.signIn(CODE);
         expect(account.mismatch()).not.toBeNull();
-        t.state.meta = { status: 200, body: { current: '2026-12-01', versions: [{ date: '2026-12-01', sunset: null }], min_genie: '2.0.0-beta.66' } };
+        t.state.meta = { status: 200, body: { current: '2026-12-31', versions: [{ date: '2026-12-31', sunset: null }], min_genie: '2.0.0-beta.66' } };
         await account.recheck();
         expect(account.mismatch()).toBeNull();
         expect(await account.projects()).toHaveLength(1);

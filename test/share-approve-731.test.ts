@@ -80,7 +80,7 @@ function client(t: ClientTransport) {
 
 const WORKSPACE_GUEST: PreAuth = { label: 'wren', isOwner: false, workspaceId: 'tynn', readonly: false };
 const READONLY_HOST_GUEST: PreAuth = { label: 'wren', isOwner: false, workspaceId: null, readonly: true };
-const OWNER_OVER_RELAY: PreAuth = { label: 'studio', isOwner: true, workspaceId: null, readonly: false };
+const OWNER_OVER_RELAY: PreAuth = { label: 'studio', isOwner: true, station: 'ws_laptop', workspaceId: null, readonly: false };
 
 describe('RemoteHost — a share-link guest waits at the door for Allow (Tynn #731)', () => {
     let dir: string;

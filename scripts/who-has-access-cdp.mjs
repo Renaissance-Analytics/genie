@@ -64,7 +64,7 @@ function standIn(method, path, body) {
     const rest = path.startsWith(OWN) ? path.slice(OWN.length) : path.startsWith(OLDER) ? `/share-links${path.slice(OLDER.length)}` : null;
     if (rest === null) return null;
     const [, kind, id] = rest.split('/');
-    if (method === 'GET' && rest === '') return [200, { workstation: { id: HOST_WORKSTATION, name: 'Studio PC', is_local: true, status: tynn.status, role: 'pilot' }, manage_url: `https://tynn.ai/workstations/${HOST_WORKSTATION}?tab=access`, shares: tynn.shares, accepted_invites: tynn.invites, links: tynn.links.map(lasting) }];
+    if (method === 'GET' && rest === '') return [200, { workstation: { id: HOST_WORKSTATION, name: 'Studio PC', is_local: true, status: tynn.status }, manage_url: `https://tynn.ai/workstations/${HOST_WORKSTATION}?tab=access`, shares: tynn.shares, accepted_invites: tynn.invites, links: tynn.links.map(lasting) }];
     if (method === 'GET' && rest === '/share-links') return [200, { links: tynn.links.map(lasting) }];
     if (method === 'POST' && rest === '/share-links') {
         if (tynn.status === 'locked') return [409, { error: 'workstation_held', message: 'This machine is locked. Unlock it on tynn.ai first.' }];

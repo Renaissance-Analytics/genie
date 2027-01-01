@@ -1,5 +1,4 @@
 import type { AppSourceKind } from '../core/app-inbox.js';
-import type { TynnRole } from '../core/tynn-role.js';
 import type { AppInboxCardState } from '../renderer/components/AppInboxCard.js';
 import type { AppInboxDump } from './app-inbox-host.js';
 import type { LocalOwnerDeps } from './host-api.js';
@@ -69,8 +68,6 @@ export interface HostOwnerSources {
     readonly deviceLink: { call(owner: string, method: string, args: readonly unknown[]): Promise<unknown> };
     readonly tynn: {
         readonly account: () => { request: TynnRequest; host(): string; status(): { signedIn: boolean } } | null;
-        readonly role: () => TynnRole | null;
-        readonly readRole: () => Promise<void>;
         /** This launch's registration of this machine; null = not registered. */
         readonly registered: () => string | null;
         /** The identity genie-host stored for that Tynn. */
@@ -114,7 +111,6 @@ export function hostOwnerOps(sources: HostOwnerSources): HostOwnerOps {
         tynnNetwork: {
             hasAccount: () => tynn.account() !== null,
             signedIn: () => tynn.account()?.status().signedIn === true,
-            role: () => tynn.role(),
             host: () => tynn.account()?.host() ?? null,
             workstations: async () => {
                 const a = account();

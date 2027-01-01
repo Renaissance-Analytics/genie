@@ -80,8 +80,8 @@ export type ComplianceMethod = (typeof COMPLIANCE_METHODS)[number];
  * tool does; Tynn takes the machine from this Genie's pairing, so none of them names one (main/who-has-access.ts).
  */
 export const ACCESS_METHODS = ['access.read', 'access.newLink', 'access.endLink', 'access.takeAway',
-    // Lock it, narrow whom it lets in, take it off Tynn and put it back (Tynn #1293). There is no unlock and no way to widen: those are Tynn's.
-    'access.lockMachine', 'access.letIn', 'access.remove', 'access.addAgain'] as const;
+    // Lock it, take it off Tynn and put it back (Tynn #1293). There is no unlock: that is Tynn's.
+    'access.lockMachine', 'access.remove', 'access.addAgain'] as const;
 export type AccessMethod = (typeof ACCESS_METHODS)[number];
 
 /**
@@ -246,7 +246,7 @@ export const REMOTE_METHODS = [
     'crashReport.send',
     // A provider's program (Tynn #577; #897 2c-3): the .exe the owner picked on the host's disk for a batch-wrapped provider.
     'providers.chooseProgram',
-    // "Open a share link…" (Tynn #896, 2b-4): what a pasted link is, against the host's Tynn account and role.
+    // "Open a share link…" (Tynn #896, 2b-4): what a pasted link is, against the host's Tynn account.
     'tynnNetwork.classifyLink',
     'tynnNetwork.shares.list',
     'tynnNetwork.shares.mint',
@@ -651,7 +651,6 @@ const CAPABILITIES: Readonly<Record<RemoteMethod, RemoteCapability>> = {
     'access.endLink': 'local',
     'access.takeAway': 'local',
     'access.lockMachine': 'local',
-    'access.letIn': 'local',
     'access.remove': 'local',
     'access.addAgain': 'local',
 };
@@ -703,7 +702,8 @@ export interface PreAuth {
     readonly readonly: boolean;
     /**
      * WHICH OF THE OWNER'S WORKSTATIONS this is (P9): the grant's `src_ws`, Tynn's word from its device binding, set only on
-     * the owner's own grant. What a host takes agent mail by (core/cross-station.ts `deliveryAdmission`). Absent otherwise.
+     * the owner's own grant. What a host takes agent mail by (core/cross-station.ts `deliveryAdmission`), and what lets their
+     * registered computers in without asking (core/pair-confirm.ts `waitsForAllow`). Absent otherwise.
      */
     readonly station?: string;
     /** A mail grant (Tynn #426): the connection carries agent mail from `station` and nothing else, whatever its hello says. Never with `isOwner`. */
@@ -712,6 +712,8 @@ export interface PreAuth {
     readonly relationship?: string;
     /** WHICH PERSON a guest is (Tynn #1268): `guest-<hash>` of the account their grant names. Absent for the owner. */
     readonly guest?: string;
+    /** A guest who was given access, not one who holds a share link (Tynn #1117): what the card that asks about them says. */
+    readonly given?: true;
     /** Only with `kind: 'local'`: which window the door admitted. Absent = not known to be this machine's own (Tynn #578). */
     readonly window?: 'main' | 'remote';
 }
@@ -783,9 +785,10 @@ export type WireMessage =
     | { kind: 'refused'; reason: string; code?: RefusalCode; unlockAt?: string }
     /**
      * The PIN was right; the host's own screen is asking "Pair this device?" until `expiresAt` (q_8c07b142). `guest`: a
-     * share-link guest waits for the person there to let it in instead (Tynn #731).
+     * guest, or an own device that is not a registered computer, waits to be let in instead (Tynn #731, #1117). `nobodyThere`:
+     * a cloud workstation, and nobody who could answer is connected to it now.
      */
-    | { kind: 'pairing'; host: string; expiresAt: number; guest?: true }
+    | { kind: 'pairing'; host: string; expiresAt: number; guest?: true; nobodyThere?: true }
     | { kind: 'call'; id: number; method: RemoteMethod | ControlMethod; args: unknown[] }
     | { kind: 'result'; id: number; ok: true; value: unknown }
     /**
@@ -869,7 +872,7 @@ export function parseFrame<M extends string>(text: string, isMethodOf: (m: unkno
             return { ok: true, message: { kind: 'refused', reason: typeof raw.reason === 'string' ? raw.reason : 'refused', ...(raw.code === 'version' ? { code: 'version' as const } : raw.code === 'locked' ? { code: 'locked' as const, ...(webPage(raw.unlockAt) === null ? {} : { unlockAt: webPage(raw.unlockAt)! }) } : {}) } };
         case 'pairing':
             if (typeof raw.host !== 'string' || typeof raw.expiresAt !== 'number') return { ok: false, reason: 'a pairing frame needs host and expiresAt' };
-            return { ok: true, message: { kind: 'pairing', host: raw.host, expiresAt: raw.expiresAt, ...(raw.guest === true ? { guest: true as const } : {}) } };
+            return { ok: true, message: { kind: 'pairing', host: raw.host, expiresAt: raw.expiresAt, ...(raw.guest === true ? { guest: true as const } : {}), ...(raw.nobodyThere === true ? { nobodyThere: true as const } : {}) } };
         default:
             return { ok: false, reason: `unknown message kind "${String(kind)}"` };
     }

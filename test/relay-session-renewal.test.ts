@@ -34,7 +34,7 @@ const thumbprint = (jwk: { crv: string; kty: string; x: string }) =>
 function signGrant(claims: Record<string, unknown>): string {
     const b64 = (v: unknown) => Buffer.from(JSON.stringify(v)).toString('base64url');
     const head = b64({ alg: 'EdDSA', typ: 'wsgrant+jwt', kid: 'tynn-1' });
-    const body = b64({ aud: WS_ID, exp: Math.floor(Date.now() / 1000) + GRANT_TTL_S, sub: 'guest_1', name: 'Sam', aud_role: 'pilot', src: 'share', share_origin: 'link', cap: 'control', scope: ['workspace:tynn'], ...claims });
+    const body = b64({ aud: WS_ID, exp: Math.floor(Date.now() / 1000) + GRANT_TTL_S, sub: 'guest_1', name: 'Sam', src: 'share', share_origin: 'link', cap: 'control', scope: ['workspace:tynn'], ...claims });
     return `${head}.${body}.${sign(null, Buffer.from(`${head}.${body}`), tynnKey.privateKey).toString('base64url')}`;
 }
 
@@ -93,8 +93,6 @@ let relay: ReturnType<typeof fakeRelay>;
 let link: ReturnType<typeof relayHostLink>;
 let tynn: ReturnType<typeof fakeTynn>;
 let connections: ServerConnection[];
-/** Tynn's last word on this machine: it lets only its owner's machines and share links in (Tynn #1293). */
-let narrow = false;
 /** How often Tynn was asked whether a grant still holds. */
 let asked = 0;
 /** The contacts of this machine: relationship, and the workstation it is with (Tynn #1556). */
@@ -111,7 +109,6 @@ beforeEach(async () => {
     relay = fakeRelay(verifyHost);
     tynn = fakeTynn();
     connections = [];
-    narrow = false;
     asked = 0;
     contacts = [];
     silent = false;
@@ -123,7 +120,7 @@ beforeEach(async () => {
         hello: async () => buildTicketHostHello({ ticket: 'ticket-1', workstationId: WS_ID, fingerprint: hostFingerprint, sign: (d) => sign(null, d, hostKey.privateKey) }),
         fingerprint: hostFingerprint, sign: (d) => sign(null, d, hostKey.privateKey),
         signedInHere: () => 'user_1',
-        restrictedNow: () => narrow,
+       
         knowsContact: (relationship, station) => contacts.some(([r, w]) => r === relationship && w === station),
         validateGrant: async (token) => {
             const check = verifyMemberGrant(token, { keys: [tynnJwk], workstationId: WS_ID });
@@ -229,33 +226,23 @@ describe('a share-link session past its first grant (genie#1401)', () => {
     });
 });
 
-describe('a machine that now lets fewer people in (Tynn #1293)', () => {
-    const from = (over: Record<string, unknown>) => tynn.signs((pop) => ({ cnf: { jkt: thumbprint(pop) }, ...over }));
-    it.each<[string, Record<string, unknown>]>([
-        ['somebody whose access did not come by a share link', { share_origin: 'member' }],
-        ['somebody invited by email', { share_origin: 'invite' }],
-        ['the owner on a device that is not one of their machines', { sub: 'user_1', src: 'owner', share_origin: undefined, scope: ['host:all'] }],
-    ])('%s is cut off when it is looked at again, though Tynn still calls the grant active', async (_name, claims) => {
-        from(claims);
+describe('a grant that is renewed for the owner (Tynn #1117)', () => {
+    const owners = (src_ws?: string) => tynn.signs((pop) => ({ cnf: { jkt: thumbprint(pop) }, sub: 'user_1', src: 'owner', share_origin: undefined, scope: ['host:all'], ...(src_ws === undefined ? {} : { src_ws }) }));
+    const past = async () => { await vi.advanceTimersByTimeAsync(20 * 60_000); await settle(); };
+    it.each<[string, string | undefined, string | undefined, boolean]>([
+        ['one of their registered computers, still that one', 'ws_laptop', 'ws_laptop', true],
+        ['one of them that is no longer registered', 'ws_laptop', undefined, false],
+        ['one of them that is now another one', 'ws_laptop', 'ws_other', false],
+        ['a device that was let in by hand', undefined, undefined, true],
+        ['a device that was let in by hand and is registered since', undefined, 'ws_laptop', true],
+    ])('%s', async (_name, before, after, stays) => {
+        owners(before);
         const { transport } = await guest();
-        await link.revalidate(); await settle();
-        expect(transport.closedBecause()).toBeNull();
-        narrow = true;
-        await link.revalidate(); await settle();
-        expect(transport.closedBecause()).toMatch(/share link/);
-    });
-    it.each<[string, Record<string, unknown>]>([['a share link', {}], ['one of the owner’s machines', { sub: 'user_1', src: 'owner', src_ws: 'ws_laptop', share_origin: undefined, scope: ['host:all'] }]])('%s stays', async (_name, claims) => {
-        from(claims);
-        const { transport } = await guest();
-        narrow = true;
-        await link.revalidate(); await settle();
-        expect(transport.closedBecause()).toBeNull();
-    });
-    it('a grant signed just before is judged by what holds now', async () => {
-        from({ share_origin: 'member' });
-        narrow = true;
-        await expect(guest()).rejects.toThrow(/share link/);
-        expect(connections).toHaveLength(0);
+        expect(connections.at(-1)!.preAuth?.station).toBe(before);
+        owners(after);
+        await past();
+        if (stays) { expect(transport.closedBecause()).toBeNull(); expect(await stillConnected(transport)).toBe(true); }
+        else expect(transport.closedBecause()).toBe('grant renewal refused: it changes what this session may reach');
     });
 });
 

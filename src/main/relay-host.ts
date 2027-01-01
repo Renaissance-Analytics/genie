@@ -1,7 +1,6 @@
 import { createPublicKey, randomBytes, verify } from 'node:crypto';
 import { TYNN_SILENT } from '../core/relay-connect.js';
 import type { ServerConnection, ServerTransport } from '../core/remote-protocol.js';
-import { TYNN_ROLE_RESTRICTED } from '../core/tynn-role.js';
 import { acceptMember, E2E_HOST_WORDS, E2E_REST_TEXT_MAX_BYTES, RelayE2eError, type FrameCipher, type HostExchange } from './relay-e2e.js';
 import { guestOf, principalOf, type GrantCheck, type HostGrant, type KnowsContact } from './relay-grant.js';
 import { hostSiteStreams, type HostSites } from './relay-site.js';
@@ -48,8 +47,6 @@ export interface RelayHostLinkDeps {
     signedInHere(): string | null;
     /** Whether this workstation has that relationship, for mail of another person's workstation (Tynn #1556). Absent = it has none. */
     knowsContact?: KnowsContact | undefined;
-    /** This machine lets fewer people in than when a grant was signed (Tynn #1293): every session is judged by that, a live one too. */
-    restrictedNow?: (() => boolean) | undefined;
     popTimeoutMs?: number;
     /** Re-check every admitted grant this often; 0 = never (tests call `revalidate`). */
     revalidateMs?: number;
@@ -221,11 +218,8 @@ export function relayHostLink(deps: RelayHostLinkDeps): RelayHostLink {
         if (frame.channel === 'site') { if (frame.reqId) session.sites.receive(frame.reqId, frame); }
     };
 
-    /** A grant says what this machine was when Tynn signed it; whom it lets in now can only be fewer (Tynn #1293). */
-    const asNow = (grant: HostGrant): HostGrant => (deps.restrictedNow?.() === true ? { ...grant, audRole: TYNN_ROLE_RESTRICTED } : grant);
-
     const accept = (sid: string, grant: HostGrant, token: string, cipher: FrameCipher) => {
-        const who = principalOf(asNow(grant), deps.signedInHere(), deps.knowsContact);
+        const who = principalOf(grant, deps.signedInHere(), deps.knowsContact);
         if (!who.ok) {
             reject(sid, who.reason);
             return;
@@ -325,7 +319,7 @@ export function relayHostLink(deps: RelayHostLinkDeps): RelayHostLink {
             return;
         }
         // Who this would be, before any exchange: a grant this Genie cannot seat is refused in its own words.
-        const who = principalOf(asNow(grant), deps.signedInHere(), deps.knowsContact);
+        const who = principalOf(grant, deps.signedInHere(), deps.knowsContact);
         if (!who.ok) {
             reject(sid, who.reason);
             return;
@@ -397,7 +391,7 @@ export function relayHostLink(deps: RelayHostLinkDeps): RelayHostLink {
             // Its own grant may have ended it meanwhile: refused, expired, or not confirmed in time.
             if (state !== 'open' || sessions.get(sid) !== session || session.renewals !== mine) return;
         }
-        const refusal = !check.ok ? check.reason : renewalRefusal(asNow(session.grant), asNow(check.grant), deps.signedInHere(), deps.knowsContact);
+        const refusal = !check.ok ? check.reason : renewalRefusal(session.grant, check.grant, deps.signedInHere(), deps.knowsContact);
         if (refusal !== null || !check.ok) {
             reject(sid, !check.ok && check.refusedByTynn ? check.reason : `grant renewal refused: ${refusal ?? 'invalid'}`);
             return;
@@ -641,7 +635,7 @@ export function relayHostLink(deps: RelayHostLinkDeps): RelayHostLink {
 
     const judge = () => {
         for (const [sid, session] of [...sessions]) {
-            const who = principalOf(asNow(session.grant), deps.signedInHere(), deps.knowsContact);
+            const who = principalOf(session.grant, deps.signedInHere(), deps.knowsContact);
             if (!who.ok) reject(sid, who.reason);
         }
     };
@@ -656,7 +650,7 @@ export function relayHostLink(deps: RelayHostLinkDeps): RelayHostLink {
         const check = await ask(sid, session, strict);
         if (state !== 'open' || sessions.get(sid) !== session) return 'this connection has ended';
         const silent = !check.ok && check.unanswered === true;
-        const who = check.ok || silent ? principalOf(asNow(session.grant), deps.signedInHere(), deps.knowsContact) : null;
+        const who = check.ok || silent ? principalOf(session.grant, deps.signedInHere(), deps.knowsContact) : null;
         if (check.ok && who?.ok) return null;
         if (silent && who?.ok && !strict && Date.now() - session.confirmedAt < TYNN_SILENT_MS) return check.reason;
         const reason = who?.ok === false ? who.reason : check.ok ? 'grant revoked' : silent && !strict ? TYNN_SILENT : check.reason;
@@ -702,7 +696,9 @@ function renewalRefusal(current: HostGrant, next: HostGrant, signedInHere: strin
     const now = principalOf(next, signedInHere, knows);
     if (!now.ok) return now.reason;
     if (!was.ok || was.principal.isOwner !== now.principal.isOwner || was.principal.workspaceId !== now.principal.workspaceId || was.principal.readonly !== now.principal.readonly
-        || was.principal.mail !== now.principal.mail || (now.principal.mail === true && (was.principal.station !== now.principal.station || was.principal.relationship !== now.principal.relationship))) {
+        // One of their registered computers that is no longer one (or another one) was let in as that: it comes in anew.
+        || (was.principal.station !== undefined && was.principal.station !== now.principal.station)
+        || was.principal.mail !== now.principal.mail || (now.principal.mail === true && was.principal.relationship !== now.principal.relationship)) {
         return 'it changes what this session may reach';
     }
     return null;

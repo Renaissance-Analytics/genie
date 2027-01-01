@@ -1,0 +1,235 @@
+#!/usr/bin/env node
+/**
+ * Tynn #1117: who comes in to this computer, and who waits at its door. Real Genies over the relay, on a TEST MACHINE only.
+ *   node scripts/who-gets-in-cdp.mjs <out>
+ * One: a person's own computer with a workspace somebody works in. Another of their registered computers comes in without a question; a
+ * device of theirs that is not registered asks, and so does a person who was given access. Two people on its list are not let in yet:
+ * the amber words in the menus, on the page, and the small count where the menu is folded to its icons, wide and on a phone's width.
+ * Two (Linux, as those are): a cloud workstation with nobody sitting at it, its app ended and its host alone. Its owner's connected
+ * Genie lets somebody in, also when the owner comes after them; and with no owner connected the guest is told that, and nothing else.
+ * Every press is a real mouse press. WHO ANSWERS: the stand-in Tynn of two-genies-relay.mjs; the names are made up.
+ * `### who-gets-in <check>=PASS|FAIL`, then `### who-gets-in=`.
+ */
+import { copyFileSync, mkdirSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { click, gone, has, text, uncover } from './cdp-hands.mjs';
+import { closeWhatsNew } from './cdp-whats-new.mjs';
+import { SHOP, seedLivedIn } from './lived-in/world.mjs';
+import { HOST_WORKSTATION, MANAGED_WORKSTATION, twoGenies, until } from './two-genies-relay.mjs';
+
+const OUT = resolve(process.argv[2] ?? 'ci-out/who-gets-in');
+const failures = [];
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const say = (t) => console.log(`[${new Date().toISOString().slice(11, 19)}] ${t}`);
+const check = (ok, name, detail = '') => { console.log(`### who-gets-in ${name}=${ok ? 'PASS' : 'FAIL'}${detail === '' || detail === undefined ? '' : `  ${String(detail).slice(0, 480)}`}`); if (!ok) failures.push(name); return Boolean(ok); };
+mkdirSync(OUT, { recursive: true });
+
+let live = null;
+async function endAll(which) {
+    const g = live; live = null;
+    if (!g) return;
+    for (const s of [g.host, g.viewer, g.second].filter(Boolean)) {
+        if (failures.length > 0) { console.log(`--- ${which}: ${s.name}'s host log`); for (const l of s.log().split('\n').slice(-30)) console.log(l.slice(0, 260)); }
+        try { copyFileSync(join(s.genieHome, 'logs', 'genie-host.log'), join(OUT, `${which}-${s.name}-genie-host.log`)); } catch { /* said by what follows */ }
+    }
+    await g.end().then((ok) => check(ok, `z-${which}-everything-started-is-ended`), (e) => check(false, `z-${which}-the-end`, e.message));
+}
+const over = async () => {
+    await endAll('at-the-end');
+    console.log(`### who-gets-in=${failures.length ? `FAIL  failed: ${failures.join(', ')}` : 'PASS'}`);
+    process.exit(failures.length ? 1 : 0);
+};
+setTimeout(() => { check(false, 'the-18-min-cap'); void over(); }, 18 * 60_000).unref();
+
+// ── TYNN ──
+const at = (days) => new Date(Date.now() + days * 86_400_000).toISOString();
+const share = (id, grantee_name, grantee_email, capability, workspaces, days, held = null) => ({ id, grantee_name, grantee_email, capability, all_workspaces: workspaces === null, workspace_ids: workspaces ?? [], created_at: at(-days), held });
+const tynn = { shares: [
+    share('sh_mara', 'Mara Lindqvist', 'mara@example.com', 'control', null, 104), share('sh_tobias', 'Tobias Renner', 'tobias@example.com', 'control', [SHOP], 83, { since: at(-9) }),
+    share('sh_ines', 'Ines Okafor', 'ines@example.com', 'readonly', [SHOP], 82, { since: at(-9) }), share('sh_kim', 'Kim Aalto', 'kim@example.com', 'control', [SHOP], 12),
+] };
+const answers = (method, path, _body, side) => (side === 'host' && method === 'GET' && path === '/api/v1/this-workstation' ? [200, {
+    workstation: { id: HOST_WORKSTATION, name: 'Studio PC', is_local: true, status: 'active' }, manage_url: `https://tynn.ai/workstations/${HOST_WORKSTATION}?tab=access`, shares: tynn.shares, accepted_invites: [], links: [],
+}] : null);
+/** What a grant says of who comes. An older Tynn's value for the machine may still be in it, and decides nothing. */
+const OWN = { src: 'owner', share_origin: undefined, sub: 'user-host', name: 'Studio Person', cap: 'control', scope: ['host:all'] };
+const REGISTERED = { ...OWN, src_ws: 'ws_sample_viewer', aud_role: 'drone' }, UNREGISTERED = { ...OWN, aud_role: 'pilot' };
+const GIVEN = { src: 'share', share_origin: 'member', cap: 'control', scope: [`workspace:${SHOP}`], aud_role: 'pilot' };
+
+// ── A PERSON'S HANDS ──
+const CARD = '[data-pair-prompt]', ALLOW = '[data-action="allow-pair"]', DENY = '[data-action="deny-pair"]', WAITS = '[data-notice="reconnecting"]';
+const isIn = (p) => p.evaluate(() => window.genieTestRemote?.state()?.connected === true);
+const go = async (p, route) => { await p.evaluate((r) => { window.location.hash = r; return true; }, route); await sleep(400); };
+const act = (p, action) => p.evaluate((a) => (window.genieTest ?? window.genie).features.act(a).then(() => true, String), action);
+const theme = async (p, to) => { await act(p, { kind: 'settings.set', key: 'theme', value: to }); await until(() => p.evaluate((dark) => document.documentElement.classList.contains('dark') === dark, to === 'dark'), 10_000); };
+const shot = async (p, name, width = 1440) => { await closeWhatsNew((expression) => p.evaluate(expression)); await p.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: width - 4, y: 896, button: 'none' }); await sleep(600); await p.shot(join(OUT, `${name}.png`)); };
+const leave = async (p) => { await p.evaluate('setTimeout(() => window.close(), 50); true').catch(() => {}); p.close(); await sleep(2_500); };
+/** The sign on screen: its words or its number, and whether it is whole, inside the window and with nothing over it. */
+const signAt = (p, where) => p.evaluate((s) => {
+    const e = [...document.querySelectorAll(`${s} [data-not-let-in]`)].find((x) => x.getBoundingClientRect().width > 0);
+    if (!e) return null;
+    const b = e.getBoundingClientRect(), top = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2), named = e.closest('[aria-label]')?.getAttribute('aria-label') ?? null;
+    return { text: e.textContent, whole: e.scrollWidth <= e.clientWidth + 1 && b.left >= 0 && b.right <= innerWidth && top !== null && (e.contains(top) || top.contains(e)), named, at: [Math.round(b.left), Math.round(b.top)] };
+}, where);
+
+async function ownComputer() {
+    const env = {};
+    const g = live = await twoGenies({ out: OUT, say, tynn: answers, grant: REGISTERED, host: { env, seed: (d) => seedLivedIn({ root: dirname(d.home), home: d.home, genie: d.genieHome, env }) } });
+    g.state.local = true;
+    await g.host.start(); await g.viewer.start();
+    const mine = g.host.page;
+    await until(() => mine.evaluate(() => window.genieTest.snapshot().then((s) => s?.agents?.length > 10)), 60_000);
+    await act(mine, { kind: 'settings.set', key: 'do_not_disturb', value: true });
+
+    // ── AN OWN REGISTERED COMPUTER ──
+    await uncover(g.viewer);
+    let there = await g.dial();
+    let asked = false;
+    check(await until(async () => { asked ||= await mine.evaluate((s) => document.querySelector(s) !== null, CARD); return isIn(there); }, 60_000), '1-an-own-registered-computer-comes-in', await text(there, 'body'));
+    check(!asked && !(await mine.evaluate((s) => document.querySelector(s) !== null, CARD)), '1b-and-nobody-was-asked');
+    await uncover(g.viewer, there);
+    await shot(there, '01-own-registered-computer');
+    await leave(there);
+
+    // ── AN OWN DEVICE THAT IS NOT REGISTERED ──
+    g.state.grant = UNREGISTERED;
+    await uncover(g.viewer);
+    there = await g.dial();
+    await uncover(g.host);
+    check(await has(mine, CARD, 60_000), '2-an-own-device-that-is-not-registered-asks');
+    const own = await text(mine, CARD) ?? '';
+    check(/Let this device in\?/.test(own) && /signed in to Tynn as Studio Person and is not one of your registered computers/.test(own) && /Allow only if this is you/.test(own), '2b-the-card-says-what-it-is', own);
+    for (const to of ['dark', 'light']) { await theme(mine, to); await shot(mine, `02-own-device-asks-1440-${to}`); }
+    await mine.size(390, 844); await sleep(500);
+    await shot(mine, '02-own-device-asks-390-light', 390);
+    await theme(mine, 'dark'); await shot(mine, '02-own-device-asks-390-dark', 390);
+    await mine.size(1440, 900);
+    check(!(await isIn(there)) && /Waiting for .* to let you in/.test(await text(there, WAITS) ?? ''), '2c-it-is-not-in-and-says-that-it-waits', await text(there, WAITS));
+    await uncover(g.viewer, there); await shot(there, '03-the-device-waits'); await uncover(g.host);
+    check(await click(mine, ALLOW) && await until(() => isIn(there), 30_000), '2d-after-Allow-it-is-in');
+    check(await there.evaluate(() => window.genieTestRemote?.state()?.isOwner ?? null) !== false, '2e-with-its-owners-rights');
+    await leave(there);
+
+    // ── A PERSON WHO WAS GIVEN ACCESS ──
+    g.state.grant = GIVEN;
+    await uncover(g.viewer);
+    there = await g.dial();
+    await uncover(g.host);
+    check(await has(mine, CARD, 60_000), '3-a-person-given-access-asks');
+    const person = await text(mine, CARD) ?? '';
+    check(/Let Visiting Person in\?/.test(person) && /wants to connect to .*, with the access you gave\./.test(person) && /the riverside-print-works-storefront workspace/.test(person), '3b-the-card-says-who-and-what-they-reach', person);
+    await shot(mine, '04-a-person-asks');
+    check(!(await isIn(there)), '3c-they-are-not-in');
+    check(await click(mine, DENY) && await until(async () => /did not let you in/.test(await text(there, 'body') ?? ''), 30_000), '3d-after-Deny-they-are-told', await text(there, 'body'));
+    await uncover(g.viewer, there); await shot(there, '05-denied');
+    await leave(there);
+    await uncover(g.viewer);
+    there = await g.dial();
+    await uncover(g.host);
+    check(await has(mine, CARD, 60_000) && await click(mine, ALLOW) && await until(() => isIn(there), 30_000), '3e-asked-again-and-allowed-they-are-in');
+    await leave(there);
+
+    // ── TWO PEOPLE ARE NOT LET IN YET ── said without anybody having opened the page.
+    await go(mine, 'genie://dashboard');
+    check(await has(mine, '[data-nav="genie://settings"] [data-not-let-in]', 330_000), '4-the-menu-says-it-before-the-page-was-opened');
+    const SETTINGS = '[data-nav="genie://settings"]', NAV = '[data-settings-nav="access"]';
+    let sign = await signAt(mine, SETTINGS);
+    check(sign?.text === '2 not let in' && sign.whole, '4b-in-words-at-Settings', JSON.stringify(sign));
+    await go(mine, 'genie://settings/general'); await has(mine, NAV);
+    // The settings menu folds to its icons where the page is narrow, as it is beside the chat.
+    const menu = () => mine.evaluate(() => document.querySelector('[data-settings-menu]')?.getAttribute('data-settings-menu') ?? null);
+    sign = await signAt(mine, NAV);
+    check(await menu() === 'icons' && sign?.text === '2' && sign.whole && /2 not let in/.test(sign.named ?? ''), '4c-and-at-Who-has-access-folded-a-count', JSON.stringify(sign));
+    await mine.size(1920, 1000); await until(async () => await menu() === 'full', 10_000); await sleep(600);
+    sign = await signAt(mine, NAV);
+    check(await menu() === 'full' && sign?.text === '2 not let in' && sign.whole, '4c-and-in-words-where-the-menu-has-them', JSON.stringify(sign));
+    await shot(mine, '09-settings-menu-in-words-1920-dark', 1920);
+    await mine.size(1440, 900); await sleep(600);
+    await click(mine, NAV);
+    check(await has(mine, '[data-who-has-access="read"]', 30_000) && /2 people on this list are not let in yet/.test(await text(mine, '[data-access-waiting]') ?? ''), '4d-and-the-page', await text(mine, '[data-access-waiting]'));
+    const marked = await mine.evaluate(() => [...document.querySelectorAll('[data-access-not-let-in]')].map((e) => e.closest('[data-access-row]')?.getAttribute('data-access-id') ?? null));
+    check(JSON.stringify(marked) === JSON.stringify(['sh_tobias', 'sh_ines']), '4e-at-those-two-rows', JSON.stringify(marked));
+    check((await mine.evaluate(() => document.querySelector('[data-action="let-in-on-tynn"]')?.getAttribute('href'))) === `https://tynn.ai/workstations/${HOST_WORKSTATION}?tab=access`, '4f-and-leads-to-this-machine-on-tynn');
+    // Nothing runs in this workspace, so its agents stand under Stopped.
+    await go(mine, 'genie://dashboard');
+    check(await click(mine, '[data-dashboard-filter="stopped"]') && await has(mine, '[data-dashboard-list] [data-agent]', 10_000), '5-CONTROL-the-dashboard-shows-its-agents');
+    for (const [width, height] of [[1440, 900], [390, 844]]) {
+        await mine.size(width, height); await sleep(600);
+        for (const to of ['dark', 'light']) {
+            await theme(mine, to);
+            for (const [route, name] of [['genie://dashboard', '10-dashboard'], [`genie://workspace/${SHOP}`, '11-workspace'], ['genie://settings/general', '12-settings'], ['genie://settings/access', '13-who-has-access']]) {
+                await go(mine, route); await sleep(900);
+                await shot(mine, `${name}-${width}-${to}`, width);
+                const over = await mine.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+                check(over <= 0, `5-nothing-runs-out-${name}-${width}-${to}`, over);
+                if (name !== '13-who-has-access') continue;
+                // What to do about it is read in lines, not one word under the other.
+                const lines = await mine.evaluate(() => { const e = document.querySelector('[data-access-waiting-words]'); return e ? Math.round(e.getBoundingClientRect().height / parseFloat(getComputedStyle(e).lineHeight)) : null; });
+                check(lines !== null && lines <= (width === 390 ? 6 : 1), `5c-who-waits-is-read-in-lines-${width}-${to}`, lines);
+            }
+        }
+        if (width === 390) {
+            await go(mine, 'genie://dashboard');
+            const small = await signAt(mine, SETTINGS);
+            check(small?.text === '2' && small.whole && /2 not let in/.test(small.named ?? ''), '5b-folded-to-icons-a-count-and-its-words-for-a-reader', JSON.stringify(small));
+        }
+    }
+    await mine.size(1440, 900); await theme(mine, 'dark');
+
+    // Let in on tynn.ai: whoever comes back to this window sees it.
+    await go(mine, 'genie://settings/access'); await has(mine, '[data-access-waiting]');
+    tynn.shares = tynn.shares.map((s) => ({ ...s, held: null }));
+    await mine.evaluate(() => { window.dispatchEvent(new Event('focus')); return true; });
+    check(await gone(mine, '[data-access-waiting]', 20_000) && await gone(mine, '[data-not-let-in]', 20_000), '6-let-in-there-every-sign-goes-when-the-window-is-looked-at-again');
+    await shot(mine, '14-all-let-in');
+    await endAll('own');
+}
+
+async function cloudWorkstation() {
+    const g = live = await twoGenies({ out: OUT, say, grant: REGISTERED, second: { grant: { ...GIVEN, scope: ['workspace:sample'] } }, host: { managed: true } });
+    g.state.local = false;
+    await g.host.start(); await g.viewer.start(); await g.second.start();
+    check(await until(() => g.relay.hosts.has(MANAGED_WORKSTATION), 90_000) && !g.state.registered, '7-CONTROL-a-cloud-workstation-is-on-the-relay-and-registered-nothing');
+    check(await g.host.leave() && g.relay.hosts.has(MANAGED_WORKSTATION), '7b-CONTROL-its-app-is-ended-and-its-host-goes-on');
+
+    // ── NO OWNER IS CONNECTED ──
+    let guest = await g.dial(g.second);
+    check(await until(async () => /^No owner of .* is connected now\. Waiting for one to let you in/.test(await text(guest, WAITS) ?? ''), 60_000), '8-the-guest-is-told-that-no-owner-is-connected', await text(guest, WAITS));
+    await shot(guest, '20-no-owner-connected');
+
+    // ── THE OWNER COMES AFTER THEM ──
+    let owner = await g.dial();
+    check(await until(() => isIn(owner), 60_000), '8b-the-owner-comes-in-without-a-question', await text(owner, 'body'));
+    check(await has(owner, CARD, 20_000), '8c-and-sees-who-waits');
+    const card = await text(owner, CARD) ?? '';
+    check(/Let Second Person in\?/.test(card) && /wants to connect to .+, with the access you gave/.test(card) && !/this computer/.test(card), '8d-the-card-names-the-machine', card);
+    await shot(owner, '21-the-owner-is-asked-dark');
+    await owner.size(390, 844); await shot(owner, '21-the-owner-is-asked-390-dark', 390); await owner.size(1440, 900);
+    check(!(await isIn(guest)) && !(await guest.evaluate((s) => document.querySelector(s) !== null, CARD)), '8e-the-guest-is-not-in-and-sees-no-card');
+    check(await click(owner, ALLOW) && await until(() => isIn(guest), 30_000), '8f-the-owners-Allow-lets-them-in');
+    check(await gone(owner, CARD, 10_000), '8g-and-the-card-is-over');
+
+    // ── THE OWNER SAYS NO ──
+    await leave(guest);
+    guest = await g.dial(g.second);
+    check(await has(owner, CARD, 60_000) && /^Waiting for .* to let you in/.test(await text(guest, WAITS) ?? ''), '9-with-the-owner-there-the-guest-waits-for-them', await text(guest, WAITS));
+    check(await click(owner, DENY) && await until(async () => /did not let you in/.test(await text(guest, 'body') ?? ''), 30_000) && !(await isIn(guest)), '9b-Deny-keeps-them-out', await text(guest, 'body'));
+    await leave(guest);
+
+    // ── NOBODY COMES ──
+    await leave(owner); owner = null;
+    guest = await g.dial(g.second);
+    const began = Date.now();
+    check(await until(async () => /No owner of .* was connected to let you in\. Try again later\./.test(await text(guest, 'body') ?? ''), 180_000, 1_000), '10-nobody-came-and-they-are-told-that', `${Math.round((Date.now() - began) / 1000)} s | ${await text(guest, 'body')}`);
+    await shot(guest, '22-no-owner-came');
+    await endAll('cloud');
+}
+
+try {
+    await ownComputer();
+    if (process.platform === 'linux') await cloudWorkstation(); else say('a cloud workstation runs Linux: its part is checked there');
+} catch (error) {
+    check(false, 'the-row-ran-to-its-end', `${error.stack ?? error}`);
+    if (live) for (const s of [live.host, live.viewer, live.second].filter(Boolean)) await s.page?.shot(join(OUT, `99-at-the-failure-${s.name}.png`)).catch(() => {});
+}
+await over();

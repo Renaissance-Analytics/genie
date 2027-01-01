@@ -1,5 +1,3 @@
-import { tynnRoleOf, type TynnRole } from './tynn-role.js';
-
 /**
  * WHO HAS ACCESS TO THIS MACHINE (Tynn #1292; the owner, 2026-12-24: "a page in the Settings and only for the machine that genie
  * is installed on, not for managing all machines. That is in tynn only"). What Tynn says of the machine this Genie runs on:
@@ -16,6 +14,8 @@ export interface PersonWithAccess extends Reach {
     readonly email: string | null;
     readonly onlyLooks: boolean;
     readonly since: string | null;
+    /** On the list, and not let in yet: their access does not count until the owner lets them in, on Tynn (Tynn #1117). */
+    readonly notLetIn: boolean;
 }
 
 export interface LinkWithAccess extends Reach {
@@ -32,9 +32,6 @@ export interface MachineAccess {
     /** Tynn runs it (`true`), it is somebody's own computer (`false`), or Tynn did not say (`null`): then nothing is offered that only fits one. */
     readonly cloud: boolean | null;
     readonly held: 'locked' | 'suspended' | null;
-    readonly role: TynnRole | null;
-    /** Whether the person signed in has an authenticator app set up at Tynn; `null` when Tynn does not say. */
-    readonly authenticator: boolean | null;
     readonly people: readonly PersonWithAccess[];
     readonly links: readonly LinkWithAccess[];
 }
@@ -52,8 +49,7 @@ export type AccessReading =
     | { readonly state: 'links-only'; readonly tynnUrl: string; readonly links: readonly LinkWithAccess[] }
     | { readonly state: 'read'; readonly tynnUrl: string; readonly machine: MachineAccess };
 
-/** `at`: what of the dialog the refusal is about: the code typed there, or the authenticator app the owner has not set up. */
-export type AccessAnswer = { readonly ok: true } | { readonly ok: false; readonly reason: string; readonly at?: 'code' | 'authenticator' };
+export type AccessAnswer = { readonly ok: true } | { readonly ok: false; readonly reason: string };
 
 export interface NewLinkInput { readonly workspaceId: string | null; readonly capability: 'control' | 'readonly'; readonly expiresInDays: number }
 export type NewLinkAnswer = { readonly ok: true; readonly url: string; readonly link: LinkWithAccess } | { readonly ok: false; readonly reason: string };
@@ -66,8 +62,6 @@ export interface WhoHasAccessApi {
     takeAway(person: Pick<PersonWithAccess, 'id' | 'by'>): Promise<AccessAnswer>;
     /** Everybody is cut off, and only Tynn unlocks it. Never a cloud machine. */
     lock(): Promise<AccessAnswer>;
-    /** From now on only the owner's own machines and share links, with the owner's authenticator code of this moment. Only Tynn widens it again. */
-    letFewerIn(code: string): Promise<AccessAnswer>;
     remove(): Promise<AccessAnswer>;
     addAgain(): Promise<AccessAnswer>;
 }
@@ -82,7 +76,9 @@ const onlyLooks = (r: Row): boolean => r.capability === 'readonly';
 function personOf(raw: unknown, by: PersonWithAccess['by']): PersonWithAccess | null {
     const r = rowOf(raw), id = text(r?.id);
     if (!r || !id) return null;
-    return { id, by, name: by === 'share' ? text(r.grantee_name) : null, email: text(by === 'share' ? r.grantee_email : r.email), onlyLooks: onlyLooks(r), since: text(r.created_at), ...reachOf(r) };
+    return { id, by, name: by === 'share' ? text(r.grantee_name) : null, email: text(by === 'share' ? r.grantee_email : r.email), onlyLooks: onlyLooks(r), since: text(r.created_at),
+        // Said at all and not "no" is taken as held: nobody is said to come in who may not.
+        notLetIn: r.held !== undefined && r.held !== null && r.held !== false, ...reachOf(r) };
 }
 
 /** A link that opens nothing any more is not in the list of who has access. */
@@ -110,7 +106,7 @@ export function machineAccessOf(raw: unknown): MachineAccess | null {
     const r = rowOf(raw), w = rowOf(r?.workstation), name = text(w?.name);
     if (!r || !w || !name || !whole(r.shares) || !whole(r.accepted_invites) || !whole(r.links)) return null;
     return {
-        name, cloud: w.is_local === true ? false : w.is_local === false ? true : null, held: w.status === 'locked' || w.status === 'suspended' ? w.status : null, role: tynnRoleOf(w.role), authenticator: typeof r.two_factor === 'boolean' ? r.two_factor : null,
+        name, cloud: w.is_local === true ? false : w.is_local === false ? true : null, held: w.status === 'locked' || w.status === 'suspended' ? w.status : null,
         people: [...all(r.shares, (x) => personOf(x, 'share')), ...all(r.accepted_invites, (x) => personOf(x, 'invite'))],
         links: linksOf(r.links),
     };
@@ -123,12 +119,10 @@ export function tynnUrlOf(raw: unknown, host: string): string {
     try { return new URL(raw).origin === new URL(host).origin ? raw : list; } catch { return list; }
 }
 
-/** Where the person sets up an authenticator app: on the Tynn this machine is managed on. */
-export function authenticatorUrl(tynnUrl: string): string {
-    try { return `${new URL(tynnUrl).origin}/account/security`; } catch { return tynnUrl; }
-}
-
 export const nameOfPerson = (p: PersonWithAccess): string => p.name ?? p.email ?? 'Somebody Tynn does not name';
+
+/** How many on a list are not let in yet, as the signs that lead to it say it. */
+export const notLetInWords = (count: number): string => `${count} not let in`;
 
 /** The line under a person's name: only what Tynn knows. `since` is the day in words, which the window makes (renderer/day.ts). */
 export function personWords(p: PersonWithAccess, since: string): string {

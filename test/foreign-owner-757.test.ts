@@ -37,7 +37,7 @@ const thumbprint = (jwk: { crv: string; kty: string; x: string }) =>
 function mintGrant(claims: Record<string, unknown>, key: KeyObject = tynnKey.privateKey): string {
     const b64 = (v: unknown) => Buffer.from(JSON.stringify(v)).toString('base64url');
     const head = b64({ alg: 'EdDSA', typ: 'wsgrant+jwt', kid: 'tynn-1' });
-    const body = b64({ aud: WS_ID, exp: Math.floor(Date.now() / 1000) + 300, jti: 'g1', sub: VISITOR, name: 'Visitor', aud_role: 'pilot', cap: 'control', scope: ['host:all'], ...claims });
+    const body = b64({ aud: WS_ID, exp: Math.floor(Date.now() / 1000) + 300, jti: 'g1', sub: VISITOR, name: 'Visitor', cap: 'control', scope: ['host:all'], ...claims });
     return `${head}.${body}.${sign(null, Buffer.from(`${head}.${body}`), key).toString('base64url')}`;
 }
 
@@ -60,11 +60,12 @@ describe('principalOf: owner only when the grant is for the account signed in he
         expect(principalOf(checked({ src: 'owner', sub: HOST_ACCOUNT }), null)).toMatchObject({ ok: true, principal: { isOwner: false } });
     });
 
-    it('a DRONE refuses a Tynn "owner" from a paired machine whose account is not the one signed in here', () => {
-        const r = principalOf(checked({ src: 'owner', src_ws: 'ws_other', aud_role: 'drone', sub: VISITOR }), HOST_ACCOUNT);
-        expect(r.ok).toBe(false);
-        // CONTROL: the same grant for this machine's own account is admitted.
-        expect(principalOf(checked({ src: 'owner', src_ws: 'ws_other', aud_role: 'drone', sub: HOST_ACCOUNT }), HOST_ACCOUNT)).toMatchObject({ ok: true, principal: { isOwner: true } });
+    it('a Tynn "owner" from a registered computer of somebody else is not taken for one of the computers here', () => {
+        const r = principalOf(checked({ src: 'owner', src_ws: 'ws_other', sub: VISITOR }), HOST_ACCOUNT);
+        expect(r).toMatchObject({ ok: true, principal: { isOwner: false, given: true } });
+        expect(r.ok && r.principal.station).toBeUndefined();
+        // CONTROL: the same grant for this machine's own account is its owner's computer.
+        expect(principalOf(checked({ src: 'owner', src_ws: 'ws_other', sub: HOST_ACCOUNT }), HOST_ACCOUNT)).toMatchObject({ ok: true, principal: { isOwner: true, station: 'ws_other' } });
     });
 });
 

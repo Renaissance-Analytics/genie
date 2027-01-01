@@ -24,7 +24,7 @@ export async function releaseDecisionGate(ports: TynnBoardPorts | null, projectI
 /** The versions a tag can release: those still to be released, the one in flight first (Tynn's order within a state). */
 const OFFERED = ['active', 'review', 'accepted', 'draft'] as const;
 
-/** Tynn's release list (REST 2026-12-01 `release.list`): `{data: [{id, number, title, status, release_kind, …}]}`. */
+/** Tynn's release list (REST `release.list`): `{data: [{id, number, title, status, release_kind, …}]}`. */
 export function releaseListPath(projectId: string): string {
     return `/api/v1/projects/${encodeURIComponent(projectId)}/releases`;
 }

@@ -1,3 +1,4 @@
+import type { PreAuth } from './remote-protocol.js';
 import { PIN_TTL_MS } from './remote.js';
 
 /**
@@ -32,22 +33,37 @@ export interface PairRequest {
     readonly raisedAt: number;
     readonly expiresAt: number;
     /**
-     * A SHARE-LINK GUEST asking to come in (Tynn #731), not a device pairing: what its grant would reach. Absent on a
+     * A GUEST asking to come in (Tynn #731), not a device pairing: what its grant would reach. Absent on a
      * pairing. Nothing of the connection gets through until Allow.
      */
     readonly guest?: GuestReach;
+    /** An own device of the person here that is not one of their registered computers (Tynn #1117): full control after Allow. */
+    readonly own?: true;
 }
 
 /** What a guest's grant reaches: one workspace (its folder's name) or the whole machine (`null`), and whether read-only. */
 export interface GuestReach {
     readonly workspace: string | null;
     readonly readonly: boolean;
+    /** They were given access; absent = they opened a share link. */
+    readonly given?: true;
+}
+
+/**
+ * WHO WAITS FOR ALLOW (Tynn #1117), of those who came through Tynn: everybody but the owner's own registered computers. A
+ * connection that brings agent mail only has nothing to be let in to.
+ */
+export function waitsForAllow(who: Pick<PreAuth, 'isOwner' | 'station' | 'mail'>): boolean {
+    return who.mail !== true && !(who.isOwner && typeof who.station === 'string' && who.station !== '');
 }
 
 /** What the RemoteHost needs of the confirm: ask, and withdraw the question if the device leaves. */
 export interface PairConfirm {
-    ask(input: { label: string; from: string; replaces?: { id: string; label: string } | null; guest?: GuestReach }): { id: string; expiresAt: number; answer: Promise<PairAnswer> };
+    ask(input: { label: string; from: string; replaces?: { id: string; label: string } | null; guest?: GuestReach; own?: true }): { id: string; expiresAt: number; answer: Promise<PairAnswer> };
     cancel(id: string): void;
+    /** The owner's Allow or Deny from their own connected Genie, where nobody sits at this machine; absent = it cannot be given that way. */
+    answer?(id: string, allow: boolean): { ok: true } | { ok: false; reason: string };
+    requests?(): readonly PairRequest[];
 }
 
 const NOT_WAITING = 'that pairing request is no longer waiting — it was answered, it timed out, or the device went away';
@@ -81,10 +97,10 @@ export class PairApprovals implements PairConfirm {
         this.#ttlMs = deps.ttlMs ?? PAIR_CONFIRM_MS;
     }
 
-    ask(input: { label: string; from: string; replaces?: { id: string; label: string } | null; guest?: GuestReach }): { id: string; expiresAt: number; answer: Promise<PairAnswer> } {
+    ask(input: { label: string; from: string; replaces?: { id: string; label: string } | null; guest?: GuestReach; own?: true }): { id: string; expiresAt: number; answer: Promise<PairAnswer> } {
         const id = `pair_${++this.#next}_${this.#now().toString(36)}`;
         const raisedAt = this.#now();
-        const request: PairRequest = { id, label: input.label, from: input.from, host: this.#host, replaces: input.replaces ?? null, raisedAt, expiresAt: raisedAt + this.#ttlMs, ...(input.guest ? { guest: input.guest } : {}) };
+        const request: PairRequest = { id, label: input.label, from: input.from, host: this.#host, replaces: input.replaces ?? null, raisedAt, expiresAt: raisedAt + this.#ttlMs, ...(input.guest ? { guest: input.guest } : {}), ...(input.own ? { own: true as const } : {}) };
         let settle: (answer: PairAnswer) => void = () => {};
         const answer = new Promise<PairAnswer>((resolve) => { settle = resolve; });
         const stopTimer = this.#schedule(this.#ttlMs, () => this.#end(id, 'timeout'));
@@ -93,7 +109,7 @@ export class PairApprovals implements PairConfirm {
         return { id, expiresAt: request.expiresAt, answer };
     }
 
-    /** The person's Allow (`true`) or Deny (`false`), from this machine's own window. */
+    /** The person's Allow (`true`) or Deny (`false`). Who may give it, the callers decide: this machine's own window, or remote-host.ts. */
     answer(id: string, allow: boolean): { ok: true } | { ok: false; reason: string } {
         const p = this.#pending.get(id);
         if (!p || this.#now() >= p.request.expiresAt) {
@@ -132,20 +148,24 @@ export class PairApprovals implements PairConfirm {
     }
 }
 
-/** What the guest is told when it was not let in (Tynn #731). */
-export function guestRefusal(answer: Exclude<PairAnswer, 'allow'>, host: string): string {
+/** What the guest is told when it was not let in (Tynn #731). `nobodyThere`: nobody who could have answered was connected (a cloud workstation). */
+export function guestRefusal(answer: Exclude<PairAnswer, 'allow'>, host: string, nobodyThere = false): string {
+    if (answer === 'timeout' && nobodyThere) return `No owner of ${host} was connected to let you in. Try again later.`;
     if (answer === 'timeout') return `Nobody on ${host} answered within ${Math.round(PAIR_CONFIRM_MS / 60_000)} minutes. Try again.`;
     return `${host} did not let you in.`;
 }
 
 /** The desktop notification for a guest asking to come in (Tynn #731): the window may be hidden, and the ask lapses. */
 export function guestAskNotice(request: PairRequest): { title: string; body: string } {
-    return { title: `${request.label} wants to connect to ${request.host}`, body: `Allow or Deny in Genie within ${Math.round((request.expiresAt - request.raisedAt) / 60_000)} minutes.` };
+    return { title: request.own ? `A device of yours wants to connect to ${request.host}` : `${request.label} wants to connect to ${request.host}`, body: `Allow or Deny in Genie within ${Math.round((request.expiresAt - request.raisedAt) / 60_000)} minutes.` };
 }
+
+/** Somebody who came through Tynn and waits to be let in, not a device that is being paired. */
+export const asksToComeIn = (r: PairRequest): boolean => r.guest !== undefined || r.own === true;
 
 /** The guest requests not seen before, each once; `seen` keeps only what is still waiting (Tynn #731). */
 export function newGuestAsks(seen: Set<string>, requests: readonly PairRequest[]): PairRequest[] {
-    const guests = requests.filter((r) => r.guest !== undefined);
+    const guests = requests.filter(asksToComeIn);
     const live = new Set(guests.map((r) => r.id));
     for (const id of [...seen]) if (!live.has(id)) seen.delete(id);
     const fresh = guests.filter((r) => !seen.has(r.id));

@@ -166,7 +166,7 @@ function serve(api: HostApi) {
     /** A window driving this machine from another computer. */
     const remote = async () => {
         const pair = inMemoryPair();
-        accept({ ...pair.server, remoteAddress: 'relay:x', preAuth: { label: 'laptop', isOwner: true, workspaceId: null, readonly: false } });
+        accept({ ...pair.server, remoteAddress: 'relay:x', preAuth: { label: 'laptop', isOwner: true, station: 'ws_laptop', workspaceId: null, readonly: false } });
         const client = connectRemote(pair.client, { kind: 'relay' }, 'laptop');
         closers.push(() => client.close());
         expect(await client.ready).toEqual({ ok: true });
@@ -195,7 +195,7 @@ function serve(api: HostApi) {
     /** A client that writes its own frames: what a forged or buggy one could send. */
     const raw = async () => {
         const pair = inMemoryPair();
-        accept({ ...pair.server, remoteAddress: 'relay:raw', preAuth: { label: 'raw', isOwner: true, workspaceId: null, readonly: false } });
+        accept({ ...pair.server, remoteAddress: 'relay:raw', preAuth: { label: 'raw', isOwner: true, station: 'ws_laptop', workspaceId: null, readonly: false } });
         const heard: WireMessage[] = [];
         pair.client.onMessage((text) => { const r = parseMessage(text); if (r.ok) heard.push(r.message); });
         let n = 0;
