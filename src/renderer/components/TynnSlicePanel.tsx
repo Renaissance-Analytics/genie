@@ -23,6 +23,8 @@ export interface TynnSlicePanelProps {
     readonly onLoadReleases?: (() => void) | undefined;
     readonly onAction: (input: BoardActionInput) => void;
     readonly onClose: () => void;
+    /** The board this Slice is open on is one the person may only read. */
+    readonly readOnly?: boolean | undefined;
 }
 
 const lines = (text: string) => text.split('\n').map((l) => l.trim()).filter((l) => l !== '');
@@ -64,7 +66,7 @@ function Refusal({ op }: { op: BoardOp }) {
 }
 
 /** The review: Tynn's checklist, what is missing, and Accept / Reject as the person — or why this person may not. */
-function Review({ detail, op, onAction }: { detail: BoardDetail; op: BoardOp | null; onAction: TynnSlicePanelProps['onAction'] }) {
+function Review({ detail, op, onAction, readOnly }: { detail: BoardDetail; op: BoardOp | null; onAction: TynnSlicePanelProps['onAction']; readOnly: boolean }) {
     const [rejecting, setRejecting] = useState(false);
     const form = useFormHere('reject-slice', detail.id);
     const [reason, setReason] = form.field('reason', ''), [changes, setChanges] = form.field('changes', false);
@@ -85,7 +87,7 @@ function Review({ detail, op, onAction }: { detail: BoardDetail; op: BoardOp | n
             {a.missing.length > 0 ? (
                 <p data-tynn-missing="" className="text-[11px] text-[var(--warning)]">Missing: {a.missing.join('; ')}</p>
             ) : null}
-            {!a.canReview ? (
+            {readOnly ? null : !a.canReview ? (
                 <p data-tynn-review-problem="" className="rounded bg-[var(--bg-2)] px-2 py-1 text-[12px] text-[var(--fg-2)]">{a.reviewProblem ?? 'Tynn does not let you review this Slice.'}</p>
             ) : (
                 <>
@@ -248,7 +250,7 @@ const TASK_LOOK: Readonly<Record<string, { icon: string; word: string }>> = {
 type Task = BoardDetail['tasks'][number];
 
 /** One task: its number, title and status, the steps its status offers, and an in-place edit of its title. */
-function TaskRow({ task, op, onAction }: { task: Task; op: BoardOp | null; onAction: TynnSlicePanelProps['onAction'] }) {
+function TaskRow({ task, op, onAction, readOnly }: { task: Task; op: BoardOp | null; onAction: TynnSlicePanelProps['onAction']; readOnly: boolean }) {
     const [editing, setEditing] = useState(false);
     const form = useFormHere('edit-task', task.id);
     const over = useKeptOver(form, 'title', task.title), { value: title, put: setTitle } = over;
@@ -258,7 +260,7 @@ function TaskRow({ task, op, onAction }: { task: Task; op: BoardOp | null; onAct
     useEffect(() => { if (sent.current && phase === 'done') { sent.current = false; setEditing(false); } }, [phase]);
     return (
         <li data-tynn-task={task.id} data-status={task.status} className="flex flex-col gap-1 rounded border border-[var(--border-1)] px-2 py-1 text-[12px]">
-            {editing ? (
+            {editing && !readOnly ? (
                 <form className="flex flex-wrap items-center gap-1" onSubmit={(e) => {
                     e.preventDefault();
                     if (busy || title.trim() === '' || title.trim() === task.title) return;
@@ -275,10 +277,10 @@ function TaskRow({ task, op, onAction }: { task: Task; op: BoardOp | null; onAct
                     {task.number ? <span className="font-mono text-[11px] text-[var(--fg-3)]">{task.number}</span> : null}
                     <span className="min-w-0 flex-1 text-[var(--fg-1)]">{task.title}</span>
                     <span className="text-[11px] text-[var(--fg-3)]">{task.status}</span>
-                    <WordButton icon="pencil" label={`Edit task ${task.title}`} onClick={() => setEditing(true)} data={{ 'data-tynn-task-edit': '' }} />
+                    {!readOnly ? <WordButton icon="pencil" label={`Edit task ${task.title}`} onClick={() => setEditing(true)} data={{ 'data-tynn-task-edit': '' }} /> : null}
                 </div>
             )}
-            {taskSteps(task.status).length > 0 ? (
+            {!readOnly && taskSteps(task.status).length > 0 ? (
                 <div className="flex flex-wrap items-center gap-1">
                     {taskSteps(task.status).map((verb) => {
                         const look = TASK_LOOK[verb] ?? { icon: 'arrow-right', word: verb };
@@ -291,7 +293,7 @@ function TaskRow({ task, op, onAction }: { task: Task; op: BoardOp | null; onAct
 }
 
 /** The Slice's tasks, each steppable and editable, and Add task (a title and a description, on this Slice). */
-function Tasks({ detail, op, onAction }: { detail: BoardDetail; op: BoardOp | null; onAction: TynnSlicePanelProps['onAction'] }) {
+function Tasks({ detail, op, onAction, readOnly }: { detail: BoardDetail; op: BoardOp | null; onAction: TynnSlicePanelProps['onAction']; readOnly: boolean }) {
     const [adding, setAdding] = useState(false);
     const form = useFormHere('add-task', detail.id);
     const [title, setTitle] = form.field('title', ''), [description, setDescription] = form.field('description', '');
@@ -299,8 +301,8 @@ function Tasks({ detail, op, onAction }: { detail: BoardDetail; op: BoardOp | nu
     const busy = mine?.phase === 'running';
     return (
         <Section title="Tasks">
-            <ul className="flex flex-col gap-1">{detail.tasks.map((t) => <TaskRow key={t.id} task={t} op={op} onAction={onAction} />)}</ul>
-            {adding ? (
+            <ul className="flex flex-col gap-1">{detail.tasks.map((t) => <TaskRow key={t.id} task={t} op={op} onAction={onAction} readOnly={readOnly} />)}</ul>
+            {readOnly ? null : adding ? (
                 <form data-tynn-task-form="" className="flex flex-col gap-1.5 rounded-md border border-[var(--border-1)] p-2"
                     onSubmit={(e) => {
                         e.preventDefault();
@@ -323,8 +325,8 @@ function Tasks({ detail, op, onAction }: { detail: BoardDetail; op: BoardOp | nu
 }
 
 /**
- * Deleting a proposed Slice (the contract's delete-proposed): asked once, in place, since it cannot be undone. Tynn
- * deletes only a proposed Slice with no history; anything else comes back as its refusal, naming cancel or abandon.
+ * Deleting a proposed Slice (the contract's delete-proposed): asked once, in place. Tynn puts it in the Archive, where it
+ * can be restored (Tynn #1149), and the words say so. It deletes only a proposed Slice with no history; anything else comes back as its refusal, naming cancel or abandon.
  */
 function DeleteConfirm({ detail, op, onAction, onClose }: { detail: BoardDetail; op: BoardOp | null; onAction: (input: BoardActionInput) => void; onClose: () => void }) {
     const mine = opFor(op, 'slice.delete');
@@ -332,7 +334,7 @@ function DeleteConfirm({ detail, op, onAction, onClose }: { detail: BoardDetail;
     return (
         <div data-tynn-delete-confirm="" role="alertdialog" aria-label="Delete this proposed Slice"
             className="flex flex-col gap-2 rounded-md border border-[color-mix(in_srgb,var(--danger,#ef4444)_45%,transparent)] bg-[color-mix(in_srgb,var(--danger,#ef4444)_8%,transparent)] p-2 text-[12px] text-[var(--fg-1)]">
-            <p>Delete <span className="font-medium">{detail.title}</span>? This cannot be undone. A Slice with any history is cancelled instead.</p>
+            <p>Delete <span className="font-medium">{detail.title}</span>? It goes to the Archive on tynn.ai, where it can be restored. A Slice with history can&apos;t be deleted; cancel it instead.</p>
             <div className="flex items-center gap-1.5">
                 <WordButton icon="trash-2" label="Yes, delete this Slice" word="Delete" tone="danger" disabled={busy}
                     onClick={() => onAction({ action: 'slice.delete', ids: { sliceId: detail.id } })} data={{ 'data-tynn-delete-yes': '' }} />
@@ -343,8 +345,11 @@ function DeleteConfirm({ detail, op, onAction, onClose }: { detail: BoardDetail;
     );
 }
 
-export function TynnSlicePanel({ detail, op = null, releases, onLoadReleases, onAction, onClose }: TynnSlicePanelProps) {
-    const [form, setForm] = useState<'edit' | 'move' | 'delete' | null>(null);
+export function TynnSlicePanel({ detail, op = null, releases, onLoadReleases, onAction, onClose, readOnly: boardReadOnly = false }: TynnSlicePanelProps) {
+    const [formOpen, setForm] = useState<'edit' | 'move' | 'delete' | null>(null);
+    // A person who may only read sees no button here that changes something, and no form for one (Tynn #1816).
+    const readOnly = boardReadOnly || detail.readOnly;
+    const form = readOnly ? null : formOpen;
     const current = op ?? null;
     const refused = current && current.phase === 'failed' && current.refusal !== undefined ? current : null;
     // Tynn refused the delete (the Slice has history): the confirm closes and its refusal stands in its place. Delete is
@@ -366,9 +371,9 @@ export function TynnSlicePanel({ detail, op = null, releases, onLoadReleases, on
             </div>
             <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--fg-3)]">
                 <span data-tynn-detail-state={detail.state} className="rounded bg-[var(--bg-2)] px-1.5 py-0.5">{detail.stateLabel}</span>
-                <WordButton icon="pencil" label="Edit this Slice" word="Edit" onClick={() => setForm(form === 'edit' ? null : 'edit')} data={{ 'data-tynn-slice-edit': '' }} />
-                <WordButton icon="arrow-right-left" label="Move to another release" word="Move" onClick={() => { setForm(form === 'move' ? null : 'move'); onLoadReleases?.(); }} data={{ 'data-tynn-slice-move': '' }} />
-                {detail.state === 'proposed' && !deleteRefused ? (
+                {!readOnly ? <WordButton icon="pencil" label="Edit this Slice" word="Edit" onClick={() => setForm(form === 'edit' ? null : 'edit')} data={{ 'data-tynn-slice-edit': '' }} /> : null}
+                {!readOnly ? <WordButton icon="arrow-right-left" label="Move to another release" word="Move" onClick={() => { setForm(form === 'move' ? null : 'move'); onLoadReleases?.(); }} data={{ 'data-tynn-slice-move': '' }} /> : null}
+                {!readOnly && detail.state === 'proposed' && !deleteRefused ? (
                     <span className="ml-auto">
                         <WordButton icon="trash-2" label="Delete this proposed Slice" word="Delete" tone="danger" onClick={() => setForm(form === 'delete' ? null : 'delete')} data={{ 'data-tynn-slice-delete': '' }} />
                     </span>
@@ -378,7 +383,7 @@ export function TynnSlicePanel({ detail, op = null, releases, onLoadReleases, on
             {form === 'delete' && !deleteRefused ? <DeleteConfirm detail={detail} op={current} onAction={onAction} onClose={() => setForm(null)} /> : null}
             {form === 'move' ? <MoveForm detail={detail} op={current} releases={releases} onAction={onAction} onClose={() => setForm(null)} /> : null}
             {refused ? <Refusal op={refused} /> : null}
-            {detail.acceptance.open ? <Review detail={detail} op={current} onAction={onAction} /> : null}
+            {detail.acceptance.open ? <Review detail={detail} op={current} onAction={onAction} readOnly={readOnly} /> : null}
             {detail.description !== '' && form !== 'edit' ? <p className="whitespace-pre-wrap text-[12px] text-[var(--fg-1)]">{detail.description}</p> : null}
             {detail.acceptanceCriteria.length > 0 && form !== 'edit' ? (
                 <Section title="Acceptance criteria">
@@ -388,7 +393,7 @@ export function TynnSlicePanel({ detail, op = null, releases, onLoadReleases, on
                 </Section>
             ) : null}
             <EvidenceList detail={detail} />
-            <Tasks detail={detail} op={current} onAction={onAction} />
+            <Tasks detail={detail} op={current} onAction={onAction} readOnly={readOnly} />
             <Runs detail={detail} />
             <History detail={detail} />
         </aside>

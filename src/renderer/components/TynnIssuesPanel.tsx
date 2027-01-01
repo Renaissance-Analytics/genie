@@ -328,6 +328,14 @@ function IssueForm({ view, issue, op, triaging, onTriaging, onAction, onClose, o
     const busy = op?.phase === 'running';
     const triage = issue !== null ? triageActionsOf(view, issue) : [];
     const deletable = issue !== null && mayDelete(view, issue);
+    // The delete question takes the focus, on Keep; kept, the focus goes back to Delete (Tynn #1816).
+    const [asking, setAsking] = useState(false);
+    const question = useRef<HTMLDivElement>(null), danger = useRef<HTMLSpanElement>(null), wasKept = useRef(false);
+    const keep = () => { wasKept.current = true; setAsking(false); };
+    useEffect(() => {
+        if (asking) question.current?.querySelector<HTMLElement>('[data-issue-delete-keep]')?.focus({ preventScroll: true });
+        else if (wasKept.current) { wasKept.current = false; danger.current?.querySelector<HTMLElement>('button')?.focus({ preventScroll: true }); }
+    }, [asking]);
     const maySave = isNew || view.canTriage;
     const set = <K extends keyof FormValue>(key: K, value: FormValue[K]) => over(key).put(value);
     const save = (e?: FormEvent) => {
@@ -390,12 +398,24 @@ function IssueForm({ view, issue, op, triaging, onTriaging, onAction, onClose, o
                             />
                         </span>
                     ) : null}
-                    {deletable && id !== null ? (
-                        <span data-issue-danger="" className="ml-auto">
-                            <IconButton icon="trash-2" label="Delete this issue" tone="danger" disabled={busy} onClick={() => onAction({ action: 'issue.delete', issueId: id })} data={{ 'data-issue-action': 'delete' }} />
+                    {deletable && id !== null && !asking ? (
+                        <span ref={danger} data-issue-danger="" className="ml-auto">
+                            <IconButton icon="trash-2" label="Delete this issue" tone="danger" disabled={busy} onClick={() => setAsking(true)} data={{ 'data-issue-action': 'delete' }} />
                         </span>
                     ) : null}
                 </div>
+                {deletable && id !== null && asking ? (
+                    // Asked once, in place. Tynn keeps no deleted issue, so the words say it is for good (Tynn #1816).
+                    <div ref={question} data-issue-delete-confirm="" role="alertdialog" aria-label="Delete this issue for good"
+                        onKeyDown={(e) => { if (e.key !== 'Escape' || busy) return; e.preventDefault(); e.stopPropagation(); keep(); }}
+                        className="flex flex-col gap-2 rounded-md border border-[color-mix(in_srgb,var(--danger,#ef4444)_45%,transparent)] bg-[color-mix(in_srgb,var(--danger,#ef4444)_8%,transparent)] p-2 text-[12px] text-[var(--fg-1)]">
+                        <p>Delete <span className="font-medium">{issue.title}</span> for good? Tynn cannot restore an issue.</p>
+                        <div className="flex items-center gap-1.5">
+                            <IconButton icon="trash-2" label="Yes, delete this issue for good" word="Delete" tone="danger" disabled={busy} onClick={() => onAction({ action: 'issue.delete', issueId: id })} data={{ 'data-issue-delete-yes': '' }} />
+                            <IconButton icon="x" label="Keep this issue" word="Keep" disabled={busy} onClick={keep} data={{ 'data-issue-delete-keep': '' }} />
+                        </div>
+                    </div>
+                ) : null}
             </form>
         </aside>
     );

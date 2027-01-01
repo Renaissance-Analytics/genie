@@ -370,10 +370,10 @@ const FAILED_RUN_STDERR = 12;
 const FAILED_RUN_MAX = 3000;
 
 /** The one ledger line a failed run leaves: what failed, how the process ended, and the provider's last words. */
-export function failedRunText(failure: string, code: number | null, signal: string | null, stderr: readonly string[]): string {
+export function failedRunText(failure: string, code: number | null, signal: string | null, stderr: readonly string[], checkSilent = false): string {
     const exit = signal ? `ended by ${signal}` : code === null ? 'exit unknown' : `exit code ${code}`;
     const tail = stderr.slice(-FAILED_RUN_STDERR).join('\n');
-    const text = `The run failed: ${failure} (${exit}).${tail ? `\nLast lines the provider wrote:\n${tail}` : ''}`;
+    const text = `The run failed: ${failure} (${exit}).${checkSilent ? ' Genie checked whether its program runs at all, and that check gave no answer in time.' : ''}${tail ? `\nLast lines the provider wrote:\n${tail}` : ''}`;
     return text.length > FAILED_RUN_MAX ? `${text.slice(0, FAILED_RUN_MAX - 1)}…` : text;
 }
 
@@ -708,6 +708,10 @@ export class AgentSession {
     #ownTurn: 'none' | 'to come' | 'begun' = 'none';
     /** The calls of the turn in flight that have not finished, by id (Tynn #855): what `runningCall` reads. */
     readonly #calls = new Map<string, { label: string | null; command: string | null; since: number; open: boolean; edit: boolean; sub: boolean }>();
+    /**
+     * Those of them that are open, in the order they started (Tynn #1748): every line of a turn asks what runs now, so the thousands that are over are not walked for it.
+     */
+    readonly #openCalls = new Map<string, { label: string | null; command: string | null; since: number; open: boolean; edit: boolean; sub: boolean }>();
     /** The helpers' calls under way (Tynn #1535): a background helper's goes on past the end of its agent's turn, which forgets `#calls`. */
     readonly #helperCalls = new Set<string>();
     /** The provider has begun the turn in flight (its first word, thought or call): its prompt is in the conversation (Tynn #1248). */
@@ -774,6 +778,8 @@ export class AgentSession {
     #failureNote: string | null = null;
     /** Waiting for that reason: cancels the wait. */
     #startReasonCancel: (() => void) | null = null;
+    /** The stream's line of a failed run whose reason may still come: written with it, so that the stream and the card say the same (Tynn #1530). */
+    #failureLine: ((checkSilent: boolean) => void) | null = null;
     /** How the provider process ended, as node reported it. `null` until it exits. */
     #exit: { code: number | null; signal: NodeJS.Signals | null } | null = null;
     /** When the parked approval was parked, by Genie's clock — the pill's `waiting on you 0:42`. `null` when nothing is parked. */
@@ -1261,6 +1267,7 @@ export class AgentSession {
      * Never rejects: a failed write is counted (`unpersistedEvents`), not thrown, which is what the chain already does.
      */
     async settled(): Promise<void> {
+        this.writeFailure();
         await this.#written();
         if (this.#unsaved.waiting) await this.#unsaved.flush();
     }
@@ -1347,7 +1354,14 @@ export class AgentSession {
     /** Its CLI is being checked, which may say why it did not start: what an alert says waits for that, START_REASON_MS at most. */
     cliBeingChecked(): void {
         this.#stopStartReasonWait();
-        this.#startReasonCancel = this.#later(START_REASON_MS, () => { this.#startReasonCancel = null; this.#changed(); });
+        this.#startReasonCancel = this.#later(START_REASON_MS, () => { this.#startReasonCancel = null; this.writeFailure(true); this.#changed(); });
+    }
+
+    /** Writes the line of a failed run that waited for its reason, with what is known now. `checkSilent`: the check of its CLI did not answer in time. */
+    writeFailure(checkSilent = false): void {
+        const write = this.#failureLine;
+        this.#failureLine = null;
+        write?.(checkSilent);
     }
 
     /**
@@ -1363,10 +1377,11 @@ export class AgentSession {
             if (now) this.#cliSeenBroken = true;
             this.#startFailure = cliDoesNotRun(tool, problem);
             this.#failure = this.#startFailure.words;
+            this.writeFailure();
             this.#changed();
             return;
         }
-        if (this.#startFailure?.broken === undefined) { if (waited) this.#changed(); return; }
+        if (this.#startFailure?.broken === undefined) { this.writeFailure(); if (waited) this.#changed(); return; }
         // It did not run after this start and does now: that was it, and it is put right.
         if (this.#cliSeenBroken) { this.#nothingWrong(); return; }
         this.#startFailure = this.#asItSaid.card;
@@ -2074,7 +2089,7 @@ export class AgentSession {
                     this.#alive = false;
                     this.#exited = true;
                     this.#inTurn = false;
-                    this.#calls.clear();
+                    this.#forgetCalls();
                     this.#helperCalls.clear();
                     this.#queued = [];
                     this.#stopAskedBy = null;
@@ -2130,7 +2145,8 @@ export class AgentSession {
                      * provider explains itself), capped so a chatty one cannot flood the thread. A clean exit writes
                      * nothing (test/session.test.ts holds both).
                      */
-                    if (this.#failure) void this.#emitRow({ kind: 'notice', level: 'error', message: failedRunText(this.#failure, code, signal, this.#stderr) });
+                    if (this.#failure) this.#failureLine = (checkSilent) => { if (this.#failure) void this.#emitRow({ kind: 'notice', level: 'error', message: failedRunText(this.#failure, code, signal, this.#stderr, checkSilent) }); };
+                    if (!this.startReasonComing) this.writeFailure();
                     const waiters = this.#exitWaiters;
                     this.#exitWaiters = [];
                     for (const w of waiters) w();
@@ -2772,8 +2788,8 @@ export class AgentSession {
     get runningCall(): RunningCall | null {
         if (!this.#inTurn) return null;
         let newest: RunningCall | null = null;
-        for (const [toolCallId, c] of this.#calls) {
-            if (!c.open || c.label === null) continue;
+        for (const [toolCallId, c] of this.#openCalls) {
+            if (c.label === null) continue;
             if (newest === null || c.since >= newest.since) newest = { toolCallId, label: c.label, command: c.command, since: c.since };
         }
         return newest;
@@ -2801,17 +2817,17 @@ export class AgentSession {
      */
     get openCalls(): readonly { readonly label: string; readonly command: string | null }[] {
         if (!this.#inTurn) return [];
-        return [...this.#calls.values()].filter((c) => c.open && !c.sub && c.label !== null).map((c) => ({ label: c.label!, command: c.command }));
+        return [...this.#openCalls.values()].filter((c) => !c.sub && c.label !== null).map((c) => ({ label: c.label!, command: c.command }));
     }
 
     /** How many tool calls are under way, its own and its helpers' (Tynn #1535): ending the process now would cut them. */
     get callsUnderWay(): number {
-        return this.#helperCalls.size + [...this.#calls.values()].filter((c) => c.open && !c.sub).length;
+        return this.#helperCalls.size + [...this.#openCalls.values()].filter((c) => !c.sub).length;
     }
 
     /** A file edit is under way, the agent's own or a subagent's: ending the process now could leave a file half written. */
     get editing(): boolean {
-        for (const c of this.#calls.values()) if (c.open && c.edit) return true;
+        for (const c of this.#openCalls.values()) if (c.edit) return true;
         return false;
     }
 
@@ -2854,20 +2870,36 @@ export class AgentSession {
         return this.#held && this.#options.limitNudge !== false && (this.#cutByLimit || (this.#inTurn && this.#limitThisTurn));
     }
 
+    #forgetCalls(): void {
+        this.#calls.clear();
+        this.#openCalls.clear();
+    }
+
     #trackCall(event: Extract<StreamEvent, { kind: 'tool' }>): void {
         const c = this.#calls.get(event.toolCallId);
         const input = event.rawInput;
         const command = typeof input === 'object' && input !== null && typeof (input as Record<string, unknown>)['command'] === 'string' ? (input as Record<string, string>)['command']! : null;
         const status = event.status;
         const open = status === null ? (c?.open ?? false) : status === 'pending' || status === 'in_progress';
-        this.#calls.set(event.toolCallId, {
+        const call = {
             label: c?.label ?? event.title ?? event.name,
             command: c?.command ?? command,
             since: c?.since ?? this.#now(),
             open,
             edit: c?.edit === true || event.toolKind === 'edit',
             sub: event.parentToolCallId !== undefined,
-        });
+        };
+        this.#calls.set(event.toolCallId, call);
+        if (!open) this.#openCalls.delete(event.toolCallId);
+        else {
+            this.#openCalls.set(event.toolCallId, call);
+            // One that was over and goes on again keeps its place among them.
+            if (c?.open === false) {
+                const inOrder = [...this.#openCalls].sort(([, a], [, b]) => a.since - b.since);
+                this.#openCalls.clear();
+                for (const [id, one] of inOrder) this.#openCalls.set(id, one);
+            }
+        }
         if (open && event.parentToolCallId !== undefined) this.#helperCalls.add(event.toolCallId);
         else this.#helperCalls.delete(event.toolCallId);
     }
@@ -2941,7 +2973,7 @@ export class AgentSession {
         if (!this.#inTurn) return false;
         this.#clearCancelWait();
         this.#closeMessage();
-        this.#calls.clear();
+        this.#forgetCalls();
         this.#inTurn = false;
         this.#queued = [];
         this.#turnState = 'idle';
@@ -3369,7 +3401,7 @@ export class AgentSession {
     /** A turn ended: the driver's actual outcome, including its own stop reason and failure. */
     #turnEnded(outcome: TurnOutcomeLike): void {
         this.#clearCancelWait();
-        this.#calls.clear();
+        this.#forgetCalls();
         this.#tooLongSaid.clear();
         // Two turns are two replies even with nothing between them. Without this a
         // whole conversation would accumulate into one unbounded row.

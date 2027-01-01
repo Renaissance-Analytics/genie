@@ -58,7 +58,7 @@ $Rows = @(
     'build', 'seed', 'no-pty', 'smoke', 'layout', 'app-stopped',
     'local-door-break', 'local-door', 'host-late-ready', 'files-watch', 'chat-drafts', 'gapp-open', 'artboard', 'ui-lag', 'plan-popover', 'dashboard-table', 'dashboard-still', 'pinned', 'deck-card', 'toolchain-remove', 'toolchain-cli-found', 'toolchain-offers', 'dashboard-notices', 'compliance-journey', 'compliance-page', 'chat-long-lines', 'chat-end', 'chat-mail', 'chat-activity', 'ftq-survives-restart',
     'trust-step', 'site-open-in-your-browser', 'accounts-popover', 'claude-accounts', 'codex-accounts', 'signed-out-says-so', 'account-cards-stay', 'usage-on-switch', 'limit-hold', 'account-switch-truth', 'title-bar-calm', 'panel-notices', 'sound-picker', 'sound-cues', 'esc-unsend', 'question-maximize', 'question-window-fills', 'file-at-line', 'kept-files', 'repo-files-foot', 'app-mcp', 'lived-in-pages', 'question-note-images', 'question-draft-kept', 'spawn-host', 'safe-mode', 'hang', 'renderer-crash', 'rebuilt-machine', 'cli-drain', 'move-workspace',
-    'finished-call', 'agent-narrow', 'narrow-window', 'narrow-words', 'notices-narrow', 'notices-letters', 'approval-buttons', 'approval-request', 'dashboard-badge', 'own-errors', 'claude-tools', 'council-change', 'take-over-tynn', 'computer-load',
+    'finished-call', 'agent-narrow', 'narrow-window', 'narrow-words', 'notices-narrow', 'notices-letters', 'approval-buttons', 'approval-request', 'dashboard-badge', 'own-errors', 'claude-tools', 'council-change', 'take-over-tynn', 'computer-load', 'tynn-tab',
     'package', 'sign-plan', 'packed-tree', 'update-metadata', 'package-fuse', 'packaged-launcher',
     'package-tracks', 'sign-plan-client', 'sign-plan-browser', 'sign-plan-host', 'sign-plan-launcher',
     'packed-tree-client', 'packed-tree-browser', 'packed-tree-host', 'track-manifest', 'launcher-install', 'client-no-host', 'quit-keeps-host', 'stop-remembers',
@@ -417,7 +417,11 @@ function Row-unit {
     }
     if ($code -ne 0) { node scripts/ci/proc-sampler-summary.mjs $samples $results }
     node scripts/ci/slow-tests.mjs $results (Join-Path $Out 'slow-tests.tsv')
+    # A file that could not start is in no count (Tynn #1840): named here, last, and the row fails.
+    node scripts/ci/unrun-tests.mjs $results
+    $unrun = $LASTEXITCODE
     if ($code -ne 0) { throw "npm test failed (exit $code)" }
+    if ($unrun -ne 0) { throw 'not every test file ran, or that is not known: see the lines that begin with UNRUN' }
 }
 
 function Row-build { Need-Build }
@@ -467,7 +471,7 @@ function Row-deck-card { Need-Build; Need-TestMachine; Run 'deck-card-cdp' { nod
 function Row-toolchain-remove { Need-Build; Need-TestMachine; Run 'toolchain-remove-cdp' { node scripts/toolchain-remove-cdp.mjs } }
 # Tynn #1239, #1241: nothing older than the version in use is offered, and Update only with a newer version.
 function Row-toolchain-cli-found { Need-Build; Need-TestMachine; Run 'toolchain-cli-found-cdp' { node scripts/toolchain-cli-found-cdp.mjs } }
-function Row-toolchain-offers { Need-Build; Need-TestMachine; Run 'toolchain-offers-cdp' { node scripts/toolchain-offers-cdp.mjs } }
+function Row-toolchain-offers { Need-Build; Need-TestMachine; Run 'toolchain-offers-cdp' { node scripts/toolchain-offers-cdp.mjs }; Run 'toolchain-offers-cdp --still' { node scripts/toolchain-offers-cdp.mjs --still } }
 # Tynn issue #770: the Genie row above the table, open; a notice leaves at its window's reset; Dismiss clears it.
 # Its Reach ACTION toast needs Genie's front door: the pinned Caddy fetched first (build\runtime), placed by the script (Tynn #1068).
 function Row-dashboard-notices { Need-Build; Need-TestMachine; Run 'fetch-caddy' { npx tsx scripts/fetch-caddy.ts }; Run 'dashboard-notices-cdp' { node scripts/dashboard-notices-cdp.mjs } }
@@ -572,7 +576,7 @@ function Row-renderer-crash { Need-Build; Need-TestMachine; Run 'renderer-crash-
 function Row-cli-drain { Need-Build; Need-TestMachine; $env:CLI_DRAIN_CDP_PORT = '9471'; $env:CLI_DRAIN_INSPECT = '9472'; Run 'cli-drain-real-cdp' { node scripts/cli-drain-real-cdp.mjs } }
 # Move workspace with an agent running: it resumes its conversation in the new folder; a junction's target outside is untouched (Tynn #1133).
 # THE APP CHECKS THAT RAN ONLY ONCE (Tynn #1530, #1523), as scripts/ci/linux.sh says: each counted, red when no check ran.
-# Linux only, with their reasons there: agent-key-renew, agent-sync, tynn-tab, helpers.
+# Linux only, with their reasons there: agent-key-renew, agent-sync, helpers.
 function Row-finished-call { Need-Build; Need-TestMachine; Run 'finished-call' { node scripts/ci/counted-row.mjs 'finished-call' node scripts/finished-call-cdp.mjs (Join-Path $Out 'finished-call') } }
 function Row-agent-narrow { Need-Build; Need-TestMachine; Run 'agent-narrow' { node scripts/ci/counted-row.mjs 'agent-narrow' node scripts/agent-narrow-cdp.mjs (Join-Path $Out 'agent-narrow') } }
 function Row-narrow-window { Need-Build; Need-TestMachine; Run 'narrow-window' { node scripts/ci/counted-row.mjs 'narrow-window' node scripts/narrow-window-cdp.mjs (Join-Path $Out 'narrow-window') } }
@@ -587,6 +591,8 @@ function Row-claude-tools { Need-Build; Need-TestMachine; Run 'claude-tools' { n
 function Row-council-change { Need-Build; Need-TestMachine; Run 'council-change' { node scripts/ci/counted-row.mjs 'council-change' node scripts/council-change-cdp.mjs (Join-Path $Out 'council-change') } }
 function Row-take-over-tynn { Need-Build; Need-TestMachine; Run 'take-over-tynn' { node scripts/ci/counted-row.mjs 'take-over-tynn' node scripts/take-over-tynn-cdp.mjs (Join-Path $Out 'take-over-tynn') } }
 function Row-computer-load { Need-Build; Need-TestMachine; Run 'computer-load' { node scripts/ci/counted-row.mjs 'computer-load' node scripts/computer-load-cdp.mjs (Join-Path $Out 'computer-load') } }
+# The Tynn tab, and its rules button (Tynn #1366, #1416, #1816).
+function Row-tynn-tab { Need-Build; Need-TestMachine; Run 'tynn-tab' { node scripts/ci/counted-row.mjs 'tynn-tab' node scripts/tynn-tab-cdp.mjs (Join-Path $Out 'tynn-tab') } }
 # TWO REAL GENIES JOINED OVER THE RELAY (Tynn #1283), as scripts/ci/linux.sh says: each counted, red when no check ran. AFTER THE ROWS
 # THAT PACK THIS FOLDER: one Windows user has one Credential Manager, so two-genies-relay.mjs marks the keyring package in this
 # folder's node_modules, for a machine that is thrown away.
@@ -934,11 +940,11 @@ function Ceiling([string]$name) {
         'pinned' { return 840 }
         { $_ -in 'finished-call', 'agent-narrow', 'approval-buttons', 'approval-request', 'own-errors', 'claude-tools' } { return 600 }
         { $_ -in 'narrow-window', 'notices-narrow', 'notices-letters', 'dashboard-badge', 'computer-load' } { return 900 }
-        { $_ -in 'narrow-words', 'council-change', 'take-over-tynn' } { return 1200 }
+        { $_ -in 'narrow-words', 'council-change', 'take-over-tynn', 'tynn-tab' } { return 1200 }
         'deck-card' { return 480 }
         'toolchain-remove' { return 1500 }
         'toolchain-cli-found' { return 1200 }
-        'toolchain-offers' { return 720 }
+        'toolchain-offers' { return 1560 }
         { $_ -in 'dashboard-notices', 'mail-html' } { return 600 }
         'chat-long-lines' { return 480 }
         'chat-end' { return 480 }

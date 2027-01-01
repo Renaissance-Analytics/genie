@@ -3,7 +3,7 @@
  * THE TYNN TAB ON TYNN'S DATED API (PM GC-1, Tynn #1099), in the real app on a TEST MACHINE, never a desktop.
  *
  *   npm ci && node node_modules/electron/install.js && npm run build
- *   dbus-run-session -- bash scripts/with-test-keyring.sh node scripts/tynn-tab-cdp.mjs [out-dir]
+ *   dbus-run-session -- bash scripts/with-test-keyring.sh node scripts/tynn-tab-cdp.mjs [out-dir]     (Windows: node scripts/tynn-tab-cdp.mjs [out-dir])
  *
  * It starts the app itself, on a home of its own: a signed-in Tynn pairing (in the throwaway keyring), one workspace whose
  * project.json links it to a Tynn project, and Tynn as a small fake that behaves like Tynn's release/pm-cutover, over real
@@ -30,6 +30,7 @@
 import { callFunction } from './cdp-call.mjs';
 import { mainWindow } from './cdp-main-window.mjs';
 import { closeWhatsNew, seedWhatsNewSeen } from './cdp-whats-new.mjs';
+import { endOwnRun } from './end-own-tree.mjs';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { chmodSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -38,12 +39,12 @@ import { createServer as createHttpsServer, request as httpsRequest } from 'node
 import { createRequire } from 'node:module';
 import { connect as netConnect } from 'node:net';
 import { tmpdir } from 'node:os';
-import { delimiter, dirname, join, resolve } from 'node:path';
+import { delimiter, dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 process.env.GENIE_PAGE_PROBE ??= '1';
 if (process.env.CI !== 'true' && process.env.GENIE_TEST_MACHINE !== '1') { console.error('refused: this launches Electron and writes a keychain entry; it runs only on CI or a test machine'); process.exit(2); }
-if (process.platform === 'win32') { console.error('refused: Linux test VMs only (the keychain is a throwaway Secret Service)'); process.exit(2); }
+const WIN = process.platform === 'win32', RUN_BEGAN = Date.now();
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = resolve(process.argv[2] ?? join(ROOT, 'ci-out', 'tynn-tab'));
@@ -268,7 +269,8 @@ function boardBody(repositoryId) {
         claims: { mode: 'optional', policy: 'any', can_assign: true },
         repository: repositoryId === null ? null : { id: repositoryId, name: 'example/sample-app', rules_url: RULES_URL },
         wip: { count: 4, limit: null, per_agent: null, counts: ['running', 'awaiting_review', 'blocked'] },
-        next: null, pull_url: null,
+        // Tynn says whether this person may change the board (Tynn #1816).
+        next: null, pull_url: null, can_act: !tynn.onlyReads,
     };
 }
 
@@ -282,6 +284,7 @@ const featuresBody = () => ({
 });
 const tynn = {
     mode: 'match', seq: 0, log: [], triaged: false,
+    onlyReads: false,
     deleted: [], repository: { ...OLD_REPOSITORY },
     s45: { state: 'ready', revision: 1, transitions: [], runs: [], evidence: [], sent: {}, tasks: [{ id: 't-101', task_number: 101, title: 'List every shortcut', status: 'done', order: 1 }] },
     spike7: { decided: null, sent: null },
@@ -338,12 +341,12 @@ const SPIKE_SIGN_URL = 'https://tynn.ai/u/sample-owner/sample-project/spikes?gro
 const spikeRow = (n, title, state, label, results, over = {}) => ({ id: `s-${n}`, number: n, slug: title.toLowerCase().replace(/[^a-z0-9]+/g, '-'), title, state, state_label: label, overdue: false, winner: false, results, ...over });
 function spikeGroupBody(number) {
     if (number === 5) {
-        return { spike_group: { id: 'g-5', number: 5, question: 'Does the new parser cut memory in half?', success_boundary: 'Peak memory under 200 MB on the big fixture', baseline: 'Today: 410 MB', representative_data: null, timebox_ends_at: isoIn(-1), overdue: true, state: 'open', revision: 2, repository: { id: REPO, name: 'sample-app' }, created_at: isoIn(-9),
+        return { spike_group: { can_act: !tynn.onlyReads, id: 'g-5', number: 5, question: 'Does the new parser cut memory in half?', success_boundary: 'Peak memory under 200 MB on the big fixture', baseline: 'Today: 410 MB', representative_data: null, timebox_ends_at: isoIn(-1), overdue: true, state: 'open', revision: 2, repository: { id: REPO, name: 'sample-app' }, created_at: isoIn(-9),
             spikes: [spikeRow(63, 'Streaming parser', 'awaiting_review', 'Awaiting review', [{ id: 'e-63', note: 'Peak 180 MB', url: null, at: isoIn(-2) }]), spikeRow(64, 'Arena allocator', 'running', 'Running', [], { overdue: true })],
             hidden_spikes: 0, winner_slice_id: null, follow_on: null, memo: null, memo_history: [], signoff: { rule: 'owner', label: 'the project owner', owner_may_sign: true, url: 'https://tynn.ai/u/sample-owner/sample-project/spikes?group=5' } } };
     }
     const decided = tynn.spike7.decided;
-    return { spike_group: { id: 'g-7', number: 7, question: 'Which sync engine keeps up with 10k files?', success_boundary: 'Under 2 s for a full rescan of 10k files', baseline: 'Today: 9 s', representative_data: null, timebox_ends_at: isoIn(4), overdue: false, state: decided ? 'deciding' : 'open', revision: decided ? 5 : 4, repository: { id: REPO, name: 'sample-app' }, created_at: isoIn(-7),
+    return { spike_group: { can_act: !tynn.onlyReads, id: 'g-7', number: 7, question: 'Which sync engine keeps up with 10k files?', success_boundary: 'Under 2 s for a full rescan of 10k files', baseline: 'Today: 9 s', representative_data: null, timebox_ends_at: isoIn(4), overdue: false, state: decided ? 'deciding' : 'open', revision: decided ? 5 : 4, repository: { id: REPO, name: 'sample-app' }, created_at: isoIn(-7),
         spikes: [
             spikeRow(61, 'Watcher on inotify', 'awaiting_review', 'Awaiting review', [{ id: 'e-61', note: 'Rescan 1.4 s on 10k files', url: 'https://ci.example.test/runs/61', at: isoIn(-1) }], { winner: Boolean(decided) && decided.winner === '61' }),
             spikeRow(62, 'Polling with a hash cache', 'awaiting_review', 'Awaiting review', [{ id: 'e-62', note: 'Rescan 3.8 s on 10k files', url: null, at: isoIn(-1) }]),
@@ -643,6 +646,43 @@ async function shot(name) {
     proof.shots.push(`${name}.png`);
     say(`shot ${name}.png`);
 }
+/**
+ * A part as a person meets it: at this width and at 480, light and dark, each photographed. Answers what is not in sight
+ * there: cut off at a side, or a button that something lies over. The window is as it was afterwards.
+ */
+async function partSeen(name, part, buttons = []) {
+    const was = await ev(() => ({ width: innerWidth, height: innerHeight, look: document.documentElement.classList.contains('dark') ? 'dark' : 'light' }));
+    const size = async (width, height) => { await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }); await sleep(900); };
+    const look = (to) => ev((t) => { document.documentElement.classList.toggle('dark', t === 'dark'); document.documentElement.setAttribute('data-theme', t); return true; }, to);
+    const unseen = [];
+    for (const [width, height] of [[was.width, was.height], [480, 900]]) {
+        await size(width, height);
+        // The open chat lies over the page in a narrow window: shut, as a person does who wants to see the page.
+        if (width === 480) { await ev(() => { document.querySelector('[aria-label="Close chat"]')?.click(); return true; }); await sleep(600); }
+        for (const to of ['light', 'dark']) {
+            await look(to);
+            await ev((sel) => { document.querySelector(sel)?.scrollIntoView({ block: 'center', inline: 'nearest' }); return true; }, part);
+            await shot(`${name}-${width === 480 ? '480' : 'wide'}-${to}`);
+            unseen.push(...(await ev((sel, pressed) => {
+                const at = (q) => { const el = document.querySelector(q); return el ? { el, r: el.getBoundingClientRect() } : null; };
+                const across = (a) => a !== null && a.r.width > 0 && a.r.left >= -1 && a.r.right <= innerWidth + 1;
+                return [...(across(at(sel)) ? [] : [sel]), ...pressed.filter((q) => {
+                    const a = at(q);
+                    if (!across(a) || a.r.top < 0 || a.r.bottom > innerHeight) return true;
+                    const top = document.elementFromPoint(a.r.left + a.r.width / 2, a.r.top + a.r.height / 2);
+                    return !(top && (a.el.contains(top) || top.contains(a.el)));
+                })];
+            }, part, buttons)).map((q) => `${width} ${to}: ${q}`));
+        }
+    }
+    await look(was.look);
+    await size(was.width, was.height);
+    return unseen;
+}
+const pressKey = async (key, windowsVirtualKeyCode, text) => {
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key, code: key, windowsVirtualKeyCode, ...(text === undefined ? {} : { text }) });
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key, code: key, windowsVirtualKeyCode });
+};
 const processes = () => (spawnSync('ps', ['-eo', 'pid=,args='], { encoding: 'utf8' }).stdout ?? '').split('\n').map((l) => l.trim()).filter(Boolean).map((l) => { const i = l.indexOf(' '); return { pid: Number(l.slice(0, i)), args: l.slice(i + 1) }; });
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 /** The window, everything under it, and its genie-host (detached by design): ended and checked gone. */
@@ -651,6 +691,11 @@ async function endApp() {
     cdp = null;
     let hostPid = null;
     try { hostPid = JSON.parse(readFileSync(join(runtime, 'host.json'), 'utf8')).pid; } catch { /* none */ }
+    if (WIN) {
+        const ended = app ? await endOwnRun({ app, hostPid, since: RUN_BEGAN, log: say }) : { ok: true };
+        app = null;
+        return ended.ok;
+    }
     const ours = () => processes().filter((p) => p.args.includes(data) || p.args.includes(genieHome) || p.pid === hostPid).map((p) => p.pid).filter((pid) => pid !== process.pid);
     for (const pid of ours()) { try { process.kill(pid, 'SIGTERM'); } catch { /* gone */ } }
     if (app?.pid) { try { process.kill(-app.pid, 'SIGTERM'); } catch { /* gone */ } }
@@ -693,8 +738,17 @@ async function launch(tag) {
         PATH: `${dirname(process.execPath)}${delimiter}${process.env.PATH ?? ''}`,
     };
     for (const name of ['https_proxy', 'NO_PROXY', 'no_proxy', 'HTTP_PROXY', 'http_proxy']) delete env[name];
+    if (WIN) {
+        // Genie reads the machine's own roots there: the test's is added to what it reads (as scripts/take-over-tynn-cdp.mjs does).
+        const roots = join(root, 'roots.cjs'), appData = join(home, 'AppData', 'Roaming'), localAppData = join(home, 'AppData', 'Local');
+        for (const d of [appData, localAppData]) mkdirSync(d, { recursive: true });
+        writeFileSync(roots, `const tls = require('node:tls'), real = tls.getCACertificates, own = require('node:fs').readFileSync(${JSON.stringify(caFile)}, 'utf8');
+if (typeof real === 'function') { tls.getCACertificates = (kind) => (kind === 'system' ? [...real(kind), own] : real(kind)); require('node:module').syncBuiltinESMExports(); }
+`);
+        Object.assign(env, { USERPROFILE: home, APPDATA: appData, LOCALAPPDATA: localAppData, NODE_OPTIONS: `--require "${roots.split(sep).join('/')}"` });
+    }
     const logFd = openSync(join(OUT, `electron-${tag}.log`), 'a');
-    app = spawn(require('electron'), ['.', '--no-sandbox', '--password-store=basic', `--remote-debugging-port=${PORT}`, `--user-data-dir=${data}`], { cwd: ROOT, env, stdio: ['ignore', logFd, logFd], detached: true });
+    app = spawn(require('electron'), ['.', ...(WIN ? [] : ['--no-sandbox', '--password-store=basic']), `--remote-debugging-port=${PORT}`, `--user-data-dir=${data}`], { cwd: ROOT, env, stdio: ['ignore', logFd, logFd], detached: !WIN });
     const page = await (async () => { const end = Date.now() + 90_000; while (Date.now() < end) { try { const p = mainWindow(await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json()); if (p) return p; } catch { /* not up */ } await sleep(500); } return null; })();
     if (!page) throw new Error(`${tag}: the window never appeared on its debugger port`);
     cdp = await Cdp.connect(page.webSocketDebuggerUrl);
@@ -757,7 +811,7 @@ try {
     check(bare.status === 426 && JSON.parse(bare.body).code === 'update_genie' && dated.status === 200, '0-CONTROL-the-fake-refuses-an-undated-call-426-and-answers-a-dated-one', `undated ${bare.status} ${bare.body.slice(0, 60)}; dated ${dated.status}`);
     tynn.log.length = 0;
 
-    // The pairing, in the throwaway keyring (dbus-run-session + with-test-keyring.sh).
+    // The pairing, in the throwaway keyring (dbus-run-session + with-test-keyring.sh), or in the keychain of a throwaway Windows machine.
     const { AsyncEntry } = require('@napi-rs/keyring');
     await new AsyncEntry('Genie', 'tynn/pairing', { linux: { store: 'secret-service' } }).setPassword(PAIRING);
 
@@ -922,6 +976,20 @@ try {
         && s7.spikes.map((x) => `${x.n}:${x.state}`).join(',') === '61:awaiting_review,62:awaiting_review' && s7.spikes[0].results.some((r) => r.includes('Rescan 1.4 s')) && s7.boundary.includes('Under 2 s') && s7.decideOffered,
         'E1-spikes-shows-the-groups-and-a-group-with-its-spikes-side-by-side-and-their-results', JSON.stringify({ nav: navSpikes, ...s7 }));
     await shot('13-spikes');
+    // A person who may only read: the same group to read, no Decide (Tynn #1816). CONTROL: E1 saw Decide a moment before.
+    const spikesAgain = async () => {
+        await spikePress('[data-spike-group-row="5"]');
+        await waitFor('group 5', `Boolean(document.querySelector('[data-spike-group="5"]'))`, 30_000);
+        await spikePress('[data-spike-group-row="7"]');
+        await waitFor('group 7', `Boolean(document.querySelector('[data-spike-group="7"]'))`, 30_000);
+    };
+    tynn.onlyReads = true;
+    await spikesAgain();
+    const reads7 = await spikesSeen();
+    const saysSo = await ev(`/Read only/.test(document.querySelector('[data-spike-group="7"] [data-spike-read-only]')?.innerText ?? '')`);
+    const spikesUnseen = await partSeen('13e-spikes-read-only', '[data-spike-group="7"] [data-spike-read-only]');
+    check(!reads7.decideOffered && reads7.spikes.length === 2 && saysSo === true && spikesUnseen.length === 0, 'E1b-a-person-who-may-only-read-gets-the-group-and-no-decide', JSON.stringify({ decideOffered: reads7.decideOffered, spikes: reads7.spikes.length, saysSo, unseen: spikesUnseen }));
+    tynn.onlyReads = false;
     await spikePress('[data-spike-group-row="5"]');
     await waitFor('group 5', `Boolean(document.querySelector('[data-spike-group="5"]'))`, 30_000);
     const s5 = await spikesSeen();
@@ -1114,6 +1182,28 @@ try {
     })())`) ?? '{}');
     check(fit.tab !== null && fit.form !== null && fit.form <= fit.tab + 1 && fit.del !== null && fit.del <= fit.tab + 1 && fit.delWidth > 0, 'A10b-the-open-issue-fits-the-tab-delete-in-sight', JSON.stringify(fit));
     await shot('4-issues');
+    // Deleting an issue asks first, in place, and says it is for good; Keep leaves it where it is (Tynn #1816).
+    const issueDelete = (sel) => ev((q) => { const el = document.querySelector(q); el?.scrollIntoView({ block: 'center' }); el?.click(); return Boolean(el); }, sel);
+    await issueDelete('[data-issue-action="delete"]');
+    const issueAsks = await waitFor('the issue delete question', `/for good/i.test(document.querySelector('[data-issue-delete-confirm]')?.innerText ?? '')`, 10_000);
+    await ev(`document.querySelector('[data-issue-delete-confirm]')?.scrollIntoView({ block: 'center' })`);
+    await shot('4e-issue-delete-asks');
+    const sentNone = !tynn.log.some((e) => e.method === 'DELETE' && e.path.includes('/issues/'));
+    const asksUnseen = await partSeen('4e-issue-delete-asks', '[data-issue-delete-confirm]', ['[data-issue-delete-yes]', '[data-issue-delete-keep]']);
+    check(asksUnseen.length === 0, 'A10h-the-delete-question-is-in-sight-wide-and-narrow', asksUnseen.join('; '));
+    await issueDelete('[data-issue-delete-keep]');
+    const issueKept = await waitFor('the question closed', `!document.querySelector('[data-issue-delete-confirm]') && Boolean(document.querySelector('[data-issue-form="i1"] [data-issue-action="delete"]'))`, 10_000);
+    check(Boolean(issueAsks) && sentNone && Boolean(issueKept), 'A10d-deleting-an-issue-asks-first-and-keep-keeps-it', JSON.stringify({ issueAsks: Boolean(issueAsks), sentNone, issueKept: Boolean(issueKept) }));
+    // The same with the keys alone: Enter on Delete asks, the focus is on Keep, Escape keeps and the focus is on Delete again.
+    const focusOn = () => ev(() => { const el = document.activeElement; return el?.hasAttribute('data-issue-delete-keep') ? 'keep' : el?.getAttribute('data-issue-action') ?? el?.tagName ?? null; });
+    await ev(() => { document.querySelector('[data-issue-action="delete"]')?.focus(); return true; });
+    await pressKey('Enter', 13, String.fromCharCode(13));
+    await waitFor('the question by key', `Boolean(document.querySelector('[data-issue-delete-confirm]'))`, 10_000);
+    const askedOn = await focusOn();
+    await pressKey('Escape', 27);
+    await waitFor('the question closed by key', `!document.querySelector('[data-issue-delete-confirm]')`, 10_000);
+    const byKey = { asked: askedOn, after: await focusOn(), open: await ev(`Boolean(document.querySelector('[data-issue-form="i1"]')) && !document.querySelector('[data-issue-delete-confirm]')`), sent: tynn.log.some((e) => e.method === 'DELETE' && e.path.includes('/issues/')) };
+    check(byKey.asked === 'keep' && byKey.after === 'delete' && byKey.open === true && !byKey.sent, 'A10g-the-delete-question-is-answered-with-the-keys-alone', JSON.stringify(byKey));
     // A button that can be pressed and one that cannot are told apart at a glance, in both looks (Tynn #1720): the confirm is
     // pale until its form is filled, and stands beside a Save that cannot be pressed because the title is empty.
     const typeInto = (sel, text) => ev((q, t) => {
@@ -1297,6 +1387,21 @@ try {
     await ev(`document.querySelector('[data-tynn-detail="s-45"] [data-tynn-review]')?.scrollIntoView({ block: 'start' })`);
     laneChecks.push(await wholeLanes('8-evidence-panel'));
     await shot('8-evidence-panel');
+    // A person who may only read, on a Slice that waits for review: all of it to read, no Accept, no Reject, and nothing else
+    // that changes something (Tynn #1816). CONTROL: the same Slice had them a moment before.
+    const CHANGES = ['verb', 'pull-next', 'new', 'new-release', 'slice-edit', 'slice-move', 'slice-delete', 'accept', 'reject', 'task-new', 'task-edit', 'task-verb', 'assign'].map((k) => `[data-tynn-${k}]`);
+    const changers = () => ev((list) => list.filter((q) => document.querySelector(q) !== null), CHANGES);
+    const offeredBefore = await changers();
+    tynn.onlyReads = true;
+    await press('[data-tynn-refresh]');
+    const waitingReads = await waitFor('Read only', `Boolean(document.querySelector('[data-tynn-read-only]')) && Boolean(document.querySelector('[data-tynn-detail="s-45"] [data-tynn-check]'))`, 15_000);
+    const offeredAfter = await changers();
+    const waitingUnseen = await partSeen('8c-read-only-waiting-slice', '[data-tynn-detail="s-45"] [data-tynn-review]');
+    check(Boolean(waitingReads) && ['accept', 'reject', 'assign'].every((k) => offeredBefore.includes(`[data-tynn-${k}]`)) && offeredAfter.length === 0 && waitingUnseen.length === 0,
+        'C3b-a-person-who-may-only-read-gets-no-accept-and-no-reject', JSON.stringify({ before: offeredBefore, after: offeredAfter, unseen: waitingUnseen }));
+    tynn.onlyReads = false;
+    await press('[data-tynn-refresh]');
+    await waitFor('Accept again', `!document.querySelector('[data-tynn-read-only]') && document.querySelector('[data-tynn-detail="s-45"] [data-tynn-accept]')?.disabled === false`, 15_000);
     await press('[data-tynn-detail="s-45"] [data-tynn-accept]');
     const accepted = await waitFor('#45 accepted', `document.querySelector('[data-tynn-card="s-45"]')?.getAttribute('data-tynn-card-state') === 'accepted'`, 15_000);
     const acceptSent = tynn.s45.sent.accept;
@@ -1364,8 +1469,9 @@ try {
     check(laneChecks.length === 3 && laneChecks.every((c) => c.ok), 'C11-no-lane-is-cut-beside-the-open-slice-panel', JSON.stringify(laneChecks));
     const freshOpen = await openProposed('s-47');
     await press('[data-tynn-detail="s-47"] [data-tynn-slice-delete]');
-    const asks = await waitFor('the delete confirm', `/cannot be undone/i.test(document.querySelector('[data-tynn-detail="s-47"] [data-tynn-delete-confirm]')?.innerText ?? '')`, 10_000);
-    await shot('12b-delete-confirm');
+    const asks = await waitFor('the delete confirm', `/Archive[^]*can be restored[^]*with history can't be deleted; cancel it instead/i.test(document.querySelector('[data-tynn-detail="s-47"] [data-tynn-delete-confirm]')?.innerText ?? '')`, 10_000);
+    const confirmUnseen = await partSeen('12b-delete-confirm', '[data-tynn-detail="s-47"] [data-tynn-delete-confirm]', ['[data-tynn-delete-confirm] [data-tynn-delete-yes]', '[data-tynn-delete-confirm] [data-tynn-cancel]']);
+    check(confirmUnseen.length === 0, 'C9b-the-delete-question-is-in-sight-wide-and-narrow', confirmUnseen.join('; '));
     await press('[data-tynn-detail="s-47"] [data-tynn-delete-confirm] [data-tynn-delete-yes]');
     const deletedGone = await waitFor('#47 gone', `!document.querySelector('[data-tynn-detail="s-47"]') && !document.querySelector('[data-tynn-open="s-47"]') && !document.querySelector('[data-tynn-detail-refused]')`, 15_000);
     const deletes = tynn.log.filter((e) => e.method === 'DELETE').map((e) => `${e.path.split('/').pop()}=${e.status}`);
@@ -1376,6 +1482,21 @@ try {
     const lane = await ev(`[...document.querySelectorAll('[data-tynn-column="proposed"] [data-tynn-open]')].map((e) => e.getAttribute('data-tynn-open')).join(',')`);
     check(lane === 's-48', 'C10-the-proposed-lane-has-48-and-not-47-after-the-delete', `proposed: ${lane}`);
     await shot('12c-deleted');
+
+    // A person who may only read, on the whole project's board: the Slice is there to read, and nothing on the board or in
+    // the Slice changes anything (Tynn #1816). CONTROL: a moment before, the same Slice had its buttons.
+    await press('[data-tynn-open="s-45"]');
+    await waitFor('the Slice to read', `Boolean(document.querySelector('[data-tynn-detail="s-45"]'))`, 15_000);
+    const before = (await changers()).length;
+    tynn.onlyReads = true;
+    await press('[data-tynn-refresh]');
+    const onlyReads = await waitFor('Read only', `Boolean(document.querySelector('[data-tynn-read-only]')) && Boolean(document.querySelector('[data-tynn-detail="s-45"]'))`, 15_000);
+    const after = (await changers()).length;
+    check(before > 0 && Boolean(onlyReads) && after === 0, 'C12-a-person-who-may-only-read-sees-nothing-that-changes-something', `before ${before}, after ${after}`);
+    await shot('12d-read-only-slice');
+    tynn.onlyReads = false;
+    await press('[data-tynn-refresh]');
+    await waitFor('the board to change again', `!document.querySelector('[data-tynn-read-only]')`, 15_000);
 
     // ── R. A REPOSITORY'S FORM OFFERS ONLY WHAT DOES SOMETHING (Tynn #1366) ──
     const mouse = async (selector) => {
