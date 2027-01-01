@@ -43,7 +43,7 @@ function rig(marketplace = api()) {
     new RemoteHost({ api: hostApi, hostName: 'marketplace-host', baton: new Baton(), devices, pins: new PairingPins({ now: Date.now }), confirm: allowEveryPairing, transport: { onConnection: listener => { accept = listener; return () => {}; } } });
     const pair = (local: boolean) => {
         const wire = inMemoryPair(); closes.push(() => wire.client.close());
-        accept({ ...wire.server, ...(local ? { preAuth: { kind: 'local' as const, label: 'window', isOwner: true, workspaceId: null, readonly: false } } : { preAuth: { label: 'remote owner', isOwner: true, workspaceId: null, readonly: false } }) });
+        accept({ ...wire.server, ...(local ? { preAuth: { kind: 'local' as const, label: 'window', isOwner: true, workspaceId: null, readonly: false } } : { preAuth: { label: 'remote owner', isOwner: true, station: 'ws_laptop', workspaceId: null, readonly: false } }) });
         return wire;
     };
     return { marketplace, invoked, connect: async (local = true) => {

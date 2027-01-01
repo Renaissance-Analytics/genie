@@ -65,7 +65,6 @@ const WRITTEN: Record<string, string> = {
     'invalid grant claims': goesOn('invalid grant claims'),
     'this workstation has no such contact, so it takes no agent mail from it': goesOn('this workstation has no such contact, so it takes no agent mail from it'),
     "this workstation takes agent mail only from its owner's own workstations": goesOn("this workstation takes agent mail only from its owner's own workstations"),
-    'this workstation accepts only its owner, from the owner’s own paired machines, and share links': 'This machine lets you in only from your own machines in Tynn, and this is not one of them.',
 };
 /** What is put together where it is given: how it starts there, and one of each whole. */
 const BUILT: Record<string, Record<string, string>> = {
@@ -75,9 +74,6 @@ const BUILT: Record<string, Record<string, string>> = {
         'grant renewal refused: it changes what this session may reach': `Your access to ${NAME} changed, so the connection ended. Genie keeps trying.`,
         'grant renewal refused: grant expired': goesOn('grant renewal refused: grant expired'),
         'grant renewal refused: invalid': goesOn('grant renewal refused: invalid'),
-    },
-    'this workstation admits a guest only through a share link, and this access came from ': {
-        'this workstation admits a guest only through a share link, and this access came from a member share': 'This machine does not let you in any more. Ask its owner for a share link.',
     },
     'this Genie shares one workspace per link; this grant names ': {
         'this Genie shares one workspace per link; this grant names 2': goesOn('this Genie shares one workspace per link; this grant names 2'),
@@ -127,6 +123,10 @@ describe('every reason a connection to another machine ends with', () => {
         expect(said(DEVICE_REMOVED)).toBe(DEVICE_REMOVED);
         expect(said(NOT_ALLOWED)).toBe(NOT_ALLOWED);
         expect(said(GRANT_UNANSWERED)).toBe(`Tynn did not say whether you may still use ${NAME}, so the connection ended. Genie keeps trying.`);
+    });
+    it('what a machine with an older Genie still says', () => {
+        expect(said('this workstation admits a guest only through a share link, and this access came from a member share')).toBe('This machine does not let you in any more. Ask its owner for a share link.');
+        expect(said('this workstation accepts only its owner, from the owner’s own paired machines, and share links')).toBe('This machine lets you in only from your own machines in Tynn, and this is not one of them.');
     });
     it('what this machine itself ends it for', () => {
         expect(said(e2eWords.changed(NAME))).toBe('The connection to Aionima was changed on the way, so it was closed. Genie keeps trying.');

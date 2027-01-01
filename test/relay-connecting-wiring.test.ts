@@ -3,7 +3,6 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { afterAccessChange, DEVICE_REMOVED, dialsOnSignIn, NOT_ALLOWED, notLetIn, overForGood, relayConnectView } from '../src/core/relay-connect.js';
 import { remoteWindowSearch } from '../src/core/remote-window.js';
-import { principalOf, type HostGrant } from '../src/main/relay-grant.js';
 import { openRelayMember, PopKeypair } from '../src/main/relay-member.js';
 import { fakeRelay } from './relay-fake.js';
 
@@ -69,19 +68,15 @@ describe('a relay window shows its own connecting screen, never the tailnet form
     });
 });
 
-describe('cut off by a machine that lets fewer people in now (Tynn #1293)', () => {
-    /** What the machine itself says, so its words and this window's reading of them never part. */
-    const said = (over: Partial<HostGrant>): string => {
-        const who = principalOf({ sub: 'user_1', name: null, source: 'share', shareOrigin: 'member', audRole: 'drone', sourceWorkstationId: null, scopes: ['host:all'], capability: 'control', ...over } as HostGrant, 'user_1');
-        if (who.ok) throw new Error('let in');
-        return who.reason;
-    };
+describe('refused by a machine with an older Genie, which may let fewer people in (Tynn #1293)', () => {
+    /** What such a Genie says, as it says it: this one no longer does. */
+    const SHARE_LINK = 'this workstation admits a guest only through a share link', OWNERS = 'this workstation accepts only its owner, from one of their own paired machines';
     const problem = (reason: string) => relayConnectView('Aionima', { kind: 'failed', step: 'host', reason }).problem;
-    it.each([['member'], ['invite'], [null]] as const)('somebody without a share link (%s) reads why, and what to ask for', (shareOrigin) => {
-        expect(problem(said({ shareOrigin }))).toBe('This machine does not let you in any more. Ask its owner for a share link.');
+    it('somebody without a share link reads why, and what to ask for', () => {
+        expect(problem(SHARE_LINK)).toBe('This machine does not let you in any more. Ask its owner for a share link.');
     });
     it('its owner on a phone or a browser reads why', () => {
-        expect(problem(said({ source: 'owner' }))).toBe('This machine lets you in only from your own machines in Tynn, and this is not one of them.');
+        expect(problem(OWNERS)).toBe('This machine lets you in only from your own machines in Tynn, and this is not one of them.');
     });
     it('anything else is said as it was', () => {
         for (const reason of ['The connection dropped.', 'grant revoked', 'the host ended the session']) expect([notLetIn(reason), problem(reason)]).toEqual([null, reason]);

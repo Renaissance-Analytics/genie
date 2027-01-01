@@ -1,7 +1,6 @@
 import { linkOf, linksOf, machineAccessOf, tynnUrlOf, type AccessAnswer, type AccessReading, type NewLinkInput, type WhoHasAccessApi } from '../core/who-has-access.js';
 import { ACCESS_METHODS, type AccessMethod, type CallContext, type RemoteMethod } from '../core/remote-protocol.js';
 import { isTynnTooOld, tynnTooOld } from '../core/tynn-too-old.js';
-import { TYNN_ROLE_RESTRICTED } from '../core/tynn-role.js';
 import { saysRemoved } from './tynn-network.js';
 import { normalizeExpiryDays } from './tynn-share-links.js';
 
@@ -12,7 +11,7 @@ import { normalizeExpiryDays } from './tynn-share-links.js';
  * A TYNN WITHOUT THESE CALLS answers 404, as it does for a machine it does not show. Which of the two it is, the older share-link
  * call says: it answers for a machine this account has. Its links are then what is shown and changed.
  *
- * LOCKED, NARROWED, REMOVED (Tynn #1293). Nothing here unlocks a machine or lets more people in: that is done on Tynn. A machine
+ * LOCKED, REMOVED (Tynn #1293). Nothing here unlocks a machine or lets anybody in: that is done on Tynn. A machine
  * Tynn runs is always reached from somewhere else, so it is never locked from here, nor is one that Tynn does not say is not; and
  * removing it would destroy its server. Whatever is asked, Tynn's 410 `workstation_removed` is heard: the machine stays off Tynn.
  */
@@ -35,8 +34,8 @@ export interface WhoHasAccessPorts {
     readonly addAgain: () => Promise<AccessAnswer>;
     /** Tynn has just locked this machine (Tynn #1351): the devices paired with it are cut off too. */
     readonly locked: (workstationId: string) => Promise<void>;
-    /** Tynn has just narrowed whom this machine lets in: everybody's right is judged by that from now on, whatever a read of it says or fails to. */
-    readonly nowRestricted: () => void;
+    /** Tynn's list was read: how many on it are not let in yet (Tynn #1117). */
+    readonly notLetIn: (workstationId: string, count: number) => void;
     readonly log?: (line: string) => void;
 }
 
@@ -78,6 +77,7 @@ export function whoHasAccess(ports: WhoHasAccessPorts): WhoHasAccessApi {
             if (res.ok) {
                 const machine = machineAccessOf(body);
                 if (!machine) return { state: 'offline', why: 'Tynn’s answer could not be read' };
+                ports.notLetIn(id, machine.people.filter((p) => p.notLetIn).length);
                 return { state: 'read', tynnUrl: tynnUrlOf(body?.manage_url, account.host()), machine };
             }
             if (res.status !== 404) return { state: 'offline', why: said(body) ?? `Tynn answered ${res.status}` };
@@ -92,7 +92,7 @@ export function whoHasAccess(ports: WhoHasAccessPorts): WhoHasAccessApi {
     };
 
     /** Asked of this machine's own call; a Tynn without it (404) is asked the older one, for a share link only. */
-    const ask = async (own: string, init: Parameters<Request>[1], olderPath: ((id: string) => string) | null, gone = GONE): Promise<{ ok: true; body: Body } | { ok: false; reason: string; status?: number; error?: unknown; aboutTheCode?: boolean; off?: true }> => {
+    const ask = async (own: string, init: Parameters<Request>[1], olderPath: ((id: string) => string) | null, gone = GONE): Promise<{ ok: true; body: Body } | { ok: false; reason: string; off?: true }> => {
         await ports.ready().catch(() => {});
         const account = ports.account();
         if (!account || !account.signedIn()) return { ok: false, reason: SIGNED_OUT };
@@ -105,7 +105,7 @@ export function whoHasAccess(ports: WhoHasAccessPorts): WhoHasAccessApi {
             if (res.ok) return { ok: true, body };
             if (saysRemoved(res.status, body)) { if (id !== null) await ports.removed(id); return { ok: false, reason: OFF_TYNN, off: true }; }
             if (res.status === 401 || res.status === 419) return { ok: false, reason: SIGNED_OUT };
-            return { ok: false, reason: res.status === 404 ? gone : said(body) ?? `Tynn refused (${res.status})`, status: res.status, error: body?.error, aboutTheCode: res.status === 422 && Array.isArray((body?.errors as { code?: unknown } | null | undefined)?.code) };
+            return { ok: false, reason: res.status === 404 ? gone : said(body) ?? `Tynn refused (${res.status})` };
         } catch (error) {
             return { ok: false, reason: `Tynn could not be reached (${unreachable(error)})` };
         }
@@ -118,11 +118,11 @@ export function whoHasAccess(ports: WhoHasAccessPorts): WhoHasAccessApi {
     };
 
     /** This machine as Tynn has it now. */
-    const itself = async (): Promise<{ ok: true; cloud: boolean | null; narrow: boolean } | { ok: false; reason: string; off?: true }> => {
+    const itself = async (): Promise<{ ok: true; cloud: boolean | null } | { ok: false; reason: string; off?: true }> => {
         const asked = await ask('', { method: 'GET' }, null, NOT_KNOWN);
         if (!asked.ok) return { ok: false, reason: asked.off || asked.reason === SIGNED_OUT ? asked.reason : NOT_KNOWN, ...(asked.off ? { off: true as const } : {}) };
-        const w = asked.body?.workstation as { is_local?: unknown; role?: unknown } | null | undefined;
-        return { ok: true, cloud: w?.is_local === true ? false : w?.is_local === false ? true : null, narrow: w?.role === TYNN_ROLE_RESTRICTED };
+        const w = asked.body?.workstation as { is_local?: unknown } | null | undefined;
+        return { ok: true, cloud: w?.is_local === true ? false : w?.is_local === false ? true : null };
     };
     /** Only for a machine Tynn says is somebody's own computer. */
     const notInTheCloud = async (): Promise<{ ok: true } | { ok: false; reason: string; off?: true }> => {
@@ -147,21 +147,6 @@ export function whoHasAccess(ports: WhoHasAccessPorts): WhoHasAccessApi {
             const asked = await ask('/lock', { method: 'POST' }, null, NOT_KNOWN);
             if (asked.ok && id !== null) await ports.locked(id);
             return ended(asked);
-        },
-        letFewerIn: async (typed) => {
-            // The code is sent this once and kept nowhere, nor said in a refusal or a log.
-            const code = typed.replace(/\s+/g, '');
-            if (!/^\d{6}$/.test(code)) return { ok: false, reason: 'Enter the 6 digits your authenticator app shows now.', at: 'code' };
-            const asked = await ask('/role', { method: 'PUT', body: { role: TYNN_ROLE_RESTRICTED, code } }, null, 'Tynn did not change this. Look at the page again before you try it again.');
-            if (!asked.ok) {
-                if (asked.error === 'two_factor_required') return { ok: false, reason: 'Turn on two-factor authentication in your Tynn account first, then try again.', at: 'authenticator' };
-                if (asked.status === 429) return { ok: false, reason: 'Too many tries. Wait a minute, then try again.' };
-                // Tynn answers a machine that lets fewer in already as one it does not know: then there is nothing left to do.
-                const now = asked.status === 404 ? await itself() : null;
-                if (!(now?.ok && now.narrow)) return { ok: false, reason: asked.reason, ...(asked.aboutTheCode ? { at: 'code' as const } : {}) };
-            }
-            ports.nowRestricted();
-            return ended({ ok: true });
         },
         remove: async () => {
             const may = await notInTheCloud(), id = machineId();
@@ -205,7 +190,6 @@ export function accessOwnAnswers(port: () => WhoHasAccessApi | null): Partial<Re
             return typeof p.id === 'string' && p.id !== '' && (p.by === 'share' || p.by === 'invite') ? api.takeAway({ id: p.id, by: p.by }) : Promise.resolve(no);
         }),
         'access.lockMachine': here((api) => api.lock()),
-        'access.letIn': here((api, arg) => api.letFewerIn(typeof arg === 'string' ? arg : '')),
         'access.remove': here((api) => api.remove()),
         'access.addAgain': here((api) => api.addAgain()),
     };

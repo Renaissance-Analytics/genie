@@ -83,7 +83,7 @@ describe('the Tynn tab draws the notice', () => {
     beforeEach(() => { (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true; host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host); });
     afterEach(() => { act(() => root.unmount()); host.remove(); });
 
-    const REASON = 'This Genie needs a matching Tynn. This Tynn is newer than this Genie: it serves Tynn\'s API of 2027-03-01, and this Genie speaks 2026-12-01. Update Genie to use this Tynn.';
+    const REASON = 'This Genie needs a matching Tynn. This Tynn is newer than this Genie: it serves Tynn\'s API of 2027-03-01, and this Genie speaks 2026-12-31. Update Genie to use this Tynn.';
     const tab = (kind: 'update-genie' | 'update-tynn', updates?: TynnUpdateControls) => {
         const tynn = { page: vi.fn(async () => ({ ok: false as const, state: 'mismatch' as const, kind, reason: REASON })) };
         return <TynnTab workspaceId="w1" host={tynn as never} {...(updates ? { updates } : {})} />;

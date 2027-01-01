@@ -38,7 +38,7 @@ async function door() {
     const connect = async (label: string) => {
         const pair = inMemoryPair(), frames: string[] = [];
         pair.client.onMessage(text => { frames.push(text); });
-        accept({ ...pair.server, preAuth: { label, isOwner: true, workspaceId: null, readonly: false } });
+        accept({ ...pair.server, preAuth: { label, isOwner: true, station: 'ws_laptop', workspaceId: null, readonly: false } });
         const client = connectRemote(pair.client, { kind: 'relay' }, label); closers.push(() => client.close());
         expect(await client.ready).toEqual({ ok: true });
         expect(await client.takeBaton({ force: true })).toEqual({ ok: true });
