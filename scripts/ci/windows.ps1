@@ -58,7 +58,7 @@ $Rows = @(
     'build', 'seed', 'no-pty', 'smoke', 'layout', 'app-stopped',
     'local-door-break', 'local-door', 'host-late-ready', 'files-watch', 'chat-drafts', 'gapp-open', 'artboard', 'ui-lag', 'plan-popover', 'dashboard-table', 'dashboard-still', 'pinned', 'deck-card', 'toolchain-remove', 'toolchain-older', 'toolchain-cli-found', 'toolchain-offers', 'dashboard-notices', 'compliance-journey', 'compliance-page', 'chat-long-lines', 'chat-end', 'chat-mail', 'chat-activity', 'ftq-survives-restart',
     'trust-step', 'site-open-in-your-browser', 'accounts-popover', 'claude-accounts', 'codex-accounts', 'signed-out-says-so', 'account-cards-stay', 'usage-on-switch', 'limit-hold', 'account-switch-truth', 'title-bar-calm', 'panel-notices', 'sound-picker', 'sound-cues', 'esc-unsend', 'question-maximize', 'question-window-fills', 'file-at-line', 'kept-files', 'repo-files-foot', 'app-mcp', 'lived-in-pages', 'question-note-images', 'question-draft-kept', 'spawn-host', 'safe-mode', 'hang', 'renderer-crash', 'rebuilt-machine', 'cli-drain', 'move-workspace',
-    'finished-call', 'agent-narrow', 'narrow-window', 'narrow-words', 'notices-narrow', 'notices-letters', 'approval-buttons', 'approval-request', 'dashboard-badge', 'own-errors', 'claude-tools', 'council-change', 'take-over-tynn', 'computer-load',
+    'finished-call', 'agent-narrow', 'narrow-window', 'narrow-words', 'notices-narrow', 'notices-letters', 'approval-buttons', 'approval-request', 'dashboard-badge', 'own-errors', 'claude-tools', 'council-change', 'take-over-tynn', 'computer-load', 'tynn-tab',
     'package', 'sign-plan', 'packed-tree', 'update-metadata', 'package-fuse', 'packaged-launcher',
     'package-tracks', 'sign-plan-client', 'sign-plan-browser', 'sign-plan-host', 'sign-plan-launcher',
     'packed-tree-client', 'packed-tree-browser', 'packed-tree-host', 'track-manifest', 'launcher-install', 'client-no-host', 'quit-keeps-host', 'stop-remembers',
@@ -67,7 +67,7 @@ $Rows = @(
     'installer-over-faults',
     'logon',
     'launcher-unit',
-    'full-control', 'shared-listed', 'link-end-date', 'who-has-access', 'who-gets-in', 'contacts', 'only-look', 'title-bar-menus', 'guest-sites', 'guest-mail', 'browser-workstation', 'browser-windows', 'remote-long-chat', 'inbox-answers', 'account-key',
+    'full-control', 'shared-listed', 'link-end-date', 'who-has-access', 'who-gets-in', 'contacts', 'only-look', 'title-bar-menus', 'guest-sites', 'guest-mail', 'browser-workstation', 'browser-windows', 'remote-long-chat', 'message-stays', 'inbox-answers', 'account-key',
     'actions-show', 'actions-everywhere', 'feature-actions', 'long-install', 'machine-pages', 'dashboard-buttons', 'workspace-buttons', 'add-workspace', 'inbox-buttons', 'git-address', 'inbox-narrow', 'browser-buttons', 'site-inside', 'files-buttons', 'agent-key-renew-guest', 'agent-keys-again', 'alerts-awake', 'mail-closed', 'machine-lock', 'lock-this-machine', 'cloud-never-locks',
     'client-only-update',
     'host-update',
@@ -577,7 +577,7 @@ function Row-renderer-crash { Need-Build; Need-TestMachine; Run 'renderer-crash-
 function Row-cli-drain { Need-Build; Need-TestMachine; $env:CLI_DRAIN_CDP_PORT = '9471'; $env:CLI_DRAIN_INSPECT = '9472'; Run 'cli-drain-real-cdp' { node scripts/cli-drain-real-cdp.mjs } }
 # Move workspace with an agent running: it resumes its conversation in the new folder; a junction's target outside is untouched (Tynn #1133).
 # THE APP CHECKS THAT RAN ONLY ONCE (Tynn #1530, #1523), as scripts/ci/linux.sh says: each counted, red when no check ran.
-# Linux only, with their reasons there: agent-key-renew, agent-sync, tynn-tab, helpers.
+# Linux only, with their reasons there: agent-key-renew, agent-sync, helpers.
 function Row-finished-call { Need-Build; Need-TestMachine; Run 'finished-call' { node scripts/ci/counted-row.mjs 'finished-call' node scripts/finished-call-cdp.mjs (Join-Path $Out 'finished-call') } }
 function Row-agent-narrow { Need-Build; Need-TestMachine; Run 'agent-narrow' { node scripts/ci/counted-row.mjs 'agent-narrow' node scripts/agent-narrow-cdp.mjs (Join-Path $Out 'agent-narrow') } }
 function Row-narrow-window { Need-Build; Need-TestMachine; Run 'narrow-window' { node scripts/ci/counted-row.mjs 'narrow-window' node scripts/narrow-window-cdp.mjs (Join-Path $Out 'narrow-window') } }
@@ -592,6 +592,8 @@ function Row-claude-tools { Need-Build; Need-TestMachine; Run 'claude-tools' { n
 function Row-council-change { Need-Build; Need-TestMachine; Run 'council-change' { node scripts/ci/counted-row.mjs 'council-change' node scripts/council-change-cdp.mjs (Join-Path $Out 'council-change') } }
 function Row-take-over-tynn { Need-Build; Need-TestMachine; Run 'take-over-tynn' { node scripts/ci/counted-row.mjs 'take-over-tynn' node scripts/take-over-tynn-cdp.mjs (Join-Path $Out 'take-over-tynn') } }
 function Row-computer-load { Need-Build; Need-TestMachine; Run 'computer-load' { node scripts/ci/counted-row.mjs 'computer-load' node scripts/computer-load-cdp.mjs (Join-Path $Out 'computer-load') } }
+# The Tynn tab, and its rules button (Tynn #1366, #1416, #1816).
+function Row-tynn-tab { Need-Build; Need-TestMachine; Run 'tynn-tab' { node scripts/ci/counted-row.mjs 'tynn-tab' node scripts/tynn-tab-cdp.mjs (Join-Path $Out 'tynn-tab') } }
 # TWO REAL GENIES JOINED OVER THE RELAY (Tynn #1283), as scripts/ci/linux.sh says: each counted, red when no check ran. AFTER THE ROWS
 # THAT PACK THIS FOLDER: one Windows user has one Credential Manager, so two-genies-relay.mjs marks the keyring package in this
 # folder's node_modules, for a machine that is thrown away.
@@ -609,6 +611,7 @@ function Row-guest-mail { Two-Genies 'guest-mail' 'scripts/guest-mail-cdp.mjs' }
 function Row-browser-workstation { Two-Genies 'browser-workstation' 'scripts/browser-workstation-cdp.mjs' }
 function Row-browser-windows { Two-Genies 'browser-windows' 'scripts/browser-windows-cdp.mjs' }
 function Row-remote-long-chat { Two-Genies 'remote-long-chat' 'scripts/remote-long-chat-cdp.mjs' }
+function Row-message-stays { Two-Genies 'message-stays' 'scripts/message-stays-cdp.mjs' }
 function Row-inbox-answers { Two-Genies 'inbox-answers' 'scripts/inbox-answers-cdp.mjs' }
 function Row-account-key { Two-Genies 'account-key' 'scripts/account-key-cdp.mjs' }
 function Row-actions-show { Two-Genies 'actions-show' 'scripts/actions-show-cdp.mjs' }
@@ -939,7 +942,7 @@ function Ceiling([string]$name) {
         'pinned' { return 840 }
         { $_ -in 'finished-call', 'agent-narrow', 'approval-buttons', 'approval-request', 'own-errors', 'claude-tools' } { return 600 }
         { $_ -in 'narrow-window', 'notices-narrow', 'notices-letters', 'dashboard-badge', 'computer-load' } { return 900 }
-        { $_ -in 'narrow-words', 'council-change', 'take-over-tynn' } { return 1200 }
+        { $_ -in 'narrow-words', 'council-change', 'take-over-tynn', 'tynn-tab' } { return 1200 }
         'deck-card' { return 480 }
         'toolchain-remove' { return 1500 }
         'toolchain-older' { return 1080 }
@@ -989,7 +992,7 @@ function Ceiling([string]$name) {
         { $_ -in 'link-end-date', 'title-bar-menus', 'agent-key-renew-guest' } { return 720 }
         { $_ -in 'shared-listed', 'actions-show', 'agent-keys-again' } { return 840 }
         { $_ -in 'who-has-access', 'contacts', 'browser-workstation', 'browser-windows', 'mail-closed', 'feature-actions', 'machine-pages', 'dashboard-buttons', 'alerts-awake' } { return 960 }
-        { $_ -in 'remote-long-chat', 'inbox-answers', 'actions-everywhere', 'inbox-buttons', 'git-address', 'inbox-narrow', 'files-buttons' } { return 1020 }
+        { $_ -in 'remote-long-chat', 'message-stays', 'inbox-answers', 'actions-everywhere', 'inbox-buttons', 'git-address', 'inbox-narrow', 'files-buttons' } { return 1020 }
         { $_ -in 'guest-sites', 'guest-mail', 'lock-this-machine', 'cloud-never-locks', 'account-key', 'workspace-buttons' } { return 1080 }
         { $_ -in 'full-control', 'only-look', 'long-install', 'add-workspace', 'browser-buttons', 'site-inside' } { return 1200 }
         { $_ -in 'machine-lock', 'who-gets-in' } { return 1320 }

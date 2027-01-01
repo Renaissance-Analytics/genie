@@ -13,7 +13,7 @@ import { CouncilsSurface } from '../src/renderer/components/CouncilsPage.js';
 import { ToastColumn } from '../src/renderer/components/ToastColumn.js';
 import { EMPTY_FEATURES } from '../src/renderer/features.js';
 import { Shell } from '../src/renderer/Shell.js';
-import { useAlerts } from '../src/renderer/use-alerts.js';
+import { useSaidAlerts } from './helpers/small-notices.js';
 
 vi.mock('../src/renderer/alert-sound.js', async (real) => ({ ...await real<object>(), playAlertSound: vi.fn() }));
 const sounded = vi.mocked(playAlertSound);
@@ -61,7 +61,7 @@ const COMPLIANCE = {
 const news = () => act(async () => { for (const l of told) l(); window.dispatchEvent(new Event('focus')); });
 
 function Window({ route, snapshot, alerts }: { route: string; snapshot: GenieSnapshot; alerts: readonly DeckItem[] }) {
-    useAlerts(snapshot, null, () => {}, undefined);
+    useSaidAlerts(snapshot, null, () => {});
     return (
         <Shell
             route={route} snapshot={snapshot} features={EMPTY_FEATURES} servable={SERVABLE} agentDetail={null} agentResolved selectedRowId={null} councils={COUNCILS} compliance={COMPLIANCE} onAnswerCompliance={async () => ({ state: 'done' })}

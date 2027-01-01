@@ -80,5 +80,5 @@ describe('the host is done with it, and its answer', () => {
 });
 it('what one machine was doing is not shown for another', () => {
     const data = { seq: 4, atWork: [pressOfFeature(START)], settings: { values: { a: true } } } as unknown as FeatureData;
-    expect(forgetHost(data)).toEqual({ settings: { values: null } });
+    expect(forgetHost(data)).toEqual({ settings: { values: null, waiting: true } });
 });

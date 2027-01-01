@@ -141,7 +141,14 @@ describe('what is never hidden', () => {
         // One word for one state, on the line and in its list.
         expect(all('[data-mail-receipt]').map((r) => r.textContent)).toEqual(['Waiting', 'Not delivered']);
         // One that arrived says so only when asked: pointed at.
-        expect(['m1', 'm2', 'm3'].map((id) => document.querySelector(`[data-mail-entry="${id}"]`)!.getAttribute('title'))).toEqual(['Delivered', null, null]);
+        const told: (string | null)[] = [];
+        for (const id of ['m1', 'm2', 'm3']) {
+            const entry = document.querySelector<HTMLElement>(`[data-open-mail="${id}"]`)!;
+            await act(async () => { entry.focus(); await new Promise((r) => setTimeout(r, 300)); });
+            told.push(document.querySelector('[role="tooltip"]')?.textContent ?? null);
+            await act(async () => { entry.blur(); });
+        }
+        expect(told.map((t) => [t?.startsWith('wren → atlas'), t?.includes('Delivered')])).toEqual([[true, true], [true, false], [true, false]]);
     });
     it('in a Take Over agent’s chat, which is its mail with the person: what the two say to each other', async () => {
         const m = observedMail(chatCommsOf([mail('m1', T, { from: 'human' }), mail('m2', T + 1, { from: 'a1', to: 'human', text: 'on it' }), mail('m3', T + 2), mail('m4', T + 3)]), 'a1', 'atlas', ROWS).messages;

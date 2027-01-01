@@ -206,6 +206,7 @@ export const FEATURE_PRESSES = {
     'remote.issuePin': { ...once, ids: (a) => [a.replaces], lanes: on('remote') },
     'remote.answerPair': { ids: (a) => [a.id], lanes: (a) => [`pairing ${a.id}`] },
     'remote.revokeDevice': { ids: (a) => [a.deviceId], lanes: on('remote') },
+    'remote.readDevices': { ...once, lanes: on('remote') },
     'remote.lock': { now: true, lanes: on('remote') },
     'remote.setMode': { ids: (a) => [a.label], lanes: (a) => [`driver ${a.label}`] },
     'remote.setAgentMail': { ids: (a) => [a.id], lanes: (a) => [`contact ${a.id}`] },

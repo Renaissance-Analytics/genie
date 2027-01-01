@@ -35,6 +35,7 @@ import { HotkeyCapture } from './HotkeyCapture.js';
 import { acceleratorFromPress, hotkeyLabel, hotkeyProblem, newPromptId, parsePromptLibrary, removePrompt, serializePromptLibrary, upsertPrompt, type SavedPrompt } from '../../core/prompt-library.js';
 import { browserRoute, classifyNavigation } from '../../core/browser-policy.js';
 import { mobilePageUrl } from '../../core/mobile.js';
+import { devicesUnreadWords } from '../../core/paired-devices-notice.js';
 import { PairGuide } from './PairGuide.js';
 import { COULD_NOT_LOOK, isHere, toneLabel, updateTarget, type ToolStatus } from '../../core/toolchain.js';
 import { isLineBound, notBelow, type LineBoundTool } from '../../core/toolchain-update.js';
@@ -3730,7 +3731,7 @@ export function RemoteAccess({ remote, workspaces, onAction, onNavigate = () => 
                     {remote.machineLock ? <MachineLockedNotice lock={remote.machineLock} removed={remote.tynnWorkstation?.registered === false && remote.tynnWorkstation.removed === true} tooOld={tynnTooOld.tooOld !== null} onNavigate={onNavigate} /> : null}
                     {!remote.enabled || remote.machineLock || (remote.alwaysOn && remote.url === null) ? null : remote.url === null ? (
                         <p className="text-sm text-[var(--fg-3)]">Nothing is listening on {remote.host}, so devices cannot connect yet: {remote.unavailable ?? 'no reason reported'}. The in-app surfaces are unaffected.</p>
-                    ) : (
+                    ) : remote.devicesUnread ? null : (
                         // Pair a device: the phone's app first, then the PIN; the address the phone keeps (Tynn #750, #752, #751).
                         <PairGuide remote={{ ...remote, url: remote.url }} pairUrl={pairUrl} now={now} onAction={onAction} button={button} />
                     )}
@@ -3739,9 +3740,14 @@ export function RemoteAccess({ remote, workspaces, onAction, onNavigate = () => 
                         <span className="text-xs text-[var(--fg-3)]">{remote.locked ? 'Changes from other machines are refused until you allow them again; they can still look.' : 'Refuses changes from other machines until you allow them again; they can still look.'}</span>
                     </div>}
                     {/* No device pairs with one that is only reached through Tynn. */}
-                    {remote.alwaysOn && remote.devices.length === 0 ? null : <div>
+                    {remote.alwaysOn && remote.devices.length === 0 && !remote.devicesUnread ? null : <div>
                         <h3 className="text-xs font-semibold uppercase tracking-wide text-[var(--fg-4)]">Paired devices</h3>
-                        {remote.devices.length === 0 ? <p className="text-sm text-[var(--fg-3)]">No device has paired with {remote.host}.</p> : (
+                        {remote.devicesUnread ? (
+                            <div data-devices-unread="" className="flex flex-wrap items-center gap-3 text-sm">
+                                <p className="min-w-56 flex-1 text-[var(--fg-2)] [overflow-wrap:anywhere]">{devicesUnreadWords(remote.host, remote.devicesUnread)} Until that is put right, no paired device can connect and none can be paired. Nothing in the list is changed.</p>
+                                <ActButton size="xs" type="button" data-action="read-devices" className={button} ask={{ kind: 'remote.readDevices' }} onAction={onAction}>Try again</ActButton>
+                            </div>
+                        ) : remote.devices.length === 0 ? <p className="text-sm text-[var(--fg-3)]">No device has paired with {remote.host}.</p> : (
                             <ul className="divide-y divide-[var(--border-1)]">
                                 {remote.devices.map((d) => {
                                     // Close to the end of its 90 days (q_8c07b142): the Settings row's yellow !, here on the device itself,

@@ -1,4 +1,4 @@
-import { deckBand, isStale, needsYouCount, type DeckItem } from './deck.js';
+import { deckBand, isStale, needsYouCount, ranOut, type DeckItem } from './deck.js';
 import type { AgentRow } from './dashboard-view.js';
 import { isDeckItemGone } from './deck-answer-wire.js';
 
@@ -20,7 +20,7 @@ export type WaitingKind = 'approval' | 'question' | 'mail' | 'todo' | 'genie' | 
 export const WAITING_KINDS: readonly WaitingKind[] = ['approval', 'question', 'mail', 'todo', 'genie', 'stale'];
 
 export function waitingKind(item: DeckItem): WaitingKind {
-    if (isStale(item)) return 'stale';
+    if (isStale(item) || ranOut(item)) return 'stale';
     switch (item.source) {
         case 'unread-dm': return 'mail';
         case 'user-list': return 'todo';

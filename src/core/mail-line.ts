@@ -4,6 +4,14 @@ import { personLine } from './person-text.js';
  * AGENTS' MAIL IN A CHAT IS ONE LINE (Tynn #1772; core/chat-view.ts makes the rows). All that came between two messages is one entry, in
  * the place of the first of it. What the person wrote, and what they can read nowhere else, is a message and ends it.
  */
+/** One end of a mail, in the parts of `name@workspace@person`: an agent here has a name alone. */
+export interface MailEnd { readonly name: string; readonly workspace?: string | undefined; readonly person?: string | undefined }
+/** The parts of an address as core/outside-comms.ts `outsideSender` says it. A contact's agent may have no workspace in it. */
+export function awayEnd(said: string): MailEnd {
+    const [name = '', ...rest] = said.split('@');
+    if (rest.length === 0) return { name };
+    return rest.length === 1 ? { name, person: rest[0]! } : { name, workspace: rest[0]!, person: rest.slice(1).join('@') };
+}
 export interface MailRow {
     readonly id: string;
     readonly sendId?: string | undefined;
@@ -14,6 +22,8 @@ export interface MailRow {
     readonly delivered: boolean;
     readonly reason?: string | undefined;
     readonly mailId?: string | undefined;
+    /** Who wrote to whom, in parts, where the one is an agent of another workstation (Tynn #1802). `from` says it whole. */
+    readonly ends?: { readonly from: MailEnd; readonly to: MailEnd } | undefined;
     /** The person is the one end of it. */
     readonly person?: 'wrote' | 'got' | undefined;
     /** What Genie or an app says it is about. */

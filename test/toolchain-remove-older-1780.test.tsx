@@ -251,13 +251,13 @@ describe('what the host keeps and answers', () => {
 });
 
 describe('the language’s page', () => {
-    let root: Root; let box: HTMLElement; let sent: FeatureAction[];
-    beforeEach(() => { (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true; box = document.createElement('div'); document.body.append(box); root = createRoot(box); sent = []; });
+    let root: Root; let box: HTMLElement; let sent: FeatureAction[]; let held: Promise<void> | undefined;
+    beforeEach(() => { (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true; box = document.createElement('div'); document.body.append(box); root = createRoot(box); sent = []; held = undefined; });
     afterEach(async () => { await act(async () => { root.unmount(); }); box.remove(); });
     const one = (version: string, more: Partial<OlderVersion> = {}): OlderVersion => ({ version, dir: `/home/genie/node/${version}`, bytes: 100 * 1024 * 1024, uses: null, note: 'you installed it yourself, so Genie removes it only when you ask', ...more });
     const show = (lang: 'php' | 'node' | 'python', have: readonly string[], patches: PatchesView) => act(async () => {
         const views = { managed: have.map((version) => ({ version, dir: `/t/${version}`, usedBy: [] })), system: null, available: [] };
-        root.render(<ToolchainSurface data={{ ...EMPTY_FEATURES, toolchain: { tools: [], checkedAt: Date.now(), [lang]: views, patches: { [lang]: patches } } as FeatureData['toolchain'] }} onAction={(a) => { sent.push(a); }} onNavigate={() => {}} selected={lang} />);
+        root.render(<ToolchainSurface data={{ ...EMPTY_FEATURES, toolchain: { tools: [], checkedAt: Date.now(), [lang]: views, patches: { [lang]: patches } } as FeatureData['toolchain'] }} onAction={(a) => { sent.push(a); return held; }} onNavigate={() => {}} selected={lang} />);
     });
     const button = () => box.querySelector<HTMLButtonElement>('[data-remove-older]'), question = () => box.querySelector('[data-remove-older-question]');
     const press = (selector: string) => act(async () => { box.querySelector<HTMLButtonElement>(selector)!.click(); });
@@ -316,7 +316,13 @@ describe('the language’s page', () => {
         await press('[data-action="remove-anyway-no"]');
         expect([sent.length, asks()]).toEqual([0, null]);
         await act(async () => { removes('9.3.2').click(); });
+        let answered = () => {}; held = new Promise((done) => { answered = done; });
         await press('[data-action="remove-anyway-yes"]');
+        // The question is gone; the row's own button says what goes on, until the host has answered.
+        const removing = () => box.querySelector('[data-node-version="9.3.2"] [data-removing="9.3.2"]')?.textContent ?? null;
+        expect(removing()).toBe('Removing…');
+        await act(async () => { answered(); });
+        expect(removing()).toBeNull();
         expect(sent).toEqual([{ kind: 'toolchain.removeNode', version: '9.3.2', anyway: true }]);
         expect(asks()).toBeNull();
     });

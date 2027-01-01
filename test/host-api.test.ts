@@ -222,6 +222,17 @@ describe('invoke', () => {
         expect(capabilityOf('agents.toolOutput' as never)).toBe('read');
     });
 
+    it('agents.gone (Tynn #1718): whether an agent was deleted for good, by the list that was read whole; a read, agent-scoped', async () => {
+        const f = fakes();
+        const api = buildHostApi({ ...f.deps, agentGone: (id: string) => id === 'agent_deleted' } as typeof f.deps);
+        expect(await api.invoke('agents.gone' as never, ['agent_deleted'])).toEqual({ ok: true, gone: true });
+        expect(await api.invoke('agents.gone' as never, ['agent_a'])).toEqual({ ok: true, gone: false });
+        expect(await api.invoke('agents.gone' as never, [7])).toMatchObject({ ok: false });
+        // A host that cannot tell says so: nothing is thrown away on that.
+        expect(await buildHostApi(f.deps).invoke('agents.gone' as never, ['agent_deleted'])).toMatchObject({ ok: false });
+        expect(capabilityOf('agents.gone' as never)).toBe('read');
+    });
+
     it('agents.attachment (Tynn #642): one image a thread kept, on demand, from the host; a read, agent-scoped; its arguments narrowed', async () => {
         const f = fakes();
         const asked: string[] = [];
@@ -452,6 +463,28 @@ describe('the phone’s files, attachments and wanted agents', () => {
         expect(await api3.invoke('prompt', ['agent_a', 'use this', [docx]])).toEqual({ ok: true });
         expect(started).toEqual(['agent_a']);
         expect(seen.filter((s) => s.startsWith('promptWith'))).toEqual(['promptWith:agent_a:use this:Letterhead.docx/application/vnd.openxmlformats-officedocument.wordprocessingml.document/0:you']);
+    });
+
+    it('ONCE FOR EACH ID (Tynn #1718): sent again after a lost answer, while the first is still at work or after it, its file is saved once', async () => {
+        const docx = { name: 'Letterhead.docx', type: 'application/octet-stream', bytes: new Uint8Array([0x50, 0x4b, 3, 4, 0, 0]) }, ID = '5f0c1a52-made-up-1718';
+        const { f, seen } = withFiles();
+        let saves = 0, refuse = false;
+        f.deps.saveUploads = async (_r, files) => {
+            saves += 1;
+            await new Promise((r) => setTimeout(r, 5));
+            return refuse ? { ok: false, reason: 'no room' } : { ok: true, files: files.map((a) => ({ ...a, bytes: new Uint8Array(0), saved: { path: `uploads/${saves}-${a.name}`, type: a.type, size: 6 } })) };
+        };
+        const api = buildHostApi(f.deps), send = (id: string) => api.invoke('prompt', ['agent_a', 'use this', [docx], id]);
+        expect(await Promise.all([send(ID), send(ID)])).toEqual([{ ok: true }, { ok: true }]);
+        expect(await send(ID)).toEqual({ ok: true });
+        expect(saves).toBe(1);
+        expect(seen.filter((s) => s.startsWith('promptWith'))).toHaveLength(1);
+        // CONTROL: another message is another one, and one that was refused is tried again.
+        refuse = true;
+        expect(await send(`${ID}-2`)).toEqual({ ok: false, reason: 'no room' });
+        refuse = false;
+        expect(await send(`${ID}-2`)).toEqual({ ok: true });
+        expect(saves).toBe(3);
     });
 
     it('an agent no listener wants is never built: detailFor is not called for it', async () => {

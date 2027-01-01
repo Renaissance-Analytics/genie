@@ -136,14 +136,16 @@ export class TypingBoard {
     }
 }
 
-/** The composer's `onDraftChange`: the kept draft (when this window keeps drafts) AND the typing line, both told. */
+/** The composer's `onDraftChange`: the kept draft (when this window keeps drafts) AND the typing line, both told; and that nothing is left in it. */
 export function draftChange(
     keeper: { change(agentId: string, draft: ChatDraft): void } | undefined,
     chat: string,
     typing: ((agentId: string, text: string) => void) | undefined,
+    emptied?: () => void,
 ): (draft: ChatDraft) => void {
     return (draft) => {
         keeper?.change(chat, draft);
         typing?.(chat, draft.text);
+        if (draft.text.trim() === '' && draft.attachments.length === 0 && draft.pills.length === 0) emptied?.();
     };
 }
