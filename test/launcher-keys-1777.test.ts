@@ -120,6 +120,23 @@ describe('the Updates window says what a host update does to the agents, the sam
     });
 });
 
+describe('the failure screen of the setup window keeps its heading clear (#1777)', () => {
+    it('the lamp is smaller after a failure, and small while the details are open; a new try has it back', () => {
+        const { document, own } = load('setup');
+        const page = own.genieSetup as Record<string, (r?: unknown) => void>, size = (): string[] => [...document.getElementById('install-hero')!.classList].filter((c) => c.startsWith('hero-sm'));
+        page.progress!({ percent: 20, steps: [{ label: 'one', state: 'now' }] });
+        expect(size()).toEqual([]);
+        page.failed!({ title: 'This installer is damaged', words: 'Download the installer again.', detail: 'why', retry: false, get: true });
+        expect(size()).toEqual(['hero-sm-c']);
+        document.getElementById('show-details')!.click();
+        expect(size()).toEqual(['hero-sm']);
+        document.getElementById('show-details')!.click();
+        expect(size()).toEqual(['hero-sm-c']);
+        page.reset!();
+        expect(size()).toEqual([]);
+    });
+});
+
 describe('a computer without a host is told what it can do, and nothing that is not there yet (#1801)', () => {
     it('before the install and after it', () => {
         const { document, own } = load('setup');

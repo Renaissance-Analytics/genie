@@ -66,6 +66,23 @@ if (mode === 'fail') {
     if (!s?.error) fail(`no failure shown within 2 minutes for a tampered package (last: ${JSON.stringify(s)})`);
     await sleep(1200);
     await shot('launcher-setup-failed.png');
+    /** The lamp's ring ends above the heading, and the page's last line can be seen, by scrolling when it does not fit. */
+    const laidOut = async (when) => {
+        const at = await js(`(() => {
+            const box = (e) => e.getBoundingClientRect(), hero = box(document.getElementById('install-hero')), ring = parseFloat(getComputedStyle(document.getElementById('install-hero'), '::before').height);
+            const body = document.querySelector('#s-install .body'), from = body.scrollTop;
+            body.scrollTop = 0;
+            const top = { ringTop: box(document.getElementById('install-hero')).top + hero.height / 2 - ring / 2, ringEnds: box(document.getElementById('install-hero')).top + hero.height / 2 + ring / 2, bar: box(document.querySelector('#s-install .tb')).bottom, heading: box(document.getElementById('install-title')).top };
+            body.scrollTop = body.scrollHeight;
+            const end = { last: box(document.querySelector('#s-install .foot')).bottom, window: window.innerHeight };
+            body.scrollTop = from;
+            return { ...top, ...end };
+        })()`);
+        console.log(`the failure screen, ${when}: ${JSON.stringify(at)}`);
+        if (!(at.ringTop >= at.bar && at.ringEnds <= at.heading)) fail(`${when}: the lamp's ring lies over what is beside it: ${JSON.stringify(at)}`);
+        if (!(at.last <= at.window)) fail(`${when}: its last line cannot be seen: ${JSON.stringify(at)}`);
+    };
+    await laidOut('details closed');
     const seen = await js(`({ step: document.querySelector('#steps li.failed')?.textContent, title: document.getElementById('install-title').textContent, words: document.getElementById('why').textContent,
         actions: [...document.querySelectorAll('#fail-actions .btn')].filter((b) => !b.hidden).map((b) => b.textContent),
         actionsShown: !document.getElementById('fail-actions').hidden, detail: document.getElementById('details').textContent })`);
@@ -85,6 +102,13 @@ if (mode === 'fail') {
     await sleep(400);
     if (!(await js(`document.getElementById('details').getClientRects().length > 0`))) fail('Enter on Show details did not open them');
     await shot('launcher-setup-keys-details.png');
+    await laidOut('details open');
+    const said = await js(`document.getElementById('details').textContent`);
+    await js(`document.getElementById('details').textContent = Array.from({ length: 30 }, (_, i) => 'Line ' + (i + 1) + ' of a long reason, with the name of a file that is not the one in the list.').join(String.fromCharCode(10)); true`);
+    await sleep(200);
+    await shot('launcher-setup-long-details.png');
+    await laidOut('long details open');
+    await js(`document.getElementById('details').textContent = ${JSON.stringify(said)}; true`);
     await focusTo('fail-close', 8);
     await key(' ', 32, ' ');
     console.log('### setup-cdp=PASS the failure screen: the failed step marked, plain words, Get the installer and Close, the launcher\'s words under Show details, opened and closed by keyboard');
