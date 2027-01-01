@@ -120,6 +120,12 @@ export function useWhyNot(): (ask: HostAsk) => string | null {
     return (ask) => { const why = work.failed(keyOf(at, ask)); return why === null ? null : refusalWords(why); };
 }
 
+/** What asks it is opened anew: why it was refused the time before is not said again. What is still at work goes on. */
+export function useAskedAnew(ask: HostAsk): void {
+    const key = keyOf(useShownComputer(), ask);
+    useLayoutEffect(() => { work.clear(key); }, [key]);
+}
+
 /** The same work as the host lists it, where it is held up: for what draws its own button. `running`: also while it runs, where it can be ended. */
 export function useHeldUp(): (at: { readonly action: string; readonly of: string } | undefined, running?: boolean) => AtWork | null {
     const [, draw] = useReducer((n: number) => n + 1, 0);

@@ -308,10 +308,10 @@ try {
     const seen = JSON.parse(await ev(`window.genieTest.snapshot().then((s) => JSON.stringify({ agents: (s.agents ?? []).filter((a) => a.name !== 'genie').length }))`));
     if (seen.agents < AGENTS.length) throw new Error(`the seed was not read: ${JSON.stringify(seen)}`);
     await ev(`window.location.hash = '#genie://dashboard'; true`);
-    // Tynn #1134: the Dashboard opens on its Agents tab, beside Activity and, since Tynn #1611, Pinned, and the notice strip is not over the table.
+    // Tynn #1134: the Dashboard opens on its Agents tab, beside Activity and, since Tynn #1611, Pinned, and since Tynn #1555 Contacts, and the notice strip is not over the table.
     await waitFor('the Dashboard tabs', `Boolean(document.querySelector('[data-dashboard-tab="agents"]') && document.querySelector('[data-dashboard-table]'))`, 15_000);
     const tabs = JSON.parse(await ev(`JSON.stringify({ tabs: [...document.querySelectorAll('[data-dashboard-tab]')].map((t) => [t.getAttribute('data-dashboard-tab'), t.getAttribute('data-selected')]), strip: Boolean(document.querySelector('[data-surface="dashboard"] [data-sound-activity], [data-surface="dashboard"] [data-cue-group]')), table: Boolean(document.querySelector('[data-dashboard-table]')) })`));
-    check('0c. the Dashboard opens on its Agents tab, with Activity and Pinned beside it and no notice strip over the table', JSON.stringify(tabs.tabs) === JSON.stringify([['agents', 'true'], ['activity', 'false'], ['pinned', 'false']]) && !tabs.strip && tabs.table, tabs);
+    check('0c. the Dashboard opens on its Agents tab, with Activity, Pinned and Contacts beside it and no notice strip over the table', JSON.stringify(tabs.tabs) === JSON.stringify([['agents', 'true'], ['activity', 'false'], ['pinned', 'false'], ['contacts', 'false']]) && !tabs.strip && tabs.table, tabs);
 
     // Each agent's turn publishes ITS plan (the marker is rewritten before each prompt) and keeps streaming: twenty working
     // rows. Waited on the session, not the board: a board too narrow for Current target does not draw it (Tynn #769).
