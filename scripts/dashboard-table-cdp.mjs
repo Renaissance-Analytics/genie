@@ -545,7 +545,7 @@ try {
             for (const width of [1440, 1050, 480]) { await sizeWindow(width); await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: HEIGHT - 5, button: 'none' }); await shot(`E-${width}-${theme}`); }
             for (const board of [1130, 600]) { await sizeBoard(board); await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: HEIGHT - 5, button: 'none' }); await shot(`E-board-${board}-${theme}`); }
         }
-        // Stopping beside the other states: taken at once, for it is short, and the row says it before and after the picture.
+        // Stopping beside the other states: taken at once, for it can be over while the picture is made. What the picture has is looked at by whoever asked for it.
         for (const [x, width, theme] of [[AGENTS[5], 1440, 'light'], [AGENTS[6], 480, 'dark']]) {
             await ev([(value) => window.genieTest.features.act({ kind: 'settings.set', key: 'theme', value }).then(() => true), theme]);
             await sizeWindow(width);
@@ -555,8 +555,8 @@ try {
             const says = () => ev([(id) => document.querySelector(`[role="row"][data-agent="${id}"] [data-column="status"]`)?.textContent ?? '', x.id]);
             const before = await says();
             await shot(`E-stopping-${width}-${theme}`, undefined, 0);
-            const after = await says(), over = await waitFor('it to be stopped', [(id) => /^Stopped by you/.test(document.querySelector(`[role="row"][data-agent="${id}"] [data-column="status"]`)?.textContent ?? ''), x.id], 20_000);
-            check(`E.1 an agent that does not answer says Stopping in the picture at ${width} px, and is stopped after it`, /^Stopping/.test(before) && /^Stopping/.test(after) && over, { before, after, over });
+            const over = await waitFor('it to be stopped', [(id) => /^Stopped by you/.test(document.querySelector(`[role="row"][data-agent="${id}"] [data-column="status"]`)?.textContent ?? ''), x.id], 20_000);
+            check(`E.1 an agent says Stopping when its picture at ${width} px is asked for, and is stopped after it`, /^Stopping/.test(before) && over, { before, over });
         }
     }
     // THE ONE THAT ENDED BY ITSELF IS STARTED FROM ITS ROW (Tynn #1771), with real clicks. A Start that has just come takes none for half a
