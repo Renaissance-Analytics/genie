@@ -523,6 +523,7 @@ const SWALLOWS: Readonly<Record<string, readonly [times: number, why: typeof LOO
     'php-versions.ts': [1, OWN],
     'provider-health.ts': [1, LOOKED],
     'proxy-memory.ts': [1, OWN],
+    'python-environments.ts': [1, LOOKED],
     'pty-ledger.ts': [1, OWN],
     'review-session.ts': [1, LOOKED],
     'safe-mode-host.ts': [1, OWN],
