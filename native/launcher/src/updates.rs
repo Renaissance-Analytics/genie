@@ -12,8 +12,9 @@
 //!   `previous`, and is said on its row and, through `client-update.json`, in Genie's window (Tynn #1364).
 //! - **Host**: applied only by a person (the Updates list, the tray, `host.update`). The launcher asks the running host to
 //!   install (`engine.updates install`): its own UpdateHost drains (the notice, the roster, Force), writes who comes back,
-//!   stops what it hosts and calls `launcher.apply {track: host, afterPid}` before it exits. The launcher then waits for
-//!   that pid, points the host and its client, starts the new host, and the new host restores each agent once. A new host
+//!   asks for the swap (`launcher.apply {track: host, afterPid}`), and after the yes stops everything and exits. The launcher then
+//!   waits for that pid, points the host and its client, starts the new host, and the new host restores each agent once. What it
+//!   said yes to is in `host-update.json` with each step (`take_swap`), so any launcher that starts goes on with it (Tynn #1146). A new host
 //!   that has not answered within a minute, or that exits first, is ended; both tracks go back, the old host starts and
 //!   restores the agents from the same record (spent only by a restore that happened), and the person is told why.
 //! - **The launcher first** (Tynn #1234): whatever a person asks to update, an update of the launcher that is ready is done
@@ -32,7 +33,7 @@ use crate::feed::{self, Offer};
 use crate::folder::{verify_build, HashScope};
 use crate::layout::{Roots, Track};
 use crate::manifest::{check, this_arch, this_platform, Manifest, Wanted};
-use crate::spawn::{end, pid_alive, wait_gone};
+use crate::spawn::{end, identity, pid_alive, wait_gone};
 use crate::version::{compare_track_builds, parse_track_build};
 use crate::{host, install, keys, state, LAUNCHER_BUILD};
 use ed25519_dalek::VerifyingKey;
@@ -101,6 +102,10 @@ pub struct Shared {
     taken_up: AtomicBool,
     /// What a person asked to update and is not done yet (Tynn #1234).
     asking: Mutex<Asking>,
+    /// A launcher before this one left the host's update in the middle (`restore`); `go_on` ends it.
+    left: Mutex<Option<Left>>,
+    /// How many Genie windows this launcher has started.
+    pub windows_started: AtomicU64,
     /// This launcher is handing over to its own update now.
     pub own_update: AtomicBool,
     /// The host build a downloaded installer brought and asks for (Tynn #1532; `launcher.apply {all, brought}`), until what was
@@ -121,10 +126,24 @@ struct Asking {
     kept: Option<u32>,
 }
 
-fn write_kept(file: &std::path::Path, v: &Value) {
+/// What a launcher before this one left in the middle of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Left {
+    /// It had said yes: this launcher carries the swap out.
+    Swap,
+    /// The host was still asking its agents to pause, and has gone since: no swap was asked for, and no host runs.
+    Drain,
+}
+
+/// `false`: it is not on the disk, which is said in the log.
+fn write_kept(file: &std::path::Path, v: &Value) -> bool {
     let tmp = file.with_extension("json.tmp");
-    if let Err(e) = std::fs::write(&tmp, v.to_string()).and_then(|_| std::fs::rename(&tmp, file)) {
-        eprintln!("genie: what is known of an update could not be kept in {}: {e}", file.display());
+    match std::fs::write(&tmp, v.to_string()).and_then(|_| std::fs::rename(&tmp, file)) {
+        Ok(()) => true,
+        Err(e) => {
+            eprintln!("genie: what is known of an update could not be kept in {}: {e}", file.display());
+            false
+        }
     }
 }
 
@@ -218,17 +237,17 @@ impl Shared {
     }
     /// THE HOST'S UPDATE, KEPT WHILE IT IS NEWS (Tynn #1129): under way, or not done and why. A launcher that was ended, or
     /// that updated itself after it, forgot that it had failed, and the row offered the update as if nothing had happened.
-    fn keep(&self) {
-        let Some(file) = self.kept.lock().unwrap_or_else(|p| p.into_inner()).clone() else { return };
+    fn keep(&self) -> bool {
+        let Some(file) = self.kept.lock().unwrap_or_else(|p| p.into_inner()).clone() else { return true };
         let failed = self.failure_of("host").map(|f| f["why"].clone()).unwrap_or(Value::Null);
         let update = self.host_update();
         let phase = update["phase"].as_str().unwrap_or("");
         let news = !failed.is_null() || IN_FLIGHT.contains(&phase) || phase == "rolled-back";
         if !news {
             let _ = std::fs::remove_file(&file);
-            return;
+            return true;
         }
-        write_kept(&file, &json!({"hostUpdate": update, "failed": failed}));
+        write_kept(&file, &json!({"hostUpdate": update, "failed": failed}))
     }
     fn failure_of(&self, what: &str) -> Option<Value> {
         self.apply_failed.lock().unwrap_or_else(|p| p.into_inner()).get(what).cloned()
@@ -240,10 +259,19 @@ impl Shared {
     pub fn take_deferred_launcher(&self) -> Option<String> {
         self.deferred_launcher.lock().unwrap_or_else(|p| p.into_inner()).take()
     }
-    fn set_host_update(&self, v: Value) {
+    fn set_host_update(&self, v: Value) -> bool {
         *self.host_update.lock().unwrap_or_else(|p| p.into_inner()) = v;
         self.taken_up.store(false, Ordering::SeqCst);
+        self.keep()
+    }
+    /// One more thing known of the swap under way, for whoever goes on with it.
+    fn note_swap(&self, what: &str, v: Value) {
+        self.host_update.lock().unwrap_or_else(|p| p.into_inner())[what] = v;
         self.keep();
+    }
+    /// What a launcher before this one left in the middle of; asked once.
+    pub fn take_left(&self) -> Option<Left> {
+        self.left.lock().unwrap_or_else(|p| p.into_inner()).take()
     }
     /// The host update being drained for is of `build` and no other (`row_of_the_asked_host`).
     fn host_is_to_be(&self, build: &str) {
@@ -290,7 +318,11 @@ impl Shared {
         if steps.last().and_then(Value::as_str) != Some(phase) {
             steps.push(json!(phase));
         }
+        let swap = h["swap"].clone();
         *h = json!({"phase": phase, "from": from, "to": to, "said": said, "agents": agents, "steps": steps, "at": now()});
+        if IN_FLIGHT.contains(&phase) && swap.is_object() {
+            h["swap"] = swap;
+        }
         drop(h);
         self.taken_up.store(false, Ordering::SeqCst);
         self.keep();
@@ -714,24 +746,44 @@ fn host_gave_up(shared: &Shared, roots: &Roots) {
     let from = h["from"].as_str().map(str::to_string);
     let to = h["to"].as_str().unwrap_or("").to_string();
     let why = u["error"].as_str().filter(|e| !e.is_empty()).unwrap_or("it stopped");
-    let still = from.as_deref().map(|f| format!("Nothing was stopped; the host is still on {f}.")).unwrap_or_else(|| "Nothing was stopped.".to_string());
-    shared.host_phase("failed", from.as_deref(), &to, Some(format!("The host did not finish its update to {to}: {why}. {still}")));
+    shared.host_phase("failed", from.as_deref(), &to, Some(gave_up_words(&to, from.as_deref(), why)));
 }
 
-/// A host update an earlier launcher began and nobody is doing now.
+/// Its agents may have stopped for the update already; the host itself starts those again (src/main/comes-back.ts).
+fn gave_up_words(to: &str, from: Option<&str>, why: &str) -> String {
+    format!("The host did not finish its update to {to}: {}. Genie still runs on {}.", why.trim_end_matches('.'), from.unwrap_or("the host it had"))
+}
+
+/// A host update an earlier launcher began and nobody is doing now, with the host running.
 fn stopped_in_the_middle(shared: &Shared, roots: &Roots, h: &Value) {
     let from = h["from"].as_str().map(str::to_string);
     let to = h["to"].as_str().unwrap_or("").to_string();
-    let still = match host::read_record(roots).filter(|r| pid_alive(r.pid)) {
-        Some(r) => format!("The host is still on {}.", r.build),
-        None => "The host is not running; open Genie to start it.".to_string(),
-    };
-    shared.host_phase("failed", from.as_deref(), &to, Some(format!("Genie's launcher stopped in the middle of the host's update to {to}. {still}")));
+    let on = host::read_record(roots).map(|r| r.build).or_else(|| from.clone()).unwrap_or_else(|| "the host it had".to_string());
+    shared.host_phase("failed", from.as_deref(), &to, Some(format!("{} Genie still runs on {on}.", middle_words(&to))));
+}
+
+fn middle_words(to: &str) -> String {
+    format!("Genie's launcher stopped in the middle of the host's update to {to}.")
+}
+
+/// WHAT `restore` FOUND LEFT, ENDED (Tynn #1146), before this launcher opens Genie or starts a host: so nobody starts a host beside
+/// the one that is going, and no new one is tried without the way back.
+pub fn go_on(shared: &Shared, roots: &Roots, left: Left) -> Option<Value> {
+    match left {
+        Left::Swap => swap_host(shared, roots),
+        Left::Drain => {
+            let h = shared.host_update();
+            let to = h["to"].as_str().unwrap_or("").to_string();
+            runs_again(shared, roots, &keys::trusted_keys(roots), h["from"].as_str(), &to, &middle_words(&to));
+            None
+        }
+    }
 }
 
 /// WHAT AN EARLIER LAUNCHER KNEW OF THE HOST'S UPDATE (`Shared::keep`), taken up as this one starts: a failure is said on the
 /// host's row until the update is asked again; one under way goes on (the host asks THIS launcher for the swap after its
-/// drain), or is said to have stopped. Over once the host is on the build it was for.
+/// drain). A swap that launcher had said yes to is carried out by this one, from the step it stood at (`go_on`, Tynn #1146). Over once
+/// the host is on the build it was for.
 pub fn restore(shared: &Shared, roots: &Roots) {
     shared.client_is_in(roots);
     if let Some((to, from)) = shared.client_back() {
@@ -742,18 +794,41 @@ pub fn restore(shared: &Shared, roots: &Roots) {
     let h = v["hostUpdate"].clone();
     let to = h["to"].as_str().unwrap_or("").to_string();
     let st = state::read(&roots.state_file()).unwrap_or_default();
-    let here = host::read_record(roots).filter(|r| pid_alive(r.pid)).map(|r| r.build).or_else(|| current_of(&st, Track::Host));
+    let phase = h["phase"].as_str().unwrap_or("").to_string();
+    let running = host::read_record(roots).filter(|r| pid_alive(r.pid)).map(|r| r.build);
+    if IN_FLIGHT.contains(&phase.as_str()) && phase != "draining" {
+        // Pointed at is not started: the new host may not come up, and only the swap knows the way back. A newer one than it was for
+        // was put there by somebody else since.
+        let newer = current_of(&st, Track::Host).map_or(false, |b| !to.is_empty() && compare_track_builds(&b, &to) == std::cmp::Ordering::Greater);
+        let asked = h["swap"].is_object();
+        let windows = h["swap"]["windows"].as_u64().unwrap_or(0) as usize;
+        if newer {
+            let _ = std::fs::remove_file(&file);
+            return;
+        }
+        shared.set_host_update(h.clone());
+        if !asked && running.is_some() {
+            // A launcher from before this file said whom it waited for.
+            stopped_in_the_middle(shared, roots, &h);
+            return;
+        }
+        shared.windows_at_update.store(windows, Ordering::SeqCst);
+        // From here on the host's own ask is this swap (`control::apply`).
+        shared.swap_pending.store(true, Ordering::SeqCst);
+        *shared.left.lock().unwrap_or_else(|p| p.into_inner()) = Some(Left::Swap);
+        return;
+    }
+    let here = running.or_else(|| current_of(&st, Track::Host));
     if !to.is_empty() && here.map_or(false, |b| compare_track_builds(&b, &to) != std::cmp::Ordering::Less) {
         let _ = std::fs::remove_file(&file);
         return;
     }
-    let phase = h["phase"].as_str().unwrap_or("");
-    if IN_FLIGHT.contains(&phase) {
-        if phase == "draining" && host_running(roots) {
-            shared.set_host_update(h);
+    if phase == "draining" {
+        shared.set_host_update(h);
+        if host_running(roots) {
             shared.taken_up.store(true, Ordering::SeqCst);
         } else {
-            stopped_in_the_middle(shared, roots, &h);
+            *shared.left.lock().unwrap_or_else(|p| p.into_inner()) = Some(Left::Drain);
         }
         return;
     }
@@ -1150,29 +1225,115 @@ fn point_host(roots: &Roots, host_build: &str, client: Option<&str>) -> Result<(
     })
 }
 
+/// THE SWAP IS TAKEN (`launcher.apply {track: host, afterPid}`; Tynn #1146): which host goes, which process that is, what comes after it
+/// and what it was before, on the disk before the yes is said. So whichever launcher is there when it has gone carries it out
+/// (`restore`, `go_on`), and always the version that was asked for. `still_runs`: the host has stopped nothing yet, so a no costs
+/// nothing and is said where the swap could not go well. One from before this asks with everything stopped: it always gets a yes.
+pub fn take_swap(shared: &Shared, roots: &Roots, pid: u32, windows: usize, still_runs: bool) -> Result<(), String> {
+    let asked = shared.host_update();
+    let (mut from, mut client, mut to, mut exactly) = (None, None, None, false);
+    let found = state::read(&roots.state_file()).and_then(|st| {
+        let keys = keys::trusted_keys(roots);
+        from = current_of(&st, Track::Host);
+        client = current_of(&st, Track::Client);
+        if let Some(b) = asked["to"].as_str().filter(|_| asked["phase"] == "draining" && asked["exactly"] == true) {
+            to = Some(b.to_string());
+            exactly = true;
+            return verify_build(roots, Track::Host, b, &keys, HashScope::Executables).map(|_| ());
+        }
+        to = ready_build(roots, &keys, Track::Host, from.as_deref()).map(|(b, _)| b);
+        to.as_ref().map(|_| ()).ok_or_else(|| "No host update is ready here.".to_string())
+    });
+    if let (Err(why), true) = (&found, still_runs) {
+        return Err(why.clone());
+    }
+    let to = to.or_else(|| asked["to"].as_str().map(str::to_string)).unwrap_or_default();
+    let mut steps: Vec<Value> = asked["steps"].as_array().filter(|_| asked["phase"] == "draining").cloned().unwrap_or_default();
+    steps.push(json!("stopping"));
+    let agents = if asked["phase"] == "draining" { asked["agents"].clone() } else { Value::Null };
+    let taken = json!({"phase": "stopping", "from": from, "to": to, "said": null, "agents": agents, "steps": steps, "at": now(),
+        "swap": {"pid": pid, "process": identity(pid), "client": client, "exactly": exactly, "windows": windows}});
+    if !shared.set_host_update(taken) && still_runs {
+        shared.set_host_update(asked);
+        return Err("The launcher could not write down that it updates Genie: the disk may be full.".to_string());
+    }
+    Ok(())
+}
+
+/// How the wait for the host that gave the update over ended.
+enum Stopped {
+    Gone,
+    /// It called the update off: it goes on, with everything of it.
+    CalledOff(String),
+    /// It stood still, and this launcher could not end it.
+    Stays,
+}
+
+/// How often a host that says nothing of its stop is asked whether it still stops for the update.
+const STILL_STOPS: Duration = Duration::from_secs(2);
+
+/// Why the host `pid` is not at the update any more, by its own updater; `None` while it is, and where it does not say.
+fn called_off(roots: &Roots, pid: u32) -> Option<String> {
+    host::read_record(roots).filter(|r| r.pid == pid)?;
+    let u = host_updater(roots)?;
+    // One that has never heard of an update says `idle`.
+    if matches!(u["phase"].as_str(), None | Some("installing" | "idle")) {
+        return None;
+    }
+    Some(u["error"].as_str().filter(|e| !e.is_empty()).unwrap_or("it was called off there").to_string())
+}
+
 /// THE HOST THAT GAVE THE UPDATE OVER, WAITED FOR UNTIL IT HAS GONE: nothing is started while it lives (Tynn #1146). It asks for
 /// the swap while it still runs everything, and stops its agents and sites after the yes. As long as its stop moves it is
-/// waited for, up to `StopBounds`' maximum; one that stands still for `host::host_gone` is ended. What it says it is at
+/// waited for, up to `StopBounds`' maximum; one that stands still for `host::host_gone` is ended, which is no crash of it. One whose
+/// stop never began is asked: the yes may not have reached it, and then it works on and is left alone. What it says it is at
 /// meanwhile is in the Updates window (Tynn #1684).
-fn wait_host_gone(shared: &Shared, roots: &Roots, pid: u32, from: Option<&str>, to: &str) {
-    let (asked_at, mut moved) = (Instant::now(), Instant::now());
+fn wait_host_gone(shared: &Shared, roots: &Roots, swap: &Value, from: Option<&str>, to: &str) -> Stopped {
+    let Some(pid) = swap["pid"].as_u64().and_then(|p| u32::try_from(p).ok()) else { return Stopped::Gone };
+    // The number may be another program's by now.
+    let it_is = |pid: u32| match (swap["process"].as_str(), identity(pid)) {
+        (Some(was), Some(is)) => was == is,
+        _ => true,
+    };
+    let (asked_at, mut moved, mut looked) = (Instant::now(), Instant::now(), Instant::now());
     let (mut said, mut at) = (None, None);
-    while !wait_gone(pid, Duration::from_millis(250)) {
+    while it_is(pid) && !wait_gone(pid, Duration::from_millis(250)) {
         let step = host::stop_progress(roots, pid);
         if step != at {
             at = step;
             moved = Instant::now();
         }
-        if moved.elapsed() >= host::host_gone() || asked_at.elapsed() >= host::StopBounds::DEFAULT.max {
+        let over = moved.elapsed() >= host::host_gone() || asked_at.elapsed() >= host::StopBounds::DEFAULT.max;
+        if at.is_none() && (over || looked.elapsed() >= STILL_STOPS) {
+            looked = Instant::now();
+            if let Some(why) = called_off(roots, pid) {
+                return Stopped::CalledOff(why);
+            }
+        }
+        if over {
+            eprintln!("genie: the host {} (pid {pid}) stood still in its stop for the update, so it was ended", from.unwrap_or(""));
             end(pid);
-            wait_gone(pid, Duration::from_secs(10));
-            return;
+            if !wait_gone(pid, Duration::from_secs(10)) {
+                return Stopped::Stays;
+            }
+            host::ended_for_update(roots, pid);
+            return Stopped::Gone;
         }
         let now = host::stopping_said(roots, pid);
         if now != said {
             said = now;
             shared.host_phase("stopping", from, to, said.clone());
         }
+    }
+    Stopped::Gone
+}
+
+/// How a start went wrong, after "The new host" or "it".
+fn short(fault: host::StartFault) -> &'static str {
+    match fault {
+        host::StartFault::Exited => "closed as it started",
+        host::StartFault::Ended => "did not answer in time",
+        host::StartFault::NotStarted => "could not be started",
     }
 }
 
@@ -1182,59 +1343,83 @@ fn runs_again(shared: &Shared, roots: &Roots, keys: &[VerifyingKey], from: Optio
     let why = why.trim_end_matches('.');
     let now = match host::ensure_host_within(roots, keys, host::StartBounds::from_env()) {
         Ok(_) => format!("Genie runs on {} again.", host::read_record(roots).map(|r| r.build).or_else(|| from.map(str::to_string)).unwrap_or_else(|| "the host it had".to_string())),
-        Err(e) => format!("The host did not start again ({}); open Genie to start it. The host's log: {}", e.words, host::host_log(roots).display()),
+        Err(e) => {
+            eprintln!("genie: after the host's update failed, no host started: {}", e.words);
+            no_host_words("The host did not start again", e.fault, roots)
+        }
     };
     shared.host_phase("failed", from, to, Some(format!("{why}. {now}")));
 }
 
-/// THE SWAP, once the host that drained has said it is going (`launcher.apply {track: host, afterPid}`): wait for its pid,
-/// point the host and its client, start the new host; a new host whose start stands still is ended and the old one
-/// started again, with what the drain recorded put back (Tynn #1153). What every open window is told, when the client moved.
-pub fn swap_host(shared: &Shared, roots: &Roots, after_pid: u32) -> Option<Value> {
+/// Nothing of Genie runs, and what the person can do. The log is last: Genie's notice reads it from there (launcher-failed-file.ts).
+fn no_host_words(what: &str, fault: host::StartFault, roots: &Roots) -> String {
+    format!("{what}: it {}. Open Genie to try again; your agents and sites come back with it. The host's log: {}", short(fault), host::host_log(roots).display())
+}
+
+/// THE SWAP, once it is taken (`take_swap`): wait for the host that goes, point the host and its client, start the new host; a new
+/// host whose start stands still is ended and the old one started again, with what the drain recorded put back (Tynn #1153). Each
+/// step is on the disk before it is done, and this begins at the one that stands there. What every open window is told, when the
+/// client moved.
+pub fn swap_host(shared: &Shared, roots: &Roots) -> Option<Value> {
     let keys = keys::trusted_keys(roots);
-    let asked = shared.host_update();
-    let st = match state::read(&roots.state_file()) {
-        Ok(st) => st,
+    let h = shared.host_update();
+    let (at, swap) = (h["phase"].as_str().unwrap_or("").to_string(), h["swap"].clone());
+    let (from, to) = (h["from"].as_str().map(str::to_string), h["to"].as_str().unwrap_or("").to_string());
+    let from = from.as_deref();
+    let prev_client = swap["client"].as_str().map(str::to_string);
+    if at == "stopping" {
+        match wait_host_gone(shared, roots, &swap, from, &to) {
+            Stopped::Gone => {}
+            Stopped::CalledOff(why) => {
+                shared.host_phase("failed", from, &to, Some(gave_up_words(&to, from, &why)));
+                return None;
+            }
+            Stopped::Stays => {
+                shared.host_phase("failed", from, &to, Some(format!("The host {} stopped for the update and did not end, and Genie could not end it. Start this computer again, then open Genie: your agents and sites come back with it. The host's log: {}", from.unwrap_or("it had"), host::host_log(roots).display())));
+                return None;
+            }
+        }
+    }
+    if at == "rolling-back" {
+        return went_back(shared, roots, &keys, from, &to, prev_client.as_deref(), swap["short"].as_str().unwrap_or("did not start"));
+    }
+    let m = match verify_build(roots, Track::Host, &to, &keys, HashScope::Executables) {
+        Ok(m) => m,
         Err(why) => {
-            let (from, to) = (asked["from"].as_str(), asked["to"].as_str().unwrap_or(""));
-            shared.host_phase("stopping", from, to, None);
-            wait_host_gone(shared, roots, after_pid, from, to);
-            runs_again(shared, roots, &keys, from, to, &format!("The host was not updated: {why}"));
+            eprintln!("genie: the host {to} is not used: {why}");
+            // Pointed at it already: back to the one that worked.
+            if at == "starting" {
+                return went_back(shared, roots, &keys, from, &to, prev_client.as_deref(), short(host::StartFault::NotStarted));
+            }
+            runs_again(shared, roots, &keys, from, &to, "The host stopped for an update, but no host update is ready here");
             return None;
         }
     };
-    let from = current_of(&st, Track::Host);
-    let prev_client = current_of(&st, Track::Client);
-    let exact = asked["to"].as_str().filter(|_| asked["phase"] == "draining" && asked["exactly"] == true);
-    let found = match exact {
-        Some(b) => verify_build(roots, Track::Host, b, &keys, HashScope::Executables).ok().map(|m| (b.to_string(), m)),
-        None => ready_build(roots, &keys, Track::Host, from.as_deref()),
-    };
-    let Some((to, m)) = found else {
-        let to = asked["to"].as_str().unwrap_or("").to_string();
-        shared.host_phase("stopping", from.as_deref(), &to, None);
-        wait_host_gone(shared, roots, after_pid, from.as_deref(), &to);
-        runs_again(shared, roots, &keys, from.as_deref(), &to, "The host stopped for an update, but no host update is ready here");
-        return None;
-    };
-    shared.host_phase("stopping", from.as_deref(), &to, None);
-    wait_host_gone(shared, roots, after_pid, from.as_deref(), &to);
-    if exact.is_some() {
-        if let Err(why) = exactly(roots, &keys, &to, from.as_deref()) {
-            runs_again(shared, roots, &keys, from.as_deref(), &to, &format!("The host {to} was looked at again right before the change and was not used: {why}"));
+    if at != "starting" {
+        if swap["exactly"] == true {
+            if let Err(why) = exactly(roots, &keys, &to, from) {
+                runs_again(shared, roots, &keys, from, &to, &format!("The host {to} was looked at again right before the change and was not used: {why}"));
+                return None;
+            }
+        }
+        shared.host_phase("swapping", from, &to, None);
+        if let Err(why) = point_host(roots, &to, m.with_client.as_deref()) {
+            runs_again(shared, roots, &keys, from, &to, &why);
             return None;
         }
+        shared.host_phase("starting", from, &to, None);
     }
-    shared.host_phase("swapping", from.as_deref(), &to, None);
-    if let Err(why) = point_host(roots, &to, m.with_client.as_deref()) {
-        runs_again(shared, roots, &keys, from.as_deref(), &to, &why);
-        return None;
-    }
-    shared.host_phase("starting", from.as_deref(), &to, None);
     let drained = host::QuitRecord::read(roots);
-    match host::ensure_host_within(roots, &keys, host::StartBounds::from_env()) {
+    // One that the launcher before this one started may be starting still.
+    let starting = swap["starting"]["pid"].as_u64().and_then(|p| u32::try_from(p).ok()).filter(|p| at == "starting" && pid_alive(*p) && identity(*p).as_deref() == swap["starting"]["process"].as_str());
+    let mut note = |pid: u32| {
+        let mut s = shared.host_update()["swap"].clone();
+        s["starting"] = json!({"pid": pid, "process": identity(pid)});
+        shared.note_swap("swap", s);
+    };
+    match host::ensure_host_noted(roots, &keys, host::StartBounds::from_env(), starting, &mut note) {
         Ok(_) => {
-            shared.host_phase("done", from.as_deref(), &to, None);
+            shared.host_phase("done", from, &to, None);
             shared.client_is_in(roots);
             retain(shared, roots, Track::Host);
             retain(shared, roots, Track::Client);
@@ -1251,40 +1436,40 @@ pub fn swap_host(shared: &Shared, roots: &Roots, after_pid: u32) -> Option<Value
                 drained.clean_again(roots);
             }
             drained.put_back(roots);
-            let short = match why.fault {
-                host::StartFault::Exited => "closed as it started",
-                host::StartFault::Ended => "did not answer in time",
-                host::StartFault::NotStarted => "could not be started",
-            };
-            let why = why.words;
-            eprintln!("genie: the new host {to} did not come up ({why}); going back");
-            let log = host::host_log(roots);
-            let Some(back) = from.clone() else {
-                shared.host_phase("failed", None, &to, Some(format!("The new host did not start ({why}), and there is no earlier host to go back to. The host's log: {}", log.display())));
-                return None;
-            };
-            shared.host_phase("rolling-back", Some(&back), &to, None);
-            if let Err(e) = point_host(roots, &back, prev_client.as_deref()) {
-                // Still pointed at the new one, whose start may go better now than no host at all.
-                runs_again(shared, roots, &keys, Some(&back), &to, &format!("The new host {short}, and Genie could not go back to {back}: {e}"));
-                return None;
-            }
-            match host::ensure_host_within(roots, &keys, host::StartBounds::from_env()) {
-                Ok(_) => shared.host_phase(
-                    "rolled-back",
-                    Some(&back),
-                    &to,
-                    // What its agents do is said as the host says it, at each look (`with_agent_states`).
-                    Some(format!("The new host {short}, so Genie went back to {back}. The host's log: {}", log.display())),
-                ),
-                Err(again) => shared.host_phase(
-                    "failed",
-                    Some(&back),
-                    &to,
-                    Some(format!("The new host {short}, and {back} did not start again either ({}). The host's log: {}", again.words, log.display())),
-                ),
-            }
-            None
+            eprintln!("genie: the new host {to} did not come up ({}); going back", why.words);
+            went_back(shared, roots, &keys, from, &to, prev_client.as_deref(), short(why.fault))
         }
     }
+}
+
+/// The new host `short`: the one before it is pointed at again and started.
+fn went_back(shared: &Shared, roots: &Roots, keys: &[VerifyingKey], from: Option<&str>, to: &str, prev_client: Option<&str>, short: &str) -> Option<Value> {
+    let log = host::host_log(roots);
+    let Some(back) = from else {
+        shared.host_phase("failed", None, to, Some(format!("The new host {short}, and there is no earlier host to go back to. Open Genie to try again. The host's log: {}", log.display())));
+        return None;
+    };
+    let mut s = shared.host_update()["swap"].clone();
+    s["short"] = json!(short);
+    shared.note_swap("swap", s);
+    shared.host_phase("rolling-back", from, to, None);
+    if let Err(e) = point_host(roots, back, prev_client) {
+        // Still pointed at the new one, whose start may go better now than no host at all.
+        runs_again(shared, roots, keys, from, to, &format!("The new host {short}, and Genie could not go back to {back}: {e}"));
+        return None;
+    }
+    match host::ensure_host_within(roots, keys, host::StartBounds::from_env()) {
+        Ok(_) => shared.host_phase(
+            "rolled-back",
+            from,
+            to,
+            // What its agents do is said as the host says it, at each look (`with_agent_states`).
+            Some(format!("The new host {short}, so Genie went back to {back}. The host's log: {}", log.display())),
+        ),
+        Err(again) => {
+            eprintln!("genie: the host {back} did not start again either: {}", again.words);
+            shared.host_phase("failed", from, to, Some(format!("The new host {short}. {}", no_host_words(&format!("{back} did not start again either"), again.fault, roots))));
+        }
+    }
+    None
 }

@@ -417,7 +417,7 @@ export interface UpdateSignalInput {
     /** A failed check/download remains actionable, even before a version is known. */
     error?: string | null;
     /** An install that failed before anything was stopped (Tynn #1146). */
-    nothingStopped?: true;
+    notInstalled?: 'nothing-stopped' | 'agents-go-on';
     /** Explicit user request or an open update window; routine background checks leave this unset. */
     userInitiated?: boolean;
     /** What is in the update (core/update-notes.ts): `null` = fetching, `'unavailable'` = offline. */

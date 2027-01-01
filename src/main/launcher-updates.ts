@@ -17,9 +17,9 @@ import type { UpdaterPort } from './updater.js';
  * - `handOver`: a host update asks `launcher.apply {track: host, afterPid}` — the launcher waits for this pid, points,
  *   starts the new host, and goes back if it does not answer — and only then are agents and sites stopped (Tynn #1146), do the
  *   windows leave and does this host exit (UpdatesService); a client-only one asks for its track alone.
- * - `beforeExit` (Tynn #1146): a launcher can end between its yes and this host's end, and then nobody would start a host. Right
- *   before it ends, this host asks again: the launcher that took it has one swap of both asks, one started since takes it here,
- *   and with none running this host starts it.
+ * - `beforeExit` (Tynn #1146): a launcher can end between its yes and this host's end, and then nobody would start a host. Its yes is
+ *   on disk with the host it waits for, and any launcher that starts finishes it. So right before it ends, this host only looks
+ *   whether one is there, and starts one when none is.
  *
  * - `launcherFirst` (Tynn #1234): the launcher updates before the host, since it is the launcher that swaps the host. Asked
  *   for before anything of this host stops, and waited for: a new launcher answers, or the old one says why it was kept. Either
@@ -55,10 +55,10 @@ export interface LauncherWait {
     /** Starts the launcher, for `beforeExit`; `false` = its program is not here. */
     readonly start?: () => boolean;
 }
-/** How long `beforeExit` holds the end of a host whose launcher does not answer, in all. */
-export const LAUNCHER_BEFORE_EXIT_MS = 30_000;
-/** How long it waits for the word that Genie's window opens: the launcher opens it after the swap, and answers then. */
-const OPEN_ASKED_MS = 1_000;
+/** No launcher there, or its link cut. Any other answer, or none in time, is one that is there. */
+const NOBODY_THERE: ReadonlySet<string> = new Set(['no-launcher', 'unreachable', 'closed']);
+/** How long `beforeExit` holds the end of a host whose launcher does not answer: one that is there and busy. */
+const LAUNCHER_THERE_MS = 5_000;
 
 interface Row {
     readonly track?: unknown;
@@ -139,15 +139,9 @@ async function updateLauncherFirst(call: LauncherCall, wait: LauncherWait): Prom
 export function launcherUpdaterPort(call: LauncherCall, ownPid: number, wait: LauncherWait = {}): UpdaterPort & { handOver(): Promise<void>; launcherFirst(): Promise<void> } {
     let offered: Offered | null = null;
     const patient = throughHandOver(call, wait);
-    const beforeExit = async (windows: boolean): Promise<boolean> => {
-        const ask = [{ track: 'host', afterPid: ownPid }];
-        if ((await call('launcher.apply', ask)).ok) return true;
-        // Between two of itself (its own update), or gone. It is started only when none is there at all.
-        if ((await call('launcher.status')).ok) return (await patient('launcher.apply', ask)).ok;
-        if (wait.start?.() !== true || !(await patient('launcher.apply', ask)).ok) return false;
-        // The one that is gone knew that Genie was open, and would have opened it again.
-        if (windows) await Promise.race([call('launcher.openWindow'), new Promise((r) => setTimeout(r, wait.waitMs ?? OPEN_ASKED_MS))]);
-        return true;
+    const isThere = async (): Promise<boolean> => {
+        const answer = await Promise.race([call('launcher.status'), new Promise<null>((r) => { setTimeout(() => r(null), wait.waitMs ?? LAUNCHER_THERE_MS); })]);
+        return answer === null || answer.ok || answer.code === undefined || !NOBODY_THERE.has(answer.code);
     };
     return {
         // The channel is the launcher's (state.json, `launcher.channel`); the host's own setting is told to it.
@@ -173,14 +167,16 @@ export function launcherUpdaterPort(call: LauncherCall, ownPid: number, wait: La
         },
         handOver: async () => {
             if (offered === null) throw new Error('There is no update to install');
-            const args = offered.track === 'host' ? [{ track: 'host', afterPid: ownPid }] : [{ track: offered.track }];
+            const args = offered.track === 'host' ? [{ track: 'host', afterPid: ownPid, stillRuns: true }] : [{ track: offered.track }];
             const answer = await patient('launcher.apply', args);
             if (!answer.ok) throw new Error(`Genie’s launcher did not take the update: ${answer.reason}`);
         },
-        beforeExit: (windows) => Promise.race([
-            beforeExit(windows).catch(() => false),
-            new Promise<boolean>((r) => { setTimeout(() => r(false), wait.waitMs === undefined ? LAUNCHER_BEFORE_EXIT_MS : wait.waitMs * 4).unref(); }),
-        ]),
+        beforeExit: async () => {
+            if (await isThere()) return true;
+            // Between two of itself, for a moment: one is started only when none is there at all.
+            await new Promise((r) => setTimeout(r, wait.everyMs ?? LAUNCHER_ASK_AGAIN_MS));
+            return (await isThere()) || wait.start?.() === true;
+        },
         // Handed over already: what is left is this host's own end (UpdatesService).
         quitAndInstall: () => {},
     };

@@ -66,6 +66,21 @@ export async function recordBeforeStop(record: (givenUp: () => boolean) => Promi
     try { await Promise.race([record(() => over), waited]); } catch (error) { onError(error); } finally { clearTimeout(late); }
 }
 
+/** Takes back what a record changed on disk. */
+export type UndoRecord = () => Promise<void>;
+
+/**
+ * THE RECORD OF AN UPDATE THAT MAY STILL BE REFUSED (Tynn #1146): written while everything runs, so one that cannot be written ends the
+ * update there. A disk that does not answer is waited for only so long; what it writes after all is taken back.
+ */
+export async function recordOrRefuse(record: (givenUp: () => boolean) => Promise<UndoRecord>, waitMs = 10_000): Promise<UndoRecord> {
+    let late: ReturnType<typeof setTimeout> | undefined, over = false;
+    const waited = new Promise<never>((_, reject) => { late = setTimeout(() => { over = true; reject(new Error(`the disk did not answer within ${Math.ceil(waitMs / 1000)} s`)); }, waitMs); });
+    const going = record(() => over);
+    void going.then((undo) => (over ? undo() : undefined)).catch(() => undefined);
+    try { return await Promise.race([going, waited]); } finally { clearTimeout(late); }
+}
+
 /**
  * Restart-to-install's end of every session (updater.ts `DrainAgentsPort.stopAll`): the record is WRITTEN, on disk,
  * before the first session is stopped (genie#1244). It used to be fired and not awaited: the sessions stopped at once,

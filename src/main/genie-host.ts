@@ -19,7 +19,7 @@ import { nativeFeatureToolchain, adoptFeatureEnvironment, restoreHostEnvironment
 import { applyStartupUpdates, START_PROVIDERS } from './startup-updates-host.js';
 import { CliReadings, FOLDER_WAIT_MS, MESSAGE_WAIT_MS, READING_END_MS } from '../core/cli-readings.js';
 import { ProviderHold, spacedAfterHold } from '../core/provider-hold.js';
-import { RestoreStates, backWords } from '../core/restore-states.js';
+import { RestoreStates, backWords, keptState, siteStateBack, type RestoreState } from '../core/restore-states.js';
 import { startProgress } from '../core/start-progress.js';
 import { PROVIDER_TOOL } from '../core/cli-repair.js';
 import { featureWorkspaceFiles } from './feature-workspace-files.js';
@@ -44,7 +44,7 @@ import { hostname, uptime } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ENGINE_PROTOCOL, hostEndpoint, parseHostRecord, type HostRecord } from '../core/engine-protocol.js';
-import { stopProgress, stopProgressFile } from '../core/stop-progress.js';
+import { stopProgress, stopProgressFile, type StopProgress } from '../core/stop-progress.js';
 import { hostActivityOf } from '../core/host-activity.js';
 import { needsYouCount } from '../core/deck.js';
 import { renameOverSync } from '../core/atomic-rename.js';
@@ -240,7 +240,7 @@ import { pidAlive } from './engine-launch.js';
 import { hostBrowserStart } from './host-browser-start.js';
 import { callLauncher, launcherReachable, launcherWire } from './launcher-control.js';
 import { launcherHostUpdate, launcherUpdaterPort } from './launcher-updates.js';
-import { LAUNCHER_ENV, launcherLink } from '../core/launcher-link.js';
+import { launcherEnvFrom, launcherLink } from '../core/launcher-link.js';
 import { launcherProgram } from './launcher-place.js';
 import { restoresAtBoot } from './boot-restore-owner.js';
 import { HeldWakes, MAKE_UP_WAIT_MS, UpdateHold } from './update-hold.js';
@@ -266,7 +266,7 @@ import { AwsProfiles, awsProfileNote } from './aws-profile.js';
 import { agentArchive } from './agent-archive.js';
 import { widerDeckItem } from '../core/agent-arrivals.js';
 import { agentFiles } from './agent-files.js';
-import { recordBeforeStop, recordShutdown } from './shutdown-record.js';
+import { recordBeforeStop, recordOrRefuse, recordShutdown, type AtQuitLists } from './shutdown-record.js';
 import { agentStart, orAboutToStart, placesTaken, takenOverFirst, type AgentStart, type AgentStarts } from './agent-start.js';
 import { startWait } from './start-wait.js';
 import type { SyncAnswer, SyncedHere } from '../core/agent-sync-state.js';
@@ -802,7 +802,7 @@ async function main(): Promise<void> {
     /** Where each agent the last host stopped is now (Tynn #1153), for `engine.activity` and beside its row (Tynn #1164). */
     /** Told as one that the last host stopped comes back, or does not (Tynn #1146). */
     const whenBack: Array<() => void> = [];
-    const restoreStates = new RestoreStates({ running: (id) => sessionsForInbox?.probe(id as AgentId)?.running === true, name: (id) => hostRegistry.find(id as AgentId)?.name ?? id, safeMode: safeNow, changed: () => { for (const told of whenBack) told(); } });
+    const restoreStates = new RestoreStates({ running: (id) => sessionsForInbox?.probe(id as AgentId)?.running === true, name: (id) => hostRegistry.find(id as AgentId)?.name ?? id, safeMode: safeNow, stoppedByPerson: (id) => stoppedByPerson.has(id), held: (id) => sessionsForInbox?.startHeld(id as AgentId) === true, changed: () => { for (const told of whenBack) told(); } });
     for (const provider of START_PROVIDERS) providerHold.hold(provider, `Genie is checking ${providerName(provider)} for an update; this agent starts by itself when that is done.`);
     // Opened here, before the start's updates (Tynn #1067), so what they read takes the OS's proxy routes like every other.
     const proxyMemory = ProxyMemory.open(join(runtime, 'host-proxy.json'), say);
@@ -1494,14 +1494,36 @@ async function main(): Promise<void> {
     const launcherForUpdates = launcherWire(runtime, 'host', build);
     const probeAtStop = orAboutToStart((id) => host.probeAtStop(id), aboutToStart);
     /** Who comes back after a stop, an update's or this host's own (main/shutdown-record.ts). */
-    const recordAtStop = (givenUp?: () => boolean) => registryStore.atQuitStep((lists) => recordShutdown({ agents: () => hostRegistry.listAgents(), probe: probeAtStop, ...lists, ...(givenUp ? { givenUp } : {}) }));
+    const shutdownRecord = (givenUp?: () => boolean) => (lists: AtQuitLists) => recordShutdown({ agents: () => hostRegistry.listAgents(), probe: probeAtStop, ...lists, ...(givenUp ? { givenUp } : {}) });
+    const recordAtStop = (givenUp?: () => boolean) => registryStore.atQuitStep(shutdownRecord(givenUp));
+    /** This host's stop, said as it goes (Tynn #1079): the launcher waits as long as it moves, and ends the host only when it stands still. Written whole each time. */
+    let stopSays: StopProgress | null = null;
+    const stopSaid = (): StopProgress => (stopSays ??= stopProgress(runtime, { pid: process.pid, now: Date.now, write: (file, text) => { const temp = `${file}.${process.pid}.tmp`; writeFileSync(temp, text); renameOverSync(temp, file); } }));
+    const processesLeft = (): number => processSupervisor.list().filter((p) => p.state === 'running' || p.state === 'restarting').length;
+    /** The kept processes go one by one (122 of them in Tynn #1079): each one fewer is progress. */
+    const stopHostedSaid = async (): Promise<void> => {
+        stopSaid().step('processes', processesLeft());
+        const each = setInterval(() => stopSaid().step('processes', processesLeft()), 250);
+        try { await stopHostedOnce(); } finally { clearInterval(each); }
+    };
+    /** What came back after an update that failed once everything was stopped (Tynn #1146), as it is now. */
+    const cameBackNow = (): string | null => {
+        const placed = <T,>(list: readonly T[], of: (t: T) => RestoreState | null, name: (t: T) => string) => list.flatMap((t) => { const state = of(t); return state === null ? [] : [{ name: name(t), state }]; });
+        // In safe mode its banner lists what is held.
+        return backWords(restoreStates.cameBack(), safeNow() ? undefined : {
+            sites: placed(hostingStack?.sites.list() ?? [], (s) => siteStateBack(s.state), (s) => s.host),
+            processes: placed(hostBook.kept(), (p) => keptState(p, processSupervisor.status(p.id)?.state ?? null), (p) => p.name),
+        });
+    };
+    let cameBackWas: string | null | undefined;
+    const cameBackMoved = (): void => { const now = cameBackNow(); if (now === cameBackWas) return; cameBackWas = now; for (const told of whenBack) told(); };
+    if (updatesFromLauncher) { processSupervisor.onChange(cameBackMoved); hostingStack?.sites.onChange(cameBackMoved); }
     /** The launcher, when it ended between its yes to an update and this host's end (Tynn #1146): it serves, and starts no host by itself. */
     const startLauncher = (): boolean => {
         const program = launcherProgram({ runtimeDir: runtime, execPath: process.execPath, platform: process.platform, env: process.env, home: userHome(), read: readOrNull, exists: existsSync, alive: pidAlive });
         if (program === null) { lifecycleLog('updater: the launcher is gone, and its program is not here'); return false; }
         lifecycleLog(`updater: the launcher is gone; starting ${program}`);
-        const env = { ...process.env };
-        for (const name of LAUNCHER_ENV) delete env[name];
+        const env = launcherEnvFrom(process.env);
         return spawnGenieWindow({ file: program, args: ['serve'] }, env) !== null;
     };
     const updatesService = new UpdatesService({
@@ -1543,12 +1565,15 @@ async function main(): Promise<void> {
                 force: () => agentShutdown.force(),
                 release: () => agentShutdown.release(),
                 record: () => recordAtStop(),
+                // Before the launcher is asked, and taken back when it refuses (Tynn #1146).
+                recordFirst: () => recordOrRefuse((givenUp) => registryStore.recordAtQuit(shutdownRecord(givenUp))),
                 // The upgrade stops every agent (Tynn #1085): said once, so the exits that follow are not read as restarts.
                 stopAll: async (onLeft) => { lifecycleLog(`agents stop why=upgrade count=${host.count}`); await host.stopAll(onLeft); await host.drained(2_000).catch(() => undefined); },
                 onRecordError: (error) => { const line = `update: the agents to start again could not be recorded: ${error instanceof Error ? error.message : String(error)}`; say(line); lifecycleLog(line); },
             }),
             // P5a.3's order: the browser told to end, then sites, the front door and kept processes stopped; containers stay up.
-            stopHosted: async () => { browserService.quit(); await stopHostedOnce(); },
+            stopHosted: async () => { browserService.quit(); await (updatesFromLauncher ? stopHostedSaid() : stopHostedOnce()); },
+            ...(updatesFromLauncher ? { stopping: (step, left) => stopSaid().step(step, left), } : {}),
         },
         startHelper: (launch) => { startOwnDetached('updater', helperLaunch(launch), updaterHelperEnv(process.env, home), 'genie-updater.log', true, () => { spawnUpdaterProcess(helperLaunch(launch), { logsDir: join(home, 'logs'), env: updaterHelperEnv(process.env, home) }); }); },
         defaultLaunch: updaterDefaultLaunch(process.env, process.execPath),
@@ -1557,7 +1582,7 @@ async function main(): Promise<void> {
         log: (line) => { say(line); lifecycleLog(line); },
         // An update that was not installed, until the person puts it away or it is in (Tynn #1361): the updater's record, and under the
         // launcher its records of the host's update (Tynn #1363) and of the window's (Tynn #1364).
-        failed: latestFailed([updateFailedFile(home, runningVersion, say), ...(updatesFromLauncher ? [withWhatCameBack(launcherFailedFile(home, build, say), () => backWords(restoreStates.now()), (listener) => { whenBack.push(listener); }), launcherClientFailedFile(home, say)] : [])]),
+        failed: latestFailed([updateFailedFile(home, runningVersion, say), ...(updatesFromLauncher ? [withWhatCameBack(launcherFailedFile(home, build, say), cameBackNow, (listener) => { whenBack.push(listener); }), launcherClientFailedFile(home, say)] : [])]),
         // The helper went after the drain: why recorded, and Genie started again from the window's launch.
         handOverFailed: (reason, launch) => {
             writeUpdateFailed(home, { at: Date.now(), reason, log: join(home, 'logs', 'genie-host.log'), to: updatesService.dump().version, from: runningVersion });
@@ -4818,9 +4843,8 @@ async function main(): Promise<void> {
             await recordBeforeStop(recordAtStop, (error) => { const line = `host shutdown: the agents to start again could not be recorded: ${error instanceof Error ? error.message : String(error)}`; say(line); lifecycleLog(line); });
             mcpRecovery.dispose();
             toolServerWaits.close();
-            // ITS PROGRESS, SAID AS IT GOES (Tynn #1079): the launcher waits as long as this moves, and ends the host only when
-            // it stands still. Written whole each time (core/stop-progress.ts).
-            const stopping = stopProgress(runtime, { pid: process.pid, now: Date.now, write: (file, text) => { const temp = `${file}.${process.pid}.tmp`; writeFileSync(temp, text); renameOverSync(temp, file); } });
+            // ITS PROGRESS, SAID AS IT GOES (Tynn #1079; core/stop-progress.ts): an update began it at the launcher's yes.
+            const stopping = stopSaid();
             stopping.step('agents', host.count);
             if (marketplaceHost) await marketplaceHost.close().catch((error: unknown) => say(`Marketplace shutdown: ${error instanceof Error ? error.message : String(error)}`));
             lifecycleLog(`host shutdown pid=${process.pid} reason=${why}`);
@@ -4862,12 +4886,7 @@ async function main(): Promise<void> {
             // THEN EVERYTHING THIS HOST SUPERVISES (P5a.3): its sites, the front door's Caddy, the kept processes — stopped, then
             // the hosting's own part, then the spawn-host children end. The engines' containers keep running: databases
             // outlive "Shut down everything", and the next host's reconcile finds them (host-shutdown.ts).
-            // The kept processes go one by one (122 of them in Tynn #1079): each one fewer is progress.
-            const processesLeft = (): number => processSupervisor.list().filter((p) => p.state === 'running' || p.state === 'restarting').length;
-            stopping.step('processes', processesLeft());
-            const onStopProgress = setInterval(() => stopping.step('processes', processesLeft()), 250);
-            await stopHostedOnce();
-            clearInterval(onStopProgress);
+            await stopHostedSaid();
             stopping.step('hosting');
             await appInboxDoor.close().catch(() => undefined);
             await gappServer?.close().catch(() => undefined);
