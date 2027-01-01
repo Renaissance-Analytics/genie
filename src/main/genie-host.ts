@@ -138,7 +138,7 @@ import type { RemoteHost } from './remote-host.js';
 import { AppInboxHost } from './app-inbox-host.js';
 import { shutDownHosted } from './host-shutdown.js';
 import { startBeat } from './safe-mode-beat.js';
-import { comeBackAfterSuddenEnd } from './sudden-end.js';
+import { comeBackAfterSuddenEnd, lifeOf } from './sudden-end.js';
 import { SafeMode } from './safe-mode-host.js';
 import { SessionRecord } from './session-record.js';
 import { hostHostingOptions, hostMachinePaths, phpCacheInputs } from './hosting-inputs.js';
@@ -4630,7 +4630,7 @@ async function main(): Promise<void> {
     host.subscribe(() => { lastBusy = Date.now(); });
     // THE HOST'S SIGN OF LIFE (safe mode): when, and which agents have a session — what the next start reads if this run
     // dies. Small and atomic; unref'd, so it never holds a host that is otherwise done.
-    startBeat({ started: () => host.startedIds(), ...(managed ? { midTurn: () => host.startedIds().filter((id) => host.inTurn(id)) } : {}), onChange: (l) => host.subscribe(() => l()), beat: (ids, midTurn) => { safeMode.beat(ids, midTurn); } });
+    startBeat({ ...lifeOf(host, managed !== null), onChange: (l) => host.subscribe(() => l()), beat: (ids, midTurn) => { safeMode.beat(ids, midTurn); } });
     /*
      * EVERY PROCESS THE WINDOW STARTS, STARTED HERE (the host split, P2.1; plan §11a): #1405's spawn host as THIS
      * process's children — `processes` (exec, streams, supervised ptys) and `terminals` (interactive shells) — so a site,
