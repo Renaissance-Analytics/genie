@@ -173,11 +173,11 @@ try {
     step('3', 'there is room again: an ordinary start');
     makeRoom();
     let from = LIFECYCLE().length;
-    check(await pressStart(w.cdp), '3a. Start is there');
+    if (!check(await pressStart(w.cdp), '3a. Start is there')) await wireCall(RUNTIME, 'launcher.ensureHost', [], 120_000);
     check(await until(() => hostPid(), 120_000) !== null, '3b. the host runs');
     if (hostPid()) pids.add(hostPid());
     await sleep(3_000);
-    check(!logFrom(from).includes(UNCLEAN), '3c. it is no safe mode', logFrom(from).split('\n').filter((l) => l.includes('safe mode')).join(' | '));
+    check(hostPid() !== null && !logFrom(from).includes(UNCLEAN), '3c. it is no safe mode', logFrom(from).split('\n').filter((l) => l.includes('safe mode')).join(' | '));
     await closeWindow(w);
     s = await mainWindow('3');
     for (const a of agents) { const back = await streams(s, a, new Set(seen)); check(note(back), `3d. ${a.name} streams again, with nothing pressed`); }
@@ -197,7 +197,7 @@ try {
     await refusedStart('4.1', w.cdp, 'disk-full-after-crash');
     makeRoom();
     from = LIFECYCLE().length;
-    check(await pressStart(w.cdp), '4b. Start is there');
+    if (!check(await pressStart(w.cdp), '4b. Start is there')) await wireCall(RUNTIME, 'launcher.ensureHost', [], 120_000);
     check(await until(() => hostPid(), 120_000) !== null, '4c. the host runs');
     if (hostPid()) pids.add(hostPid());
     await sleep(3_000);
