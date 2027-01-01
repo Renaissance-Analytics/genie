@@ -136,7 +136,7 @@ describe('whose program it is', () => {
     const run = (pid: number, parentPid: number | null, executable: string) => ({ pid, parentPid, executable });
     it('the process of Genie’s it belongs to, or its number', () => {
         const all = [run(10, 1, '/bin/sh'), run(11, 10, '/t/24/bin/node'), run(12, 1, '/t/24/bin/node'), run(13, 1, '/t/240/bin/node')];
-        expect(usersUnder('/t/24', all, [{ id: 'p', name: 'queue', pid: 10 }], 'linux')).toEqual(['node of queue', 'node (process 12)']);
+        expect(usersUnder('/t/24', all, [{ name: 'queue', pid: 10 }], 'linux')).toEqual(['node of queue', 'node (process 12)']);
         expect(usersUnder('/t/25', all, [], 'linux')).toEqual([]);
         expect(usersUnder('/t/24', [], [], 'linux')).toBeNull();
     });
