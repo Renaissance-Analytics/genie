@@ -88,8 +88,8 @@ describe('the columns that fit the board: lower-value ones fold under the event 
     });
 
     it('with no Answer/Review/Retry on the board the actions take less, so more stays', () => {
-        expect(fitActivityColumns({ width: 700, actions: false }).folded).toEqual([]);
-        expect(fitActivityColumns({ width: 700, actions: true }).folded).toEqual(['workspace']);
+        expect(fitActivityColumns({ width: 712, actions: false }).folded).toEqual([]);
+        expect(fitActivityColumns({ width: 712, actions: true }).folded).toEqual(['workspace']);
     });
 
     it('at every width from 360 to 1400 px: what is kept fits (or only the floor is left), the event is always kept, and folding only grows as it narrows', () => {

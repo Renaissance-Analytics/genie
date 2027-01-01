@@ -29,7 +29,8 @@ describe('the room for it', () => {
         expect(activityGridTemplate(['dot', 'when', 'agent', 'what', 'actions']).split(' ')[2]).toBe('minmax(124px,3fr)');
     });
     it('folded, the name shares its line with nobody, and the workspace and the context stand under it', () => {
-        for (const width of [542, 382]) {
+        // Without an Answer on the board the agent keeps its column down to 472 px.
+        for (const width of [471, 382]) {
             const what = drawn(width).querySelector('[data-activity-row="r0"] [data-activity-col="what"]')!;
             const line = what.querySelector('[data-activity-agent-line]')!;
             expect(line.querySelector('[data-name-end]')?.textContent).toBe('-captain');
