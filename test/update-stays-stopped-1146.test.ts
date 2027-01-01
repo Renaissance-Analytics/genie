@@ -22,7 +22,8 @@ function rig(opts: { take?: () => Promise<void>; processes?: () => Promise<reado
         configure: () => {}, check: async () => ({ version: NEW }), download: async () => {},
         prepareInstall: async () => {},
         handOver: async () => { order.push('the launcher is asked'); await take(); },
-        quitAndInstall: () => { order.push('quit'); },
+        // As the host's own: the process is gone with it, so it never answers.
+        quitAndInstall: () => { order.push('quit'); return new Promise<void>(() => undefined); },
     };
     const agents: DrainAgentsPort = {
         live: () => LIVE,
