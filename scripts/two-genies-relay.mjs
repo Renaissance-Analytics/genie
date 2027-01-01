@@ -146,6 +146,8 @@ async function startRelay() {
     const carry = (answer, send) => { if (held.way === 'both' || (held.way === 'answers' && answer)) held.frames.push(send); else send(); };
     const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
     const largest = { bytes: 0 };
+    // Who ended which connection, and why, for a row that fails (Tynn #1736).
+    const ended = [], over = (sid, by) => { ended.push(`${new Date().toISOString()} ${sid} ended by ${by}`); };
     server.on('connection', (socket, request) => {
         const path = new URL(request.url ?? '/', 'ws://relay').pathname;
         let hostOf = null, sid = null;
@@ -166,7 +168,7 @@ async function startRelay() {
                 const s = sessions.get(String(msg.sid));
                 if (!s) return;
                 carry(true, () => s.member.send(text));
-                if (msg.channel === 'control' && (msg.kind === 'close' || msg.kind === 'error')) { sessions.delete(String(msg.sid)); s.member.close(); }
+                if (msg.channel === 'control' && (msg.kind === 'close' || msg.kind === 'error')) { over(msg.sid, `the machine: ${msg.kind} ${msg.reason ?? ''}`); sessions.delete(String(msg.sid)); s.member.close(); }
                 return;
             }
             if (path !== '/ws/member') { socket.close(); return; }
@@ -188,10 +190,11 @@ async function startRelay() {
         socket.on('close', () => {
             if (hostOf !== null && hosts.get(hostOf) === socket) {
                 hosts.delete(hostOf);
-                for (const [id, s] of [...sessions]) if (s.workstationId === hostOf) { sessions.delete(id); s.member.close(); }
+                for (const [id, s] of [...sessions]) if (s.workstationId === hostOf) { over(id, 'the machine, which left the relay'); sessions.delete(id); s.member.close(); }
             }
             const s = sid === null ? undefined : sessions.get(sid);
             if (s?.member === socket) {
+                over(sid, 'the window\'s side: it closed its connection');
                 sessions.delete(sid);
                 hosts.get(s.workstationId)?.send(JSON.stringify({ kind: 'close', channel: 'control', sid, reason: 'member left' }));
             }
@@ -200,7 +203,7 @@ async function startRelay() {
     // As genie-cloud does: a host that hears no ping takes its link for lost.
     const beat = setInterval(() => { for (const h of hosts.values()) h.ping(); }, 30_000);
     await new Promise((r) => server.on('listening', r));
-    return { url: `ws://127.0.0.1:${server.address().port}`, hosts, sessions, largest, asked,
+    return { url: `ws://127.0.0.1:${server.address().port}`, hosts, sessions, largest, asked, ended,
         hold: (way) => { held.way = way; },
         release: () => { held.way = null; for (const send of held.frames.splice(0)) send(); },
         drop: () => { held.way = null; held.frames.length = 0; for (const s of [...sessions.values()]) s.member.terminate(); },

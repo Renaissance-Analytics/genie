@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ClaudeToAcp } from '@particle-academy/prism-acp';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { chatFollowKey, chatThreadFrom } from '../src/core/chat-view.js';
+import { chatThreadFrom } from '../src/core/chat-view.js';
 import { agentRecord, mintAgentId } from '../src/core/identity.js';
 import type { ProcessTree } from '../src/core/process-tree.js';
 import type { DriverEvents, SessionDriverFactory } from '../src/core/session.js';
@@ -22,7 +22,8 @@ import { SessionHost, type DriverFor } from '../src/main/session-host.js';
  * WHERE THEY WERE HELD: the chat's scroller followed the end of the thread only when the NUMBER of messages changed
  * (`ChatFlyout`'s layout effect keyed on `messageCount`). A reply is one row that GROWS, so its words were written
  * below the fold of a chat that did not move — until the next message (a new count) scrolled them into view: exactly
- * "when the message closes". The scroller now follows `chatFollowKey`, which moves with the last message's length too.
+ * "when the message closes". The scroller now goes by the list itself: every
+ * change of it is another list (Tynn #1718; test/start-keeps-end-1718.test.tsx has the scroller).
  */
 
 const noProcessTree: ProcessTree = { snapshot: () => [], killTree: (pids) => ({ killed: pids.length, refused: false }) };
@@ -97,28 +98,15 @@ describe('1 — the session and the host never hold the words (the measurement)'
 });
 
 describe('2 — the chat follows a reply as it grows', () => {
-    const msg = (id: string, text: string) => ({ id, who: 'agent' as const, from: 'moic', text, delivered: true, at: 1 });
-
-    it('the follow key moves when the last message GROWS, not only when a message is added (positive control: a new message moves it)', () => {
-        const a = chatFollowKey('moic', [msg('e1', 'hi'), msg('e2', 'Running ')]);
-        const grown = chatFollowKey('moic', [msg('e1', 'hi'), msg('e2', 'Running the suite ')]);
-        const added = chatFollowKey('moic', [msg('e1', 'hi'), msg('e2', 'Running '), msg('e3', 'x')]);
-        expect(grown).not.toBe(a);
-        expect(added).not.toBe(a);
-        // Nothing changed, nothing moves.
-        expect(chatFollowKey('moic', [msg('e1', 'hi'), msg('e2', 'Running ')])).toBe(a);
-        // Another agent's thread is a new key (opening a thread starts at its end).
-        expect(chatFollowKey('lark', [msg('e1', 'hi'), msg('e2', 'Running ')])).not.toBe(a);
-    });
-
-    it('the chat’s scroller follows that key — not the message count, which a growing reply never changes', () => {
+    it('the chat’s scroller goes by the list — not the message count, which a growing reply never changes', () => {
         const src = readFileSync(new URL('../src/renderer/components/ChatFlyout.tsx', import.meta.url), 'utf8')
             .split(/\r?\n/).map((l) => l.replace(/\/\/.*$/, '')).join('\n');
-        expect(src.match(/const followKey = chatFollowKey\(thread\?\.agentId \?\? null, thread\?\.messages \?\? \[\]\);/g) ?? []).toHaveLength(1);
-        // The one scroll effect: it follows to the end when the reader is there, keyed on followKey (and on the live
-        // window's size, core/chat-window.ts, and what is first in it, so a page of history keeps the reader's place) —
+        // `drawn`: the thread with what this window has sent in it (Tynn #1718).
+        expect(src).toMatch(/const drawn = thread[?][.]messages \? withSends<ChatThreadMessage>\(thread, mine\)/);
+        // The one scroll effect: it follows to the end when the reader is there, keyed on the list (and on the live
+        // window's size, core/chat-window.ts, so a page of history keeps the reader's place) —
         // never on a message count.
-        expect(src.match(/if \(followRef\.current\) \{ toEnd\(\); return; \}[^}]*\}, \[followKey, lines, shown\[0\]\?\.id, [^\]]*\]\);/g) ?? []).toHaveLength(1);
+        expect(src.match(/if \(followRef\.current\) \{ toEnd\(\); return; \}[^}]*\}, \[drawn, lines, thread\?\.agentId, [^\]]*\]\);/g) ?? []).toHaveLength(1);
         expect(src).not.toMatch(/\[thread\?\.agentId, messageCount\]/);
     });
 });
