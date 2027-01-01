@@ -177,6 +177,6 @@ describe('the wiring (read from source)', () => {
         expect(workspace).toMatch(/onOpenInWindow: \(host: string\) => popOutOf\([^\n]*sitePanels\.popOut\(/);
         expect(workspace).toMatch(/onPopBack: \(key: string\) => popBackInto\([^\n]*sitePanels\.popBack\(key\)/);
         expect(code('renderer/Shell.tsx')).toMatch(/yoursOf=\{\(host\) => pressOfFeature\(openYours\(features\.hosting\?\.sites \?\? \[\], host\)\)\}/);
-        expect(code('renderer/App.tsx')).toMatch(/act\(openYours\(features\.hosting\?\.sites \?\? \[\], host\)\)/);
+        expect(code('renderer/App.tsx')).toMatch(/act\(\{ \.\.\.openYours\(features\.hosting\?\.sites \?\? \[\], host\), \.\.\.\(page !== undefined \? \{ page \} : \{\}\) \}\)/);
     });
 });

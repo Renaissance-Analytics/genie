@@ -300,10 +300,10 @@ describe('what the window shows', () => {
         // Control: no refusal, no alert.
         expect(html).not.toContain('role="alert"');
     });
-    it('the question has its own note, and Answer waits (disabled, with the count) until it has an option or a note', () => {
+    it('the question has its own note, and Answer waits (disabled, with the count) until it has an option, a note or an image', () => {
         expect((html.match(/<textarea[^>]*data-deck-note="a"/g) ?? []).length).toBe(1);
         expect(control(html, 'data-action="deck-submit"')!.open).toMatch(/\sdisabled=""/);
-        expect(html).toContain('1 of 1 still needs an option or a note');
+        expect(html).toContain('1 of 1 still needs an option, a note or an image');
     });
 });
 
