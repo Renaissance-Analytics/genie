@@ -16,7 +16,6 @@ import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, u
 import { failureButton, goneKeys, waitingFailures, withoutAbout } from './alert-list.js';
 import { signedInNoticesOver } from '../core/signed-in-notice.js';
 import { useAlerts, useAlertToasts } from './use-alerts.js';
-import { TERMINAL_NEEDS_YOU, showTerminalRoute } from '../core/terminal-surface.js';
 import { ChatDraftKeeper } from '../core/chat-draft-keeper.js';
 import { TypingBoard, TypingSender } from '../core/typing-mirror.js';
 const noLocalState = () => null;
@@ -65,6 +64,7 @@ import { useRunningHeard } from './use-running-heard.js';
 import { isReadAlone } from '../core/mail-reads.js';
 import { cardsWait, formStaysOpen, toolchainRefusalOf, type ActOutcome, type FeatureAction } from './features.js';
 import { useFeatures } from './use-features.js';
+import { useTerminalAsks } from './use-terminal-asks.js';
 import { refusalReason } from './site-actions.js';
 import { deckAnswerRoute } from '../core/deck-resolve.js';
 import { deckApproval, refusalWords } from '../core/approval-answering.js';
@@ -1530,13 +1530,7 @@ function DesktopApp({ bridge }: AppProps) {
     const seeActivity = activityLog.see;
     useEffect(() => { activityLog.see({ route }); }, [route, seeActivity]);
     useAlerts(hostSnapshot, features.settings.values, showAlert, resolvedBridge?.activityLog, cardsWait(features.settings));
-    // A TERMINAL AN AGENT STARTED NEEDS THE PERSON (Tynn #722): main sends it to the window in use. A one-click Show terminal
-    // opens that workspace's Terminals tab; nothing moves on its own (core/view-requests.ts).
-    useEffect(() => resolvedBridge?.onAction?.((action) => {
-        if (action.kind !== TERMINAL_NEEDS_YOU || !action.workspaceId) return;
-        const route = showTerminalRoute(action.workspaceId);
-        showAlert({ title: `${action.agentName ?? 'An agent'} needs you in a terminal`, body: 'A terminal is waiting for you: a login, a code or a question.', action: { label: 'Show terminal', run: () => { window.location.hash = `#${route}`; } } });
-    }), [resolvedBridge, showAlert]);
+    useTerminalAsks(resolvedBridge, cardsWait(features.settings) || !featuresHere(features), showAlert);
     useToolchainSecurityAlerts(features.toolchain?.tools ?? null, features.settings.values, showAlert);
     // EVERY KIND OF ACTION (Tynn #766 C): what an agent just did, pushed by main; the sound chosen for it, if any.
     // The send key, to every open composer, the moment the setting changes (Tynn issue #697).

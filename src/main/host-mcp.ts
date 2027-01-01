@@ -111,7 +111,7 @@ export interface HostMcpPorts {
     /** openFileForUser with no window: shown when the next window connects. */
     readonly openFileLater: (call: ForwardedToolCall) => void;
     /** A tool's moment for the window: a glow, a thumbs-up, an action signal. Dropped with no window. */
-    readonly signal: (signal: { kind: 'glow'; terminalId: string } | { kind: 'terminal-needs-you'; workspaceId: string; terminalId: string; agentName: string; reason: string } | { kind: 'action'; agentId: string; action: string; tool?: string; reason?: string; context?: string }) => void;
+    readonly signal: (signal: { kind: 'glow'; terminalId: string } | { kind: 'terminal-needs-you'; workspaceId: string; terminalId: string; agentName: string; reason: string; forPerson?: true } | { kind: 'action'; agentId: string; action: string; tool?: string; reason?: string; context?: string }) => void;
     /** The agent's calls while forwarded to the window (shared with the stores' approval gate, genie#1360). */
     readonly forwardedCalls?: Map<string, import('./mcp-tools.js').McpCall>;
     /** Where the endpoint is remembered (`<genieHome>/mcp-endpoint.json`). */
