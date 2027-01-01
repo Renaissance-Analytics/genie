@@ -259,6 +259,8 @@ export interface GenieBridge {
     questionAnswers?: import('./kept-answers.js').AnswersPort;
     /** What is typed in a form and not saved, kept on this device (Tynn #1287). A preload before it has none. */
     formDrafts?: import('./kept-forms.js').FormsPort;
+    /** What was sent and its host does not have yet, kept on this device (Tynn #1718; main/unsent-store.ts). A preload before it has none. */
+    unsentMessages?: import('../core/unsent.js').UnsentPort;
     /** Workbooks read in a process of their own (Tynn #1660; main/workbook-reads.ts). Absent in a browser. */
     workbooks?: import('../core/workbook-read.js').WorkbookReader;
     /** What is typed in a file and not saved, kept on this device (Tynn #1360; main/unsaved-file-store.ts). */
@@ -393,7 +395,8 @@ export interface GenieBridge {
      * `ok: false` = not sent; the renderer KEEPS the text (and its files) as an undelivered draft (§4.4). `reason` says
      * why when the host knows (a file the provider cannot take); absent = the agent is not running.
      */
-    prompt(agentId: string, text: string, attachments?: readonly Attachment[]): Promise<{ ok: boolean; reason?: string; held?: true }>;
+    /** `sendId`: the window's id for it, which its row then carries (Tynn #1718). */
+    prompt(agentId: string, text: string, attachments?: readonly Attachment[], sendId?: string): Promise<{ ok: boolean; reason?: string; held?: true; /** Its answer never came: it may have arrived (Tynn #1718). */ lost?: true }>;
     resolvePrompt(agentId: string, promptId: string, action: import('../core/prompt-delivery.js').PromptAction): Promise<{ ok: true } | { ok: false; reason: string }>;
     /**
      * Answer a parked approval, with the PROVIDER'S own option id.
@@ -581,6 +584,8 @@ export interface GenieBridge {
          * asks — never with the thread. Named by the message row's `attachmentRefs`.
          */
         attachment(agentId: string, attachmentId: string): Promise<AttachmentReply>;
+        /** Whether an agent was deleted for good (Tynn #1718). Not `ok` = its machine cannot tell. Optional: an older host has none. */
+        gone?(agentId: string): Promise<{ ok: true; gone: boolean } | { ok: false; reason: string }>;
         /** A page of the agent's messages from before its ledger (Tynn #1252), when the chat scrolls back to them. Optional: an older host has none. */
         olderMessages?(agentId: string, ask: OlderAsk): Promise<OlderReply>;
         /** What this window's composer on an agent holds now (Tynn #730): relayed to the other windows on it. Optional: an older host has none. */
