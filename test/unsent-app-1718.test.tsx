@@ -3,7 +3,6 @@ import { act, forwardRef, useImperativeHandle } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentRow } from '../src/core/dashboard-view.js';
-import { formatRoute, parseRoute } from '../src/core/route.js';
 import { EMPTY_SNAPSHOT, NO_FEATURES, NO_FILES, NO_TERMINALS, NO_UPDATES, type AgentDetail, type GenieBridge } from '../src/renderer/bridge.js';
 import { registerAppIcons } from '../src/renderer/icons.js';
 import { SendGrace } from '../src/core/send-grace.js';
@@ -39,11 +38,13 @@ const quiet = <T extends object>(over: object = {}): T => new Proxy(over, {
     get: (had, name) => name in had ? (had as Record<PropertyKey, unknown>)[name] : typeof name === 'symbol' || name === 'then' ? undefined : /^(on[A-Z]|subscribe)/.test(name) ? () => () => {} : () => new Promise(() => {}),
 }) as T;
 type Answer = { ok: boolean; reason?: string; lost?: true };
+/** Whose conversation the page read, in order. */
+let read: string[];
 let here: boolean, gone: () => Promise<unknown>, asked: string[];
 let prompts: Array<{ text: string; id: string | undefined; answer: (a: Answer) => Promise<void> }>, rows: unknown[], running: boolean;
 const host = (): GenieBridge => ({
     snapshot: async () => ({ ...EMPTY_SNAPSHOT, workspaces: [{ id: 'ws_1', path: '/w', name: 'orbit-api' }], agents: here ? [row] : [] }), subscribe: () => () => {},
-    agentDetail: async () => ({ agent: { id: AGENT, name: 'atlas', provider: 'claude', fidelity: 'declared', cwd: '/w' }, session: running ? session : null, rows, turns: 0, cost: null, refusal: null }) as unknown as AgentDetail,
+    agentDetail: async (of: string) => { read.push(of); return ({ agent: { id: AGENT, name: 'atlas', provider: 'claude', fidelity: 'declared', cwd: '/w' }, session: running ? session : null, rows, turns: 0, cost: null, refusal: null }) as unknown as AgentDetail; },
     subscribeAgent: () => () => {}, workspaces: quiet(), agents: quiet({ gone: (id: string) => { asked.push(id); return gone(); } }), files: NO_FILES, terminals: NO_TERMINALS, updates: NO_UPDATES, features: { ...NO_FEATURES, act: () => new Promise(() => {}) },
     prompt: (_agent: string, text: string, _files: unknown, id?: string) => new Promise<Answer>((resolve) => { prompts.push({ text, id, answer: (a) => act(async () => { resolve(a); await new Promise((r) => setTimeout(r, 5)); }) }); }),
 }) as unknown as GenieBridge;
@@ -59,7 +60,9 @@ const load = async () => {
 /** And gone as a crash takes it: nothing of it is asked first. */
 const lose = async () => { page.remove(); const was = root!; root = null; lost.push(was); };
 const lost: Root[] = [];
-const mine = () => [...page.querySelectorAll<HTMLElement>('[data-who="you"]')].filter((el) => el.querySelector('[data-chat-user-text]')?.textContent === TEXT);
+/** Its own chat: another agent's would show what was sent there. */
+const chat = () => { const el = page.querySelector<HTMLElement>('[data-chat="pinned"]')!; expect(read.at(-1), 'the chat of atlas').toBe(AGENT); return el; };
+const mine = () => [...chat().querySelectorAll<HTMLElement>('[data-who="you"]')].filter((el) => el.querySelector('[data-chat-user-text]')?.textContent === TEXT);
 const EMPTY = { v: 1, text: '', pills: [], attachments: [] };
 /** As the real box does it: the words stand in it as it sends, and then it is empty. */
 const press = async () => { await act(async () => { box.draft = { ...EMPTY, text: TEXT }; void box.submit!(TEXT, []); box.draft = EMPTY; await new Promise((r) => setTimeout(r, 5)); }); };
@@ -67,9 +70,9 @@ const click = async (of: ParentNode, action: string) => { await act(async () => 
 
 beforeEach(() => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-    window.localStorage.clear(); prompts = []; rows = []; running = true; here = true; asked = []; gone = async () => ({ ok: true, gone: false });
+    window.localStorage.clear(); prompts = []; read = []; rows = []; running = true; here = true; asked = []; gone = async () => ({ ok: true, gone: false });
     box.draft = { v: 1, text: '', pills: [], attachments: [] };
-    (window as unknown as { happyDOM: { setURL(url: string): void } }).happyDOM.setURL(`http://desk.example/#${formatRoute({ ...parseRoute('genie://dashboard'), chat: AGENT } as never)}`);
+    (window as unknown as { happyDOM: { setURL(url: string): void } }).happyDOM.setURL(`http://desk.example/#genie://agent/${AGENT}?tab=stream`);
 });
 afterEach(() => { act(() => { root?.unmount(); for (const r of lost.splice(0)) r.unmount(); }); page.remove(); });
 
