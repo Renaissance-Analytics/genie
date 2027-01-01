@@ -69,13 +69,21 @@ describe('what looks like a key (Tynn #876)', () => {
     });
     it('in a notice they scroll with the plan and stand before its steps, so many keys never push the answers out', () => {
         const html = renderToStaticMarkup(view(withKeys({ looked: true, found: [{ file: 'config/live.yml', line: 3, what: 'a DigitalOcean token', mark: 'the-mark', own: false }] }), { bounded: true })), at = (part: string) => html.indexOf(part);
-        expect(at('overflow-y-auto') < at('data-deploy-keys') && at('data-deploy-keys') < at('data-deploy-step') && at('data-deploy-step') < at('data-deploy-answer')).toBe(true);
+        expect(at('data-deploy-keys') < at('data-deploy-step') && at('data-deploy-step') < at('data-deploy-answer')).toBe(true);
+        expect(html).not.toMatch(/overflow-(y-)?(auto|scroll)/);
     });
-    it('all of many are on the card, in a part that scrolls by itself outside a notice too, before the answers', () => {
+    it('all of many are on the card, and no part of it scrolls by itself: what is around it does (Tynn #1744)', () => {
         const found = Array.from({ length: 40 }, (_, i) => ({ file: `src/f${i}.ts`, line: i + 1, what: 'an AWS key', mark: String(i), own: false })), html = renderToStaticMarkup(view(withKeys({ looked: true, found })));
         expect(markupText(html)).toContain('40 places look like a key');
         expect(markupText(html)).toContain('src/f39.ts, line 40: looks like an AWS key');
-        expect(html).toMatch(/data-deploy-key-list=""[^>]*tabindex="0"[^>]*overflow-y-auto|overflow-y-auto[^>]*data-deploy-key-list=""/);
+        expect(html).not.toMatch(/overflow-(y-)?(auto|scroll)/);
+    });
+    it('in a notice it opens with its title and how many there are; the answers are held until the last of them was in view (Tynn #1744)', () => {
+        const found = Array.from({ length: 23 }, (_, i) => ({ file: `src/f${i}.ts`, line: i + 1, what: 'an AWS key', mark: String(i), own: false })), html = renderToStaticMarkup(view(withKeys({ looked: true, found }), { bounded: true })), at = (part: string) => html.indexOf(part);
+        const order = ['atlas wants to deploy', '23 places look like a key', 'src/f0.ts', 'src/f22.ts', 'data-read-end', 'data-deploy-answer'].map(at);
+        expect(order.every((x) => x >= 0)).toBe(true);
+        expect(order).toEqual([...order].sort((a, b) => a - b));
+        expect(html.slice(at('atlas wants to deploy'), at('23 places')).match(/<p[ >]/g)?.length ?? 0).toBeLessThan(4);
     });
     it('what was not looked through is said without a word about keys in use', () => {
         const html = renderToStaticMarkup(view(withKeys({ looked: true, found: [], unread: [{ file: 'libs/shared', what: 'a submodule', mark: 'm' }] })));

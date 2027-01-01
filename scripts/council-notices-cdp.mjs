@@ -326,7 +326,7 @@ const cardsNow = () => ev(() => {
     const page = column.parentElement.getBoundingClientRect(), own = [...box.children].map((e) => e.getBoundingClientRect()).filter((r) => r.height > 0), a = { top: Math.min(...own.map((r) => r.top)), bottom: Math.max(...own.map((r) => r.bottom)) }, c = column.getBoundingClientRect();
     const high = Math.min(a.bottom, c.bottom, page.bottom) - Math.max(a.top, c.top, page.top);
     const scrolls = [column, ...column.querySelectorAll('*')].filter((e) => e.scrollHeight > e.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(e).overflowY));
-    return { page: `${Math.round(page.width)}x${Math.round(page.height)}`, share: Math.round((high / page.height) * 100) / 100, drawn: box.querySelectorAll('[data-approval-toast]').length, total: Number(box.getAttribute('data-total')), scrolls: scrolls.length, nested: scrolls.filter((e) => scrolls.some((o) => o !== e && o.contains(e))).length };
+    return { page: `${Math.round(page.width)}x${Math.round(page.height)}`, share: Math.round((high / page.height) * 100) / 100, drawn: box.querySelectorAll('[data-approval-toast]').length, total: Number(box.getAttribute('data-total')), open: [...column.querySelectorAll('[data-toast-fold="card"] [data-approval-toast]')].length, lines: box.querySelectorAll('[data-toast-line]').length, more: Number(box.querySelector('[data-toast-more]')?.getAttribute('data-toast-more') ?? 0), hiddenUrgent: [...box.querySelectorAll('[data-urgent]')].filter((l) => l.getBoundingClientRect().height === 0).length, scrolls: scrolls.length, nested: scrolls.filter((e) => scrolls.some((o) => o !== e && o.contains(e))).length };
 });
 /** The one card that is opened: what of it scrolls by itself, and whether its first line and all its answers can be seen and pressed at this moment. */
 const opened = (id) => ev((want) => {
@@ -396,25 +396,18 @@ async function cards() {
     const refs = [];
     for (const what of ['Spacing', 'Type sizes', 'Colours']) { refs.push(await propose('gated', long(what))); await sleep(400); }
     await until('three proposals and a command', async () => (await cardsNow())?.total === 4, 45_000);
-    await smallEnough('1b', 'a-command-and-three-proposals', 4);
-    check(await click('[data-toast-more]') && Boolean(await until('the command in the list', () => there(`[data-approval-toast="${folded.id}"]`), 5_000)), '1b-the-command-is-in-the-list');
-    const ran = await pressed(folded.id, folded.options.find((o) => o.tone === 'ok')?.id ?? '');
-    check(ran.atOnce, '1e-the-command-s-card-goes-with-the-press-not-with-the-host-s-answer', JSON.stringify(ran));
-    check(ran.card !== null && ran.card >= 0 && ran.card <= 1_000, '1e-the-command-s-card-is-gone-within-a-second', JSON.stringify(ran));
-    await click('[data-toast-fewer]');
-
-    // 2. THREE PROPOSALS.
-    await until('the first proposal', async () => (await first())?.id.startsWith('council_'), 10_000);
-    await smallEnough('2', 'three-proposals', 3);
-    check(await click('[data-approval-note-open]') && await there('[data-approval-toast] [data-approval-note]'), '2c-the-note-opens-on-a-click');
-    await shot('2-the-note-is-open');
-    check(await click('[data-toast-more]') && Boolean(await until('the list', async () => (await cardsNow())?.drawn === 3, 5_000)), '2d-the-rest-opens-as-a-list');
-    const list = await cardsNow();
-    check(list?.nested === 0 && list.share <= 0.52, '2e-the-list-is-the-one-thing-that-scrolls-and-half-the-page-stays', JSON.stringify(list));
-    await shot('2-the-list');
+    // What is more urgent than the open card is a line of its own, never only counted (Tynn #1744).
+    const four = await cardsNow();
+    check(four?.total === 4 && four.open === 1 && four.lines + four.more === 3 && four.hiddenUrgent === 0 && four.share <= 0.52 && four.nested === 0, '1b-one-card-is-open-and-each-more-urgent-one-is-a-line', JSON.stringify(four));
+    await shot('1b-a-command-and-three-proposals-1280x800');
     // ONE OPENED INSIDE THE OPEN LIST, all of it shown (Tynn #1744): one thing scrolls, its first line is there, and its answers with it.
-    const last = await ev(() => [...document.querySelectorAll('[data-approval-toast]')].at(-1).getAttribute('data-approval-toast'));
-    await ev((id) => { document.querySelector(`[data-toast-line="${CSS.escape(id)}"]`)?.click(); return true; }, last);
+    // A proposal first: the command is then no more urgent than the open card, and waits in the list.
+    const last = folded.id, other = await ev((id) => [...document.querySelectorAll('[data-toast-line]')].map((l) => l.getAttribute('data-toast-line')).find((l) => l !== id) ?? null, last);
+    await ev((id) => { document.querySelector(`[data-toast-line="${CSS.escape(id)}"]`)?.click(); return true; }, other);
+    await sleep(600);
+    await click('[data-toast-more]');
+    check(Boolean(await until('the command in the list', () => there(`[data-toast-line="${last}"]`), 5_000)), '1b-the-command-is-in-the-list');
+    await click(`[data-toast-line="${last}"]`);
     await sleep(2_000);
     await ev((id) => { const all = document.querySelector(`[data-approval-toast="${CSS.escape(id)}"] [data-approval-show-all=""]`); all?.click(); return Boolean(all); }, last);
     await sleep(800);
@@ -429,6 +422,21 @@ async function cards() {
     for (let i = 0; i < 20 && read_.held.some(Boolean); i += 1) { await click(`[data-approval-toast="${last}"] [data-action="card-read-on"]`); await sleep(250); read_ = await opened(last); }
     check(!read_.held.some(Boolean) && read_.answers.every(Boolean) && JSON.stringify(read_.y) === JSON.stringify(one.y), '2h-read-to-its-end-they-are-pressed-where-they-were', JSON.stringify(read_));
     await shot('2-one-opened-in-the-list-read');
+    await click(`[data-approval-toast="${last}"] [data-approval-show-all="less"]`); await sleep(400);
+    const ran = await pressed(folded.id, folded.options.find((o) => o.tone === 'ok')?.id ?? '');
+    check(ran.atOnce, '1e-the-command-s-card-goes-with-the-press-not-with-the-host-s-answer', JSON.stringify(ran));
+    check(ran.card !== null && ran.card >= 0 && ran.card <= 1_000, '1e-the-command-s-card-is-gone-within-a-second', JSON.stringify(ran));
+    await click('[data-toast-fewer]');
+
+    // 2. THREE PROPOSALS.
+    await until('the first proposal', async () => (await first())?.id.startsWith('council_'), 10_000);
+    await smallEnough('2', 'three-proposals', 3);
+    check(await click('[data-approval-note-open]') && await there('[data-approval-toast] [data-approval-note]'), '2c-the-note-opens-on-a-click');
+    await shot('2-the-note-is-open');
+    check(await click('[data-toast-more]') && Boolean(await until('the list', async () => (await cardsNow())?.drawn === 3, 5_000)), '2d-the-rest-opens-as-a-list');
+    const list = await cardsNow();
+    check(list?.nested === 0 && list.share <= 0.52, '2e-the-list-is-the-one-thing-that-scrolls-and-half-the-page-stays', JSON.stringify(list));
+    await shot('2-the-list');
     await click('[data-toast-fewer]');
     // READ IT: the whole text on the council's page, which can approve too.
     const read = (await first())?.id;

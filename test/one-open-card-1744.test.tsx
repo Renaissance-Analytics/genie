@@ -306,10 +306,10 @@ describe('what a person writes in a card', () => {
  * here; that the browser makes it so is measured in the row.
  */
 describe('a card that is higher than its room', () => {
-    const room = { high: 389, card: 499, foot: 60, line: 0, page: 0, step: 0 };
+    const room = { at: 0, high: 389, card: 499, foot: 60, line: 0, page: 0, step: 0 };
     const column = () => q('[data-toast-column]')!;
     const card = () => q('[data-toast-corner]')!.querySelector<HTMLElement>(':scope > div')!;
-    const top = () => Math.round(q('[data-toast-corner]')!.getBoundingClientRect().top);
+    const top = () => Math.round(q('[data-toast-corner]')!.getBoundingClientRect().top) - room.at;
     const foot = () => Math.round(q('[data-toast-corner] [data-card-foot]')!.getBoundingClientRect().top);
     const allow = (id = 'appr_1') => button(id, 'allow').disabled;
     const onward = () => q<HTMLButtonElement>('[data-toast-corner] [data-action="card-read-on"]');
@@ -317,19 +317,19 @@ describe('a card that is higher than its room', () => {
     const byPerson = (to: number) => { act(() => { column().dispatchEvent(new Event('wheel', { bubbles: true })); }); scrollTo(to); };
     const drawnAgain = () => act(() => { for (const tell of [...watching]) tell(); });
     beforeEach(() => {
-        Object.assign(room, { high: 389, card: 499, foot: 60, line: 0, page: 0, step: 0 });
+        Object.assign(room, { at: 0, high: 389, card: 499, foot: 60, line: 0, page: 0, step: 0 });
         vi.useFakeTimers();
         vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
             const at = (y: number, height: number) => ({ x: 0, y, left: 0, right: 300, width: 300, top: y, bottom: y + height, height, toJSON: () => null }) as DOMRect;
-            const cardTop = room.high - room.card - (this.closest<HTMLElement>('[data-toast-column]')?.scrollTop ?? 0);
+            const cardTop = room.at + room.high - room.card - (this.closest<HTMLElement>('[data-toast-column]')?.scrollTop ?? 0);
             if (this.hasAttribute('data-toast-region')) return at(0, room.page);
-            if (this.hasAttribute('data-toast-column')) return at(0, room.high);
+            if (this.hasAttribute('data-toast-column')) return at(room.at, room.high);
             if (this.closest('[data-toast-corner]')) {
-                if (this.closest('[data-card-foot]')) { const own = cardTop + room.card - room.foot; return at(card().hasAttribute('data-foot-flows') ? own : Math.min(own, room.high - room.foot), room.foot); }
+                if (this.closest('[data-card-foot]')) { const own = cardTop + room.card - room.foot; return at(card().hasAttribute('data-foot-flows') ? own : Math.min(own, room.at + room.high - room.foot), room.foot); }
                 return this.hasAttribute('data-read-end') ? at(cardTop, room.step) : at(cardTop, room.card);
             }
             // It stays at the top edge while the card behind it is scrolled.
-            if (this.hasAttribute('data-urgent')) return at(0, room.line);
+            if (this.hasAttribute('data-urgent')) return at(room.at, room.line);
             return at(0, 0);
         });
     });
@@ -363,7 +363,7 @@ describe('a card that is higher than its room', () => {
     it('so does the one a line opens', () => {
         show([approval(1), approval(2)]);
         byPerson(0);
-        openLine('appr_2'); later();
+        more(); openLine('appr_2'); later();
         expect([corner(), top(), allow('appr_2')]).toEqual([['appr_2'], 0, true]);
     });
     it('of a plan the first step is what has to be in view: nobody goes through every step', () => {
@@ -408,6 +408,20 @@ describe('a card that is higher than its room', () => {
         byPerson(-50); room.card = 520; drawnAgain();
         expect(top()).toBe(-60);
     });
+    it('the window is made larger or smaller: what stood at the top edge still does, and no line of it is cut', () => {
+        show([approval(1)]); later();
+        act(() => { q('[data-approval-question]')!.dispatchEvent(new Event('pointerdown', { bubbles: true })); });
+        Object.assign(room, { at: 40, high: 399 }); drawnAgain();
+        expect(top()).toBe(0);
+        byPerson(-50);
+        const was = top();
+        Object.assign(room, { at: 10, high: 389 }); drawnAgain();
+        expect([was < 0, top()]).toEqual([true, was]);
+    });
+    it('a line that the keyboard comes to is not left under the one that stays at the top edge', () => {
+        show([approval(1), approval(2), approval(5, { priority: 'urgent' })]); more();
+        expect([q('[data-toast-line="appr_2"]')!.className.includes('scroll-mt-9'), q('[data-urgent]')!.className.includes('scroll-mt-9')]).toEqual([true, false]);
+    });
     it('"Show all" in one that fitted shows it from its top', () => {
         room.card = 300;
         show([approval(1)]); later();
@@ -443,7 +457,7 @@ describe('a card that is higher than its room', () => {
     it('the focus on the card itself, which Genie sets when a line is pressed, says nothing of what was seen', () => {
         room.card = 1000;
         show([approval(1), approval(2)]); later();
-        openLine('appr_2'); later(); byPerson(0);
+        more(); openLine('appr_2'); later(); byPerson(0);
         expect(allow('appr_2')).toBe(true);
     });
     it('one that fits is never held, wherever the column stands', () => {
@@ -462,7 +476,7 @@ describe('a card that is higher than its room', () => {
     it('a line of something more urgent stays at the top edge, and a card opens below it', () => {
         room.line = 28;
         show([approval(1), approval(2), approval(5, { priority: 'urgent' })]);
-        openLine('appr_2');
+        more(); openLine('appr_2');
         const line = q('[data-urgent]')!;
         expect([line.closest('[data-toast-fold]')!.classList.contains('sticky'), top()]).toEqual([true, 28]);
     });

@@ -9,7 +9,7 @@
  * Two notices that need the person and one that only tells, then a long command an agent asks for, with the chat open:
  *   1024x768, 1050x720  one card, the others a line each, in half the page at most and never over the page's header; every
  *                       button of the page can be pressed; a line opens on a click
- *   the long command    all of it shown: it scrolls in its card, and Allow and Deny are in view
+ *   the long command    all of it shown: it scrolls with the column, and Allow and Deny are in view
  *   the councils page and Settings under the same cards
  *   1440x900            one card that waits, the other a line, and what only tells a whole card (Tynn #1744); 1440x560, a low window
  *   a press at 1440     a request arrives while the mouse is on another card's Dismiss: in no frame does that move; the open card is answered
@@ -495,21 +495,22 @@ try {
         if (second !== ASK) await press(`[data-toast-line="${ASK}"]`);
         await press('[data-approval-toast] [data-approval-show-all]'); await sleep(400);
         now = await over();
-        const scrolls = () => page.evaluate(() => { const b = document.querySelector('[data-approval-toast] [data-approval-body]'); return { high: b.clientHeight, of: b.scrollHeight }; });
+        /** The column is what scrolls, and nothing in it does (Tynn #1744). */
+        const scrolls = () => page.evaluate(() => { const c = document.querySelector('[data-toast-column]'), own = document.querySelector('[data-toast-corner]').getBoundingClientRect(); return { high: c.clientHeight, of: c.scrollHeight, inner: [...c.querySelectorAll('*')].filter((e) => e.scrollHeight > e.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(e).overflowY)).length, fromTop: Math.round(own.top - c.getBoundingClientRect().top) }; });
         let body = await scrolls();
-        check('a-long-command-1024', one(now) && now.cards[0].id === ASK && now.lines.length === 2 && body.of > body.high && body.high >= 60, 'all of it scrolls in the card; its answers are in view', { ...now, body });
+        check('a-long-command-1024', one(now) && now.cards[0].id === ASK && now.lines.length === 2 && body.of > body.high && body.high >= 60 && body.inner === 0 && body.fromTop >= 0, 'all of it scrolls with the column and it stands at its top; its answers are in view', { ...now, body });
         await shot('5-a-long-command-1024');
         await size(1024, 700); now = await over(); body = await scrolls();
-        check('a-long-command-1024x700', one(now) && now.cards[0].id === ASK && body.of > body.high && body.high >= 60, 'the same at 1024x700, Allow and Deny in view', { ...now, body });
+        check('a-long-command-1024x700', one(now) && now.cards[0].id === ASK && body.of > body.high && body.high >= 60 && body.inner === 0 && body.fromTop >= 0, 'the same at 1024x700, Allow and Deny in view', { ...now, body });
         await shot('13-a-long-command-1024x700');
         await size(1050, 720); now = await over(); body = await scrolls();
-        check('a-long-command-1050', one(now) && body.high >= 60, 'the same at 1050x720', { ...now, body });
+        check('a-long-command-1050', one(now) && body.high >= 60 && body.inner === 0 && body.fromTop >= 0, 'the same at 1050x720', { ...now, body });
         await shot('6-a-long-command-1050');
         await size(1440, 560); now = await over();
         check('a-low-window', one(now), 'a low window: one card too', now);
         await shot('7-a-low-window');
-        await size(1440, 900); now = await over();
-        check('a-long-command-1440', now.lines.length === 2 && now.cards.length === 1 && now.cards[0].id === ASK && now.cards[0].answers.every((a) => a.inView), 'at 1440: it is the open one, with its answers in view, and the other two are lines', now);
+        await size(1440, 900); now = await over(); body = await scrolls();
+        check('a-long-command-1440', body.inner === 0 && body.fromTop >= 0 && now.lines.length === 2 && now.cards.length === 1 && now.cards[0].id === ASK && now.cards[0].answers.every((a) => a.inView), 'at 1440: it is the open one, with its answers in view, and the other two are lines', now);
         await shot('8-a-long-command-1440');
 
         // THE CHAT BESIDE IT, and the page scrolled to its end with the wheel: its last row is not under the cards.
