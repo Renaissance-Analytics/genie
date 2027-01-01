@@ -155,7 +155,8 @@ if [ "${MOBILE_PROOF:-}" = why ]; then
     for name in claude codex; do cp "$TREE/scripts/mobile-proof/stub-why.mjs" "$HOME/fakebin/$name" && chmod +x "$HOME/fakebin/$name"; done
     echo '{ "type": "module" }' > "$HOME/fakebin/package.json"
     NAME_BEFORE="$(cat /proc/sys/kernel/hostname)"
-    sudo sysctl -q -w kernel.hostname=riverside-print-works-warehouse-and-packing-station-02
+    # The name it is set up with, not the kernel's alone: NetworkManager puts that one back within seconds.
+    sudo hostnamectl set-hostname riverside-print-works-warehouse-and-packing-station-02
 fi
 if [ "${MOBILE_PROOF:-}" = confirm ]; then
     # The confirm proof needs Genie's window ON SCREEN (its screenshots and hovers). A Wayland-native Electron window never
@@ -195,7 +196,7 @@ else
 fi
 DRIVE=$?
 [ "${MOBILE_PROOF:-}" != why ] || cp "$HOME/.genie/logs/genie-host.log" "$EVIDENCE/why/" 2>/dev/null || echo 'no log of genie-host'
-[ -z "${NAME_BEFORE:-}" ] || sudo sysctl -q -w "kernel.hostname=$NAME_BEFORE"
+[ -z "${NAME_BEFORE:-}" ] || sudo hostnamectl set-hostname "$NAME_BEFORE"
 
 echo "=== what the remote socket is bound to (ss -ltn)"
 ss -ltn | grep -E ':7421\b' | tee "$EVIDENCE/bind.txt" || echo "nothing on 7421 (remote access is off after the device was removed? it stays on)" | tee "$EVIDENCE/bind.txt"
