@@ -230,6 +230,8 @@ try {
         await write('phone');
         const found = await options();
         check(found.join() === 'v2027.2 — Order history on a phone', `P2b-${at}-a-search-narrows-it`, found);
+        const drawn = await page(() => [...document.querySelectorAll('[role="option"]')].map((o) => o.innerText.trim()));
+        check(drawn.join('|') === 'v2027.2 — Order history on a phone', `P2f-${at}-a-hit-reads-as-one-line-of-text`, drawn);
         await picture(`${at}-release-search-light`);
         await write('zzz');
         check(await page(() => document.querySelector('[role="listbox"]')?.textContent === 'No release matches.'), `P2c-${at}-no-hit-says-so`);
