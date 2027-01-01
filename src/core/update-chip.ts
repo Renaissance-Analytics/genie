@@ -36,7 +36,7 @@ function phaseChip(u: UpdateSignalInput): Omit<UpdateChip, 'version' | 'changelo
         case 'checking':
             return { phase: 'checking', label: 'Checking for Genie updates…', action: null };
         case 'error':
-            return { phase: 'error', label: 'Genie update failed — retry', action: 'update-check', error: u.error?.trim() || 'The update could not be checked or downloaded. Try again.' };
+            return { phase: 'error', label: 'Genie update failed — retry', action: 'update-check', error: u.nothingStopped && u.error?.trim() ? `${u.error.trim().replace(/[.]$/, '')}. Nothing was stopped: your agents and sites still run. Retry looks for the update again.` : u.error?.trim() || 'The update could not be checked or downloaded. Try again.' };
         case 'available':
             return { phase: 'available', label: `Genie ${u.version} is available — download`, action: 'update-download' };
         case 'downloading':

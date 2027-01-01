@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { updateChip } from '../src/core/update-chip.js';
 import { launcherUpdaterPort, type LauncherCall } from '../src/main/launcher-updates.js';
 import { UpdateHost, type DrainAgentsPort, type UpdaterPort } from '../src/main/updater.js';
 import { UpdatesService } from '../src/main/updates-host.js';
@@ -47,6 +48,10 @@ describe('an update the launcher does not take', () => {
         expect(result.report).toBe('Not installed: Genie’s launcher did not take the update: it is not running. Nothing was stopped.');
         expect(r.h.state()).toMatchObject({ phase: 'error' });
         expect(r.quits).toHaveLength(0);
+        expect(updateChip(r.h.state())).toMatchObject({ action: 'update-check', error: 'Genie’s launcher did not take the update: it is not running. Nothing was stopped: your agents and sites still run. Retry looks for the update again.' });
+        // Said of that install only.
+        await r.h.check();
+        expect(r.h.state()).not.toHaveProperty('nothingStopped');
     });
 
     it('Update pressed again works, and stops each thing once', async () => {

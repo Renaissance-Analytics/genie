@@ -48,6 +48,8 @@ export interface UpdateState {
     percent: number | null;
     /** The library's message, in the `error` phase only. */
     error: string | null;
+    /** An install that failed before anything was stopped (Tynn #1146): said with its error. */
+    nothingStopped?: true;
     /** When the last check ANSWERED (not when it started). */
     checkedAt: number | null;
     /** This check was explicitly requested; absent for scheduled checks and completed successful answers. */
@@ -517,9 +519,9 @@ export class UpdateHost {
         const message = error instanceof Error ? error.message : String(error);
         try { this.cancelDrain(); } catch { /* phase recovery still happens if one release observer failed */ }
         try { void Promise.resolve(this.options.port.releaseInstall?.()).catch(() => undefined); } catch { /* the helper also leaves when the link closes */ }
-        const { installing: _dropped, ...rest } = this.current;
-        this.set({ ...rest, phase: 'error', error: message });
-        const result: InstallResult = { killed: [], report: `Not installed: ${message}.${beforeStop ? ' Nothing was stopped.' : ''}` };
+        const { installing: _dropped, nothingStopped: _before, ...rest } = this.current;
+        this.set({ ...rest, phase: 'error', error: message, ...(beforeStop ? { nothingStopped: true as const } : {}) });
+        const result: InstallResult = { killed: [], report: `Not installed: ${message.replace(/[.]$/, '')}.${beforeStop ? ' Nothing was stopped.' : ''}` };
         this.last = result;
         return result;
     }
