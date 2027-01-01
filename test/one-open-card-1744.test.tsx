@@ -342,7 +342,7 @@ describe('a card that is higher than its room', () => {
             if (this.hasAttribute('data-toast-column')) return at(room.at, room.high);
             if (this.closest('[data-toast-corner]')) {
                 if (this.hasAttribute('data-test-below')) return at(cardTop + room.below, 20);
-                if (this.closest('[data-card-foot]')) { const own = cardTop + room.card - room.foot; return at(card().hasAttribute('data-foot-flows') ? own : Math.min(own, room.at + room.high - room.foot), room.foot); }
+                if (this.closest('[data-card-foot],[data-question-foot]')) { const own = cardTop + room.card - room.foot; return at(card().hasAttribute('data-foot-flows') ? own : Math.min(own, room.at + room.high - room.foot), room.foot); }
                 return this.hasAttribute('data-read-end') ? at(cardTop, room.step) : at(cardTop, room.card);
             }
             // They stay at the top edge while the card behind them is scrolled.
