@@ -23,7 +23,7 @@ const HOST = 'https://tynn.example', MANAGE = `${HOST}/workstations/ws_own?tab=a
 const share = (over: object = {}) => ({ id: 'sh_1', grantee_name: 'Mara Lindqvist', grantee_email: 'mara@example.com', capability: 'control', all_workspaces: true, workspace_ids: [], created_at: new Date(2026, 8, 12, 12).toISOString(), ...over });
 const invite = (over: object = {}) => ({ id: 'inv_9', email: 'ines@example.com', capability: 'readonly', all_workspaces: false, workspace_ids: ['shop'], created_at: new Date(2026, 9, 3, 12).toISOString(), claimed: false, ...over });
 const link = (over: object = {}) => ({ id: 'ln_1', email: null, capability: 'readonly', all_workspaces: false, workspace_ids: ['desk'], expires_at: new Date(2026, 11, 31, 12).toISOString(), claimed: false, ...over });
-const own = (over: object = {}, machine: object = {}) => ({ workstation: { id: 'ws_own', name: 'Studio PC', is_local: true, status: 'active', role: 'pilot', ...machine }, manage_url: MANAGE, shares: [share()], accepted_invites: [invite()], links: [link()], ...over });
+const own = (over: object = {}, machine: object = {}) => ({ workstation: { id: 'ws_own', name: 'Studio PC', is_local: true, status: 'active', ...machine }, manage_url: MANAGE, shares: [share()], accepted_invites: [invite()], links: [link()], ...over });
 
 type Said = { status: number; body?: unknown } | 'no-answer';
 const OWN = '/api/v1/this-workstation', OLDER = '/api/v1/workstations/ws_own/share-links';
@@ -42,7 +42,7 @@ function host(answers: Record<string, Said>, over: { opens?: Promise<unknown>; s
             return { ok: said.status < 300, status: said.status, json: async () => { if (said.body === undefined) throw new Error('not JSON'); return said.body; } };
         } }),
         workstation: () => (registered ? { registered: true, workstationId: 'ws_own' } : { registered: false, reason: 'its key could not be read' }),
-        register, endSessions: ended, removed: async () => {}, addAgain: async () => ({ ok: true }), nowRestricted: () => {}, locked: async () => {},
+        register, endSessions: ended, removed: async () => {}, addAgain: async () => ({ ok: true }), notLetIn: () => {}, locked: async () => {},
     });
     return { api, asked, bodies, ended, register };
 }
@@ -50,7 +50,7 @@ function host(answers: Record<string, Said>, over: { opens?: Promise<unknown>; s
 describe('what Tynn says, read', () => {
     it('people and links, each with what they reach and whether they only look', () => {
         const m = machineAccessOf(own({ shares: [share(), share({ id: 'sh_2', capability: 'something new' })] }))!;
-        expect(m).toMatchObject({ name: 'Studio PC', cloud: false, held: null, role: 'pilot' });
+        expect(m).toMatchObject({ name: 'Studio PC', cloud: false, held: null });
         expect(m.people.map((p) => [p.id, p.by, p.name, p.email, p.onlyLooks, p.whole, p.workspaceIds])).toEqual([
             ['sh_1', 'share', 'Mara Lindqvist', 'mara@example.com', false, true, []],
             // What Genie does not know is never said to be less than it may be.
@@ -176,7 +176,7 @@ describe('genie-host changes it at Tynn', () => {
 
 describe('only this machine\'s own window', () => {
     const me: CallContext = { connectionId: 'c1', origin: 'local-window', profile: 'desktop', isOwner: true, workspaceId: null, readonly: false, label: 'here' };
-    const calls = () => { const api = { read: vi.fn(async () => ({ state: 'signed-out' as const })), newLink: vi.fn(async () => ({ ok: false as const, reason: 'x' })), endLink: vi.fn(async () => ({ ok: true as const })), takeAway: vi.fn(async () => ({ ok: true as const })), lock: vi.fn(async () => ({ ok: true as const })), letFewerIn: vi.fn(async () => ({ ok: true as const })), remove: vi.fn(async () => ({ ok: true as const })), addAgain: vi.fn(async () => ({ ok: true as const })) }; return { api, own: accessOwnAnswers(() => api) }; };
+    const calls = () => { const api = { read: vi.fn(async () => ({ state: 'signed-out' as const })), newLink: vi.fn(async () => ({ ok: false as const, reason: 'x' })), endLink: vi.fn(async () => ({ ok: true as const })), takeAway: vi.fn(async () => ({ ok: true as const })), lock: vi.fn(async () => ({ ok: true as const })), remove: vi.fn(async () => ({ ok: true as const })), addAgain: vi.fn(async () => ({ ok: true as const })) }; return { api, own: accessOwnAnswers(() => api) }; };
     it('every call is `local`: no other machine, phone or guest gets them, whatever control it has', () => { for (const m of ACCESS_METHODS) expect(capabilityOf(m), m).toBe('local'); });
     it('and genie-host refuses one from anywhere else itself', async () => {
         const { api, own: answers } = calls();
@@ -231,7 +231,7 @@ describe('the page', () => {
     const press = (s: string) => act(async () => { q(s)!.click(); });
     const signIn = vi.fn();
     async function page(reads: AccessReading | (() => Promise<AccessReading>), over: Partial<WhoHasAccessApi> = {}, signedInAs: string | null = 'me@example.com') {
-        const api: { [K in keyof WhoHasAccessApi]: Mock<WhoHasAccessApi[K]> } = { read: vi.fn(typeof reads === 'function' ? reads : async () => reads), newLink: vi.fn(async (): Promise<NewLinkAnswer> => ({ ok: false, reason: 'x' })), endLink: vi.fn(async () => ({ ok: true as const })), takeAway: vi.fn(async () => ({ ok: true as const })), lock: vi.fn(async () => ({ ok: true as const })), letFewerIn: vi.fn(async () => ({ ok: true as const })), remove: vi.fn(async () => ({ ok: true as const })), addAgain: vi.fn(async () => ({ ok: true as const })), ...(over as object) };
+        const api: { [K in keyof WhoHasAccessApi]: Mock<WhoHasAccessApi[K]> } = { read: vi.fn(typeof reads === 'function' ? reads : async () => reads), newLink: vi.fn(async (): Promise<NewLinkAnswer> => ({ ok: false, reason: 'x' })), endLink: vi.fn(async () => ({ ok: true as const })), takeAway: vi.fn(async () => ({ ok: true as const })), lock: vi.fn(async () => ({ ok: true as const })), remove: vi.fn(async () => ({ ok: true as const })), addAgain: vi.fn(async () => ({ ok: true as const })), ...(over as object) };
         const draw = (as: string | null) => act(async () => { root.render(<WhoHasAccess api={api} signedInAs={as} onSignIn={signIn} now={() => NOW} workspaces={[{ id: 'shop', name: 'Shop front' }, { id: 'desk', name: 'Booking desk' }]} />); });
         await draw(signedInAs);
         return { api, draw };

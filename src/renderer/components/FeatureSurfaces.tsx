@@ -14,7 +14,8 @@ import { KeptFilesPage } from './KeptFilesPage.js';
 import type { WhoHasAccessApi } from '../../core/who-has-access.js';
 import { NoToolScan, useToolScan, type ToolScan } from './ToolScan.js';
 import { deviceExpiryText, isExpiringSoon } from '../../core/device-expiry.js';
-import { TYNN_ROLE_RESTRICTED } from '../../core/tynn-role.js';
+import { notLetInWords } from '../../core/who-has-access.js';
+import { NotLetInBadge, NotLetInCorner } from './NotLetIn.js';
 import { useHostPathPicker } from './HostPathPicker.js';
 import { PluginsPage } from './PluginsPage.js';
 import { MarketplacePane } from './MarketplacePane.js';
@@ -2556,8 +2557,15 @@ export function SettingsSurface({ data, onAction, onNavigate, section, workspace
     const values = data.settings.values;
     // A cloud workstation (Tynn #1635): what has no effect there is not shown.
     const cloud = data.remote?.alwaysOn === true;
+    // People on its list who are not let in yet (Tynn #1117): said at the page that lists them.
+    const ownWorkstation = data.remote?.tynnWorkstation, waiting = access && ownWorkstation?.registered ? ownWorkstation.notLetIn ?? 0 : 0;
     // Who has access is this machine's own (Tynn #1292): a window that shows another machine has no such page.
     const active: SectionId = section === 'access' && !access ? 'remote' : section ?? 'general';
+    // How many wait is asked for again when Settings is opened (Tynn #1117), the page that lists them asks by itself.
+    const askAccess = useRef(access);
+    askAccess.current = access;
+    const asksHere = access !== undefined && active !== 'access';
+    useEffect(() => { if (asksHere) void askAccess.current?.read().catch(() => {}); }, [asksHere]);
     // SEARCH across every page (§6.9). Transient view state: a query is not a place, so it is not in the route.
     const [q, setQ] = useState(query ?? '');
     const results = q.trim() ? searchSettings(q.trim()).filter((def) => sectionOf(def.key) !== null && hasEffect(def.key, cloud)) : null;
@@ -2596,7 +2604,7 @@ export function SettingsSurface({ data, onAction, onNavigate, section, workspace
                     Sidebar, embedded in the page; its items sit left, the page on screen is aria-current="page", and they ring on
                     keyboard focus only. The Sidebar draws the <nav aria-label="Settings"> itself (`navLabel`), and `keyboardNav` makes
                     the items one tab stop that Up / Down / Home / End move through. The search box sits above it, outside the nav. */}
-                <div data-settings-sidebar="" className={`flex shrink-0 flex-col gap-3 overflow-auto border-r border-[var(--border-1)] py-3 ${narrow ? 'w-16 [scrollbar-gutter:stable_both-edges]' : 'w-56 px-2'}`}>
+                <div data-settings-sidebar="" className={`flex shrink-0 flex-col gap-3 overflow-auto border-r border-[var(--border-1)] py-3 ${narrow ? 'w-16 [scrollbar-gutter:stable_both-edges]' : 'w-64 px-2'}`}>
                     {narrow ? null : <Input data-settings-search type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search settings" leading={<Icon name="search" size="xs" />} />}
                     {/* Folded, Fancy's sidebar is 64 px wide unless it is told to take its column's width (Tynn #1317). */}
                     <Sidebar embedded navLabel="Settings" keyboardNav collapsed={narrow} className="w-full">
@@ -2605,7 +2613,8 @@ export function SettingsSurface({ data, onAction, onNavigate, section, workspace
                                 <Sidebar.Group label={g.label} className="flex flex-col gap-0.5 py-0">
                                     {g.items.map((i) => (
                                         <Sidebar.Item key={i.id} data-settings-nav={i.id} data-nav-target={`genie://settings/${i.id}`} active={i.id === active && results === null}
-                                            icon={<Icon name={i.icon} size="sm" className="text-[var(--fg-4)]" />}
+                                            icon={narrow && i.id === 'access' && waiting > 0 ? <NotLetInCorner count={waiting}><Icon name={i.icon} size="sm" className="text-[var(--fg-4)]" /></NotLetInCorner> : <Icon name={i.icon} size="sm" className="text-[var(--fg-4)]" />}
+                                            {...(i.id === 'access' && waiting > 0 ? (narrow ? { 'aria-label': `${i.label}, ${notLetInWords(waiting)}` } : { badge: <NotLetInBadge count={waiting} /> }) : {})}
                                             onClick={() => { setQ(''); onNavigate(`genie://settings/${i.id}`); }}
                                             className={narrow ? 'h-[30px] justify-center px-0' : 'h-[30px] px-2 text-[13px]'}>
                                             {i.label}
@@ -3500,7 +3509,7 @@ function HostUpgradeRow({ host, upgrade, onUpgradeHost }: { host: string; upgrad
  * own window, the row moves on without a relaunch. While Genie's Install is under way it is the same button, busy and
  * disabled: nothing moves, and a second click opens no second installer (Tynn #748).
  */
-function TailscaleRow({ tailscale, outcome, browse, onAction, button }: { tailscale: NonNullable<RemoteSection['tailscale']>; outcome: string | null; browse: boolean; onAction: SurfaceProps['onAction']; button: string }) {
+function TailscaleRow({ tailscale, outcome, onAction, button }: { tailscale: NonNullable<RemoteSection['tailscale']>; outcome: string | null; onAction: SurfaceProps['onAction']; button: string }) {
     const askRead = useRef(onAction);
     askRead.current = onAction;
     useEffect(() => {
@@ -3517,7 +3526,7 @@ function TailscaleRow({ tailscale, outcome, browse, onAction, button }: { tailsc
             {tailscale.state === 'running' ? (
                 <>
                     {tailnetName ? <span>Connected as <span className="font-mono">{tailnetName}</span></span> : <span>Connected</span>}
-                    {browse ? <span className="text-xs text-[var(--fg-3)]">{tailscale.peers.length} {tailscale.peers.length === 1 ? 'device' : 'devices'} on your tailnet</span> : null}
+                    <span className="text-xs text-[var(--fg-3)]">{tailscale.peers.length} {tailscale.peers.length === 1 ? 'device' : 'devices'} on your tailnet</span>
                 </>
             ) : (
                 <>
@@ -3645,10 +3654,6 @@ export function RemoteAccess({ remote, workspaces, onAction, onNavigate = () => 
     const button = 'rounded-lg border border-[var(--border-1)] px-2.5 py-1 text-[13px]';
     // The QR carries the PAGE a phone opens (§6.8), with the PIN in its hash — a socket URL is nothing a phone can scan into.
     const pairUrl = mobilePageUrl(remote?.url ?? null) ?? remote?.url ?? '';
-    // What Tynn says this machine is (main reads it from Tynn; genie#1278 W5). It gates no connecting out (Tynn #423);
-    // a machine in Tynn's restricted role still does not list its tailnet's devices here (unchanged by Tynn #893).
-    const role = remote?.tynnWorkstation?.role ?? null;
-    const browse = role !== TYNN_ROLE_RESTRICTED;
     // Genie too old for Tynn (Tynn #1106): the Tynn row says update Genie, never "not registered" or "not reachable".
     const tynnTooOld = useContext(TynnTooOldContext);
     return (
@@ -3686,7 +3691,7 @@ export function RemoteAccess({ remote, workspaces, onAction, onNavigate = () => 
                     {remote.firewall && !remote.alwaysOn ? <FirewallRow rule={remote.firewallRule ?? null} enabled={remote.enabled} outcome={remote.firewallOutcome ?? null} onAction={onAction} button={button} /> : null}
                     {/* TAILSCALE (Tynn #821; Genie 1's tailscale.status / install / up): remote access runs over the tailnet, so
                         where Tailscale stands, and the one action that moves it on. */}
-                    {remote.tailscale && !remote.alwaysOn ? <TailscaleRow tailscale={remote.tailscale} outcome={remote.tailscaleOutcome ?? null} browse={browse} onAction={onAction} button={button} /> : null}
+                    {remote.tailscale && !remote.alwaysOn ? <TailscaleRow tailscale={remote.tailscale} outcome={remote.tailscaleOutcome ?? null} onAction={onAction} button={button} /> : null}
                     {/* THE TYNN NETWORK (Tynn #836): this machine registered with Tynn as a workstation — what a share, the
                         relay and the Tynn workstations list stand on — or why it is not. */}
                     {remote.tynnWorkstation ? (
