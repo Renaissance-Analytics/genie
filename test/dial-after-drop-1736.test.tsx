@@ -44,7 +44,8 @@ beforeEach(() => {
     page = document.createElement('div'); document.body.appendChild(page); root = createRoot(page);
 });
 afterEach(() => { act(() => root.unmount()); page.remove(); delete (window as unknown as { genie?: unknown }).genie; at('about:blank'); });
-const after = (ms: number) => act(async () => { await new Promise((r) => setTimeout(r, ms)); });
+/** In short steps: what the page does of itself is done at the end of each, as in a browser, not at the end of the whole wait. */
+const after = async (ms: number) => { for (let t = 0; t < ms; t += 25) await act(async () => { await new Promise((r) => setTimeout(r, 25)); }); };
 const open = async () => { await act(async () => { root.render(<App bridge={quiet()} />); }); await after(100); };
 const waits = () => page.querySelector('[data-relay-connecting]')?.getAttribute('data-relay-connecting') ?? null;
 
