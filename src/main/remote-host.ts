@@ -54,6 +54,7 @@ import { fitDetail, roomForRows } from '../core/window-fit.js';
 import { CAP_AGENT_WINDOW, CAP_ANSWER_PARTS, CAP_UNSUPPORTED_RESULT, SUPPORT_WINDOW_DAYS, negotiate, offerOf, remoteOffer, supports, type HostUpdateAnswer, type Negotiated, type ProtocolOffer } from '../core/protocol-version.js';
 import { CAP_ELEVATION_PROMPT, CAP_IDENTITY_PROMPT, type ELEVATION_EVENT } from '../core/elevation.js';
 import type { Device, DeviceStore } from './remote-devices.js';
+import { devicesUnreadToDevice, devicesUnreadWords, type DevicesLost, type DevicesUnread } from '../core/paired-devices-notice.js';
 import { COMES_BACK_MS, asksToComeIn, guestRefusal, pairRefusal, waitsForAllow, type PairConfirm, type PairRequest } from '../core/pair-confirm.js';
 import type { DriveMode } from '../core/connected-here.js';
 import { DEVICE_EXPIRY_DAYS } from '../core/device-expiry.js';
@@ -645,6 +646,8 @@ export class RemoteHost {
      */
     issuePin(options: { replaces?: string } = {}): { code: string; expiresAt: number; replaces?: string | undefined } {
         if (this.#machineLock) throw new Error(noPairingWords(this.#hostName, this.#machineLock.tynn));
+        const unread = this.#devices.unread();
+        if (unread) throw new Error(`${devicesUnreadWords(this.#hostName, unread.why)} Until that is put right, no device can be paired.`);
         // Said with the PIN, so a window never shows it beside another device (Tynn #1547).
         const pin = { ...this.#pins.issue(), ...(options.replaces !== undefined ? { replaces: options.replaces } : {}) };
         this.#pin = pin;
@@ -757,6 +760,30 @@ export class RemoteHost {
 
     devices(): Device[] {
         return this.#devices.list();
+    }
+
+    /** Why the list of paired devices is not known now, and a damaged one the person is still to be told of (Tynn #1733). */
+    devicesUnread(): DevicesUnread | null { return this.#devices.unread(); }
+    devicesLost(): DevicesLost | null { return this.#devices.lost(); }
+
+    /** "Try again": said in words when the list still cannot be read. */
+    async readDevicesAgain(): Promise<void> {
+        const unread = await this.#devicesRead(() => this.#devices.readAgain());
+        if (unread) throw new Error(`Genie tried again. ${devicesUnreadWords(this.#hostName, unread.why)}`);
+    }
+
+    async #devicesRead(read: () => Promise<void>): Promise<DevicesUnread | null> {
+        const before = this.#devices.unread();
+        await read();
+        const unread = this.#devices.unread();
+        if (unread !== before) this.#changed();
+        return unread;
+    }
+
+    async dismissDevicesLost(): Promise<boolean> {
+        const gone = await this.#devices.dismissLost();
+        if (gone) this.#changed();
+        return gone;
     }
 
     /** Remove a paired device — and end its live connections NOW, not at its next reconnect (genie#1346). */
@@ -1235,6 +1262,12 @@ export class RemoteHost {
             // A Re-pair: the old pairing goes, and any socket still using it is closed.
             if (replacing) this.revokeDevice(replacing.id);
         } else if (auth.kind === 'token') {
+            // Read again first: nobody need be at this machine for a list that was held for a moment only (Tynn #1733).
+            if (this.#devices.unread() !== null) {
+                const unread = await this.#devicesRead(() => this.#devices.readForDevice());
+                if (!this.#connections.has(connection.id)) return;
+                if (unread) return this.#refuse(connection, devicesUnreadToDevice(this.#hostName, unread.why), true);
+            }
             const checked = this.#devices.check(auth.token);
             if (!checked.ok) {
                 return this.#refuse(connection, checked.expired
