@@ -74,7 +74,7 @@ html,body{height:100%;overflow:hidden;user-select:none}
         <span class="pill soft" id="ready-pill"></span>
         <button class="link check" id="check">Check now</button>
       </div>
-      <p class="muted small">Each one updates on its own. Only the host pauses your agents, briefly.</p>
+      <p class="muted small" id="list-lead"></p>
       <div class="ulist" id="ulist"></div>
       <div class="foot split" id="foot-all">
         <button class="link" id="later">Later</button>
@@ -290,8 +290,12 @@ html,body{height:100%;overflow:hidden;user-select:none}
       else if (t.refused) g.appendChild(reason(t.refused));
       else if (t.applyFailed && !holding(toolKey(t), t)) g.appendChild(reason(t.applyFailed.why || 'This update did not happen.'));
       else if (t.warning) warningLines(t).forEach(function (l) { g.appendChild(l); });
-      else if (t.tone === 'security-update') g.appendChild(el('div', 'why', t.advisory || 'A security fix'));
-      else g.appendChild(el('div', 'note', 'Installed by your host · no restart'));
+      else {
+        // Claude Code and Codex: the host lets the agents that run on it finish, stops them and starts them again.
+        var pauses = (NOUNS[t.tool] || [])[1] === 'agent', security = t.tone === 'security-update';
+        if (security) g.appendChild(el('div', 'why', t.advisory || 'A security fix'));
+        if (pauses || !security) g.appendChild(el('div', 'note', 'Installed by your host · ' + (pauses ? 'its agents pause briefly' : 'no restart')));
+      }
       r.appendChild(g);
       if (t.updated) {
         var ok = el('span', 'st-ok'); ok.appendChild(icon('i-check')); r.appendChild(ok);
@@ -337,6 +341,7 @@ html,body{height:100%;overflow:hidden;user-select:none}
     // The launcher at the top: it updates first, then the rest (Tynn #1234).
     ['launcher', 'host', 'client', 'browser'].forEach(function (k) { if (byTrack[k]) fresh.push(row(byTrack[k])); });
     // The host's tools (Tynn #716, L7): read from the host, each updated by the host's own installer, no restart.
+    setText($('list-lead'), 'Each one updates on its own.' + (byTrack.host ? ' Agents pause briefly for the host, Claude Code and Codex.' : ''));
     if (byTrack.host) toolRows(d.tools || {}).forEach(function (r) { fresh.push(r); });
     var apps = quietRow('i-apps', 'Genie Apps', 'each app on its own · no restart of your host', 'Coming soon');
     apps.setAttribute('data-key', 'apps');
@@ -376,7 +381,8 @@ html,body{height:100%;overflow:hidden;user-select:none}
     var phase = h.phase;
     var names = agentNames(h);
     var n = names.length || (h.agents && h.agents.count) || 0;
-    $('host-lead').textContent = n > 0
+    var back = n === 1 ? 'Your agent picks up right where it left off.' : 'Your agents pick up right where they left off.';
+    $('host-lead').textContent = n > 0 && phase !== 'draining' ? back : n > 0
       ? 'Your ' + (n === 1 ? 'agent keeps' : n + ' agents keep') + ' working until a safe moment, then pick' + (n === 1 ? 's' : '') + ' up right where ' + (n === 1 ? 'it' : 'they') + ' left off.'
       : 'Nothing is running on the host, so nothing waits. It is back in a moment.';
     var step = phase === 'draining' ? 0 : phase === 'stopping' ? 1 : phase === 'swapping' ? 1 : 2;
@@ -394,7 +400,7 @@ html,body{height:100%;overflow:hidden;user-select:none}
     var ready = waiting && typeof h.agents.ready === 'number' ? h.agents.ready : 0;
     if (waiting && n > 0) $('host-lead').textContent = phase === 'draining' && waiting.length > 0
       ? 'Genie waits until ' + (waiting.length === 1 ? 'this agent is' : 'these ' + waiting.length + ' agents are') + ' at a safe point, two minutes at most.'
-      : n === 1 ? 'Your agent picks up right where it left off.' : 'Your agents pick up right where they left off.';
+      : back;
     $('host-ready').hidden = !(ready > 0);
     if (ready > 0) $('host-ready').textContent = phase === 'draining'
       ? ready + (waiting.length > 0 ? ' other' : '') + (ready === 1 ? ' agent is' : ' agents are') + ' ready.'
