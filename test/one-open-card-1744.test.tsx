@@ -203,6 +203,7 @@ describe('something more urgent behind the open card', () => {
         // The kit's button has a fill of its own under the mouse, one for each theme: the last word here is the line's.
         const fills = [...line.classList].filter((c) => /(^|:)bg-/.test(c)), of = (state: string) => fills.filter((c) => c.replace(/bg-.*$/, '') === state).map((c) => c.slice(state.length));
         for (const state of ['', 'dark:', 'hover:', 'dark:hover:']) expect([state, of(state).every((c) => c.includes('--warning')), of(state).length]).toEqual([state, true, 1]);
+        expect([...line.classList].filter((c) => /hover:border-/.test(c))).toEqual(['hover:border-[var(--warning)]']);
         expect(q('[data-toast-more]')!.textContent).toContain('+2');
         openLine('appr_9');
         expect(open()).toEqual(['appr_9']);
