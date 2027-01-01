@@ -89,6 +89,14 @@ const bridge: PreloadBridge = {
         load: () => ipcRenderer.invoke('genie:form-drafts') as Promise<never>,
         save: (host, key, words) => { ipcRenderer.send('genie:form-draft', host, key, words); },
     },
+    // What was sent and its host does not have yet, kept on this device (Tynn #1718).
+    unsentMessages: {
+        take: (machine) => ipcRenderer.invoke('genie:unsent-take', machine) as Promise<unknown>,
+        save: (machine, message) => { ipcRenderer.send('genie:unsent-save', machine, message); },
+        drop: (machine, id) => { ipcRenderer.send('genie:unsent-drop', machine, id); },
+        putFile: (bytes) => ipcRenderer.invoke('genie:unsent-file-put', bytes) as Promise<string | null>,
+        readFile: (kept) => ipcRenderer.invoke('genie:unsent-file-read', kept) as Promise<Uint8Array | null>,
+    },
     // What is typed in a file and not saved, kept on this device (Tynn #1360).
     unsavedFiles: {
         take: (at, panel, which) => ipcRenderer.sendSync('genie:unsaved-files-take', at, panel, which) as ShelfTaken,
@@ -199,6 +207,7 @@ const bridge: PreloadBridge = {
         current: () => ipcRenderer.invoke('genie:window-overlay-colors-current') as Promise<{ color: string; symbolColor: string } | null>,
         number: () => ipcRenderer.invoke('genie:window-number') as Promise<string | null>,
     },
+    oneNotice: (at, inFront, since) => ipcRenderer.invoke('genie:one-notice', at, inFront, since) as Promise<boolean>,
     // This window's own track build (main/main.ts createWindow); null when no launcher started it.
     clientBuild: process.argv.find((a) => a.startsWith('--genie-client-build='))?.slice('--genie-client-build='.length) ?? null,
 

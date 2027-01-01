@@ -44,7 +44,7 @@ async function finish() {
 }
 
 try {
-    seedLivedIn(h);
+    const folders = seedLivedIn(h);
     const screen = screenFor(1920, 1080);
     app = launch(h, { port: PORT, inspect: INSPECT, label: 'lived-in' });
     const { cdp, inspector } = await attach({ port: PORT, inspect: INSPECT, label: 'lived-in' });
@@ -72,7 +72,7 @@ try {
     }
     async function there(selector, ms = 30_000) { if (!(await until(() => has(selector), ms, 150))) throw new Error(`${selector} did not come`); }
     const escape = async () => { for (const type of ['keyDown', 'keyUp']) await cdp.send('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }); };
-    const kit = { press, has, until: there, escape };
+    const kit = { press, has, until: there, escape, folders };
     /** What the page says stands still: its numbers may run. */
     async function still() {
         let was = null;
@@ -107,6 +107,19 @@ try {
     const tabs = await until(() => page(() => { const n = document.querySelectorAll('[data-top-bar] [data-workspace-tab]').length; return n >= 14 ? n : null; }), 30_000, 300);
     check(tabs !== null, 'its-bar-has-the-tabs-of-ten-agents-and-its-own', tabs);
 
+    /** The Dashboard's table fits the window it has (Tynn #1842): in a narrow one it is the long name that gives way. */
+    const boardFits = (width) => page((wide) => {
+        const table = document.querySelector('[data-dashboard-table]'), wrong = [];
+        if (table === null) return wrong;
+        for (let el = table; el && el !== document.documentElement; el = el.parentElement) if (/auto|scroll/.test(getComputedStyle(el).overflowX) && el.scrollWidth > el.clientWidth + 1) wrong.push(`the board scrolls sideways by ${el.scrollWidth - el.clientWidth} px`);
+        for (const row of table.querySelectorAll('[role="row"][data-agent]')) {
+            const name = row.querySelector('[data-agent-name]'), short = name.scrollWidth > name.clientWidth + 1, says = name.textContent;
+            if (short && (wide > 1000 || name.title !== says || name.clientWidth < 60)) wrong.push(`the name ${says} is cut to ${name.clientWidth} px`);
+            const stop = row.querySelector('[data-stop-agent]'), b = stop?.getBoundingClientRect(), edge = table.closest('[data-surface]').getBoundingClientRect().right;
+            if (b && b.right > edge + 1) wrong.push(`Stop of ${says} is ${Math.round(b.right - edge)} px outside`);
+        }
+        return wrong;
+    }, width);
     // ── THE PAGES ──
     const pages = PAGES.filter((p) => (p.only === undefined || p.only === process.platform) && (ONLY === null || ONLY.includes(p.id)));
     console.log(`PAGES ${pages.length} of ${PAGES.length} on ${process.platform}, ${pages.length * WIDTHS.length * LOOKS.length} pictures`);
@@ -139,6 +152,7 @@ try {
                     if (state.broken.length > 0) wrong.push(`${wide[0]} ${to}: an error in the page: ${state.broken.join(' | ')}`);
                     if (state.words < 20) wrong.push(`${wide[0]} ${to}: hardly a word on it`);
                     if (!state.seen) wrong.push(`${wide[0]} ${to}: ${p.see} is not in view`);
+                    if (p.id.startsWith('dashboard')) wrong.push(...(await boardFits(wide[0])).map((what) => `${wide[0]} ${to}: ${what}`));
                     const file = `${p.id}-${wide[0]}-${to}.jpg`, s = await cdp.send('Page.captureScreenshot', { format: 'jpeg', quality: 88 });
                     if (s.error || !s.result?.data) throw new Error(`no picture: ${JSON.stringify(s.error)}`);
                     writeFileSync(join(OUT, file), Buffer.from(s.result.data, 'base64'));

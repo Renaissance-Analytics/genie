@@ -6,14 +6,14 @@
  * started with (stub-codex.mjs, record mode). One state a picture. `### guest-mail <check>=PASS|FAIL`, then `### guest-mail=`.
  */
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { closeWhatsNew } from './cdp-whats-new.mjs';
+import { codex, doors, inbox, record, startAgent } from './agent-doors.mjs';
 import { Page, twoGenies, until, WORKSPACE } from './two-genies-relay.mjs';
+import { windowsAway } from './windows-away.mjs';
 
-const OUT = resolve(process.argv[2]), HERE = dirname(fileURLToPath(import.meta.url)), WIN = process.platform === 'win32';
+const OUT = resolve(process.argv[2]), WIN = process.platform === 'win32';
 const failures = [];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const say = (t) => console.log(`[${new Date().toISOString().slice(11, 19)}] ${t}`);
@@ -35,35 +35,6 @@ const id = (n) => `agent_${n.repeat(32)}`;
 const HERS = { planner: id('1'), builder: id('2'), quiet: id('3') };
 const MINE = { helper: id('4'), other: id('5') };
 const row = (name, agent, accessScope, workspaceId) => ({ id: agent, name, accessScope, workspaceId });
-const record = (side) => join(side.temp, 'genie-stub-codex-record-servers');
-const servers = (side) => readFileSync(record(side), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((r) => r.servers?.genie?.enabled).map((r) => r.servers.genie);
-const doors = new Map();
-/** Started as the person does it; its door is what Genie gave it. */
-async function startAgent(side, agent) {
-    const before = servers(side).length;
-    const said = await side.page.evaluate((a) => (window.genieTest ?? window.genie).agents.restart(a, 'graceful').then((r) => JSON.stringify(r), String), agent);
-    const server = await until(() => servers(side)[before]);
-    if (!server) throw new Error(`${side.name}: ${agent} did not start: ${said}`);
-    doors.set(agent, { server, session: null, n: 0 });
-}
-async function inbox(agent, args) {
-    const door = doors.get(agent);
-    const send = async (body) => {
-        const r = await fetch(door.server.url, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', Authorization: `Bearer ${door.server.bearer}`, ...door.server.headers, ...(door.session ? { 'Mcp-Session-Id': door.session } : {}) }, body: JSON.stringify(body), signal: AbortSignal.timeout(40_000) });
-        const text = await r.text(), line = text.split('\n').find((l) => l.startsWith('data:'));
-        door.session ??= r.headers.get('mcp-session-id');
-        try { return JSON.parse(line ? line.slice(5) : text); } catch { return null; }
-    };
-    if (door.n === 0) {
-        door.n = 1;
-        await send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'guest-mail', version: '1' } } });
-        await send({ jsonrpc: '2.0', method: 'notifications/initialized' });
-    }
-    const answer = await send({ jsonrpc: '2.0', id: ++door.n, method: 'tools/call', params: { name: 'agentinbox', arguments: args } });
-    const text = answer?.result?.content?.[0]?.text;
-    if (typeof text !== 'string') throw new Error(`agentinbox ${args.action}: ${JSON.stringify(answer).slice(0, 200)}`);
-    try { return JSON.parse(text); } catch { return { ok: false, error: text }; }
-}
 const mailOf = (agent) => inbox(agent, { action: 'receive', limit: 100, acknowledge: false }).then((r) => r.messages ?? []);
 const holds = (agent, text, ms = 20_000) => until(async () => (await mailOf(agent)).find((m) => m.text.includes(text)) ?? null, ms);
 const send = (agent, to, text) => inbox(agent, { action: 'send', to, text });
@@ -115,31 +86,6 @@ const closePanel = async (p) => { if (await p.evaluate(PANEL)) await click(p, '[
 const mailSwitch = (p) => p.evaluate(() => { const s = document.querySelector('[data-connected-mail] [role="switch"], [data-connected-mail] input'); return s ? (s.getAttribute('aria-checked') ?? String(s.checked)) === 'true' : null; });
 const setSwitch = async (p, on) => { await click(p, '[data-connected-mail] [role="switch"], [data-connected-mail] input'); return (await until(async () => (await mailSwitch(p)) === on, 15_000)) === true; };
 
-/** Every window of both Genies off the screen, or back; what each window's own page says of itself. */
-async function windowsAway(gone, pages) {
-    if (WIN) spawnSync('powershell', ['-NoProfile', '-Command', `(New-Object -ComObject Shell.Application).${gone ? 'MinimizeAll' : 'UndoMinimizeAll'}()`], { timeout: 60_000 });
-    else for (const p of pages) {
-        const w = await p.send('Browser.getWindowForTarget').catch(() => null);
-        if (w?.result?.windowId) await p.send('Browser.setWindowBounds', { windowId: w.result.windowId, bounds: { windowState: gone ? 'minimized' : 'normal' } }).catch(() => null);
-    }
-    await sleep(2_000);
-    if (!WIN) {
-        // Hyprland has no minimised window: one that is asked for goes to a workspace nobody sees, as its users do it.
-        const hypr = (...a) => spawnSync('hyprctl', ['-i', '0', ...a], { encoding: 'utf8', timeout: 10_000 });
-        const here = JSON.parse(hypr('-j', 'activeworkspace').stdout || '{}').name ?? '1';
-        for (const c of JSON.parse(hypr('-j', 'clients').stdout || '[]').filter((x) => /genie/i.test(`${x.class} ${x.title}`))) {
-            const r = hypr('dispatch', `hl.dsp.window.move({ workspace = "${gone ? 'special:away' : here}", follow = false, window = "address:${c.address}" })`);
-            say(`  ${gone ? 'away' : 'back'}: ${c.title}: ${String(r.stdout || r.stderr).trim().slice(0, 100)}`);
-        }
-        await sleep(1_500);
-        const left = JSON.parse(hypr('-j', 'clients').stdout || '[]').filter((x) => /genie/i.test(`${x.class} ${x.title}`));
-        return left.length > 0 && left.every((x) => String(x.workspace?.name).startsWith('special') === gone);
-    }
-    const states = await Promise.all(pages.map((p) => p.evaluate('document.visibilityState')));
-    const ps = spawnSync('powershell', ['-NoProfile', '-Command', "Add-Type 'using System;using System.Runtime.InteropServices;public class I{[DllImport(\"user32.dll\")]public static extern bool IsIconic(IntPtr h);}'; (Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.ProcessName -match 'electron|genie' } | ForEach-Object { [I]::IsIconic($_.MainWindowHandle) }) -join ','"], { encoding: 'utf8', timeout: 60_000 }).stdout.trim();
-    say(`  pages: ${states.join(', ')}; minimised: ${ps}`);
-    return ps !== '' && ps.split(',').every((x) => (x === 'True') === gone);
-}
 function screen(file) {
     if (WIN) {
         const ps = "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $m=New-Object System.Drawing.Bitmap $b.Width,$b.Height; $g=[System.Drawing.Graphics]::FromImage($m); $g.CopyFromScreen($b.Location,[System.Drawing.Point]::Empty,$b.Size); $m.Save($env:SHOT)";
@@ -148,17 +94,6 @@ function screen(file) {
     }
     const r = spawnSync('grim', [join(OUT, file)], { encoding: 'utf8', timeout: 20_000 });
     say(`  ${file}: the whole screen, exit ${r.status} ${r.stderr}`);
-}
-
-/** On Windows the stand-in is an .exe, as Codex is (Tynn #1165), built here from the one the drain row uses. */
-function codex() {
-    if (!WIN) return undefined;
-    const dir = mkdtempSync(join(tmpdir(), 'guest-mail-codex-')), out = join(dir, 'codex.exe');
-    writeFileSync(join(dir, 'node-path.txt'), process.execPath);
-    writeFileSync(join(dir, 'stub-claude-cli-1067.mjs'), `import ${JSON.stringify(pathToFileURL(join(HERE, 'stub-codex.mjs')).href)};\n`);
-    const built = spawnSync(join(process.env.SystemRoot ?? 'C:\\Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe'), ['/nologo', '/target:exe', '/platform:x64', `/out:${out}`, join(HERE, 'stub-cli-exe-1067.cs')], { encoding: 'utf8', timeout: 120_000, windowsHide: true });
-    if (built.status !== 0) throw new Error(`csc could not build the stand-in: ${`${built.stdout}${built.stderr}`.slice(-300)}`);
-    return out;
 }
 
 try {
@@ -219,7 +154,7 @@ try {
     check(shut.ok !== true && /permission, not liveness/.test(words(shut)), '4f-a-closed-agent-refuses', words(shut));
     check(!(await mailOf(HERS.planner)).some((m) => m.text.includes('not ticked')), '4g-neither-arrived');
     await g.host.page.shot(join(OUT, '4-the-person-at-the-machine.png'));
-    const chatSays = (p) => until(() => p.evaluate(() => (/helper@sample-project@Visiting Person → planner/.test(document.body.innerText) && /planner → helper@sample-project@Visiting Person/.test(document.body.innerText)) || null), 20_000);
+    const chatSays = (p) => until(() => p.evaluate(() => (/helper@sample-project@Visiting Person → planner/.test(document.body.textContent) && /planner → helper@sample-project@Visiting Person/.test(document.body.textContent)) || null), 20_000);
     // The window of a one-workspace link opens on the planner's chat, as the machine it is on tells it. Mail between agents is one line there, and a press shows who wrote to whom (Tynn #1772).
     const opened = await until(() => remote.evaluate(() => { const lines = [...document.querySelectorAll('[data-action="mail-line"]')]; for (const line of lines) if (line.getAttribute('aria-expanded') === 'false') line.click(); return lines.length > 0 && lines.every((line) => line.getAttribute('aria-expanded') === 'true') || null; }), 20_000);
     check(opened === true, '4h-CONTROL-the-mail-line-opens');
@@ -228,14 +163,14 @@ try {
 
     // 5. EVERY WINDOW MINIMISED.
     const pages = [g.host.page, g.viewer.page, remote];
-    const hidden = await windowsAway(true, pages);
+    const hidden = await windowsAway(true, pages, say);
     check(hidden, '5-CONTROL-every-window-is-off-the-screen');
     const low = await send(MINE.helper, planner, 'With the windows minimised.');
     const lowGot = await holds(HERS.planner, 'With the windows minimised.');
     const lowBack = lowGot ? await send(HERS.planner, lowGot.from, 'Answered with the windows minimised.') : { ok: false };
     check(low.ok === true && lowBack.ok === true && (await holds(MINE.helper, 'Answered with the windows minimised.')) !== null, '5b-mail-goes-both-ways-with-the-windows-minimised', `${words(low)} ${words(lowBack)}`);
     screen('5-every-window-minimised.png');
-    check(await windowsAway(false, pages), '5c-the-windows-are-back');
+    check(await windowsAway(false, pages, say), '5c-the-windows-are-back');
 
     // 6. TURNED OFF THERE, AND STILL OFF WHEN THAT GENIE STARTS AGAIN.
     check((await mailSwitch(g.host.page)) === true, '6-CONTROL-the-switch-is-on');

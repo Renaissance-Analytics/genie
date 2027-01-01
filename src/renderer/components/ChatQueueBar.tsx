@@ -20,7 +20,7 @@ function SendAllReport({ sending }: { sending: SendAllState }) {
             {sending.running ? null : sending.results.map((r) => (
                 <span key={r.id} data-send-all-result={r.id} data-outcome={r.outcome} className={`flex max-w-[28rem] gap-1.5 ${r.outcome === 'failed' ? 'text-[var(--danger)]' : r.outcome === 'waiting' ? 'text-[var(--fg-3)]' : 'text-[var(--success)]'}`}>
                     <span className="truncate italic">“{r.text}”</span>
-                    <span className="shrink-0">{sendAllResultWords(r)}</span>
+                    <span className="shrink-0">{sendAllResultWords(r, sending.held)}</span>
                 </span>
             ))}
         </div>

@@ -86,6 +86,8 @@ export interface SpikeGroupDetail {
     readonly memo: SpikeMemo | null;
     /** Who signs the memo (signoff.label), and the tynn.ai page where they do (signoff.url; null = no link). */
     readonly signoff: { readonly label: string | null; readonly url: string | null };
+    /** Tynn says this person may not change it (`can_act: false`, Tynn #1816); a Tynn that does not say is read as before. */
+    readonly readOnly: boolean;
 }
 export interface SpikesView {
     readonly groups: readonly SpikeGroupRow[];
@@ -138,6 +140,7 @@ export function parseSpikeGroup(json: unknown): SpikeGroupDetail | null {
         followOn,
         memo: memo ? { status: str(memo.status) ?? '', decision: str(body.decision), followOnTitle: followOnBody ? str(followOnBody.title) : null, noFollowOnReason: str(body.no_follow_on_reason) } : null,
         signoff: { label: str(signoff.label), url: tynnWebUrl(signoff.url) },
+        readOnly: g.can_act === false,
     };
 }
 
@@ -149,7 +152,7 @@ export function decideBlockers(g: SpikeGroupDetail): string[] {
     if (g.spikes.length === 0 && g.hiddenSpikes === 0) out.push('The group has no Spikes yet');
     return out;
 }
-export const canDecide = (g: SpikeGroupDetail): boolean => g.state === 'open' && decideBlockers(g).length === 0;
+export const canDecide = (g: SpikeGroupDetail): boolean => !g.readOnly && g.state === 'open' && decideBlockers(g).length === 0;
 
 // ── Deciding ────────────────────────────────────────────────────────────────────────────────────────────────────────
 

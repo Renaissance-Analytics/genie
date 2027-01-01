@@ -98,7 +98,7 @@ import { GenieMailPage, mailCame } from './components/PersonInbox.js';
 import { MAIL_KEPT_KEY } from '../core/genie-mail-keep.js';
 import { mailRoute } from '../core/person-inbox.js';
 import { openYours, pressOfFeature } from '../core/feature-press.js';
-import { EMPTY_FEATURES, type ActOutcome, type FeatureAction, type FeatureData } from './features.js';
+import { cardsWait, EMPTY_FEATURES, type ActOutcome, type FeatureAction, type FeatureData } from './features.js';
 import { pressMailSetup } from './mail-setup.js';
 import type { MarketplaceApi } from '../core/marketplace.js';
 import { TynnTooOldContext, useTynnTooOldFocusRecheck, type TynnTooOldView } from './components/TynnTooOldNotice.js';
@@ -240,6 +240,8 @@ export interface ShellProps {
     chatRefusal?: string | null | undefined;
     /** What the feature surfaces render from; `null` sections draw skeletons. Defaults to nothing asked yet. */
     features?: FeatureData | undefined;
+    /** The list is the computer's this window shows. After a switch it is the one before's until the first answer (Tynn #1768). */
+    listIsHere?: boolean | undefined;
     marketplace?: MarketplaceApi | undefined;
     /** Who has access to THIS machine (Tynn #1292); absent while the window shows another one. */
     access?: import('../core/who-has-access.js').WhoHasAccessApi | undefined;
@@ -269,7 +271,9 @@ export interface ShellProps {
     /** How often the page already shown was asked for again: a link to a file at its line goes there once more (Tynn #1543). */
     pageAsked?: number | undefined;
     /** What became of the message (core/chat-send.ts): the chat's composer keeps a failed one (react-fancy 5.70). */
-    onSend: (agentId: string, text: string, attachments?: readonly Attachment[]) => void | Promise<ChatSendOutcome>;
+    onSend: (agentId: string, text: string, attachments?: readonly Attachment[], sendId?: string, machine?: string) => void | Promise<ChatSendOutcome>;
+    /** What this window sent and the host's rows do not have yet (Tynn #1718). */
+    chatSends?: import('../core/send-grace.js').SendGrace | undefined;
     /**
      * The answer in flight — which agent's, for which approval (core/approval-answering.ts). Each card derives its OWN
      * `answering` from this, so only the approval being answered refuses a second press; a window-wide string disabled
@@ -578,6 +582,7 @@ function ShellBody({
     onLocateFolder,
     servable,
     features = EMPTY_FEATURES,
+    listIsHere = true,
     marketplace,
     access,
     contacts,
@@ -666,6 +671,7 @@ function ShellBody({
     onOpenPalette,
     onSelectRow,
     onSend,
+    chatSends,
     onRestartAndSend,
     onDiscardDraft,
     onResolveQueued,
@@ -778,7 +784,8 @@ function ShellBody({
     const pageSession = useMemo(() => { const own = agentDetail?.session ?? null; return own && !own.pendingApproval && chatAsks ? { ...own, pendingApproval: chatAsks } : own; }, [agentDetail?.session, chatAsks]);
     // THE APPROVAL TOASTS' STATE (Tynn #730), held here because the agent's page and the chat need to know which approvals a
     // toast carries: the toast is where those are answered, and they show a marker instead of a second set of buttons.
-    const toasts = useApprovalToasts(cardItems, features.settings.values?.do_not_disturb === true);
+    const cardsHeld = !listIsHere || cardsWait(features.settings);
+    const toasts = useApprovalToasts(cardItems, cardsHeld);
     const toastIds = useMemo(() => new Set(toasts.view.ids), [toasts.view.ids]);
     // Those with no card drawn: where the chat and the page say it is answered, they say it is behind "+N more" (Tynn #1342).
     const drawnIds = new Set(toasts.view.shown.map((i) => i.id));
@@ -787,7 +794,7 @@ function ShellBody({
     // ONE REQUEST, ONE NOTICE (Tynn #1316): the small one is not said while the page, the request's card or the open chat has it.
     const chatHas = !narrow.parts.chatFolded || over === 'chat' ? `approval:${chatThread?.agentId ?? ''}` : null;
     const cardAlerts = alertToasts?.filter((t) => t.deckId === undefined || !(onPage.has(t.deckId) || t.deckId === chatHas || (!scoped && toastIds.has(t.deckId))));
-    const notices = useNoticeToasts(cardItems, onBoard, features.settings.values?.do_not_disturb === true, (item) => {
+    const notices = useNoticeToasts(cardItems, onBoard, cardsHeld, (item) => {
         if (!readOnly && dismissedByTime(item)) onAnswerDeckItem(item, 'dismiss');
     });
     // IN A SMALL PAGE ONE CARD IS OPEN (Tynn #1435): of all of them, in the column's own order. An answer that came back, or a link to a
@@ -1732,7 +1739,8 @@ function ShellBody({
                         onTrustWorkspace={scoped || readOnly ? undefined : trustFromCard(chatWorkspaceId)}
                         scope={scope}
                         // The chat the message was TYPED in (genie#1261): each chat keeps its own composer.
-                        onSend={(text, attachments, agentId) => (scope.kind !== 'blocked' ? onSend(agentId || chatThread?.agentId || '', text, attachments) : Promise.resolve<ChatSendOutcome>({ kind: 'failed', reason: scope.reason }))}
+                        sends={chatSends}
+                        onSend={(text, attachments, agentId, sendId, machine) => (scope.kind !== 'blocked' ? onSend(agentId || chatThread?.agentId || '', text, attachments, sendId, machine) : Promise.resolve<ChatSendOutcome>({ kind: 'failed', reason: scope.reason }))}
                         // A file the chat names opens in ITS agent's workspace, the tree revealed (core/chat-file-links.ts).
                         {...(chatWorkspaceId ? { onOpenFile: (path: string, line: number | null) => onNavigate(openFileRoute(chatWorkspaceId, path, line)) } : {})}
                         // An agent or workspace pill opens it — on the person's click only (genie#1263, genie#1265).

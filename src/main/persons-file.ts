@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { constants, readFileSync } from 'node:fs';
 import { access, chmod, lstat, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
-import { basename, dirname, join, relative } from 'node:path';
+import { basename, dirname, join, normalize, relative } from 'node:path';
 import { renameOver } from '../core/atomic-rename.js';
+import { TRY_AGAIN, type FileHelp } from '../core/file-help.js';
 import { confinePathSync } from './workspace-confine.js';
 
 /**
@@ -18,8 +19,13 @@ import { confinePathSync } from './workspace-confine.js';
  *   Genie) shares no turn with it; what is left open to them is the instant between that last read and the move.
  */
 export class LeftAlone extends Error {
+    /** Where, and what to do about it: on the Agent files card (Tynn #1779). */
+    readonly help: FileHelp;
     /** `why` reads after the file's name. `stays`: it is the file itself, so the same again ends the same. */
-    constructor(readonly file: string, readonly why: string, readonly stays = false) { super(`${basename(file)} ${why}. Genie left it as it is.`); }
+    constructor(readonly file: string, readonly why: string, readonly stays = false) {
+        super(`${basename(file)} ${why}. Genie left it as it is.`);
+        this.help = { path: normalize(file), todo: toDo(why) };
+    }
 }
 /** Somebody else changed it since it was read. */
 export class ChangedMeanwhile extends LeftAlone {
@@ -59,6 +65,43 @@ export function whyNot(done: 'read' | 'written', error: unknown, platform: NodeJ
     return `could not be ${done}${why === null ? '' : ` because ${why}`}`;
 }
 
+/** What a person does about each reason, by how it ends; the first that fits. */
+const TO_DO: ReadonlyArray<readonly [end: string, todo: string]> = [
+    ['another program is using it', 'Close the program that uses it'],
+    ['is not allowed to read it', 'Let your account read it'],
+    ['is not allowed to write it', 'Let your account write there'],
+    ['the disk is full', 'Make room on that disk'],
+    ['the disk is read-only', 'Make that disk writable'],
+    ['is read-only', 'Make it writable'],
+    ['is a file where a folder has to be', 'Rename or move that file'],
+    ['is a link that leads to no folder', 'Put a folder there instead of that link'],
+    ['a folder has its name', 'Rename or move that folder'],
+    ['is not a file', 'Rename or move what has its name'],
+    ['is not UTF-8 text', 'Save it as UTF-8 text'],
+    ['is not valid JSON', 'Correct what is in it'],
+    ['leads out of the workspace', 'Put a file of this workspace there'],
+    ['while Genie looked at it', 'Wait until nothing else changes it'],
+];
+/** What to do, from why (`whyNot`, LeftAlone). */
+export function toDo(why: string): string {
+    const known = TO_DO.find(([end]) => why.endsWith(end));
+    return known ? `${known[1]}, then press Sync now.` : TRY_AGAIN;
+}
+
+/** What stands where the file, or a folder above it, has to be (Tynn #1779); null: nothing seen there. `path` is the thing in the way. */
+async function inTheWay(path: string, code: string): Promise<{ path: string; why: string } | null> {
+    if (code === 'EISDIR') return { path, why: 'a folder has its name' };
+    if (code !== 'EEXIST' && code !== 'ENOTDIR') return null;
+    for (let at = dirname(path); at !== dirname(at); at = dirname(at)) {
+        const is = await lstat(at).catch(() => null);
+        if (is === null) continue;
+        if (is.isFile()) return { path: at, why: `“${basename(at)}” is a file where a folder has to be` };
+        if (is.isSymbolicLink() && !(await stat(at).then((s) => s.isDirectory(), () => false))) return { path: at, why: `“${basename(at)}” is a link that leads to no folder` };
+        return null;
+    }
+    return null;
+}
+
 /** What the log said last of a file that could not be read or written: said again once that has changed, not at every try. */
 const logged = new Map<string, { readonly line: string; /** Said by `saidInWords` of a write: only a write that went well ends it, a read does not. */ readonly untilWritten: boolean }>();
 const wentWell = (done: 'read' | 'written', path: string): void => { if (done === 'written' || logged.get(path)?.untilWritten !== true) logged.delete(path); };
@@ -73,23 +116,32 @@ export function couldNotBe(done: 'read' | 'written', path: string, error: unknow
 export async function saidInWords<T>(done: 'read' | 'written', path: string, run: () => Promise<T>, words = (why: string): Error => new Error(`${basename(path)} ${why}.`)): Promise<T> {
     try { const got = await run(); wentWell(done, path); return got; } catch (error) {
         if (typeof (error as NodeJS.ErrnoException | null)?.code !== 'string') throw error;
-        throw words(couldNotBe(done, path, error, done === 'written'));
+        const plain = couldNotBe(done, path, error, done === 'written');
+        const blocked = await inTheWay(path, codeOf(error));
+        const why = blocked === null ? plain : `could not be ${done} because ${blocked.why}`;
+        throw Object.assign(words(why), { help: { path: normalize(blocked?.path ?? path), todo: toDo(why) } satisfies FileHelp });
+    }
+}
+
+const isFolder = (path: string): Promise<boolean> => stat(path).then((s) => s.isDirectory(), () => false);
+
+/** Its bytes. One that another program holds for a moment, on Windows, is tried again a few times; what is thrown is the last try's. */
+export async function readWhenLetGo(path: string, { read = readFile as (path: string) => Promise<Buffer>, platform = process.platform }: { readonly read?: (path: string) => Promise<Buffer>; readonly platform?: NodeJS.Platform } = {}): Promise<Buffer> {
+    for (let attempt = 0; ; attempt += 1) {
+        try { return await read(path); } catch (error) {
+            if (platform !== 'win32' || !HELD.has(codeOf(error)) || attempt >= HELD_DELAYS_MS.length || await isFolder(path)) throw error;
+            await new Promise<void>((done) => { setTimeout(done, HELD_DELAYS_MS[attempt]!); });
+        }
     }
 }
 
 /** Its bytes; null: there is none. Thrown (LeftAlone) when it cannot be read. */
 export async function bytesOf(path: string): Promise<Buffer | null> {
-    for (let attempt = 0; ; attempt += 1) {
-        try { const bytes = await readFile(path); wentWell('read', path); return bytes; } catch (error) {
-            const code = codeOf(error);
-            if (code === 'ENOENT') return null;
-            if (process.platform === 'win32' && HELD.has(code) && attempt < HELD_DELAYS_MS.length && !(await stat(path).then((s) => s.isDirectory(), () => false))) {
-                await new Promise<void>((done) => { setTimeout(done, HELD_DELAYS_MS[attempt]!); });
-                continue;
-            }
-            if (code === 'EISDIR' || await stat(path).then((s) => s.isDirectory(), () => false)) throw new LeftAlone(path, 'is not a file', true);
-            throw new LeftAlone(path, couldNotBe('read', path, error));
-        }
+    try { const bytes = await readWhenLetGo(path); wentWell('read', path); return bytes; } catch (error) {
+        const code = codeOf(error);
+        if (code === 'ENOENT') return null;
+        if (code === 'EISDIR' || await isFolder(path)) throw new LeftAlone(path, 'is not a file', true);
+        throw new LeftAlone(path, couldNotBe('read', path, error));
     }
 }
 
