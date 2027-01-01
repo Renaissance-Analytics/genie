@@ -1548,7 +1548,7 @@ function DesktopApp({ bridge }: AppProps) {
     const seeActivity = activityLog.see;
     useEffect(() => { activityLog.see({ route }); }, [route, seeActivity]);
     // Every small notice that comes by itself goes through here: Do Not Disturb holds them in this one place (Tynn #1768).
-    const raise = useSmallNotices({ at: shownAt, settings: features.settings, settingsHere: featuresHere(features), listHere: listIsHere, deckItems: hostSnapshot.deckItems, agents: hostSnapshot.agents, show: showAlert, alone: ownBridge?.oneNotice });
+    const raise = useSmallNotices({ at: shownAt, settings: features.settings, settingsHere: featuresHere(features), listHere: listIsHere, deckItems: hostSnapshot.deckItems, agents: hostSnapshot.agents, show: showAlert, alone: ownBridge?.oneNotice, once: ownBridge?.oneAlert, computer: resolvedBridge === ownBridge ? '' : remote.state?.host ?? '' });
     useAlerts(listIsHere ? hostSnapshot : null, raise, resolvedBridge?.activityLog, shownAt);
     useTerminalAsks(resolvedBridge, raise);
     useToolchainSecurityAlerts(features.toolchain?.tools ?? null, raise);
@@ -1668,7 +1668,7 @@ function DesktopApp({ bridge }: AppProps) {
                 if (said) raise({ toast: said, key: `switch:${outcome.provider}`, ...(said.action ? { needs: true as const } : {}) });
                 return;
             }
-            if (ALERT_KINDS.some((k) => k.kind === action.kind)) raise({ sound: action.kind as AlertKind });
+            if (ALERT_KINDS.some((k) => k.kind === action.kind)) raise({ sound: action.kind as AlertKind, event: [action.kind, action.agentId ?? '', action.id ?? ''].join(' ') });
             const emoji = action.agentId ? ROW_EMOJI[action.kind as RowSignalKind] : undefined;
             if (emoji && action.agentId) {
                 const id = action.agentId;

@@ -109,7 +109,7 @@ import { readV1Catalog } from './v1-import.js';
 import { planV1Import, v1DefaultAgents } from '../core/v1-import.js';
 import { v1Leftovers } from '../core/v1-reap.js';
 import { windowNumber } from './window-number.js';
-import { OneNotice } from './one-notice.js';
+import { OneAlert, OneNotice } from './one-notice.js';
 import { TITLE_BAR_HEIGHT, hostDirectoryWindowOptions, mainWindowOptions, overlayColorsOk } from '../core/window.js';
 import { loginName } from './tray.js';
 import { needsYouCount, type DeckItem } from '../core/deck.js';
@@ -1552,6 +1552,14 @@ async function boot(): Promise<void> {
     // Do Not Disturb ended: of all the windows that show that computer, one has the system say it (Tynn #1768).
     const oneNotice = new OneNotice({ now: () => Date.now(), after: (ms, run) => { setTimeout(run, ms); } });
     ipcMain.handle('genie:one-notice', (_event, at: unknown, inFront: unknown, since: unknown) => (typeof at === 'string' ? oneNotice.asks(at, inFront === true, typeof since === 'number' ? since : Date.now()) : false));
+    // And which of them plays an alert's sound, or has the system say it (Tynn #1841).
+    const oneAlert = new OneAlert({ now: () => Date.now(), after: (ms, run) => { setTimeout(run, ms); } }), alerting = new Set<number>();
+    ipcMain.handle('genie:one-alert', (event, raw: unknown) => {
+        const ask = (raw ?? {}) as { what?: unknown; event?: unknown; lasting?: unknown; inFront?: unknown }, window = event.sender.id;
+        if ((ask.what !== 'sound' && ask.what !== 'notice') || typeof ask.event !== 'string') return true;
+        if (!alerting.has(window)) { alerting.add(window); event.sender.once('destroyed', () => { alerting.delete(window); oneAlert.gone(window); }); }
+        return oneAlert.asks({ window, what: ask.what, event: ask.event.slice(0, 2_000), lasting: ask.lasting === true, inFront: ask.inFront === true });
+    });
 
 
     /*

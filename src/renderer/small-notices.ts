@@ -29,12 +29,16 @@ export interface Raised {
     readonly sound?: AlertKind | { readonly limit: string };
     /** A later one about the same takes its place while it waits; absent, what its toast is about. */
     readonly key?: string;
+    /** What it is about, in the same words in every window of that computer (Tynn #1841); absent, its own words. `lasting`: with a time or a number of its own. */
+    readonly event?: string | { readonly lasting: string };
     /** It comes up when Do Not Disturb ends. */
     readonly needs?: true;
     /** Whether it is still so, where neither its waiting item nor its agent's row says it. */
     readonly still?: () => boolean | Promise<boolean>;
 }
 export type Raise = (raised: Raised) => void;
+/** Whether this window is the one that does it, where several show that computer (main/one-notice.ts `OneAlert`). */
+export type SayOnce = (ask: { readonly what: 'sound' | 'notice'; readonly event: string; readonly lasting: boolean; readonly inFront: boolean }) => Promise<boolean>;
 
 interface Kept {
     /** Do Not Disturb was on when it was last known. */
@@ -59,6 +63,10 @@ interface Now {
     readonly show: (toast: AlertShown) => void;
     /** Whether the system says it for this window, where more than one shows this computer (main/one-notice.ts). Absent, it does. */
     readonly alone?: ((at: string, inFront: boolean, since: number) => Promise<boolean>) | undefined;
+    /** Whether this window plays it, or has the system say it, of the windows of one computer (Tynn #1841). Absent, it does. */
+    readonly once?: SayOnce | undefined;
+    /** The name of the computer shown: the same words from two computers are two events. */
+    readonly computer?: string | undefined;
 }
 
 const keyOf = (r: Raised): string | undefined => r.key ?? r.toast?.about;
@@ -81,6 +89,30 @@ function hear(list: readonly Raised[], values: Readonly<Record<string, boolean |
     for (const sound of sounds.values()) {
         if (typeof sound === 'string') playAlertSound(alertSound(sound, values), alertVolume(sound, clientSoundValues()));
         else playAlertSound(limitAlertSound(sound.limit, values), alertVolume(null, clientSoundValues()));
+    }
+}
+
+/** What it is about, for the windows of one computer to agree on. */
+function eventOf(r: Raised, computer: string): { event: string; lasting: boolean } {
+    const { event, toast, sound } = r;
+    return typeof event === 'object' ? { event: event.lasting, lasting: true } : { event: [computer, event ?? [JSON.stringify(sound ?? null), toast?.title ?? '', toast?.body ?? ''].join(' ')].join(' '), lasting: false };
+}
+
+/**
+ * SAID AND HEARD ONCE, by one of the windows of that computer (Tynn #1841). The one in front shows it itself; of those behind, one has the
+ * system say it. Not told which one does it, each does: an alert twice is better than none.
+ */
+function sayOnce(list: readonly Raised[], now: Now): void {
+    const { once, show, computer = '' } = now, values = now.settings.values ?? {};
+    if (!once) { hear(list, values); for (const r of list) if (r.toast) show(r.toast); return; }
+    const inFront = document.hasFocus(), mine = (what: 'sound' | 'notice', r: Raised): Promise<boolean> => once({ what, ...eventOf(r, computer), inFront }).catch(() => true);
+    const sounding = list.filter((r) => r.sound !== undefined);
+    if (sounding.length > 0) void Promise.all(sounding.map((r) => mine('sound', r))).then((yes) => { hear(sounding.filter((_, i) => yes[i]), values); });
+    for (const r of list) {
+        const toast = r.toast;
+        if (!toast) continue;
+        const asked = mine('notice', r);
+        if (inFront) show(toast); else void asked.then((yes) => { if (yes) show(toast); });
     }
 }
 
@@ -119,9 +151,7 @@ export function useSmallNotices(given: Now): Raise {
     const raise = useCallback((r: Raised): void => {
         const kept = of(at), n = now.current, known = n.at === at ? n.is : 'unknown';
         if (known === 'unknown') { kept.waiting = [...without(kept.waiting, r), r]; return; }
-        hear([r], n.settings.values ?? {});
-        if (known === 'on') kept.needed = withNeeded(kept.needed, r);
-        else if (r.toast) n.show(r.toast);
+        if (known === 'on') { hear([r], n.settings.values ?? {}); kept.needed = withNeeded(kept.needed, r); } else sayOnce([r], n);
     }, [at, of]);
 
     // Since when this window shows this computer: of several, the one that has the longest knows the most of what came.
@@ -149,11 +179,13 @@ export function useSmallNotices(given: Now): Raise {
             // It came on again, or the window went on, while a terminal was asked: what needs the person waits there, its cards too.
             if (n.at !== at || n.is !== 'off') { kept.on = true; kept.before = before; kept.needed = [...so.filter((r) => r.needs), ...kept.needed]; return; }
             const toasts = so.flatMap((r) => r.toast ?? []);
-            if (!ended) { hear(so, n.settings.values ?? {}); for (const t of toasts) n.show(t); return; }
+            if (!ended) { sayOnce(so, n); return; }
             for (const t of [...toasts.filter((x) => !x.brokenAgents), ...brokeLine(toasts.filter((x) => x.brokenAgents))]) n.show({ ...t, stays: true, windowOnly: true });
             if (cards.length + toasts.length === 0) return;
             const said = forAll(cards, toasts);
-            if (mine) void mine.then((yes) => { if (yes) n.show(said); }); else n.show(said);
+            // A window that reaches the same computer another way asked for another address: the words are the same. The one in front says that
+            // it is there, and the system says nothing for it (Tynn #1841).
+            if (mine) void mine.then((yes) => { if (yes || document.hasFocus()) sayOnce([{ toast: said }], n); }); else sayOnce([{ toast: said }], n);
         };
         const asked = list.map((r) => stillSo(r, now.current));
         if (asked.every((a): a is boolean => typeof a === 'boolean')) say(asked); else void Promise.all(asked).then(say);

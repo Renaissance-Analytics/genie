@@ -151,7 +151,7 @@ describe('two windows of one computer', () => {
     });
 
     it('CONTROL: a page that has nobody to ask (a browser’s) says it itself, at once', async () => {
-        const one = open(['']  , null);
+        const one = open([''], null);
         await one.draw(list([]));
         await one.draw(list([question('q_1')]));
         expect(one.shown()).toEqual([[expect.stringContaining('atlas')]]);

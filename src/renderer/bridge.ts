@@ -740,6 +740,8 @@ export interface GenieBridge {
     } | undefined;
     /** Whether the system's notice of what needs the person, after Do Not Disturb, is this window's to show: one for all windows (main/one-notice.ts). `since`: when it began to show that computer. */
     oneNotice?(at: string, inFront: boolean, since: number): Promise<boolean>;
+    /** Whether this window plays an alert's sound, or has the system say it: one for all windows of a computer (main/one-notice.ts, Tynn #1841). */
+    oneAlert?(ask: { readonly what: 'sound' | 'notice'; readonly event: string; readonly lasting: boolean; readonly inFront: boolean }): Promise<boolean>;
     /** This WINDOW's own track build, whichever Genie it reads; null when no launcher started it (Tynn #1129). */
     readonly clientBuild?: string | null | undefined;
     /** Ask Tynn again who is signed in (`tynn.recheck`): the way out of "Genie is too old for Tynn" (Tynn #1106). */

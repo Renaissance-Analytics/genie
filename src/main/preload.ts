@@ -200,6 +200,7 @@ const bridge: PreloadBridge = {
         number: () => ipcRenderer.invoke('genie:window-number') as Promise<string | null>,
     },
     oneNotice: (at, inFront, since) => ipcRenderer.invoke('genie:one-notice', at, inFront, since) as Promise<boolean>,
+    oneAlert: (ask) => ipcRenderer.invoke('genie:one-alert', ask) as Promise<boolean>,
     // This window's own track build (main/main.ts createWindow); null when no launcher started it.
     clientBuild: process.argv.find((a) => a.startsWith('--genie-client-build='))?.slice('--genie-client-build='.length) ?? null,
 
