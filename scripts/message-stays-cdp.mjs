@@ -184,9 +184,10 @@ try {
     await send(p, held, atlas);
     check(Boolean(await until(async () => (await last(p)).includes('held'), 3_000, 100)), '1-to-one-at-work-it-can-be-taken-back');
     await picture('1-at-work-can-be-taken-back');
-    // For more than a minute, in one turn of the agent, while the mail goes on.
+    // For more than a minute, in one turn of the agent, while the mail goes on. In a window as low as a laptop's the agent's own steps push it out.
+    await p.size(1440, 720);
     const minute = await judge(p, '1-to-one-at-work', held, { watch: 65_000 });
-    check(minute.some(([, s]) => s.includes('named')) && (await last(p)).includes('named'), '1-CONTROL-the-mail-had-pushed-it-out-of-view', await last(p));
+    check(minute.some(([, s]) => s.includes('named')) && (await last(p)).includes('named'), '1-CONTROL-the-agents-steps-had-pushed-it-out-of-view', await last(p));
     check(await p.evaluate((s) => document.querySelector(s)?.dataset.chatBusy === 'true', atlas.chat), '1-CONTROL-the-agent-is-in-the-same-turn');
     await picture('1-at-work-after-a-minute-of-mail');
     await p.evaluate(() => { document.querySelector('[data-sent-place]')?.click(); return true; });
@@ -215,6 +216,7 @@ try {
     check(Boolean(ended) && gone !== undefined && gone[0] >= ended.at - 250 && gone[0] <= ended.at + 5_000, '1-the-line-goes-when-the-agent-has-answered-and-is-at-rest', { ended: ended?.at, line });
     check(Boolean(gone) && !line.some(([at, s]) => at > gone[0] && s.startsWith('line')), '1-and-stays-away-in-the-turns-that-mail-starts', line);
     await picture('1-answered');
+    await p.size(1440, 900); await sleep(800);
 
     // 2. THE READER FURTHER UP: nothing moves under the eyes, also when one of their own is sent.
     const place = () => p.evaluate((s) => { const box = document.querySelector(s), all = [...box.querySelectorAll('[data-chat-message]')], top = box.getBoundingClientRect().top, m = all.find((x) => x.getBoundingClientRect().top >= top); return m ? { id: m.dataset.chatMessage, y: Math.round(m.getBoundingClientRect().top - top) } : null; }, atlas.scroll);
@@ -250,11 +252,16 @@ try {
     const rook = onDesktop(ROOK), asked = 'Bring the tables up to date, please.';
     await go(p, `#genie://agent/${ROOK}?tab=stream`);
     // The next turn of a stand-in Codex asks for this command (stub-codex.mjs, command mode): rook's, for nobody else gets any.
-    writeFileSync(join(g.host.temp, 'genie-stub-codex-command'), JSON.stringify({ owner: process.pid, command: 'npm run tables' }));
+    writeFileSync(join(g.host.temp, 'genie-stub-codex-command'), JSON.stringify({ owner: process.pid, command: 'npm run tables', says: true }));
     mailTo = 'rook';
     await send(p, asked, rook);
-    await judge(p, '3-to-one-that-asks', asked, { watch: 25_000, reached: false });
+    const alone = await judge(p, '3-to-one-that-asks', asked, { watch: 25_000, reached: false });
+    // Mail alone, and nothing of the agent's: one line however many came (Tynn #1772), so the message stays where it was read.
+    check((await last(p)).includes('seen') && !alone.some(([, s]) => s.includes('named') || s.includes(' off')), '3-mail-alone-leaves-it-in-view', alone);
     check(Boolean(await until(() => p.evaluate((s) => document.querySelector(`${s} [data-chat-approval]`) !== null && document.querySelector('[data-approval-option]') !== null, rook.chat), 30_000)), '3-CONTROL-the-agent-asks');
+    // It writes on while its card waits: that is what puts the message out of view here.
+    writeFileSync(join(g.host.temp, 'genie-stub-codex-command-says'), JSON.stringify({ text: words(4_000) }));
+    check(Boolean(await until(async () => (await last(p)).includes('named'), 20_000, 200)), '3-CONTROL-what-the-agent-wrote-put-it-out-of-view', await last(p));
     mailTo = 'atlas';
     for (const [name, width] of [['1440', 1440], ['480', 480]]) {
         await p.size(width, 900); await sleep(1_000);
