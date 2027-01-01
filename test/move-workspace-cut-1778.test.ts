@@ -227,17 +227,17 @@ describe('what the person can say to a half copy', () => {
         expect([w.disk.has(NEW), moves.cut()]).toEqual([false, []]);
     });
 
-    it('while Genie compares and removes, the notice says which, offers nothing to press, and a second press does nothing', async () => {
+    it.each([['remove', 'Remove the unfinished copy'], ['again', 'Move again']] as const)('while Genie compares and removes, the button that was pressed (%s) says which, alone, and a second press does nothing', async (answer, label) => {
         const { w, moves } = await cutAt('copy', false);
-        const seen: { detail: string | null; options: number; second: unknown }[] = [];
-        const look = async () => { const item = cutMoveItem(moves.cut()[0]!, 'orbit'); seen.push({ detail: item.detail ?? null, options: item.answer.kind === 'inline' ? item.answer.options.length : -1, second: await moves.answerCut('orbit', 'remove') }); };
+        const seen: { detail: string | null; options: unknown; press: unknown; second: unknown }[] = [];
+        const look = async () => { const item = cutMoveItem(moves.cut()[0]!, 'orbit'); seen.push({ detail: item.detail ?? null, options: item.answer.kind === 'inline' ? item.answer.options.map((o) => o.label) : null, press: item.press, second: await moves.answerCut('orbit', 'remove') }); };
         moves.onCut(() => { if (moves.cut().length > 0) void look(); });
-        expect(await moves.answerCut('orbit', 'remove')).toEqual({ ok: true });
+        expect(await moves.answerCut('orbit', answer)).toEqual({ ok: true });
         await tick();
         const second = { ok: false, reason: 'Genie is already at work on this copy.' };
         expect(seen).toEqual([
-            { detail: `Genie is looking whether ${OLD} has everything that is in the unfinished copy at ${NEW}: 1 file, 10 B.`, options: 0, second },
-            { detail: `${OLD} has everything. Genie is removing the unfinished copy at ${NEW}: 1 file, 10 B.`, options: 0, second },
+            { detail: `Genie is looking whether ${OLD} has everything that is in the unfinished copy at ${NEW}: 1 file, 10 B.`, options: [label], press: { option: answer, words: 'Comparing it with the original' }, second },
+            { detail: `${OLD} has everything. Genie is removing the unfinished copy at ${NEW}: 1 file, 10 B.`, options: [label], press: { option: answer, words: 'Removing the copy' }, second },
         ]);
         expect(w.events.filter((e) => e.startsWith('remove'))).toHaveLength(1);
     });
