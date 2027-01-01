@@ -36,7 +36,8 @@ async function toolsOf(server) {
 }
 
 async function turn(text) {
-    send({ type: 'system', subtype: 'init', claude_code_version: VERSION, model: MODEL, tools: [], mcp_servers: Object.keys(servers).map((name) => ({ name, status: 'connected' })), cwd: process.cwd() });
+    // With a tool of each: a server of Genie's that reports none is taken for one that did not come up, and the agent is started again.
+    send({ type: 'system', subtype: 'init', claude_code_version: VERSION, model: MODEL, tools: Object.keys(servers).map((name) => `mcp__${name}__one`), mcp_servers: Object.keys(servers).map((name) => ({ name, status: 'connected' })), cwd: process.cwd() });
     const tools = /^TOOLS (\S+)/m.exec(text), call = /^CALL (\S+) (\{.*\})/m.exec(text);
     let say = 'I am ready.';
     if (tools) {
