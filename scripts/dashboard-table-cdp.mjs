@@ -545,6 +545,18 @@ try {
             for (const width of [1440, 1050, 480]) { await sizeWindow(width); await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: HEIGHT - 5, button: 'none' }); await shot(`E-${width}-${theme}`); }
             for (const board of [1130, 600]) { await sizeBoard(board); await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: HEIGHT - 5, button: 'none' }); await shot(`E-board-${board}-${theme}`); }
         }
+        // Stopping beside the other states: an agent whose program does not answer takes as long as Genie gives it.
+        for (const [x, width, theme] of [[AGENTS[5], 1440, 'light'], [AGENTS[6], 480, 'dark']]) {
+            await ev([(value) => window.genieTest.features.act({ kind: 'settings.set', key: 'theme', value }).then(() => true), theme]);
+            await sizeWindow(width);
+            for (const p of programsOf(x.id)) process.kill(p.pid, 'SIGSTOP');
+            await ev([(id) => { document.querySelector(`[data-stop-agent="${id}"]`).click(); return true; }, x.id]);
+            const says = () => ev([(id) => document.querySelector(`[role="row"][data-agent="${id}"] [data-column="status"]`)?.textContent ?? '', x.id]);
+            await waitFor('Stopping', [(id) => /^Stopping/.test(document.querySelector(`[role="row"][data-agent="${id}"] [data-column="status"]`)?.textContent ?? ''), x.id], 5_000);
+            await shot(`E-stopping-${width}-${theme}`);
+            const still = await says(), over = await waitFor('it to be stopped', [(id) => /^Stopped by you/.test(document.querySelector(`[role="row"][data-agent="${id}"] [data-column="status"]`)?.textContent ?? ''), x.id], 20_000);
+            check(`E.1 an agent that does not answer says Stopping in the picture at ${width} px, and is stopped after it`, /^Stopping/.test(still) && over, { still, over });
+        }
     }
     // THE ONE THAT ENDED BY ITSELF IS STARTED FROM ITS ROW (Tynn #1771), with real clicks. A Start that has just come takes none for half a
     // second (it may be the one meant for the Stop in its place), and says nothing of it; the next one starts it, once.
