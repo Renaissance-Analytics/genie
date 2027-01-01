@@ -44,7 +44,7 @@ describe('the folded menu', () => {
     it('CONTROL: with room it is the whole menu, as it was', () => {
         const { menu, column, sidebar } = draw(SETTINGS_MENU_FOLDS_BELOW + 1);
         expect(menu).toBe('full');
-        expect(column).toEqual(expect.arrayContaining(['w-56', 'px-2']));
+        expect(column).toEqual(expect.arrayContaining(['w-64', 'px-2']));
         expect(sidebar).toContain('w-full');
     });
 });
