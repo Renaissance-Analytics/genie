@@ -1,5 +1,6 @@
 import { readdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import { fileNotWritten } from '../core/file-help.js';
 import { configSync, type SyncResult } from '../core/integrations.js';
 import { writeAgentGitignore } from './agent-gitignore.js';
 import { configSyncTargets, withoutEarlierStopHook, type SyncFlags } from './config-sync-targets.js';
@@ -80,7 +81,7 @@ export async function writeWorkspaceConfig({ workspacePath, flags, endpoint }: W
     await reconcileLegacyTynnConfig({ workspacePath, fs: own });
     const ignored: SyncResult[] = [];
     try { await writeAgentGitignore({ workspacePath }); }
-    catch (error) { ignored.push({ id: 'gitignore', label: '.gitignore', ok: false, error: (error as Error).message }); }
+    catch (error) { ignored.push({ id: 'gitignore', label: '.gitignore', ok: false, ...fileNotWritten(`${workspacePath} .gitignore`, error) }); }
     const written = await configSync(configSyncTargets({ workspacePath, fs, flags }), { GENIE_MCP_URL: endpoint.url, GENIE_MCP_TOKEN: endpoint.token });
     return [...ignored, ...written.map((r) => {
         const file = MCP_FILE_OF.get(r.id);

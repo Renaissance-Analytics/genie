@@ -107,7 +107,7 @@ describe('what the person reads', () => {
     const card = async (report: Partial<AgentFilesReport>): Promise<HTMLElement> => {
         (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
         const box = document.createElement('div'), root = createRoot(box);
-        await act(async () => { root.render(<AgentFilesCard workspaceId="w1" report={{ workspacePath: W, at: Date.now(), source: 'start', changed: [], failed: [], ...report }} results={null} problem={null} onSync={() => {}} held={null} />); });
+        await act(async () => { root.render(<AgentFilesCard workspaceId="w1" report={{ workspacePath: W, at: Date.now(), source: 'start', changed: [], failed: [], ...report }} results={null} problem={null} onSync={() => {}} held={null} trust={null} />); });
         return box;
     };
     it('is one sentence that names the files and says what it means', () => {
