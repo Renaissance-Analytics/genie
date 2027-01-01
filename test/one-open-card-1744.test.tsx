@@ -371,6 +371,16 @@ describe('a card that is higher than its room', () => {
         press(); press();
         expect([top() <= -611, allow()]).toEqual([true, false]);
     });
+    it('pressed with the mouse it goes once all was read; under the keyboard it keeps its place', () => {
+        for (const detail of [1, 0]) {
+            act(() => root.render(<></>)); room.card = 700;
+            show([approval(1)]); later();
+            const on = () => onward()!;
+            act(() => { on().focus(); on().dispatchEvent(new MouseEvent('click', { bubbles: true, detail })); });
+            byPerson(0);
+            expect([detail, allow(), onward() !== null]).toEqual([detail, false, detail === 0]);
+        }
+    });
     it('so does the one a line opens', () => {
         show([approval(1), approval(2)]);
         byPerson(0);
