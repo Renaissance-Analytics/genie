@@ -57,6 +57,7 @@ export const TYPED_TEXT: Readonly<Record<string, Readonly<Record<string, TypedTe
     'components/MoveWorkspaceCard.tsx': { 'data-move-destination': 'open' },
     'components/NewAgentModal.tsx': { 'data-new-agent-field=name': 'open', 'data-new-agent-field=purpose': 'open' },
     'components/QuestionForm.tsx': { '`note${i}`': 'kept' },
+    'components/ReleasePicker.tsx': { "named || 'Choose a release'": 'search' },
     'components/RepoChangesPanel.tsx': { 'New branch name': 'open', 'CommitComposer': 'open', 'Tag name': 'open' },
     'components/RequestWeights.tsx': { '`Vote weight of ${m.name}`': 'open' },
     'components/SafeModeBanner.tsx': { 'data-crash-report-text': 'open', 'data-crash-report-notes': 'open' },

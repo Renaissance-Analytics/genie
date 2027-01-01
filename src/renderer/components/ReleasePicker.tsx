@@ -30,7 +30,7 @@ export function ReleasePicker({ releases, chosen, all = false, shipped, loading 
     const [searching, setSearching] = useState(false);
     const [picks, setPicks] = useState(0);
     const named = chosen !== null ? releaseLabel(chosen) : all ? ALL_RELEASES.label : '';
-    useLayoutEffect(() => { if (searching) field.current?.focus(); }, [searching]);
+    useLayoutEffect(() => { if (searching) field.current?.focus({ preventScroll: true }); }, [searching]);
     // The name just chosen is selected, so that typing starts the next search.
     useEffect(() => { if (picks > 0) field.current?.select(); }, [picks]);
     const take = (node: HTMLInputElement | null) => {

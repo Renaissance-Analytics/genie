@@ -22,7 +22,7 @@ import { waitForPageProbe } from './page-probe-cdp.mjs';
 import { screenFor, sizer } from './real-window.mjs';
 
 if (process.env.CI !== 'true' && process.env.GENIE_TEST_MACHINE !== '1') { console.error('refused: this launches Electron; it runs only on CI or a test machine'); process.exit(2); }
-const PORT = 9575, INSPECT = 9576, OUT = resolve(process.argv[2] ?? 'ci-out/tynn-board');
+const PORT = 9671, INSPECT = 9672, OUT = resolve(process.argv[2] ?? 'ci-out/tynn-board');
 mkdirSync(OUT, { recursive: true });
 const failures = [];
 const check = (ok, name, detail = '') => { console.log(`### tynn-board ${name}=${ok ? 'PASS' : 'FAIL'}${detail === '' ? '' : `  ${String(typeof detail === 'string' ? detail : JSON.stringify(detail)).slice(0, 700)}`}`); if (!ok) failures.push(name); return ok; };
