@@ -30,7 +30,7 @@ const RELEASES = [
 const LABEL = { old: 'v0.3.0 — The first shop', r1: 'v0.4.0 — Returning customers', r2: 'v0.5.0 — Order history on a phone', r9: 'v0.4.1 — The wrong total' };
 const CARDS = [card('a', 'ready'), card('b', 'running')];
 
-interface World { scopes: BoardScope[]; asked: BoardActionInput[]; host: TynnBoardHost; releases: typeof RELEASES; hold: Array<() => void> | null; gone: string | null }
+interface World { refused?: string; scopes: BoardScope[]; asked: BoardActionInput[]; host: TynnBoardHost; releases: typeof RELEASES; hold: Array<() => void> | null; gone: string | null }
 function world(over: { repositories?: unknown } = {}): World {
     const w: World = { scopes: [], asked: [], releases: RELEASES, hold: null, gone: null, host: undefined as never };
     w.host = {
@@ -43,7 +43,7 @@ function world(over: { repositories?: unknown } = {}): World {
         },
         act: async (_ws, input) => {
             w.asked.push(input);
-            if (input.action === 'releases.list') return { ok: true, releases: w.releases };
+            if (input.action === 'releases.list') return w.refused ? { ok: false, state: 'error', reason: w.refused } : { ok: true, releases: w.releases };
             if (input.action === 'repositories.list') return 'repositories' in over ? over.repositories as never : { ok: true, repositories: REPOS };
             return { ok: true };
         },
@@ -104,6 +104,16 @@ describe('the release', () => {
         await open(world());
         expect(field().value).toBe('All releases');
         await enter();
+        expect(offered()).toEqual(['All releases', LABEL.r9, LABEL.r1, LABEL.r2]);
+    });
+
+    it('a list that cannot be read is said beside the picker, with the reason; the next time it is opened it is read again', async () => {
+        const w = world(); w.refused = 'Tynn did not answer.'; await open(w);
+        expect($('[data-releases-unread]').textContent).toBe('The list of releases could not be read: Tynn did not answer.');
+        expect($('[data-tynn-card="a"]')).not.toBeNull();
+        delete w.refused;
+        await enter();
+        expect($('[data-releases-unread]')).toBeNull();
         expect(offered()).toEqual(['All releases', LABEL.r9, LABEL.r1, LABEL.r2]);
     });
 
@@ -215,9 +225,16 @@ describe('where the lists come from', () => {
     const row = (n: number) => ({ id: `r${n}`, number: `0.${n}.0`, title: `Release ${n}`, status: 'accepted', release_kind: 'roadmap' });
     it('every release, also when Tynn answers them a page at a time', async () => {
         const calls: string[] = [], at = '/api/v1/projects/p1/releases?limit=100';
-        const r = await runTynnBoardAction(ports({ [at]: { data: [row(1), row(2)], paging: { next: 'c=2' } }, [`${at}&cursor=c%3D2`]: { data: [row(3)], paging: { next: 'c=2' } } }, calls), 'w', { action: 'releases.list', ids: {} });
+        const r = await runTynnBoardAction(ports({ [at]: { data: [row(1), row(2)], paging: { next: 'c=2' } }, [`${at}&cursor=c%3D2`]: { data: [row(3)] } }, calls), 'w', { action: 'releases.list', ids: {} });
         expect(r.ok && r.releases?.map((x) => x.id)).toEqual(['r1', 'r2', 'r3']);
         expect(calls).toHaveLength(2);
+    });
+    it('a list that cannot be read to its end is said, never shown as the whole', async () => {
+        const at = '/api/v1/projects/p1/releases?limit=100', list = { data: [row(1)], paging: { next: 'c=2' } };
+        for (const second of [undefined, { hello: 'there' }, { data: [row(2)], paging: { next: 'c=2' } }]) {
+            const r = await runTynnBoardAction(ports({ [at]: list, [`${at}&cursor=c%3D2`]: second }, []), 'w', { action: 'releases.list', ids: {} });
+            expect(r).toMatchObject({ ok: false, reason: expect.stringMatching(/[a-z]/) });
+        }
     });
     it('the repositories from the Home\'s Details, named as the board names them', async () => {
         const repositories = [{ id: 'a', url: 'https://github.com/riverside/storefront.git' }, { id: 'b', url: 'git@git.example.test:riverside/prices' }, { id: 'c', url: '' }, { url: 'https://github.com/x/y' }];
