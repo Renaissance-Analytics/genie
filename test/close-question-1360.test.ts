@@ -28,7 +28,7 @@ function genie() {
     const asked: CloseQuestionWords[] = [], told: string[] = [], log: string[] = [], lost: string[][] = [];
     let press: (words: CloseQuestionWords, gone: AbortSignal) => Promise<number> = () => Promise.resolve(2);
     const question = new CloseQuestion(closePorts({
-        windows, shelf, notSaved: (words) => told.push(words), goneWithout: (paths) => { lost.push([...paths]); }, log: (line) => log.push(line),
+        windows, shelf, notSaved: (words) => told.push(words), goneWithout: (files) => { lost.push(files.map((f) => f.path)); }, log: (line) => log.push(line),
         // As Electron's: taken away, it answers with its cancel button.
         show: (o) => { asked.push(o); return Promise.race([press(o, o.signal).then((b) => (b === ESC ? o.cancelId : b)), new Promise<number>((r) => { o.signal.addEventListener('abort', () => r(o.cancelId)); })]).then((response) => ({ response })); },
     }));
@@ -264,20 +264,20 @@ describe('nothing waits for ever', () => {
         expect(g.log).toEqual(['closing without an answer: .env not saved']);
         // No Cancel, which it could not keep; and it says how long there is.
         expect(g.asked[0]!.buttons).toEqual(['Save', 'Close without saving']);
-        expect(g.asked[0]!.detail).toContain(`Genie closes in ${limit / 1_000} seconds.`);
+        expect(g.asked[0]!.closesIn).toBe(limit / 1_000);
     });
 
     it.each([['an update', WHEN_AN_UPDATE_CLOSES], ['the launcher', WHEN_THE_LAUNCHER_CLOSES]] as const)('Esc or the X while %s waits is no answer: it closes, and the names are written down', async (_who, times: CloseTimes) => {
         const g = await waiting(); g.answers('esc');
         expect(await g.question.mayClose(times)).toBe(true);
-        expect(g.lost).toEqual([['.env']]);
+        expect(g.lost.at(-1)).toEqual(['.env']);
         expect(g.log).toEqual(['closing without an answer: .env not saved']);
     });
 
-    it('Close without saving pressed there is the person’s choice: no name is written down', async () => {
+    it('Close without saving pressed there is the person’s choice: no name stays written down', async () => {
         const g = await waiting(); g.answers('close');
         expect(await g.question.mayClose(WHEN_AN_UPDATE_CLOSES)).toBe(true);
-        expect([g.lost, g.log]).toEqual([[], []]);
+        expect([g.lost.at(-1), g.log]).toEqual([[], []]);
     });
 
     it('Esc where Genie can stay: it stays, and no name is written down', async () => {
@@ -293,7 +293,63 @@ describe('nothing waits for ever', () => {
         void g.question.mayClose(times).then((m) => { may = m; });
         await pass(end - 1_000);
         expect(may).toBe(true);
+        expect(g.lost.at(-1)).toEqual(['.env']);
         expect(g.log).toEqual(['closing: .env was not saved: its window did not answer.']);
+    });
+
+    describe.each([['the launcher', WHEN_THE_LAUNCHER_CLOSES, 15_000], ['an update', WHEN_AN_UPDATE_CLOSES, 20_000]] as const)('somebody goes on typing while %s waits', (_who, times: CloseTimes, end) => {
+        const later = (ms: number) => new Promise((r) => { setTimeout(r, ms); });
+        /** `.env` is asked about; `key.pem` is typed while that question is there. */
+        const typing = async (answer: 'save' | 'close' | 'nobody', after: number, ...then: ('save' | 'close' | 'nobody')[]) => {
+            const g = genie(), w: ReturnType<typeof g.window> = g.window(1, async (what) => { if (what.what === 'hand-over') return true; await w.saved(what.path); return 'saved'; });
+            await w.type('.env', 'KEY=1');
+            g.answers(async () => { await later(after); await w.type('key.pem', 'typed'); return answer === 'nobody' ? (HANGS as never) : answer; }, ...then);
+            const out = { g, may: null as boolean | null, at: 0 }, start = Date.now();
+            void g.question.mayClose(times).then((m) => { out.may = m; out.at = Date.now() - start; });
+            return out;
+        };
+
+        it('answered at once: what was typed is asked about too, and the whole of it has one end', async () => {
+            const o = await typing('close', 1_000, 'nobody');
+            await pass(end - 1_000);
+            expect(names(o.g)).toEqual(['.env', 'key.pem'].map((n) => `${n} is not saved. If you close without saving, your edits are lost.`));
+            expect(o.may).toBe(true);
+            expect(o.g.asked[1]!.closesIn).toBeLessThan(o.g.asked[0]!.closesIn!);
+            expect(o.g.lost.at(-1)).toEqual(['key.pem']);
+        });
+
+        it('answered at the last moment: no second question, and the name is written down', async () => {
+            const o = await typing('close', APPEARS_MS + times.answerMs! - 1);
+            await pass(end - 1_000);
+            expect([o.may, o.g.asked.length, o.g.lost.at(-1)]).toEqual([true, 1, ['key.pem']]);
+            expect(o.g.log).toEqual(['closing without an answer: key.pem not saved']);
+        });
+
+        it('Save: what was typed meanwhile does not go without a word', async () => {
+            const o = await typing('save', 1_000, 'save');
+            await pass(end - 1_000);
+            expect([o.may, o.g.asked.length, o.g.lost.at(-1), o.g.shelf.unsaved('')]).toEqual([true, 2, [], []]);
+        });
+
+        it('nobody answers: both names are written down', async () => {
+            const o = await typing('nobody', 1_000);
+            await pass(end - 1_000);
+            expect([o.may, o.g.asked.length, o.g.lost.at(-1)]).toEqual([true, 1, ['.env', 'key.pem']]);
+        });
+    });
+
+    it('the names are written down before anything is waited for: whoever ends the window early leaves them', async () => {
+        const g = await waiting(() => HANGS); g.answers('nobody');
+        void g.question.mayClose(WHEN_THE_LAUNCHER_CLOSES); await pass(0);
+        expect([g.asked.length, g.lost]).toEqual([0, [['.env']]]);
+        await pass(5_000);
+        expect([g.asked.length, g.lost.at(-1)]).toEqual([1, ['.env']]);
+    });
+
+    it('a close the person asked for writes no name: Genie waits for them', async () => {
+        const g = await waiting(); g.answers('nobody');
+        void g.question.mayClose(WHEN_THE_PERSON_CLOSES); await pass(60_000);
+        expect(g.lost).toEqual([]);
     });
 
     it('the time starts once the question was put up: showing a window that was minimised takes none of it', async () => {
@@ -330,6 +386,8 @@ describe('nothing waits for ever', () => {
         g.question.force(); await pass(0);
         expect(may).toBe(false);
         expect([g.told, g.log]).toEqual([[], []]);
+        // Nobody is asked, and the next start says it.
+        expect(g.lost).toEqual([['.env']]);
     });
 
     it('an update comes while the person is asked: that question takes its place', async () => {

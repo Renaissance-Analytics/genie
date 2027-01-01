@@ -29,7 +29,7 @@ vi.mock('electron', () => ({
 }));
 const { askInWindow, closeQuestionPage } = await import('../src/main/close-question-window.js');
 
-const WORDS = { title: 'Unsaved changes', message: '.env is not saved.', detail: 'Without an answer Genie closes in 8 seconds.', buttons: ['Save', 'Close without saving'], cancelId: 2 };
+const WORDS = { title: 'Unsaved changes', message: '.env is not saved.', detail: 'No answer from the window with .env.', closesIn: 8, buttons: ['Save', 'Close without saving'], cancelId: 2 };
 const page = () => new DOMParser().parseFromString(closeQuestionPage(WORDS), 'text/html');
 beforeEach(() => { made.windows.length = 0; });
 
@@ -37,10 +37,19 @@ describe('its page', () => {
     it('the keyboard is on the panel, which reads the question; the first thing Tab comes to is Save', () => {
         const doc = page(), focus = [...doc.querySelectorAll('[autofocus]')];
         expect(focus.map((e) => [e.tagName, e.getAttribute('role'), e.getAttribute('tabindex')])).toEqual([['MAIN', 'alertdialog', '-1']]);
-        expect(['aria-labelledby', 'aria-describedby'].map((a) => doc.getElementById(focus[0]!.getAttribute(a)!)!.textContent)).toEqual([WORDS.message, WORDS.detail]);
+        expect(['aria-labelledby', 'aria-describedby'].map((a) => doc.getElementById(focus[0]!.getAttribute(a)!)!.textContent)).toEqual([WORDS.message, `${WORDS.detail} Without an answer Genie closes in 8 s.`]);
         expect([...doc.querySelectorAll('a, button, input, [tabindex]:not(main)')].map((e) => e.textContent)).toEqual(WORDS.buttons);
         // Enter outside a form presses nothing of it.
         expect(focus[0]!.closest('form')).toBeNull();
+    });
+
+    it('its seconds run down, one at a time, without a script; a screen reader hears how many there were', () => {
+        const doc = page(), shown = doc.querySelector('.left')!, css = doc.querySelector('style')!.textContent;
+        expect([shown.textContent, shown.getAttribute('aria-hidden'), doc.querySelector('.heard')!.textContent]).toEqual(['', 'true', '8']);
+        expect(css).toContain('animation:left 8s steps(8,end) forwards');
+        expect(css).toContain('@keyframes left{from{--left:8}to{--left:0}}');
+        const still = closeQuestionPage({ ...WORDS, closesIn: undefined });
+        expect(still).not.toContain('Genie closes in');
     });
 
     it('a file’s name is only ever text, and the page runs nothing', () => {

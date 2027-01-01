@@ -547,10 +547,11 @@ describe('the list a window reads', () => {
 
 describe('edits that were lost', () => {
     const edit = (path: string): LostEdit => ({ ...HERE, path, why: 'secret', panel: '1:p', at: 1, edit: null });
-    const store = () => new LostEdits(join(home, 'lost-edits.json'), () => now);
+    const of = (...paths: string[]) => paths.map((path) => ({ ...HERE, path }));
+    const store = (shelf?: UnsavedShelf) => new LostEdits(join(home, 'lost-edits.json'), () => now, shelf ? (f) => shelf.keptAt(f) : undefined);
     function closing(over: Partial<ClosePorts> = {}) {
         const kept = store();
-        const question = new CloseQuestion({ windows: () => [1], handOver: async () => true, lost: () => [edit('.env'), edit('report.docx')], ask: () => new Promise(() => {}), save: async () => null, notSaved: () => {}, log: () => {}, goneWithout: (paths) => { kept.goneWithout(paths); }, ...over });
+        const question = new CloseQuestion({ windows: () => [1], handOver: async () => true, lost: () => [edit('.env'), edit('report.docx')], ask: () => new Promise(() => {}), save: async () => null, notSaved: () => {}, log: () => {}, goneWithout: (files) => { kept.goneWithout(files); }, ...over });
         return question;
     }
     beforeEach(() => { vi.useFakeTimers(); });
@@ -588,25 +589,43 @@ describe('edits that were lost', () => {
         expect(store().before()).toBeNull();
     });
 
+    it('a large document that was too slow for the question, and was handed over after all when its page went: the next start has it, and does not say it is lost', () => {
+        const rig = (disk: ReadonlyMap<string, UnsavedEdit>, kept = new Map(disk)) => ({ kept, shelf: new UnsavedShelf([...kept.values()], { write: (e) => { kept.set(e.id, e); return true; }, remove: (id) => { kept.delete(id); } }, { newId: () => `e${kept.size}`, now: () => now }) });
+        const one = rig(new Map()), doc = { path: 'budget.xlsx', text: 'AAAA', read: { text: '', sha: 's1' }, editor: 'sheets' };
+        // An earlier text of it is there already.
+        one.shelf.put(HERE, '1:p', [doc], []);
+        now += 60_000;
+        store().goneWithout(of('budget.xlsx', 'notes.docx'));
+        // CONTROL: ended right there, the last of it is lost.
+        expect(store(rig(one.kept).shelf).before()?.paths).toEqual(['budget.xlsx', 'notes.docx']);
+        now += 5;
+        one.shelf.leave(HERE, '1:p', [{ ...doc, text: 'AAAB' }]);
+        const two = rig(one.kept);
+        expect(store(two.shelf).before()?.paths).toEqual(['notes.docx']);
+        // It is saved later: still nothing of it was lost.
+        two.shelf.take(HERE, '2:p', { documents: ['.xlsx'] }); two.shelf.put(HERE, '2:p', [], ['budget.xlsx']);
+        expect(store(rig(two.kept).shelf).before()?.paths).toEqual(['notes.docx']);
+    });
+
     it('a line nobody has read yet keeps its files when more are lost', () => {
-        store().goneWithout(['a.txt']);
+        store().goneWithout(of('a.txt'));
         const next = store();
-        next.goneWithout(['b.txt', 'a.txt']);
+        next.goneWithout(of('b.txt', 'a.txt'));
         expect(store().before()?.paths).toEqual(['a.txt', 'b.txt']);
         next.goneWithout([]);
         expect(store().before()?.paths).toEqual(['a.txt']);
     });
 
     it('closed while more are lost: only the new ones are told next', () => {
-        store().goneWithout(['a.txt']);
+        store().goneWithout(of('a.txt'));
         const next = store();
         next.dismiss();
-        next.goneWithout(['b.txt']);
+        next.goneWithout(of('b.txt'));
         expect(store().before()?.paths).toEqual(['b.txt']);
     });
 
     it('a file that is no list says nothing', () => {
-        for (const text of ['{', '[]', '{"paths":[],"at":1}', '{"paths":[1],"at":1}', '{"paths":["a"]}']) { writeFileSync(join(home, 'lost-edits.json'), text); expect(store().before(), text).toBeNull(); }
+        for (const text of ['{', '[]', '{"files":[]}', '{"files":[1]}', '{"files":[{"path":"a","at":1}]}', '{"files":[{"machine":"","workspaceId":"w","path":"a"}]}']) { writeFileSync(join(home, 'lost-edits.json'), text); expect(store().before(), text).toBeNull(); }
     });
 
     it('it is a notice that waits for the person, with names and no text', async () => {
