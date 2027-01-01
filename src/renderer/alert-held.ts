@@ -17,15 +17,22 @@ export function alertHeld(alert: number, page: number, half: boolean, over: bool
 /** What it has now, for what measures the column. */
 export const heldIn = (column: HTMLElement): number => Number.parseFloat(column.style.getPropertyValue('--toast-alert')) || 0;
 
+/** Gives the newest alert its place, or none. What measures the open card does this first: it may be drawn before the alerts are, and what will lie under
+ *  one was not in view (read-down.ts). */
+export function holdAlert(column: HTMLElement): void {
+    const newest = column.querySelector<HTMLElement>('[data-toast-holds]'), page = column.parentElement;
+    give(column, !newest || !page ? 0 : alertHeld(newest.getBoundingClientRect().height, page.getBoundingClientRect().height, column.hasAttribute('data-toast-half'), column.querySelector('[data-toast-corner]') !== null));
+}
+
 /** For the group of alerts, drawn again with every one that comes or goes. */
 export function useAlertHeld(): RefObject<HTMLDivElement | null> {
     const group = useRef<HTMLDivElement | null>(null), column = useRef<HTMLElement | null>(null);
     useLayoutEffect(() => {
         const at = column.current = group.current?.closest<HTMLElement>('[data-toast-column]') ?? null, newest = group.current?.querySelector<HTMLElement>('[data-toast-holds]'), page = at?.parentElement;
-        if (!at || !newest || !page) { if (at) give(at, 0); return undefined; }
-        const look = (): void => give(at, alertHeld(newest.getBoundingClientRect().height, page.getBoundingClientRect().height, at.hasAttribute('data-toast-half'), at.querySelector('[data-toast-corner]') !== null));
-        look();
-        const watch = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(look);
+        if (!at) return undefined;
+        holdAlert(at);
+        if (!newest || !page) return undefined;
+        const watch = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => holdAlert(at));
         watch?.observe(newest); watch?.observe(page);
         return () => watch?.disconnect();
     });

@@ -17,8 +17,7 @@ vi.mock('@particle-academy/react-fancy', async (original) => {
     const PromptInput = (props: Record<string, unknown>) => { seen.push(props); return (real.PromptInput as unknown as { render: (p: unknown, ref: null) => unknown }).render(props, null); };
     return { ...real, PromptInput };
 });
-const { ChatFlyout } = await import('../src/renderer/components/ChatFlyout.js');
-const { ChatHeldSends } = await import('../src/renderer/components/ChatHeldSend.js');
+const { ChatFlyout, ChatMessages } = await import('../src/renderer/components/ChatFlyout.js');
 const { SendGrace, UNDO_SEND_MS, draftWithUndone, holdsSend, putBackUndone } = await import('../src/core/send-grace.js');
 type ChatThread = import('../src/renderer/components/ChatFlyout.js').ChatThread;
 type HeldSend = import('../src/core/send-grace.js').HeldSend;
@@ -153,7 +152,8 @@ describe('the chat composer (ChatFlyout)', () => {
         expect(onSend).not.toHaveBeenCalled();
         await vi.advanceTimersByTimeAsync(1);
         expect(onSend).toHaveBeenCalledTimes(1);
-        expect(onSend.mock.calls[0]).toEqual(['fix the header', [], 'a_lark']);
+        // The last one: its machine, where the window names one (Tynn #1718).
+        expect(onSend.mock.calls[0]).toEqual(['fix the header', [], 'a_lark', expect.any(String), undefined]);
     });
 
     it('to a busy agent WITH a file: held as well (Tynn #1029), sent once the window ends', async () => {
@@ -170,16 +170,20 @@ describe('the chat composer (ChatFlyout)', () => {
     it('CONTROL: to an idle agent, it goes at once', async () => {
         const onSend = vi.fn(async () => ({ kind: 'sent' as const }));
         const submit = composer(false, onSend);
+        // The box is empty at the press (Tynn #1718); the message goes in the same moment, with no window to wait out.
         await submit('hello', []);
+        await new Promise((r) => setTimeout(r, 0));
         expect(onSend).toHaveBeenCalledTimes(1);
     });
 });
 
 const held = (over: Partial<HeldSend> = {}): HeldSend => ({ id: 'h1', chat: 'a_lark', text: 'fix the header', until: 10_000, sending: false, ...over });
 
+const row = (h: HeldSend, now: number): string => renderToStaticMarkup(<ChatMessages messages={[{ id: h.id, sendId: h.id, who: 'you', from: 'you', text: h.text, delivered: false, at: null, send: h, ...(h.attachments ? { attachments: h.attachments.map((a) => a.name) } : {}) }]} thread={null} refs={undefined as never} mailOnly={false} now={now} sendActions={{ onUndo: () => {}, onSendNow: () => {}, onRemove: () => {} }} />);
+
 describe('the held message on screen (ChatHeldSend.tsx)', () => {
     it('drawn as your message, with Undo and Send now, by its handle', () => {
-        const html = renderToStaticMarkup(<ChatHeldSends held={[held()]} now={5_000} onUndo={() => {}} onSendNow={() => {}} />);
+        const html = row(held(), 5_000);
         expect(html).toContain('data-chat-held="h1"');
         expect(html).toContain('fix the header');
         expect(html).toContain('data-action="undo-send"');
@@ -187,8 +191,8 @@ describe('the held message on screen (ChatHeldSend.tsx)', () => {
     });
 
     it('counts down the seconds left (rounded up), and says Sending with no Undo once it has gone to the host', () => {
-        expect(renderToStaticMarkup(<ChatHeldSends held={[held()]} now={7_500} onUndo={() => {}} onSendNow={() => {}} />)).toContain('Sending in 3 s');
-        const going = renderToStaticMarkup(<ChatHeldSends held={[held({ sending: true })]} now={7_500} onUndo={() => {}} onSendNow={() => {}} />);
+        expect(row(held(), 7_500)).toContain('Sending in 3 s');
+        const going = row(held({ sending: true }), 7_500);
         expect(going).toContain('Sending');
         expect(going).not.toContain('data-action="undo-send"');
     });
@@ -199,6 +203,6 @@ describe('wiring', () => {
         const shell = readFileSync(new URL('../src/renderer/Shell.tsx', import.meta.url), 'utf8');
         expect(shell).toMatch(/<ChatFlyout[\s\S]*?\bbusy=\{chatSession\?\.running === true && chatSession\.turnState === 'working'\}/);
         const flyout = readFileSync(new URL('../src/renderer/components/ChatFlyout.tsx', import.meta.url), 'utf8');
-        expect(flyout).toContain('<ChatHeldSendsLive');
+        expect(flyout).toContain('withSends<ChatThreadMessage>(thread, mine)');
     });
 });

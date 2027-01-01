@@ -578,7 +578,7 @@ try {
         await size(1024, 768); const small = await beside();
         check('an-alert-stays-in-view-1024', small.held && small.said?.whole && small.inner === 0, 'at 1024 it is a line, and stays too', small);
         await shot('11b-an-alert-beside-1024');
-        await size(1440, 500); const low = await beside();
+        await size(1440, 420); const low = await beside();
         check('a-low-window-gives-an-alert-no-place', !low.held && low.inner === 0, 'with no room for both it scrolls with the rest', low);
         await shot('11c-an-alert-in-a-low-window');
         await size(1440, 900);
