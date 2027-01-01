@@ -10,6 +10,7 @@ import {
     parseBoardChanges,
     parseClaimants,
     parseDetail,
+    parseRepositoryOptions,
     proposeShape,
     verbBody,
     writeShape,
@@ -22,8 +23,10 @@ import {
     type BoardView,
     type Claimant,
     type ReleaseOption,
+    type RepositoryOption,
     type SliceRefusalDetail,
 } from '../core/tynn-board.js';
+import { decodeEntities, tynnPagePath } from '../core/tynn-pages.js';
 import { readReleaseRows } from './tynn-release-list.js';
 
 /**
@@ -185,16 +188,28 @@ async function readReleases(ports: TynnBoardPorts, projectId: string): Promise<{
         const id = typeof row.id === 'string' ? row.id : null;
         if (id === null) return [];
         const s = (v: unknown) => (typeof v === 'string' ? v : '');
-        return [{ id, number: s(row.number), title: s(row.title), status: s(row.status), kind: row.release_kind === 'hotfix' ? 'hotfix' : 'roadmap' }];
+        return [{ id, number: s(row.number), title: decodeEntities(s(row.title)), status: s(row.status), kind: row.release_kind === 'hotfix' ? 'hotfix' : 'roadmap', releasedAt: typeof row.released_at === 'string' ? row.released_at : null }];
     });
     return { ok: true, releases };
 }
 
+/** The project's repositories for the board's picker (Tynn #1815), from the Home's Details: the one door that names them all. */
+async function readRepositories(ports: TynnBoardPorts, projectId: string): Promise<{ ok: true; repositories: RepositoryOption[] } | TynnBoardRefusal> {
+    if (!ports.signedIn()) return SIGNED_OUT;
+    let res;
+    try { res = await ports.request(tynnPagePath(projectId, 'home', { section: 'details' }), { method: 'GET' }); }
+    catch (error) { return thrownRefusal(error); }
+    if (!res.ok) return refusal(res);
+    const repositories = parseRepositoryOptions(await bodyOf(res));
+    return repositories === null ? { ok: false, state: 'error', reason: 'Tynn answered with something that is not its Home.' } : { ok: true, repositories };
+}
+
 /** One action on the board, by the contract's id (`slice.run`, `release.review`, `task.done`…). */
-export async function runTynnBoardAction(ports: TynnBoardPorts, workspaceId: string, input: { action: string; ids: BoardIds; body?: unknown }): Promise<{ ok: true; claimants?: Claimant[]; releases?: ReleaseOption[] } | TynnBoardRefusal> {
+export async function runTynnBoardAction(ports: TynnBoardPorts, workspaceId: string, input: { action: string; ids: BoardIds; body?: unknown }): Promise<{ ok: true; claimants?: Claimant[]; releases?: ReleaseOption[]; repositories?: RepositoryOption[] } | TynnBoardRefusal> {
     const projectId = ports.projectFor(workspaceId);
     if (projectId === null) return NOT_LINKED;
     if (input.action === 'releases.list') return readReleases(ports, projectId);
+    if (input.action === 'repositories.list') return readRepositories(ports, projectId);
     const request = boardActionRequest(projectId, input.action, input.ids ?? {});
     if (request === null) return { ok: false, state: 'error', reason: `The Tynn tab does not offer ${input.action}.` };
     if (input.action === 'board.claimants') return readClaimants(ports, request.path);

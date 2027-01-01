@@ -4,9 +4,14 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { Flash } from './Flash.js';
 import { ProposeForm, ReleaseForm, WordButton } from './TynnBoardForms.js';
 import { sentFrom, useFormHere, wasSaved, whenDeleted, type KeptForm } from '../kept-forms.js';
+import type { PickableRelease } from '../../core/release-picker.js';
+import { ReleasePicker } from './ReleasePicker.js';
+import { deviceStore } from '../device-store.js';
+import { useReleaseList } from '../release-list.js';
 import { TynnSlicePanel } from './TynnSlicePanel.js';
 import {
     applyBoardChanges,
+    BOARD_ACCEPTED_DAYS,
     BOARD_LENSES,
     BoardFollower,
     idsOf,
@@ -16,9 +21,11 @@ import {
     laneFit,
     performBoardAction,
     performClaimThenStart,
+    readBoardChoice,
     refusalRule,
     startPlan,
     wipLevel,
+    writeBoardChoice,
     type BoardActionInput,
     type BoardCard,
     type BoardChanges,
@@ -33,6 +40,7 @@ import {
     type Claimant,
     type LiveState,
     type ReleaseOption,
+    type RepositoryOption,
     type TynnBoardHost,
     type TynnBoardState,
 } from '../../core/tynn-board.js';
@@ -44,8 +52,9 @@ export type { BoardActionInput, TynnBoardHost };
  *
  * Five columns (ready, running, awaiting review, blocked, accepted), each heading its label and count, a counted column
  * showing the WIP count against the repository's limit (it turns at the limit and again over it); Proposed before them, a
- * lane while it is all the board has and else a slim rail that opens in place (Tynn #1126). Each column's header (icon,
- * name, count) is sticky; cards stack from the top at their natural height. A card: its number on its own line, its
+ * lane while it is all the board has and else a slim rail that opens in place (Tynn #1126). Each column scrolls its own
+ * cards under its header (icon, name, count), as on tynn.ai (Tynn #1810); cards stack from the top at their natural height.
+ * The bar offers the repository and the release the board is about (Tynn #1815). A card: its number on its own line, its
  * title as text (two lines at most), no state chip (its column says it), the open Slice's card marked, its release chip (a hotfix in its colour, said in words), who holds it, how long it has run, why it is blocked, its
  * evidence while it waits for review, and the verbs its state has an edge for, as buttons. Nothing is dragged: a card
  * moves only by its verbs. Lenses (mine, needs attention, blocked) narrow the board; Pull next runs the oldest ready Slice
@@ -63,7 +72,7 @@ export interface TynnBoardPanelProps {
     readonly scope?: BoardScope | undefined;
     readonly onScope: (scope: BoardScope) => void;
     readonly onAction: (input: BoardActionInput) => void;
-    readonly onRefresh?: (() => void) | undefined;
+    readonly onRefresh?: (() => void | Promise<unknown>) | undefined;
     /** Run the last failed action again. */
     readonly onRetry?: (() => void) | undefined;
     /** The project's eligible claimants for the Assign picker: null until asked for, 'loading' while read. */
@@ -73,7 +82,18 @@ export interface TynnBoardPanelProps {
     readonly live?: LiveState | undefined;
     /** The project's releases for the propose and move pickers (PM GC-2): null until asked for, 'loading' while read. */
     readonly releases?: readonly ReleaseOption[] | 'loading' | null | undefined;
+    /** Why that list could not be read, or null. */
+    readonly releasesUnread?: string | null | undefined;
     readonly onLoadReleases?: (() => void) | undefined;
+    /** The project's repositories for the picker (Tynn #1815); none while they are not known. */
+    readonly repositories?: readonly RepositoryOption[] | undefined;
+    /** Whether the release picker offers the shipped ones too. */
+    readonly shipped?: boolean | undefined;
+    readonly onShipped?: ((on: boolean) => void) | undefined;
+    /** Another board was asked for and is not here yet: the one shown stands back. */
+    readonly reading?: boolean | undefined;
+    /** What was chosen and is no longer in the project, in words; null when nothing is. */
+    readonly gone?: string | null | undefined;
 }
 
 /** The board's small icon actions: a react-fancy Button (ghost), its look kept (Tynn #1115). */
@@ -362,7 +382,8 @@ function CardView({ card, scope, readOnly, onScope, onAction, claim, refusal = n
             className={`flex flex-col gap-1 rounded-md border bg-[var(--bg-1)] px-2.5 py-2 text-[12px] shadow-sm transition-colors ${selected ? 'border-[var(--accent)] ring-1 ring-[var(--accent)]' : 'border-[var(--border-1)] hover:border-[var(--fg-4)]'}`}>
             {/* THE NUMBER ON ITS OWN LINE (Tynn #676): beside the title it never shrank, so the title wrapped every word or two. */}
             {card.number !== null ? <span data-tynn-card-label="" title={card.number} className="truncate font-mono text-[11px] text-[var(--fg-3)]">{card.number}</span> : null}
-            <Button variant="ghost" size="xs" type="button" data-tynn-open={card.id} title={card.title} onClick={() => onScope({ ...scope, focus: `slice:${card.id}` })} labelClassName="contents" className="h-auto min-w-0 justify-start rounded-none p-0 text-left text-[12px] font-medium text-[var(--fg-1)] hover:bg-transparent hover:underline">
+            {/* `transition-colors`: a Button's own transition also takes the time it is seen in, and a card is given the focus in the moment the board is shown again. */}
+            <Button variant="ghost" size="xs" type="button" data-tynn-open={card.id} title={card.title} onClick={() => onScope({ ...scope, focus: `slice:${card.id}` })} labelClassName="contents" className="h-auto min-w-0 justify-start rounded-none p-0 transition-colors text-left text-[12px] font-medium text-[var(--fg-1)] hover:bg-transparent hover:underline">
                 <span data-tynn-card-title={card.id} className="line-clamp-2 min-w-0 whitespace-normal break-words leading-snug">{card.title}</span>
             </Button>
             {meta ? (
@@ -427,6 +448,12 @@ const COLUMN_ICON: Readonly<Record<string, string>> = {
     proposed: 'lightbulb', ready: 'circle-dot', running: 'circle-play', awaiting_review: 'eye', blocked: 'octagon-alert', accepted: 'circle-check',
 };
 
+/** No lens shows an accepted Slice: each asks for work somebody holds, or that waits. */
+const NEVER_ACCEPTED: Readonly<Record<BoardLens, string>> = { mine: 'Nobody holds an accepted Slice', attention: 'An accepted Slice needs no attention', blocked: 'An accepted Slice is not blocked' };
+/** What an empty column says, in tynn.ai's words: Accepted looks back only so many days, and only at what the board is narrowed to. */
+const emptyColumn = (key: string, { release, lens }: BoardScope): string => (key !== 'accepted' ? 'No Slices'
+    : lens !== undefined ? NEVER_ACCEPTED[lens] : `No Slice ${release !== undefined ? 'of this release ' : ''}was accepted in the last ${BOARD_ACCEPTED_DAYS} days`);
+
 function Column({ column, view, scope, onScope, onAction, claim, lane, refusal, selected, action = null }: {
     column: LaneView; view: BoardView; scope: BoardScope; onScope: TynnBoardPanelProps['onScope']; onAction: TynnBoardPanelProps['onAction']; claim: ClaimProps;
     /** The lane's width when the row is measured (laneFit): every lane the same, whole lanes only. */
@@ -439,21 +466,67 @@ function Column({ column, view, scope, onScope, onAction, claim, lane, refusal, 
     return (
         <section data-tynn-column={column.key} {...(column.counted ? { 'data-tynn-counted': '' } : {})}
             style={lane !== null ? { flex: `0 0 ${lane}px`, minWidth: 0 } : undefined}
-            className="flex min-w-[200px] flex-1 basis-0 snap-start flex-col rounded-md bg-[var(--bg-2)]">
+            className="flex min-h-0 min-w-[200px] flex-1 basis-0 snap-start flex-col rounded-md bg-[var(--bg-2)]">
             {/* THE HEADER STAYS while the cards scroll under it (Tynn #1126): icon, name, count. */}
-            <h3 className="sticky top-0 z-10 flex items-center gap-1.5 rounded-t-md bg-[var(--bg-2)] px-2 pb-1.5 pt-2 text-[12px] font-medium text-[var(--fg-2)]">
+            <h3 className="flex shrink-0 items-center gap-1.5 rounded-t-md bg-[var(--bg-2)] px-2 pb-1.5 pt-2 text-[12px] font-medium text-[var(--fg-2)]">
                 <span data-tynn-column-glyph={column.key} className="inline-flex shrink-0 text-[var(--fg-3)]"><Icon name={COLUMN_ICON[column.key] ?? 'circle-dot'} size="xs" /></span>
                 <span className="min-w-0 truncate">{column.label}</span>
                 <span data-tynn-column-count={String(column.count)} className="shrink-0 rounded bg-[var(--bg-1)] px-1.5 text-[11px] tabular-nums text-[var(--fg-3)]">{column.count}</span>
+                {column.key === 'accepted' ? <span data-tynn-accepted-window="" className="min-w-0 truncate text-[11px] font-normal text-[var(--fg-3)]">{`last ${BOARD_ACCEPTED_DAYS} days`}</span> : null}
                 {column.counted ? <span title="Counts toward WIP" className="text-[var(--fg-4)]"><Icon name="gauge" size="xs" /></span> : null}
                 {action !== null ? <span className="ml-auto inline-flex">{action}</span> : null}
             </h3>
-            <div className="flex flex-col justify-start gap-1.5 px-2 pb-2">
+            {/* A stop of its own for the keyboard, so that the arrows scroll it (Tynn #1810). */}
+            <div data-tynn-column-cards="" role="group" aria-label={`${column.label}: ${column.count}`} tabIndex={0}
+                className="flex min-h-0 flex-1 flex-col justify-start gap-1.5 overflow-y-auto overscroll-y-contain rounded-b-md px-2 pb-2 pt-0.5 outline-none [scrollbar-width:thin] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)] [&>*]:shrink-0">
                 {column.cards.length === 0
-                    ? <p data-tynn-empty={column.key} className="py-2 text-center text-[11px] text-[var(--fg-4)]">No Slices</p>
+                    ? <p data-tynn-empty={column.key} className="py-2 text-center text-[11px] text-[var(--fg-4)]">{emptyColumn(column.key, scope)}</p>
                     : column.cards.map((c) => <Card key={c.id} card={c} scope={scope} readOnly={view.readOnly} onScope={onScope} onAction={onAction} claim={claim} selected={selected === c.id} refusal={refusal?.on === c.id ? refusal.shown : null} />)}
             </div>
         </section>
+    );
+}
+
+/**
+ * Which repository the board is about, as tynn.ai's picker offers it (Tynn #1815): all of them, or one by its name. The chosen
+ * one is written out; a long name of another is cut, and whole in its tooltip.
+ */
+function RepoPicker({ repositories, chosen, onPick }: { repositories: readonly RepositoryOption[]; chosen: string | null; onPick: (id: string | null) => void }) {
+    const strip = useRef<HTMLSpanElement | null>(null);
+    // The chosen one is in view, also when more of them than fit stand before it.
+    useLayoutEffect(() => {
+        const el = strip.current, on = el?.querySelector<HTMLElement>('[aria-pressed="true"]');
+        if (!el || !on) return;
+        const a = el.getBoundingClientRect(), b = on.getBoundingClientRect();
+        if (b.left < a.left) el.scrollLeft -= a.left - b.left + 4;
+        else if (b.right > a.right) el.scrollLeft += b.right - a.right + 4;
+    }, [chosen, repositories]);
+    const one = (id: string | null, icon: string, name: string, title: string) => (
+        <Button key={id ?? 'all'} variant="ghost" size="sm" type="button" icon={icon} data-tynn-repo-pick={id ?? 'all'} aria-pressed={chosen === id} title={title} onClick={() => { if (chosen !== id) onPick(id); }}
+            labelClassName={chosen === id ? 'whitespace-nowrap' : 'max-w-[18ch] truncate'} className={`shrink-0 ${toggleClass(chosen === id)}`}>{name}</Button>
+    );
+    return (
+        <span ref={strip} role="group" aria-label="Repository" data-tynn-repo-picker="" className="flex min-w-0 max-w-full shrink grow-0 basis-auto items-center gap-0.5 overflow-x-auto rounded-md border border-[var(--border-1)] p-0.5 [scrollbar-width:thin]">
+            {one(null, 'layers', 'All', 'All repositories')}
+            {repositories.map((r) => one(r.id, 'git-branch', r.name.split('/').pop() ?? r.name, r.name))}
+        </span>
+    );
+}
+
+type PickersProps = Pick<TynnBoardPanelProps, 'scope' | 'onScope' | 'releases' | 'releasesUnread' | 'onLoadReleases' | 'repositories' | 'shipped' | 'onShipped'>;
+/** What the board is about, in two parts of its bar: there with a board and without one that could be read, so that another can always be chosen (Tynn #1815). */
+function PickRepository({ scope = {}, onScope, repositories = [] }: PickersProps) {
+    return repositories.length > 1 ? <RepoPicker repositories={repositories} chosen={scope.repo ?? null} onPick={(id) => onScope({ ...without(scope, 'repo', 'focus'), ...(id !== null ? { repo: id } : {}) })} /> : null;
+}
+function PickRelease({ scope = {}, onScope, releases, releasesUnread, onLoadReleases, shipped = false, onShipped, carried }: PickersProps & { /** The release as a card on the board has it, for one the list does not. */ carried?: () => BoardRelease | null | undefined }) {
+    const offered = Array.isArray(releases) ? releases : [];
+    // The chosen release as the list has it (shipped since, too), else as a card on the board does.
+    const card = carried?.();
+    const chosen: Pick<PickableRelease, 'id' | 'number' | 'title' | 'kind'> | null = scope.release === undefined ? null
+        : offered.find((r) => r.id === scope.release) ?? { id: scope.release, number: card?.number ?? '', title: card ? '' : 'One release', ...(card ? { kind: card.kind } : {}) };
+    return (
+        <ReleasePicker all releases={offered} chosen={chosen} shipped={shipped} loading={releases === 'loading'} unread={releasesUnread} onOpen={onLoadReleases}
+            onPick={(id) => onScope({ ...without(scope, 'release', 'focus'), ...(id !== null ? { release: id } : {}) })} onShipped={(on) => onShipped?.(on)} />
     );
 }
 
@@ -493,7 +566,7 @@ function without(scope: BoardScope, ...keys: Array<keyof BoardScope>): BoardScop
     return out as BoardScope;
 }
 
-function Board({ state, scope, onScope, onAction, onRefresh, onRetry, claimants, onLoadClaimants, live, releases, onLoadReleases }: Omit<TynnBoardPanelProps, 'state' | 'scope'> & { state: Extract<TynnBoardState, { state: 'ready' }>; scope: BoardScope }) {
+function Board({ state, scope, onScope, onAction, onRefresh, onRetry, claimants, onLoadClaimants, live, releases, releasesUnread, onLoadReleases, repositories = [], shipped = false, onShipped, reading = false, gone = null, proposed }: Omit<TynnBoardPanelProps, 'state' | 'scope'> & { state: Extract<TynnBoardState, { state: 'ready' }>; scope: BoardScope; proposed: ReturnType<typeof useProposed> }) {
     const { view, refused = null, refusedRule = null, refusedOn = null, detail = null, detailRefused = null, op = null } = state;
     // A refused step is drawn on the card it was pressed on, if the board shows that card; else on the board's line.
     const shownIds = useMemo(() => new Set([...view.columns.flatMap((c) => c.cards), ...view.proposed.cards].map((c) => c.id)), [view]);
@@ -515,20 +588,14 @@ function Board({ state, scope, onScope, onAction, onRefresh, onRetry, claimants,
         ro.observe(el);
         return () => ro.disconnect();
     }, []);
-    // PROPOSED IS A LANE (Tynn #1126): open while it is all the board has (nothing in the flow), else a slim rail before
-    // the lanes that opens it in place. The person's own open or close holds until the board is another one (repository,
-    // release or lens); until then the board's contents decide.
-    const flowEmpty = view.columns.every((c) => c.cards.length === 0);
-    const boardKey = `${scope.repo ?? ''}|${scope.release ?? ''}|${scope.lens ?? ''}`;
-    const [proposedChoice, setProposedChoice] = useState<{ readonly board: string; readonly open: boolean } | null>(null);
-    const proposedOpen = proposedChoice !== null && proposedChoice.board === boardKey ? proposedChoice.open : flowEmpty;
-    const setProposedOpen = (open: boolean) => setProposedChoice({ board: boardKey, open });
+    // PROPOSED IS A LANE (Tynn #1126): open, or a slim rail before the lanes that opens it in place.
+    const [proposedOpen, setProposedOpen] = proposed;
     const lanes = useMemo<readonly LaneView[]>(
         () => (proposedOpen ? [{ key: 'proposed', label: 'Proposed', count: view.proposed.count, counted: false, cards: view.proposed.cards }, ...view.columns] : view.columns),
         [proposedOpen, view.proposed, view.columns],
     );
     const fit = laneFit(lanesWidth, lanes.length);
-    // Proposed just opened (by the rail, or a board whose flow emptied): the row comes back to its start, where the lane
+    // Proposed just opened (by the rail, or with another repository's board): the row comes back to its start, where the lane
     // now is. Scroll snapping would otherwise hold the lane it was on, leaving the new one out of view (the first shots).
     const wasOpen = useRef(proposedOpen);
     useLayoutEffect(() => {
@@ -579,9 +646,21 @@ function Board({ state, scope, onScope, onAction, onRefresh, onRetry, claimants,
     const editingRelease: ReleaseOption | null = scope.release === undefined ? null
         : (Array.isArray(releases) ? releases.find((r) => r.id === scope.release) : undefined) ?? { id: scope.release, number: '', title: '', status: '', kind: 'roadmap' };
     const lens = scope.lens ?? 'all';
-    const releaseShown = scope.release !== undefined
-        ? [...view.columns.flatMap((c) => c.cards), ...view.proposed.cards].find((c) => c.release?.id === scope.release)?.release ?? null
-        : null;
+    const pickers = { scope, onScope, releases, releasesUnread, onLoadReleases, repositories, shipped, onShipped };
+    // THE FOCUS GOES WITH THE OPEN SLICE (Tynn #1815): into it where it covers the board, whose card can hold the focus no longer, and
+    // back to that card when it is closed, unless the person is somewhere else by then.
+    const boardRef = useRef<HTMLDivElement | null>(null);
+    const openedFrom = useRef<string | null>(null);
+    useLayoutEffect(() => {
+        const el = boardRef.current, was = openedFrom.current;
+        openedFrom.current = focusId;
+        if (el === null) return;
+        if (focusId !== null) {
+            if (window.getComputedStyle(el).visibility === 'hidden') el.parentElement?.querySelector<HTMLElement>('[data-tynn-detail]')?.focus({ preventScroll: true });
+        } else if (was !== null && (document.activeElement === null || document.activeElement === document.body)) {
+            [...el.querySelectorAll<HTMLElement>('[data-tynn-open]')].find((card) => card.getAttribute('data-tynn-open') === was)?.focus({ preventScroll: true });
+        }
+    }, [focusId]);
     const pullNext = () => {
         const next = view.next;
         if (next === null) return;
@@ -589,46 +668,50 @@ function Board({ state, scope, onScope, onAction, onRefresh, onRetry, claimants,
         onAction(plan === 'claim-then-start' ? { action: 'slice.claim-start', ids: idsOf(next) } : { action: 'slice.run', ids: idsOf(next) });
     };
     return (
-        <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
-            <div data-tynn-board="pull" className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 p-3">
-                <div className="flex flex-wrap items-center gap-2 text-[12px]">
-                    {view.repository !== null ? (
+        // Too narrow for both, the open Slice stands over the board, which keeps its width and with it each column's place.
+        <div className="@container relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
+            <div ref={boardRef} data-tynn-board="pull" className={`${detail ? '@max-[36rem]:invisible ' : ''}flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-y-auto overflow-x-hidden p-3`}>
+                {/* Nothing here comes, goes or changes its width when a release is chosen (Tynn #1815): under the pointer everything stays. */}
+                <div data-tynn-bar="" className="flex flex-col gap-2 text-[12px]">
+                <div className="flex flex-wrap items-center gap-2 @min-[36rem]:flex-nowrap">
+                    {repositories.length > 1 ? <PickRepository {...pickers} /> : view.repository !== null ? (
                         <span className="flex items-center gap-1">
                             <Button variant="ghost" size="sm" type="button" data-tynn-repo-all="" onClick={() => onScope(without(scope, 'repo', 'focus'))} className="text-[var(--fg-3)] hover:text-[var(--fg-1)]">All repositories</Button>
                             <Icon name="chevron-right" size="xs" />
                             <span data-tynn-repo={view.repository.id} className="font-medium text-[var(--fg-1)]">{view.repository.name}</span>
                         </span>
                     ) : <span data-tynn-repo="all" className="font-medium text-[var(--fg-1)]">All repositories</span>}
+                    <span className="ml-auto flex shrink-0 items-center gap-1">
+                        {proposeOp && proposeOp.phase === 'done' && !composing ? <OpLine op={proposeOp} /> : null}
+                        {!view.readOnly ? <IconButton icon="plus" label="Propose a Slice" disabled={composing} onClick={() => { setComposing(true); onLoadReleases?.(); }} data={{ 'data-tynn-new': 'slice' }} /> : null}
+                        {!view.readOnly ? <IconButton icon="pencil" label={scope.release === undefined ? 'Edit a release: choose it first' : 'Edit this release'} disabled={scope.release === undefined} onClick={() => { setReleaseForm('edit'); onLoadReleases?.(); }} data={{ 'data-tynn-release-edit': '' }} /> : null}
+                        {!view.readOnly ? <WordButton icon="rocket" label="New release" word="Release" disabled={releaseForm !== null} onClick={() => setReleaseForm('new')} data={{ 'data-tynn-new-release': '' }} /> : null}
+                        <LiveMark live={live} />
+                        {onRefresh ? <IconButton icon="refresh-cw" label="Refresh" onClick={onRefresh} data={{ 'data-tynn-refresh': '' }} /> : null}
+                    </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                    <PickRelease {...pickers} carried={() => [...view.columns.flatMap((c) => c.cards), ...view.proposed.cards].find((c) => c.release?.id === scope.release)?.release} />
                     <span role="group" aria-label="Lens" className="flex items-center gap-0.5">
                         {(['all', ...BOARD_LENSES] as const).map((l) => (
                             <Button key={l} variant="ghost" size="sm" type="button" data-tynn-lens={l} aria-pressed={lens === l} onClick={() => onScope(l === 'all' ? without(scope, 'lens') : { ...scope, lens: l })} className={toggleClass(lens === l)}>{LENS_LABEL[l]}</Button>
                         ))}
                     </span>
                     <WipMeter view={view} />
-                    {scope.release !== undefined ? (
-                        <span data-tynn-release-filter={scope.release} className="inline-flex items-center gap-1 rounded-full bg-[var(--bg-2)] px-2 py-0.5 text-[11px] text-[var(--fg-2)]">
-                            {releaseShown !== null ? `${releaseShown.kind === 'hotfix' ? 'Hotfix' : 'Release'} ${releaseShown.number}` : 'One release'}
-                            {!view.readOnly ? <WordButton icon="pencil" label="Edit this release" onClick={() => { setReleaseForm('edit'); onLoadReleases?.(); }} data={{ 'data-tynn-release-edit': '' }} /> : null}
-                            <IconButton icon="x" label="Show every release" onClick={() => onScope(without(scope, 'release'))} data={{ 'data-tynn-release-clear': '' }} />
-                        </span>
-                    ) : null}
                     {view.readOnly ? <span data-tynn-read-only="" title="You can read this board but not change it" className="inline-flex items-center gap-1 text-[var(--fg-3)]"><Icon name="eye" size="xs" /> Read only</span> : null}
-                    <span className="ml-auto flex items-center gap-1">
-                        {proposeOp && proposeOp.phase === 'done' && !composing ? <OpLine op={proposeOp} /> : null}
-                        {view.repositoryId !== null && !view.readOnly ? (
-                            view.next !== null ? (
+                    {view.repositoryId !== null && !view.readOnly ? (
+                        <span className="ml-auto flex min-w-0 flex-[0_1_22rem] justify-end">
+                            {view.next !== null ? (
                                 <Button size="sm" color="violet" type="button" icon="play" data-tynn-pull-next={view.next.id} title={`Run ${view.next.number ?? ''} ${view.next.title}`.trim()} onClick={pullNext}
                                     labelClassName="truncate" className="max-w-[22rem]">
                                     Pull next: {view.next.number} {view.next.title}
                                 </Button>
-                            ) : <span data-tynn-pull-none="" className="text-[var(--fg-3)]">Nothing to pull</span>
-                        ) : null}
-                        {!view.readOnly ? <IconButton icon="plus" label="Propose a Slice" disabled={composing} onClick={() => { setComposing(true); onLoadReleases?.(); }} data={{ 'data-tynn-new': 'slice' }} /> : null}
-                        {!view.readOnly ? <WordButton icon="rocket" label="New release" word="Release" disabled={releaseForm !== null} onClick={() => setReleaseForm('new')} data={{ 'data-tynn-new-release': '' }} /> : null}
-                        <LiveMark live={live} />
-                        {onRefresh ? <IconButton icon="refresh-cw" label="Refresh" onClick={onRefresh} data={{ 'data-tynn-refresh': '' }} /> : null}
-                    </span>
+                            ) : <span data-tynn-pull-none="" className="text-[var(--fg-3)]">Nothing to pull</span>}
+                        </span>
+                    ) : null}
                 </div>
+                </div>
+                {gone !== null ? <p data-tynn-gone="" role="status" className="rounded bg-[var(--bg-2)] px-2 py-1 text-[12px] text-[var(--fg-1)]">{gone}</p> : null}
                 {claimOp ? <OpLine op={claimOp} onRetry={onRetry} /> : null}
                 {refused && cardRefusal === null ? (
                     <p data-tynn-board-refused="" role="alert" className="flex flex-wrap items-center gap-x-2 rounded bg-[var(--warning)]/10 px-2 py-1 text-[12px] text-[var(--warning)]">
@@ -639,10 +722,12 @@ function Board({ state, scope, onScope, onAction, onRefresh, onRetry, claimants,
                 {detailRefused ? <p data-tynn-detail-refused="" role="alert" className="rounded bg-[var(--warning)]/10 px-2 py-1 text-[12px] text-[var(--warning)]">{detailRefused}</p> : null}
                 {composing && !view.readOnly ? <ProposeForm release={scope.release} releases={releases} op={proposeOp} onAction={onAction} onClose={() => setComposing(false)} /> : null}
                 {releaseForm !== null && !view.readOnly ? <ReleaseForm key={releaseForm} editing={releaseForm === 'edit' ? editingRelease : null} op={releaseOp} onAction={onAction} onClose={() => setReleaseForm(null)} /> : null}
-                <div className="flex min-h-0 min-w-0 flex-1 items-start gap-2">
+                {/* THE LANES TAKE THE HEIGHT THAT IS LEFT, and each scrolls by itself (Tynn #1810). On a low window they keep their
+                    least height and the board scrolls to them. */}
+                <div aria-busy={reading} className={`flex min-h-[16rem] min-w-0 flex-1 items-start gap-2 transition-opacity ${reading ? 'opacity-50' : ''}`}>
                     {/* Proposed, collapsed, is a rail before the lanes: it is not one of the lanes the row fits and snaps. */}
                     {!proposedOpen ? <ProposedRail count={view.proposed.count} onOpen={() => setProposedOpen(true)} /> : null}
-                    <div ref={lanesRef} data-tynn-lanes="" className="flex min-h-0 min-w-0 flex-1 snap-x snap-mandatory items-start gap-2 self-stretch overflow-x-auto overflow-y-auto">
+                    <div ref={lanesRef} data-tynn-lanes="" className="flex min-h-0 min-w-0 flex-1 snap-x snap-mandatory items-stretch gap-2 self-stretch overflow-x-auto overflow-y-hidden">
                         {lanes.map((col) => (
                             <Column key={col.key} column={col} view={view} scope={scope} onScope={onScope} onAction={onAction} claim={claim} lane={fit?.lane ?? null} refusal={cardRefusal} selected={detail?.id ?? null}
                                 action={col.key === 'proposed'
@@ -657,8 +742,40 @@ function Board({ state, scope, onScope, onAction, onRefresh, onRetry, claimants,
     );
 }
 
-export function TynnBoardPanel({ state, scope = {}, onScope, onAction, onRefresh, onRetry, claimants, onLoadClaimants, live, releases, onLoadReleases }: TynnBoardPanelProps) {
-    if (state.state === 'ready') return <Board state={state} scope={scope} onScope={onScope} onAction={onAction} onRefresh={onRefresh} onRetry={onRetry} claimants={claimants} onLoadClaimants={onLoadClaimants} live={live} releases={releases} onLoadReleases={onLoadReleases} />;
+/** The board could not be read: why, a way to try again, and the pickers, for another board may be read. */
+function Unread({ reason, onRefresh, ...pickers }: PickersProps & { reason: string; onRefresh: TynnBoardPanelProps['onRefresh'] }) {
+    const [trying, setTrying] = useState(false);
+    const again = async () => { setTrying(true); try { await onRefresh?.(); } finally { setTrying(false); } };
+    return (
+        <div className="@container flex min-w-0 flex-1 flex-col gap-2 p-3 text-[12px]">
+            <PickRepository {...pickers} />
+            <div className="flex"><PickRelease {...pickers} /></div>
+            <div className="flex flex-wrap items-center gap-2">
+                <p data-tynn-board-state="error" role="alert" className="text-[var(--warning)]">{reason}</p>
+                {onRefresh ? <Button size="sm" type="button" icon="refresh-cw" data-tynn-board-again="" loading={trying} onClick={() => { void again(); }}>Try again</Button> : null}
+            </div>
+        </div>
+    );
+}
+
+/**
+ * Whether Proposed is open, for each repository's board (Tynn #1815, as on tynn.ai). Decided by what is in it only when that board is
+ * first seen, open when nothing is in its flow; from then on it is as the person has it, whatever release or lens is chosen and
+ * whatever moves, so that no column moves for it. A board first seen narrowed says nothing of the flow: closed.
+ */
+function useProposed(view: BoardView | null, scope: BoardScope): readonly [boolean, (open: boolean) => void] {
+    const [kept, setKept] = useState<Readonly<Record<string, boolean>>>({});
+    const key = view?.repositoryId ?? 'all';
+    const open = kept[key] ?? (view !== null && scope.release === undefined && scope.lens === undefined && view.columns.every((c) => c.cards.length === 0));
+    const put = (now: boolean) => setKept((all) => ({ ...all, [key]: now }));
+    if (view !== null && kept[key] === undefined) put(open);
+    return [open, put];
+}
+
+export function TynnBoardPanel({ state, scope = {}, onScope, onAction, onRefresh, onRetry, claimants, onLoadClaimants, live, releases, releasesUnread, onLoadReleases, repositories, shipped, onShipped, reading, gone }: TynnBoardPanelProps) {
+    const proposed = useProposed(state.state === 'ready' ? state.view : null, scope);
+    if (state.state === 'error') return <Unread reason={state.reason} onRefresh={onRefresh} scope={scope} onScope={onScope} releases={releases} releasesUnread={releasesUnread} onLoadReleases={onLoadReleases} repositories={repositories} shipped={shipped} onShipped={onShipped} />;
+    if (state.state === 'ready') return <Board proposed={proposed} state={state} scope={scope} onScope={onScope} onAction={onAction} onRefresh={onRefresh} onRetry={onRetry} claimants={claimants} onLoadClaimants={onLoadClaimants} live={live} releases={releases} releasesUnread={releasesUnread} onLoadReleases={onLoadReleases} repositories={repositories} shipped={shipped} onShipped={onShipped} reading={reading} gone={gone} />;
     const line = state.state === 'loading'
         ? <><Icon name="loader" size="xs" /> Reading Tynn…</>
         : state.state === 'not-linked'
@@ -673,43 +790,70 @@ const scopeKey = (s: BoardScope) => `${s.repo ?? 'all'}|${s.release ?? ''}|${s.l
 
 /** The tab: keeps the scope, reads the board, acts, and reads it again — a refused verb stays on screen in Tynn's words. */
 export function TynnBoardTab({ workspaceId, host }: { workspaceId: string; host: TynnBoardHost }) {
-    const [scope, setScope] = useState<BoardScope>({});
+    // The repository and the release chosen here last are what the board opens on (Tynn #1815).
+    const [kept] = useState(() => readBoardChoice(deviceStore(), workspaceId));
+    const [scope, setScope] = useState<BoardScope>(() => ({ ...(kept.repo ? { repo: kept.repo } : {}), ...(kept.release ? { release: kept.release } : {}) }));
+    const scopeRef = useRef(scope);
+    scopeRef.current = scope;
+    const [shipped, setShipped] = useState(kept.shipped);
+    useEffect(() => { writeBoardChoice(deviceStore(), workspaceId, { ...(scope.repo ? { repo: scope.repo } : {}), ...(scope.release ? { release: scope.release } : {}), shipped }); }, [workspaceId, scope.repo, scope.release, shipped]);
     const [state, setState] = useState<TynnBoardState>({ state: 'loading' });
     const [op, setOp] = useState<BoardOp | null>(null);
     const [lastInput, setLastInput] = useState<BoardActionInput | null>(null);
     const [claimants, setClaimants] = useState<readonly Claimant[] | 'loading' | null>(null);
     // The project's releases for the propose and move pickers (PM GC-2), read when a form first needs them.
-    const [releases, setReleases] = useState<readonly ReleaseOption[] | 'loading' | null>(null);
-    const releasesRef = useRef(releases);
-    releasesRef.current = releases;
-    const loadReleases = useCallback(async (again = false) => {
-        if (!again && releasesRef.current !== null) return;
-        setReleases('loading');
-        const r = await host.act(workspaceId, { action: 'releases.list', ids: {} });
-        // A list Tynn will not show reads as no releases to pick, never a spinner that does not end.
-        setReleases(r.ok ? (r.releases ?? []) : []);
-    }, [host, workspaceId]);
+    const { releases, unread: releasesUnread, load } = useReleaseList(host, workspaceId);
+    /** What was chosen and is no longer in the project: said until the person chooses again. */
+    const [gone, setGone] = useState<string | null>(null);
+    const loadReleases = useCallback(async () => {
+        const list = await load();
+        // The chosen release is gone from the project: the board is about all of them again, as Tynn's answer already is.
+        const chosen = scopeRef.current.release;
+        if (list === null || chosen === undefined || list.some((x) => x.id === chosen)) return;
+        setScope((s) => (s.release === chosen ? without(s, 'release') : s));
+        setGone('That release is no longer in this project. The board shows all releases.');
+    }, [load]);
+    const [repositories, setRepositories] = useState<readonly RepositoryOption[]>([]);
+    useEffect(() => {
+        let here = true;
+        void loadReleases();
+        // Who may not open the project's Details is not told its repositories, and is offered none.
+        void host.act(workspaceId, { action: 'repositories.list', ids: {} }).then((r) => { if (here && r.ok) setRepositories(r.repositories ?? []); }, () => undefined);
+        return () => { here = false; };
+    }, [host, workspaceId, loadReleases]);
     const loadClaimants = useCallback(async () => {
         setClaimants('loading');
         const r = await host.act(workspaceId, { action: 'board.claimants', ids: {} });
         // A list Tynn will not show reads as nobody to assign, never a spinner that does not end.
         setClaimants(r.ok ? (r.claimants ?? []) : []);
     }, [host, workspaceId]);
-    // Where the board is up to (its read's cursor, then each applied answer's), the scope and state as of now.
+    // Where the board is up to (its read's cursor, then each applied answer's), and the state as of now.
     const cursorRef = useRef<string | null>(null);
-    const scopeRef = useRef(scope);
-    scopeRef.current = scope;
     const stateRef = useRef(state);
     stateRef.current = state;
     const [live, setLive] = useState<LiveState | undefined>(undefined);
+    /** Which board the one on screen is. */
+    const [shownKey, setShownKey] = useState(scopeKey(scope));
     const read = useCallback(async (at: BoardScope, refused: string | null = null, refusedRule: string | null = null, refusedOn: string | null = null) => {
         const r = await host.read(workspaceId, at);
+        // The chosen repository may be gone, and Tynn says no more than it does to somebody signed out: if all of them can be read, that was it.
+        // Any other failure says nothing of the repository.
+        if (!r.ok && r.state === 'signed-out' && at.repo !== undefined && scopeRef.current === at && (await host.read(workspaceId, without(at, 'repo', 'focus'))).ok) {
+            if (scopeRef.current !== at) return;
+            // The release may be taken out at the same moment (its list came): only the repository goes here.
+            setScope((s) => (s.repo === at.repo ? without(s, 'repo', 'focus') : s));
+            setGone('That repository is no longer in this project. The board shows all repositories.');
+            return;
+        }
+        // Another board was asked for while this one was on its way: it is not drawn over that one.
+        if (`${scopeKey(at)} ${at.focus ?? ''}` !== `${scopeKey(scopeRef.current)} ${scopeRef.current.focus ?? ''}`) return;
+        setShownKey(scopeKey(at));
         if (r.ok) cursorRef.current = r.view.cursor;
         if (r.ok) setState({ state: 'ready', view: r.view, refused, refusedRule, refusedOn, detail: r.detail ?? null, detailRefused: r.detailRefused ?? null });
         else setState(r.state === 'not-linked' ? { state: 'not-linked' } : r.state === 'signed-out' ? { state: 'signed-out', reason: r.reason } : { state: 'error', reason: r.reason });
     }, [host, workspaceId]);
     useEffect(() => { void read(scope); }, [read, scope]);
-    const changeScope = (next: BoardScope) => { setOp(null); setScope(next); };
+    const changeScope = (next: BoardScope) => { setOp(null); setGone(null); setScope(next); };
     // LIVE: every ring is a doorbell — ask what changed since the cursor, apply only that. Never the whole board.
     useEffect(() => {
         const { watch, changes } = host;
@@ -765,8 +909,8 @@ export function TynnBoardTab({ workspaceId, host }: { workspaceId: string; host:
             return;
         }
         if (r.ok) { wasSaved(input); gone?.(); }
-        // A release made or changed: the pickers read the list again (only if a form ever asked for it).
-        if (r.ok && input.action.startsWith('release.') && releasesRef.current !== null) void loadReleases(true);
+        // A release made or changed: the pickers read the list again.
+        if (r.ok && input.action.startsWith('release.')) void loadReleases();
         // A deleted Slice is gone: its panel closes and the board is read without it (the scope's own read), never asked for.
         if (r.ok && input.action === 'slice.delete' && scopeRef.current.focus !== undefined) {
             setScope(without(scopeRef.current, 'focus'));
@@ -783,13 +927,19 @@ export function TynnBoardTab({ workspaceId, host }: { workspaceId: string; host:
             scope={scope}
             onScope={changeScope}
             onAction={(input) => { void act(input); }}
-            onRefresh={() => { void read(scope); }}
+            onRefresh={() => Promise.all([read(scope), loadReleases()])}
             onRetry={lastInput ? () => { void act(lastInput); } : undefined}
             claimants={claimants}
             onLoadClaimants={() => { void loadClaimants(); }}
             live={live}
             releases={releases}
+            releasesUnread={releasesUnread}
             onLoadReleases={() => { void loadReleases(); }}
+            repositories={repositories}
+            shipped={shipped}
+            onShipped={setShipped}
+            reading={shownKey !== scopeKey(scope)}
+            gone={gone}
         />
     );
 }

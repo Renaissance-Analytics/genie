@@ -56,7 +56,7 @@ $Rows = @(
     'deps', 'electron-binary', 'file-questions',
     'unit-build', 'unit',
     'build', 'seed', 'no-pty', 'smoke', 'layout', 'app-stopped',
-    'local-door-break', 'local-door', 'host-late-ready', 'files-watch', 'chat-drafts', 'gapp-open', 'artboard', 'ui-lag', 'plan-popover', 'dashboard-table', 'dashboard-still', 'pinned', 'deck-card', 'toolchain-remove', 'toolchain-cli-found', 'toolchain-offers', 'dashboard-notices', 'compliance-journey', 'compliance-page', 'chat-long-lines', 'chat-end', 'chat-mail', 'chat-activity', 'ftq-survives-restart',
+    'local-door-break', 'local-door', 'host-late-ready', 'files-watch', 'chat-drafts', 'gapp-open', 'artboard', 'ui-lag', 'plan-popover', 'dashboard-table', 'dashboard-still', 'pinned', 'deck-card', 'toolchain-remove', 'toolchain-cli-found', 'toolchain-offers', 'dashboard-notices', 'compliance-journey', 'compliance-page', 'chat-long-lines', 'chat-end', 'chat-mail', 'tynn-board', 'chat-activity', 'ftq-survives-restart',
     'trust-step', 'site-open-in-your-browser', 'accounts-popover', 'claude-accounts', 'codex-accounts', 'signed-out-says-so', 'account-cards-stay', 'usage-on-switch', 'limit-hold', 'account-switch-truth', 'title-bar-calm', 'panel-notices', 'sound-picker', 'sound-cues', 'esc-unsend', 'question-maximize', 'question-window-fills', 'file-at-line', 'kept-files', 'repo-files-foot', 'app-mcp', 'lived-in-pages', 'question-note-images', 'question-draft-kept', 'spawn-host', 'safe-mode', 'hang', 'renderer-crash', 'rebuilt-machine', 'cli-drain', 'move-workspace',
     'finished-call', 'agent-narrow', 'narrow-window', 'narrow-words', 'notices-narrow', 'notices-letters', 'approval-buttons', 'approval-request', 'dashboard-badge', 'own-errors', 'claude-tools', 'council-change', 'take-over-tynn', 'computer-load', 'tynn-tab',
     'package', 'sign-plan', 'packed-tree', 'update-metadata', 'package-fuse', 'packaged-launcher',
@@ -483,6 +483,7 @@ function Row-compliance-page { Need-Build; Need-TestMachine; Run 'compliance-pag
 # Tynn issue #784: a long message (a person's and an agent's) is never drawn outside the chat pane; code scrolls inside.
 function Row-chat-long-lines { Need-Build; Need-TestMachine; Run 'chat-long-lines-cdp' { node scripts/chat-long-lines-cdp.mjs } }
 function Row-chat-end { Need-Build; Need-TestMachine; Run 'chat-end-cdp' { node scripts/chat-end-cdp.mjs } }
+function Row-tynn-board { Need-Build; Need-TestMachine; Run 'tynn-board' { node scripts/ci/counted-row.mjs tynn-board node scripts/tynn-board-cdp.mjs (Join-Path $Out 'tynn-board') } }
 function Row-chat-mail { Need-Build; Need-TestMachine; Run 'chat-mail-cdp' { node scripts/chat-mail-cdp.mjs } }
 function Row-chat-activity { Need-Build; Need-TestMachine; Run 'chat-activity-cdp' { node scripts/chat-activity-cdp.mjs } }
 function Row-php-live-shots { Need-Build; Need-TestMachine; Run 'php-live-shots-cdp' { node scripts/php-live-shots-cdp.mjs } }
@@ -951,6 +952,7 @@ function Ceiling([string]$name) {
         'chat-long-lines' { return 480 }
         'chat-end' { return 480 }
         'chat-mail' { return 540 }
+        'tynn-board' { return 840 }
         'chat-activity' { return 900 }
         'compliance-journey' { return 540 }
         'compliance-page' { return 540 }

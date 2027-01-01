@@ -242,3 +242,6 @@ nav,
 /* WHAT A BUTTON WAITS FOR HAS A LINE OF ITS OWN IN ITS ROW (Tynn #1285, HostButton.tsx): a row that does not wrap does so while it is said, and in a grid it goes from side to side. */
 :has(> [data-held-own-line]) { flex-wrap: wrap; }
 [data-held-own-line] { grid-column: 1 / -1; }
+
+/* What was typed stands inside the words of a hit (Tynn #1815): Autocomplete marks it with an element of its own, which its row would set apart in a column. */
+[role='listbox'] > button[role='option']:has(> span.font-semibold:only-child) { display: block; }
