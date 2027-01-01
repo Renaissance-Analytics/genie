@@ -10,6 +10,7 @@
  *   S3 the keyboard scrolls a column, and a card that gets the focus comes into view               S4 a column keeps its place when a Slice is opened and closed beside it, and when the board is read again
  *   S5 sideways the row still goes from column to column                                           P1 a repository and a release are chosen, together, and undone
  *   P4 nothing in the bar and no column moves when a release is chosen                                P5 a release shipped long ago says why its board is empty
+ *   P7 and moves no column    H1 the Home offers the same releases in the same order
  *   F1 at 480 the keyboard goes into the opened Slice, and at both widths back to its card when it is closed
  *   P2 the release picker is searched, leaves shipped ones out and includes them when asked         P3 both are there after another page of the tab, and after Genie's window is loaded anew
  */
@@ -32,12 +33,17 @@ const check = (ok, name, detail = '') => { console.log(`### tynn-board ${name}=$
 // ── What is in its Tynn ──
 const REPOS = ['storefront', 'supplier-price-import', 'print-queue', 'order-mails-and-letters-to-returning-customers'].map((name, i) => ({ id: `repo-${i + 1}`, name: `riverside-print-works/${name}` }));
 const PLANS = ['Returning customers and the spring catalogue', 'Order history on a phone', 'Paper samples by post', 'Prices of every supplier are read overnight, and an import that was cut off goes on where it stopped', 'Pick up at the workshop', 'Gift vouchers', 'Invoices for companies', 'A print looked at before it is paid'];
-const release = (id, number, title, status, kind = 'roadmap') => ({ id, number, title, status, release_kind: kind, colour: kind === 'hotfix' ? 'red' : 'blue' });
+/** An id as Tynn gives it begins with the time it was made: here one release a week. */
+const madeIn = (week) => { let ms = Date.UTC(2026, 0, 5) + week * 7 * 86_400_000, time = ''; for (let i = 0; i < 10; i++) { time = '0123456789abcdefghjkmnpqrstvwxyz'[ms % 32] + time; ms = Math.floor(ms / 32); } return `${time}0000000000000${String(week).padStart(3, '0')}`; };
+const release = (week, number, title, status, kind = 'roadmap') => ({ id: madeIn(week), number, title, status, release_kind: kind, colour: kind === 'hotfix' ? 'red' : 'blue', released_at: status === 'released' ? new Date(Date.UTC(2026, 0, 5) + (week * 7 + 5) * 86_400_000).toISOString() : null });
 const RELEASES = [
-    ...Array.from({ length: 18 }, (_, i) => release(`out-${i + 1}`, `2026.${i + 1}`, ['The checkout keeps what was typed', 'Mails say when an order is ready', 'The first catalogue'][i % 3], 'released')),
-    ...PLANS.map((title, i) => release(`plan-${i + 1}`, `2027.${i + 1}`, title, i === 0 ? 'active' : i === 1 ? 'review' : 'accepted')),
-    release('hot-1', '2026.18.1', 'The total in the mail is not the one on the checkout page', 'active', 'hotfix'),
+    ...Array.from({ length: 18 }, (_, i) => release(i + 1, `2026.${i + 1}`, ['The checkout keeps what was typed', 'Mails say when an order is ready', 'The first catalogue'][i % 3], 'released')),
+    ...PLANS.map((title, i) => release(i + 21, `2027.${i + 1}`, title, i === 0 ? 'active' : i === 1 ? 'review' : 'accepted')),
+    release(20, '2026.18.1', 'The total in the mail is not the one on the checkout page', 'active', 'hotfix'),
 ];
+// Tynn sends them by a counter that every repository has of its own, and the hotfixes too: so the list is not in the order of time.
+const SENT = [...RELEASES.filter((r) => r.release_kind === 'hotfix'), ...RELEASES.filter((r, i) => r.release_kind !== 'hotfix' && i % 3 === 0), ...RELEASES.filter((r, i) => r.release_kind !== 'hotfix' && i % 3 !== 0)];
+const LAST_OUT = RELEASES[17].id, PHONE = RELEASES[19].id;
 const OF = { proposed: 112, ready: 14, running: 4, awaiting_review: 6, blocked: 2, accepted: 9 };
 const WORDS = ['The basket says when the discount begins', 'Supplier prices are read again when an import was cut off in its middle', 'A print of the order for the workshop', 'Search of the catalogue finds two words', 'The address is kept for the next order', 'Say on the order page when the workshop is closed', 'A refund goes back to the card it was paid with'];
 const LABEL = { proposed: 'Proposed', ready: 'Ready', running: 'Running', awaiting_review: 'Awaiting review', blocked: 'Blocked', accepted: 'Accepted' };
@@ -66,7 +72,7 @@ function tynn(path, query) {
     const one = /^[/]repos[/]([^/]+)[/]board$/.exec(path), slice = /^[/]slices[/](s-[0-9]+)$/.exec(path);
     if (path === '/board') return board(null, query);
     if (one) return board(one[1], query);
-    if (path === '/releases') { const from = query.get('cursor') === 'two' ? 20 : 0; return { ok: true, type: 'release.list', version: '1', meta: { count: 20 }, data: RELEASES.slice(from, from + 20), ...(from === 0 ? { paging: { next: 'two' } } : {}) }; }
+    if (path === '/releases') { const from = query.get('cursor') === 'two' ? 20 : 0; return { ok: true, type: 'release.list', version: '1', meta: { count: 20 }, data: SENT.slice(from, from + 20), ...(from === 0 ? { paging: { next: 'two' } } : {}) }; }
     if (path === '/home' && query.get('section') === 'details') return { project_id: PROJECT, section: 'details', dashboard: null, details: { can_edit: false, identity: {}, repositories: REPOS.map((r) => ({ id: r.id, url: `https://github.com/${r.name}` })) } };
     if (slice) { const c = CARDS.find((x) => x.id === slice[1]); return { schema: 'slice.v1', slice: { ...c, description: 'Seen in the shop this week.', acceptance_criteria: ['The person sees it without asking'], tasks: [], runs: [], evidence: [], history: [], revision: 1, release_id: c.release.id } }; }
     return undefined;
@@ -234,7 +240,7 @@ try {
         check(fits.length === 0, `P0-${at}-everything-in-the-bar-is-whole`, fits);
         await press('[data-release-picker] input');
         const plain = await options();
-        check(plain.length === 10 && plain[0] === 'All releases' && plain[1].startsWith('Hotfix v2026.18.1 — ') && !plain.some((o) => /^v2026[.]/.test(o)), `P2a-${at}-open-and-shipped-ones-are-left-out`, plain);
+        check(plain.length === 10 && plain[0] === 'All releases' && plain[1].startsWith('Hotfix v2026.18.1 — ') && plain.slice(2).every((o, i) => o.startsWith(`v2027.${8 - i} `)) && !plain.some((o) => /^v2026[.]/.test(o)), `P2a-${at}-open-and-shipped-ones-are-left-out`, plain);
         await both(`${at}-release-list`);
         await press('[data-release-picker] input');
         await write('phone');
@@ -250,16 +256,23 @@ try {
         await press('[data-tynn-lens="all"]');
         check((await bar()).release === 'All releases', `P2d-${at}-left-without-choosing-it-is-as-it-was`, await bar());
         await press('[data-include-shipped] label, [data-include-shipped] [role="checkbox"]');
+        // Proposed as most people have it, a narrow strip, before a release is chosen that has nothing on the board.
+        if (await has('[data-tynn-proposed-toggle][aria-expanded="true"]')) await press('[data-tynn-proposed-toggle]');
+        await page(() => { document.activeElement?.blur(); return true; });
+        await sleep(400);
+        const strip = await places();
         await press('[data-release-picker] input');
         const all = await options();
-        check(all.length === 28 && all[10].startsWith('v2026.18 ') && all[27].startsWith('v2026.1 '), `P2e-${at}-include-shipped-adds-them-the-newest-first`, `${all.length}: ${all.slice(9).join(' | ')}`);
+        check(all.length === 28 && all.slice(10).every((o, i) => o.startsWith(`v2026.${18 - i} `)), `P2e-${at}-include-shipped-adds-them-the-last-one-out-first`, `${all.length}: ${all.slice(9).join(' | ')}`);
         await both(`${at}-release-list-with-shipped`);
         // A release shipped long ago: Tynn has nothing of it on the board any more, and the board says why.
         await press('[role="listbox"] [role="option"]', all[10]);
-        await until(() => read.at(-1) === 'all out-18', 10_000, 100);
+        await until(() => read.at(-1) === `all ${LAST_OUT}`, 10_000, 100);
         await sleep(400);
+        const emptied = await places(), went = Object.keys({ ...strip, ...emptied }).filter((k) => strip[k] !== emptied[k]);
+        check(Object.keys(strip).length > 14 && went.length === 0, `P7-${at}-a-release-that-empties-the-board-moves-no-column`, { moved: went.map((k) => [k, strip[k], emptied[k]]), of: Object.keys(strip).length });
         const long = await page(() => ({ cards: document.querySelectorAll('[data-tynn-card]').length, head: document.querySelector('[data-tynn-column="accepted"] h3')?.innerText.split(/[^!-~]+/).join(' '), empty: document.querySelector('[data-tynn-empty="accepted"]')?.textContent ?? null }));
-        check(read.at(-1) === 'all out-18' && long.cards === 0 && /last 14 days/.test(long.head) && long.empty === 'No Slice was accepted in the last 14 days', `P5-${at}-a-shipped-release-says-why-it-is-empty`, long);
+        check(read.at(-1) === `all ${LAST_OUT}` && long.cards === 0 && /last 14 days/.test(long.head) && long.empty === 'No Slice of this release was accepted in the last 14 days', `P5-${at}-a-shipped-release-says-why-it-is-empty`, long);
         await page(() => { const r = document.querySelector('[data-tynn-lanes]'); r.scrollLeft = r.scrollWidth; return true; });
         await both(`${at}-shipped-release`);
         await page(() => { document.querySelector('[data-tynn-lanes]').scrollLeft = 0; return true; });
@@ -279,16 +292,16 @@ try {
             await press(`[data-tynn-repo-pick="${repo}"]`);
             await until(() => read.at(-1) === `${repo} every`, 10_000, 100);
             const stood = await settled();
-            await pick('v2027.2 — Order history on a phone', `${repo} plan-2`);
+            await pick('v2027.2 — Order history on a phone', `${repo} ${PHONE}`);
             const stand = await settled(), moved = Object.keys({ ...stood, ...stand }).filter((k) => stood[k] !== stand[k]), tall = await page(() => Math.round(document.querySelector('[data-tynn-bar]').getBoundingClientRect().height));
             check(Object.keys(stood).length > 15 && moved.length === 0, `P4-${at}-${repo}-nothing-moves-when-a-release-is-chosen`, { bar: tall, moved: moved.map((k) => [k, stood[k], stand[k]]), of: Object.keys(stood).length });
             if (repo === 'all') await pick('All releases', 'all every');
         }
-        const wanted = CARDS.filter((c) => c.repo === 'repo-2' && c.release.id === 'plan-2' && c.state !== 'proposed').length;
-        await until(async () => read.at(-1) === 'repo-2 plan-2' && (await has('[data-tynn-lanes]')), 10_000, 100);
+        const wanted = CARDS.filter((c) => c.repo === 'repo-2' && c.release.id === PHONE && c.state !== 'proposed').length;
+        await until(async () => read.at(-1) === `repo-2 ${PHONE}` && (await has('[data-tynn-lanes]')), 10_000, 100);
         await sleep(500);
         const chosen = await bar();
-        check(read.at(-1) === 'repo-2 plan-2' && chosen.repo === 'supplier-price-import' && chosen.release === 'v2027.2 — Order history on a phone' && chosen.cards >= wanted, `P1-${at}-both-together`, { read: read.at(-1), ...chosen, wanted });
+        check(read.at(-1) === `repo-2 ${PHONE}` && chosen.repo === 'supplier-price-import' && chosen.release === 'v2027.2 — Order history on a phone' && chosen.cards >= wanted, `P1-${at}-both-together`, { read: read.at(-1), ...chosen, wanted });
         await both(`${at}-both-chosen`);
         await press('[data-tynn-section="issues"]');
         await sleep(500);
@@ -307,13 +320,15 @@ try {
         await press('[data-tynn-repo-pick="all"]');
         await until(() => read.at(-1) === 'all every', 10_000, 100);
         check(read.at(-1) === 'all every' && (await bar()).release === 'All releases', `P1b-${at}-each-undone`, { read: read.at(-1), ...(await bar()) });
-        await press('[data-include-shipped] label, [data-include-shipped] [role="checkbox"]');
         // The Home of the tab has the same picker.
         await press('[data-tynn-section="home"]');
         await there('[data-home-release] [data-release-picker]');
         await press('[data-home-release] [data-release-picker] input');
+        const home = await until(async () => { const o = await options(); return o.join() === all.slice(1).join() ? o : null; }, 10_000, 100) || (await options());
+        check(home.join() === all.slice(1).join(), `H1-${at}-the-Home-offers-the-same-in-the-same-order`, home);
         await both(`${at}-home`);
         await key('Escape', 27);
+        await press('[data-include-shipped] label, [data-include-shipped] [role="checkbox"]');
         await press('[data-tynn-section="board"]');
         await there('[data-tynn-lanes]');
     }

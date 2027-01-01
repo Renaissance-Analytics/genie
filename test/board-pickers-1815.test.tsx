@@ -22,14 +22,14 @@ afterEach(close);
 
 const REPOS = [{ id: 'repo1', name: 'riverside/storefront' }, { id: 'repo2', name: 'riverside/price-import-for-every-supplier' }];
 const RELEASES = [
-    { id: 'older', number: '0.2.0', title: 'A page with the address', status: 'released', kind: 'roadmap' as const },
+    { id: 'first', number: '0.2.0', title: 'A page with the address', status: 'released', kind: 'roadmap' as const },
     { id: 'old', number: '0.3.0', title: 'The first shop', status: 'released', kind: 'roadmap' as const },
     { id: 'r1', number: '0.4.0', title: 'Returning customers', status: 'active', kind: 'roadmap' as const },
     { id: 'r2', number: '0.5.0', title: 'Order history on a phone', status: 'accepted', kind: 'roadmap' as const },
     { id: 'r9', number: '0.4.1', title: 'The wrong total', status: 'review', kind: 'hotfix' as const },
     { id: 'idea', number: '0.9.0', title: 'Somebody had an idea', status: 'draft', kind: 'roadmap' as const },
 ];
-const LABEL = { older: 'v0.2.0 — A page with the address', old: 'v0.3.0 — The first shop', r1: 'v0.4.0 — Returning customers', r2: 'v0.5.0 — Order history on a phone', r9: 'Hotfix v0.4.1 — The wrong total' };
+const LABEL = { first: 'v0.2.0 — A page with the address', old: 'v0.3.0 — The first shop', r1: 'v0.4.0 — Returning customers', r2: 'v0.5.0 — Order history on a phone', r9: 'Hotfix v0.4.1 — The wrong total' };
 const CARDS = [card('a', 'ready'), card('b', 'running')];
 
 interface World { refused?: string; scopes: BoardScope[]; asked: BoardActionInput[]; host: TynnBoardHost; releases: typeof RELEASES; hold: Array<() => void> | null; gone: string | null; broken: string | null }
@@ -112,7 +112,7 @@ describe('the release', () => {
         expect(offered()).toEqual([]);
         const asked = w.asked.filter((a) => a.action === 'releases.list').length;
         again(); await settle();
-        expect(offered()).toEqual(['All releases', LABEL.r9, LABEL.r1, LABEL.r2]);
+        expect(offered()).toEqual(['All releases', LABEL.r9, LABEL.r2, LABEL.r1]);
         expect(document.activeElement).toBe(field());
         expect(w.asked.filter((a) => a.action === 'releases.list')).toHaveLength(asked + 1);
     });
@@ -125,14 +125,14 @@ describe('the release', () => {
         key('Escape'); await settle();
         expect(offered()).toEqual([]);
         act(() => field().click()); await settle();
-        expect(offered()).toEqual(['All releases', LABEL.r9, LABEL.r1, LABEL.r2]);
+        expect(offered()).toEqual(['All releases', LABEL.r9, LABEL.r2, LABEL.r1]);
     });
 
     it('all of them first, hotfixes before the roadmap, no shipped one and no draft; the field says all while none is chosen', async () => {
         await open(world());
         expect(field().value).toBe('All releases');
         await enter();
-        expect(offered()).toEqual(['All releases', LABEL.r9, LABEL.r1, LABEL.r2]);
+        expect(offered()).toEqual(['All releases', LABEL.r9, LABEL.r2, LABEL.r1]);
     });
 
     it('a list that cannot be read is said beside the picker, with the reason; the next time it is opened it is read again', async () => {
@@ -142,12 +142,12 @@ describe('the release', () => {
         delete w.refused;
         await enter();
         expect($('[data-releases-unread]')).toBeNull();
-        expect(offered()).toEqual(['All releases', LABEL.r9, LABEL.r1, LABEL.r2]);
+        expect(offered()).toEqual(['All releases', LABEL.r9, LABEL.r2, LABEL.r1]);
     });
 
     it('"Include shipped" adds the shipped ones at once, the newest first', async () => {
         await open(world()); await include(); await enter();
-        expect(offered()).toEqual(['All releases', LABEL.r9, LABEL.r1, LABEL.r2, LABEL.old, LABEL.older]);
+        expect(offered()).toEqual(['All releases', LABEL.r9, LABEL.r2, LABEL.r1, LABEL.old, LABEL.first]);
     });
 
     it('typing part of a number or of a title narrows the list, and a search with no hit says so', async () => {
@@ -349,8 +349,6 @@ describe('where the lists come from', () => {
 });
 
 describe('the Home has the same picker', () => {
-    // Tynn does not say on its Home which release is a hotfix.
-    const HOME_R9 = 'v0.4.1 — The wrong total';
     const home = (release: string) => parseHome({ project_id: 'p1', section: 'dashboard', details: null, dashboard: {
         range: 30, metrics: {}, taskBreakdown: {}, sliceStates: {}, sparkline: [], charts: {}, releaseComparison: [], attention: [], recentActivity: [],
         availableReleases: [...RELEASES].reverse(),
@@ -361,13 +359,13 @@ describe('the Home has the same picker', () => {
         const open = async () => { act(() => root.render(<TynnHomeTab workspaceId="ws1" host={{ ...world().host, page: async (_ws, _page, q) => { asked.push(q as TynnPageQuery); return { ok: true, page: 'home', view: home('r1') }; } }} />)); await settle(); };
         await open();
         expect(field().value).toBe(LABEL.r1);
-        await enter(); expect(offered()).toEqual([LABEL.r1, HOME_R9, LABEL.r2]);
+        await enter(); expect(offered()).toEqual([LABEL.r9, LABEL.r2, LABEL.r1]);
         act(() => field().blur());
         await include(); await pickRelease(LABEL.old);
         expect(asked.at(-1)).toEqual({ section: 'dashboard', range: '30', release: 'old' });
         // Kept with the board's: it is the same wish.
         close(); fresh(); await open(); await enter();
-        expect(offered().slice(-2)).toEqual([LABEL.old, LABEL.older]);
+        expect(offered().slice(-2)).toEqual([LABEL.old, LABEL.first]);
         act(() => field().blur());
         close(); fresh(); await openBoard(world()); await enter();
         expect(offered()).toContain(LABEL.old);
