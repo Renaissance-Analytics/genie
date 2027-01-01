@@ -14,6 +14,8 @@ export interface FolderTerminal {
 
 export interface TerminalName {
     readonly name: string;
+    /** In a row of tabs: the program, with its number where another of them runs the same. */
+    readonly short: string;
     /** On hover: the whole path, the program and the id. */
     readonly title: string;
 }
@@ -35,7 +37,7 @@ export function terminalNames(terminals: readonly FolderTerminal[], root: string
         while (n < one.parts.length && elsewhere.some((o) => end(o.parts, n) === end(one.parts, n))) n += 1;
         const number = one.t.number ?? 1, alike = here.filter((o) => o.program === one.program).length > 1;
         const name = `${end(one.parts, n) || one.path}${here.length > 1 ? ` · ${one.program}` : ''}${alike && number > 1 ? ` ${number}` : ''}`;
-        return [one.t.id, { name, title: `${one.t.folder ?? 'Started in the workspace’s folder'} · ${one.program} (pid ${one.t.pid}) · ${one.t.id}` }];
+        return [one.t.id, { name, short: one.program, title: `${one.t.folder ?? 'Started in the workspace’s folder'} · ${one.program} (pid ${one.t.pid}) · ${one.t.id}` }];
     }));
 }
 

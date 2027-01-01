@@ -469,7 +469,7 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
     }, [terminals, workspace.id, terminalMembership]);
     // The head of a terminal in a tab of one's own says its folder (Tynn #1723).
     const inTab = onScreen.startsWith('tab:') ? JSON.parse(terminalMembership) as string[] : [];
-    const folders = useTerminalFolders(terminals, workspace.id, inTab.length > 0, inTab.reduce((n, id) => n + terminalOutput(state, id).end, 0));
+    const folders = useTerminalFolders(terminals, workspace.id, inTab.join(' '), inTab.reduce((n, id) => n + terminalOutput(state, id).end, 0));
     // A host from before the numbers does not say the folders either: the head stays as it was.
     const olderHost = Object.values(folders).some((place) => place.number === undefined);
     const inTabNames = terminalNames([...state.terminals, ...(state.hidden ?? [])].filter((t) => inTab.includes(t.id)).map((t) => ({ id: t.id, shell: t.shell, pid: t.pid, ...folders[t.id] })), workspace.path);
