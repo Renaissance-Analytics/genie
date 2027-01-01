@@ -350,6 +350,17 @@ export class WorkspaceMoves {
             await this.#finish(run, old);
             return;
         }
+        // Files in the old folder after a rename began: put there since, or the workspace itself. Only the step tells.
+        if (method === 'rename' && step !== 'stopping') {
+            const renamed = step === 'fixing' || step === 'switched';
+            if (fresh === 'files') {
+                if (renamed && ws.asleep) { await this.#finish(run, old); return; }
+                run.log('waits: both folders hold files');
+                this.#cutIs(workspaceId, { ...this.#cutOf(record), what: 'both' });
+                return;
+            }
+            if (renamed) { missing(target); return; }
+        }
         if (method === 'copy' && (step === 'fixing' || step === 'switched') && fresh === 'files') {
             if (old === 'unseen' || old === 'empty') { missing(source); return; }
             // Every file had been copied and checked. The original is gone by the person's own hand: then this is all there is.
@@ -389,8 +400,8 @@ export class WorkspaceMoves {
     /** It runs where it was. `why`: a copy that was whole was not used. */
     async #settle(run: Run, fresh: Seen, why?: string): Promise<MoveStatus> {
         const p = this.#ports, { workspaceId, source, target, method } = run;
-        // What was already made to name the new folder names the old one again.
-        if (run.cutOff?.step === 'back' && p.disk.scan) {
+        // What was already made to name the new folder names the old one again: a worktree outside the workspace would go on in the copy.
+        if (['fixing', 'switched', 'back'].includes(run.cutOff?.step ?? '') && p.disk.scan) {
             try { run.note(...(await p.fixups.apply({ workspaceId, source: target, target: source, manifest: await p.disk.scan(source), method })).notes); } catch (error) { run.trouble(`Some paths may still name ${target}: ${reasonOf(error)}.`); }
         }
         await this.#resume(run, source);
@@ -785,8 +796,9 @@ export class WorkspaceMoves {
         await this.#resume(run, target);
         await this.#startAgain(run);
 
-        // 5. Only now, the original to the trash (a rename left nothing behind).
+        // 5. Only now, the original to the trash (a rename left nothing behind; what was written there since is not Genie's to put away).
         let trashedTo: string | null = null;
+        if (method === 'rename' && old === 'files') run.trouble(`There are files at ${source} again: something wrote them after the folder was moved. Look at them, and delete them yourself when you do not need them.`);
         if (method === 'copy' && (old === 'files' || old === 'unseen')) {
             run.set({ phase: 'trashing' });
             const same: Same = old === 'unseen' ? { ok: false, reason: 'Genie cannot see it now.' }

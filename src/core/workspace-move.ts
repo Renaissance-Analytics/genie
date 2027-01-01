@@ -334,11 +334,12 @@ export interface MoveSize { readonly files: number; readonly bytes: number; read
  * A move that was cut off and waits for the person (Tynn #1778):
  *  - `copy-left`: the workspace runs where it was, and a copy that was not used is left;
  *  - `waits`: Genie is in safe mode, where nothing goes on by itself;
- *  - `missing`: a folder it needs cannot be seen, most often because its disk is not connected.
+ *  - `missing`: a folder it needs cannot be seen, most often because its disk is not connected;
+ *  - `both`: it was renamed, and both folders hold files: which of them is the workspace only the person can say.
  */
 export interface CutMove {
     readonly workspaceId: string; readonly source: string; readonly target: string; readonly at: number;
-    readonly what: 'copy-left' | 'waits' | 'missing';
+    readonly what: 'copy-left' | 'waits' | 'missing' | 'both';
     /** What the copy holds; `null` = not counted yet, or it could not be read. */
     readonly left: MoveSize | null;
     /** Why a copy that was whole was not used, and what did not start again: whole sentences. */
@@ -370,10 +371,14 @@ export function cutMoveItem(cut: CutMove, name: string): DeckItem {
         const why = cut.refused ? `${cut.refused} ${name} was on its way from ${source} to ${target}.` : `Genie stopped while it moved ${name} from ${source} to ${target}. It is in safe mode, so it does not go on by itself, and ${name} sleeps until then.`;
         return { ...head, title: `Workspace move not finished: ${name}`, why, detail: `${why} Where every file is in the new folder, going on finishes the move. Otherwise ${name} runs from ${source}, as before.`, answer: answer(option('go', 'Go on with it')) };
     }
+    if (cut.what === 'both') {
+        const why = said([cut.refused, `Genie stopped while it moved ${name}, and now there are files in both folders: ${source} and ${target}. It cannot tell which one is ${name}.`]);
+        return { ...head, title: `Workspace move not finished: ${name}`, why, detail: `${why} Move the files that do not belong to it out of the way, then press Look again. "Forget this move" changes no file.`, answer: answer(option('look', 'Look again'), option('leave', 'Forget this move')) };
+    }
     if (cut.what === 'missing') {
         const gone = cut.missing ?? [], back = 'connect it: Genie goes on by itself then, or when you press Look again.';
         const why = said([cut.refused, gone.length > 1 ? `Genie cannot find ${name}: neither ${gone.join(' nor ')} is there. If a disk is not connected, ${back}` : `Genie cannot find ${gone.join()}. If its disk is not connected, ${back}`, cut.runs ? `${name} runs from ${source} meanwhile.` : undefined, ...(cut.notes ?? [])]);
-        return { ...head, title: `Workspace move waits for a disk: ${name}`, why, detail: `${why} "Forget this move" changes no file.`, answer: answer(option('look', 'Look again'), option('leave', 'Forget this move')) };
+        return { ...head, title: `Workspace move waits for a disk: ${name}`, why, detail: `${why} "Forget this move" changes no file${gone.includes(target) ? '' : `: what was copied to ${target} stays there`}.`, answer: answer(option('look', 'Look again'), option('leave', 'Forget this move')) };
     }
     const why = said([cut.refused, cut.why && `${cut.why} So Genie did not switch to the new folder.`, `${name} runs from ${source}, as before. ${cut.why ? 'The copy' : 'An unfinished copy'} is at ${target}${sizeWords(cut.left)}.`, ...(cut.notes ?? [])]);
     return {
