@@ -381,7 +381,8 @@ function CardView({ card, scope, readOnly, onScope, onAction, claim, refusal = n
             className={`flex flex-col gap-1 rounded-md border bg-[var(--bg-1)] px-2.5 py-2 text-[12px] shadow-sm transition-colors ${selected ? 'border-[var(--accent)] ring-1 ring-[var(--accent)]' : 'border-[var(--border-1)] hover:border-[var(--fg-4)]'}`}>
             {/* THE NUMBER ON ITS OWN LINE (Tynn #676): beside the title it never shrank, so the title wrapped every word or two. */}
             {card.number !== null ? <span data-tynn-card-label="" title={card.number} className="truncate font-mono text-[11px] text-[var(--fg-3)]">{card.number}</span> : null}
-            <Button variant="ghost" size="xs" type="button" data-tynn-open={card.id} title={card.title} onClick={() => onScope({ ...scope, focus: `slice:${card.id}` })} labelClassName="contents" className="h-auto min-w-0 justify-start rounded-none p-0 text-left text-[12px] font-medium text-[var(--fg-1)] hover:bg-transparent hover:underline">
+            {/* `transition-colors`: a Button's own transition also takes the time it is seen in, and a card is given the focus in the moment the board is shown again. */}
+            <Button variant="ghost" size="xs" type="button" data-tynn-open={card.id} title={card.title} onClick={() => onScope({ ...scope, focus: `slice:${card.id}` })} labelClassName="contents" className="h-auto min-w-0 justify-start rounded-none p-0 transition-colors text-left text-[12px] font-medium text-[var(--fg-1)] hover:bg-transparent hover:underline">
                 <span data-tynn-card-title={card.id} className="line-clamp-2 min-w-0 whitespace-normal break-words leading-snug">{card.title}</span>
             </Button>
             {meta ? (

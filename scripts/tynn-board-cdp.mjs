@@ -153,7 +153,7 @@ try {
     const bar = () => page(() => ({ repo: [...document.querySelectorAll('[data-tynn-repo-pick][aria-pressed="true"]')].map((b) => b.textContent.trim()).join(), release: document.querySelector('[data-release-picker] input')?.value ?? null, cards: document.querySelectorAll('[data-tynn-card]').length }));
     /** Where everything in the bar, and each column, stands. */
     const places = () => page(() => Object.fromEntries([...document.querySelectorAll('[data-tynn-bar] button, [data-tynn-bar] input, [data-tynn-lanes], [data-tynn-lanes] > [data-tynn-column]')].map((el, i) => {
-        const r = el.getBoundingClientRect(), name = el.hasAttribute('data-tynn-pull-next') ? 'next' : el.hasAttribute('data-tynn-lanes') ? 'columns' : el.getAttribute('data-tynn-column') ?? el.getAttribute('aria-label') ?? el.textContent.trim().slice(0, 24);
+        const r = el.getBoundingClientRect(), name = el.hasAttribute('data-tynn-pull-next') ? 'next' : el.hasAttribute('data-tynn-release-edit') ? 'edit' : el.hasAttribute('data-tynn-lanes') ? 'columns' : el.getAttribute('data-tynn-column') ?? el.getAttribute('aria-label') ?? el.textContent.trim().slice(0, 24);
         return [`${i} ${name}`, [r.left, r.top, r.width].map(Math.round).join()];
     })));
     const options = () => page(() => [...document.querySelectorAll('[role="listbox"] [role="option"]')].map((o) => o.textContent.trim()));
