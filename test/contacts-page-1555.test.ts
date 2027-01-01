@@ -277,15 +277,20 @@ describe('inviting', () => {
         expect(asked[0]![1]).toMatchObject({ role: 'service', whole: true, ask_each_visit: false, agents: [{ id: 'agent_1' }, { id: 'agent_2' }] });
         expect(asked[0]![1]).not.toHaveProperty('workspaces');
     });
-    it('a Client: only the agents that were picked, without the names of the workspaces they are in', async () => {
+    it('a Client: it asks for their whole workstation and says so, names only the agents that were picked, and none of the workspaces they are in', async () => {
         const { api, asked } = page(made);
-        await api.invite({ role: 'client', whole: false, workspaces: [], askEachVisit: false, agents: ['agent_2'] });
-        expect(asked[0]![1]).toEqual({ role: 'client', agents: [{ id: 'agent_2', name: 'docs-writer', workspace: null }] });
+        await api.invite({ role: 'client', whole: true, workspaces: [], askEachVisit: false, agents: ['agent_2'] });
+        expect(asked[0]![1]).toEqual({ role: 'client', whole: true, agents: [{ id: 'agent_2', name: 'docs-writer', workspace: null }] });
+    });
+    it('a Client who is asked for nothing could give nothing: that is not sent', async () => {
+        const { api, asked } = page(made);
+        expect(await api.invite({ role: 'client', whole: false, workspaces: [], askEachVisit: false, agents: [] })).toMatchObject({ ok: false });
+        expect(asked).toEqual([]);
     });
     it('a Client with no agent picked goes through, and says so', async () => {
         const { api, asked } = page(made);
-        expect(await api.invite({ role: 'client', whole: false, workspaces: [], askEachVisit: false, agents: [] })).toMatchObject({ ok: true });
-        expect(asked[0]![1]).toEqual({ role: 'client', agents: [] });
+        expect(await api.invite({ role: 'client', whole: true, workspaces: [], askEachVisit: false, agents: [] })).toMatchObject({ ok: true });
+        expect(asked[0]![1]).toEqual({ role: 'client', whole: true, agents: [] });
     });
     it('nothing chosen is not asked of Tynn', async () => {
         const { api, asked } = page(made);
@@ -294,9 +299,9 @@ describe('inviting', () => {
     });
     it('Tynn’s refusal is said in its words, and no link without one', async () => {
         const refused = page({ [`POST ${AT}`]: { status: 429, body: { error: 'too_many_invitations', message: 'This workstation has 20 open invitations. Withdraw one first.' } } });
-        expect(await refused.api.invite({ role: 'client', whole: false, workspaces: [], askEachVisit: false, agents: [] })).toEqual({ ok: false, reason: 'This workstation has 20 open invitations. Withdraw one first.' });
+        expect(await refused.api.invite({ role: 'client', whole: true, workspaces: [], askEachVisit: false, agents: [] })).toEqual({ ok: false, reason: 'This workstation has 20 open invitations. Withdraw one first.' });
         const half = page({ [`POST ${AT}`]: { status: 201, body: { invitation: invitation() } } });
-        expect(await half.api.invite({ role: 'client', whole: false, workspaces: [], askEachVisit: false, agents: [] })).toMatchObject({ ok: false });
+        expect(await half.api.invite({ role: 'client', whole: true, workspaces: [], askEachVisit: false, agents: [] })).toMatchObject({ ok: false });
     });
     it('is taken back', async () => {
         const { api, asked, changed } = page({ [`DELETE ${AT}/rel_9`]: { status: 200, body: { cut: true } } });
@@ -316,6 +321,17 @@ describe('an invitation somebody sent', () => {
         const { api, asked } = page({ [`POST ${AT}/open`]: { status: 200, body: { invitation: offer } } });
         expect(await api.open(`${HOST}/contacts/invitation#${TOKEN}`)).toEqual({ ok: true, offer: { person: 'Mara Lindqvist', workstation: 'Harbour PC', youBecome: 'client', theyBecome: 'service', on: 'yours', control: true, whole: true, workspaces: [], askEachVisit: false, agents: [{ id: 'agent_x', name: 'stock-keeper', workspace: null }], expiresAt: '2027-01-05T10:00:00Z' } });
         expect(asked).toEqual([[`POST ${AT}/open`, { token: TOKEN }]]);
+    });
+    it.each([
+        ['the address of the account', { email: 'mara@example.com' }, 'mara@example.com'], ['that nobody has confirmed it', { email: null }, null], ['nothing of it, as an older Tynn', {}, undefined],
+    ])('who invites: Tynn says %s, and these three are told apart', async (_name, more, email) => {
+        const said = await page({ [`POST ${AT}/open`]: { status: 200, body: { invitation: { ...offer, from: { ...offer.from, ...more } } } } }).api.open(TOKEN);
+        expect(said).toMatchObject({ ok: true });
+        expect((said as { offer: { email?: string | null } }).offer.email).toBe(email);
+        expect('email' in (said as { offer: object }).offer).toBe('email' in more);
+    });
+    it('an address that is none is not passed over: the offer is not shown', async () => {
+        for (const email of ['', 7, {}]) expect(await page({ [`POST ${AT}/open`]: { status: 200, body: { invitation: { ...offer, from: { ...offer.from, email } } } } }).api.open(TOKEN)).toMatchObject({ ok: false });
     });
     it('a right this Genie does not know is not passed over: the offer is not shown', async () => {
         for (const rights of [{ ...offer.rights, capability: 'everything' }, { ...offer.rights, on: 'elsewhere' }, null]) {
@@ -355,6 +371,35 @@ describe('an invitation somebody sent', () => {
         expect(await api.accept({ link: TOKEN, on: 'yours', whole: false, workspaces: [], askEachVisit: false, agents: [] })).toEqual({ ok: false, reason: 'Choose what they may use.' });
         expect(asked).toEqual([]);
     });
+    const yes = { link: TOKEN, on: 'yours' as const, whole: true, workspaces: [], askEachVisit: false, agents: [] };
+    it('accepted again while the first answer is on its way: Tynn is asked once, and both presses hear that it worked', async () => {
+        let tynn!: (said: Said) => void;
+        const { api, asked } = page({ [`POST ${AT}/accept`]: new Promise<Said>((answer) => { tynn = answer; }) });
+        const first = api.accept(yes), second = api.accept({ ...yes, link: `${HOST}/contacts/invitation#${TOKEN}` });
+        const other = await api.accept({ ...yes, whole: false, workspaces: ['shop'] }), no = await api.decline(TOKEN);
+        for (const said of [other, no]) expect(said).toEqual({ ok: false, reason: 'Your first answer to this invitation is still on its way. Wait for it, then look at your contacts.' });
+        tynn({ status: 201, body: {} });
+        expect(await Promise.all([first, second])).toEqual([{ ok: true }, { ok: true }]);
+        expect(asked.filter(([call]) => call.startsWith('POST'))).toHaveLength(1);
+    });
+    it('after an answer that was lost, a refusal says that the first one may have arrived', async () => {
+        const words = 'This invitation does not work. Ask the person who sent it for a new one.', gone: Said = { status: 404, body: { error: 'invitation_not_found', message: words } };
+        const answers: Record<string, Said> = { [`POST ${AT}/accept`]: 'no-answer' }, { api } = page(answers);
+        await api.accept(yes);
+        answers[`POST ${AT}/accept`] = gone;
+        expect(await api.accept(yes)).toEqual({ ok: false, reason: `${words} Your first answer may have arrived all the same: look at your contacts.` });
+        expect(await page({ [`POST ${AT}/accept`]: gone }).api.accept(yes), 'CONTROL').toEqual({ ok: false, reason: words });
+    });
+    it('that Tynn took it is said soon, also while the list of contacts is slow', async () => {
+        vi.useFakeTimers();
+        try {
+            const { api, refreshed } = page(accepted);
+            refreshed.mockImplementation(() => new Promise(() => {}));
+            const said = api.accept(yes);
+            await vi.advanceTimersByTimeAsync(5_000);
+            expect(await Promise.race([said, Promise.resolve('no answer yet')])).toEqual({ ok: true });
+        } finally { vi.useRealTimers(); }
+    });
     it('is declined', async () => {
         const { api, asked } = page(accepted);
         expect(await api.decline(TOKEN)).toEqual({ ok: true });
@@ -363,11 +408,11 @@ describe('an invitation somebody sent', () => {
 });
 
 describe('one relationship', () => {
-    it('is asked each time or not, and widened or narrowed, by what was pressed and nothing else', async () => {
+    it('is asked each time or not, by what was pressed and nothing else', async () => {
         const { api, asked, refreshed } = page({ [`PATCH ${AT}/rel_1`]: { status: 200, body: { relationship: relationship() } } });
         expect(await api.change('rel_1', { askEachVisit: true })).toEqual({ ok: true });
-        expect(await api.change('rel_1', { control: false })).toEqual({ ok: true });
-        expect(asked.map(([, body]) => body)).toEqual([{ ask_each_visit: true }, { capability: 'readonly' }]);
+        expect(await api.change('rel_1', { askEachVisit: false })).toEqual({ ok: true });
+        expect(asked.map(([, body]) => body)).toEqual([{ ask_each_visit: true }, { ask_each_visit: false }]);
         expect(refreshed).toHaveBeenCalledTimes(2);
     });
     it('is cut here at once, and says when Tynn has not heard it yet', async () => {
@@ -383,7 +428,7 @@ describe('one relationship', () => {
     });
     it('while the agents here cannot be read, nobody is invited or accepted with none by mistake', async () => {
         const { api, asked } = page({}, { own: null });
-        expect(await api.invite({ role: 'client', whole: false, workspaces: [], askEachVisit: false, agents: ['agent_1'] })).toMatchObject({ ok: false });
+        expect(await api.invite({ role: 'client', whole: true, workspaces: [], askEachVisit: false, agents: ['agent_1'] })).toMatchObject({ ok: false });
         expect(await api.accept({ link: TOKEN, on: 'yours', whole: true, workspaces: [], askEachVisit: false, agents: [] })).toMatchObject({ ok: false });
         expect(asked).toEqual([]);
     });
@@ -397,14 +442,14 @@ describe('who is answered', () => {
         expect(Object.keys(args).sort()).toEqual([...CONTACTS_METHODS].sort());
         for (const method of CONTACTS_METHODS) {
             expect(capabilityOf(method), method).toBe('local');
-            for (const context of [undefined, RESTRICTED_CALL_CONTEXT, { ...here, origin: 'remote' as const }]) await expect(answers[method]!(args[method]!, context as CallContext), method).rejects.toThrow(/own window/);
+            for (const context of [undefined, RESTRICTED_CALL_CONTEXT, ...(['remote-window', 'device', 'relay'] as const).map((origin): CallContext => ({ ...here, origin }))]) await expect(answers[method]!(args[method]!, context), `${method} ${context?.origin}`).rejects.toThrow(/own window/);
         }
         expect([asked.length, book.cut.mock.calls.length]).toEqual([0, 0]);
         for (const method of CONTACTS_METHODS) await expect(answers[method]!(args[method]!, here), method).resolves.toBeDefined();
     });
     it('what it cannot read is refused, never filled in', async () => {
         const { api, asked, book, show } = page(), answers = contactsOwnAnswers(() => api);
-        for (const [method, bad] of [['contacts.invite', [{ role: 'king' }]], ['contacts.invite', [null]], ['contacts.accept', [{ link: TOKEN }]], ['contacts.change', ['rel_1', {}]], ['contacts.change', ['rel_1', { askEachVisit: 'yes' }]], ['contacts.show', ['rel_1', [1], []]], ['contacts.show', ['rel_1', [], [1]]], ['contacts.show', ['rel_1', []]], ['contacts.cut', [null]], ['contacts.withdraw', ['']]] as const) {
+        for (const [method, bad] of [['contacts.invite', [{ role: 'king' }]], ['contacts.invite', [null]], ['contacts.accept', [{ link: TOKEN }]], ['contacts.change', ['rel_1', {}]], ['contacts.change', ['rel_1', { askEachVisit: 'yes' }]], ['contacts.change', ['rel_1', { control: true }]], ['contacts.change', ['rel_1', { control: false }]], ['contacts.change', ['rel_1', { askEachVisit: true, control: true }]], ['contacts.show', ['rel_1', [1], []]], ['contacts.show', ['rel_1', [], [1]]], ['contacts.show', ['rel_1', []]], ['contacts.cut', [null]], ['contacts.withdraw', ['']]] as const) {
             expect(await answers[method]!([...bad], here), `${method} ${JSON.stringify(bad)}`).toMatchObject({ ok: false });
         }
         expect([asked.length, book.cut.mock.calls.length, show.mock.calls.length]).toEqual([0, 0, 0]);

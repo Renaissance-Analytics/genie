@@ -247,14 +247,52 @@ describe('inviting somebody', () => {
         expect([choice('front-desk').checked, choice('docs-writer').checked]).toEqual([true, false]);
         await choose('docs-writer');
         await press('[data-action="contacts-make-link"]');
-        expect(api.invite).toHaveBeenCalledWith({ role: 'client', whole: false, workspaces: [], askEachVisit: false, agents: ['agent_1', 'agent_2'] });
+        expect(api.invite).toHaveBeenCalledWith({ role: 'client', whole: true, workspaces: [], askEachVisit: false, agents: ['agent_1', 'agent_2'] });
     });
     it('the picked agent can be taken off: they see none, it says so and still goes through', async () => {
         const { api } = await start({ agentOpen: 'agent_1' });
         await choose('Client'); await choose('front-desk');
         expect(words()).toContain('They see none of your agents');
         await press('[data-action="contacts-make-link"]');
-        expect(api.invite).toHaveBeenCalledWith({ role: 'client', whole: false, workspaces: [], askEachVisit: false, agents: [] });
+        expect(api.invite).toHaveBeenCalledWith({ role: 'client', whole: true, workspaces: [], askEachVisit: false, agents: [] });
+    });
+    const escape = () => act(async () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+    /** The dark around a dialog. */
+    const outside = () => act(async () => { q('[data-react-fancy-modal]')!.parentElement!.querySelector<HTMLElement>(':scope > [aria-hidden="true"]')!.click(); });
+    const KEEP = 'It is shown this once. Copy it first, or press Done if you do not need it.';
+    it.each<[string, () => Promise<void>]>([['Escape', escape], ['a click outside', outside], ['the cross', () => press('[data-react-fancy-modal-close]')]])('the link that is shown once is not lost to %s: it stays, and it is said why', async (_name, does) => {
+        await start({ agentOpen: 'agent_1' });
+        await press('[data-action="contacts-make-link"]');
+        expect(words(q('[data-invitation-link]'))).not.toContain(KEEP);
+        await does();
+        expect(words(q('[data-invitation-link]'))).toContain(LINK);
+        expect(words(q('[data-invitation-link]'))).toContain(KEEP);
+        await press('[data-action="contacts-invite-close"]');
+        expect(q('[data-invitation-link]')).toBeNull();
+    });
+    it.each<[string, () => Promise<void>]>([['Escape', escape], ['a click outside', outside]])('CONTROL: %s closes it before there is a link, and once it was copied', async (_name, does) => {
+        Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async () => {} } });
+        await start({ agentOpen: 'agent_1' });
+        await does();
+        expect(q('[data-invite]')).toBeNull();
+        await press('[data-action="contacts-invite"]'); await press('[data-action="contacts-make-link"]'); await press('[data-action="contacts-copy-link"]');
+        await does();
+        expect(q('[data-invitation-link]')).toBeNull();
+    });
+    it('closed while the link was being made: it says that the invitation stands without it', async () => {
+        let answer!: (said: { ok: true; url: string }) => void;
+        await start({ agentOpen: 'agent_1' }, { invite: () => new Promise((r) => { answer = r; }) });
+        await press('[data-action="contacts-make-link"]'); await press('[data-action="contacts-invite-close"]');
+        await act(async () => { answer({ ok: true, url: LINK }); });
+        expect(words()).toContain('The invitation was made, but you closed it before its link was there. Take it back in the list, then make another.');
+        expect(words()).not.toContain(LINK);
+    });
+    it('the link is for who was chosen when it was made', async () => {
+        let answer!: (said: { ok: true; url: string }) => void;
+        await start({ agentOpen: 'agent_1' }, { invite: () => new Promise((r) => { answer = r; }) });
+        await press('[data-action="contacts-make-link"]'); await choose('Client');
+        await act(async () => { answer({ ok: true, url: LINK }); });
+        expect(words(q('[data-invitation-link]'))).toContain('who is to be your Service Member');
     });
     it('a refusal is said, and what was chosen stays', async () => {
         await start({ agentOpen: 'agent_1' }, { invite: async () => ({ ok: false, reason: 'This workstation has 20 open invitations. Withdraw one first.' }) });
@@ -294,6 +332,76 @@ describe('"I have an invitation"', () => {
             if (does === 'accept') expect(api.accept).toHaveBeenCalledWith(expect.objectContaining({ link: LINK }));
             else expect(api.decline).toHaveBeenCalledWith(LINK);
         }
+    });
+    it('has a title, which names it to who cannot see it, and can be left for later', async () => {
+        const { api } = await start();
+        const dialog = q('[data-invitation-offer]')!.closest('[role="dialog"]')!;
+        expect(words(document.getElementById(dialog.getAttribute('aria-labelledby') ?? ''))).toBe('You are invited');
+        expect(words(q('[data-action="contacts-not-now"]'))).toBe('Not now');
+        await press('[data-action="contacts-not-now"]');
+        expect(q('[data-invitation-offer]')).toBeNull();
+        expect([api.accept.mock.calls.length, api.decline.mock.calls.length]).toEqual([0, 0]);
+    });
+    it.each<[string, Partial<Offer>, string]>([
+        ['their address', { email: 'tobias@example.com' }, 'tobias@example.com'],
+        ['that it is not confirmed', { email: null }, 'Their email address is not confirmed. Ask them whether they sent you this before you accept.'],
+        ['that this Tynn does not say it, which is not the same', {}, 'Tynn does not say their email address yet. Ask them whether they sent you this before you accept.'],
+    ])('who invites: %s, above every right and before Accept', async (_name, more, line) => {
+        await start({ ...comesHere, ...more });
+        const said = words(q('[data-invitation-offer]'));
+        expect(words(q('[data-invitation-from]'))).toBe(line);
+        expect(said.indexOf(line)).toBeLessThan(said.indexOf('If you accept'));
+        if (more.email !== null) expect(said).not.toContain('not confirmed');
+    });
+    describe('an answer that comes late', () => {
+        /** The first invitation is being accepted or declined, and its panel was left; another one is opened. */
+        const late = async (does: 'accept' | 'decline', next: 'answer' | 'invite') => {
+            const answers: Array<(said: { ok: true } | { ok: false; reason: string }) => void> = [];
+            const p = await page(view(), { open: async (link) => ({ ok: true, offer: link === LINK ? comesHere : goThere }), [does]: () => new Promise((r) => { answers.push(r); }) }, { agentOpen: 'agent_1' });
+            await open(); await press('[data-action="contacts-answer"]'); await type('[data-invitation-typed] input', LINK); await press('[data-action="contacts-open-invitation"]');
+            await press(`[data-action="contacts-${does}"]`);
+            await press('[data-react-fancy-modal-close]');
+            expect(q('[data-invitation-offer]')).toBeNull();
+            if (next === 'invite') { await press('[data-action="contacts-invite"]'); await press('[data-action="contacts-make-link"]'); }
+            else { await press('[data-action="contacts-answer"]'); await type('[data-invitation-typed] input', `https://tynn.example/contacts/invitation#${'c3D4'.repeat(16)}`); await press('[data-action="contacts-open-invitation"]'); }
+            return { ...p, answer: (said: { ok: true } | { ok: false; reason: string }) => act(async () => { answers[0]!(said); }) };
+        };
+        it.each(['accept', 'decline'] as const)('%s: the link that is shown once stays on the screen', async (does) => {
+            const { answer } = await late(does, 'invite');
+            expect(words(q('[data-invitation-link]'))).toContain(LINK);
+            await answer({ ok: true });
+            expect(words(q('[data-invitation-link]'))).toContain(LINK);
+            expect(words()).toContain(does === 'accept' ? 'Tobias Renner is your contact now' : 'Declined');
+        });
+        it.each(['accept', 'decline'] as const)('%s: the next invitation stays open, is not busy with it, and its refusal is not said there', async (does) => {
+            const { answer } = await late(does, 'answer');
+            const button = () => q(`[data-action="contacts-${does}"]`)!;
+            expect([button().disabled, button().getAttribute('aria-busy')]).toEqual([false, null]);
+            const reason = 'These two workstations already have a relationship.';
+            await answer({ ok: false, reason });
+            expect(q('[data-invitation-offer]')).not.toBeNull();
+            expect(q(`[data-action-refused="contacts.${does}"]`)).toBeNull();
+            // Said all the same, with whose it was.
+            expect(words()).toContain(`The invitation of Tobias Renner: ${reason}`);
+        });
+        it('being looked at: the next one is not busy with it, and a refusal is said of the link it is about', async () => {
+            const answers: Array<(said: { ok: false; reason: string }) => void> = [], reason = 'This invitation does not work.';
+            await page(view(), { open: () => new Promise((r) => { answers.push(r); }) });
+            await open(); await press('[data-action="contacts-answer"]'); await type('[data-invitation-typed] input', LINK); await press('[data-action="contacts-open-invitation"]');
+            expect(q('[data-action="contacts-open-invitation"]')!.disabled).toBe(true);
+            await type('[data-invitation-typed] input', 'c3D4'.repeat(16));
+            expect(q('[data-action="contacts-open-invitation"]')!.disabled).toBe(false);
+            await act(async () => { answers[0]!({ ok: false, reason }); });
+            expect(words(q('[data-invitation-typed]'))).not.toContain(reason);
+            await press('[data-action="contacts-open-invitation"]');
+            await act(async () => { answers[1]!({ ok: false, reason }); });
+            expect(words(q('[data-invitation-typed]')), 'CONTROL').toContain(reason);
+        });
+    });
+    it('no part of the secret of an invitation is in the page once it is opened', async () => {
+        await start(comesHere, { accept: async () => ({ ok: false, reason: 'No.' }) });
+        await press('[data-action="contacts-accept"]');
+        expect(document.documentElement.outerHTML).not.toContain(TOKEN);
     });
     it('says first who invites and as what, then every right, then what is given, all before Accept', async () => {
         await start();
@@ -509,7 +617,17 @@ describe('one relationship', () => {
     it('a cut Tynn has not heard yet holds here, and it says that', async () => {
         await into('rel_1', { cut: async () => ({ ok: true, told: false }) });
         await press('[data-action="contacts-cut"]'); await press('[data-action="contacts-cut-confirm"]');
-        expect(words()).toContain('Tynn hears it as soon as it can be reached');
+        expect(words()).toContain('The relationship with Mara Lindqvist is over here. Genie tells Tynn again until it has heard it');
+        expect(words()).not.toContain('reached');
+    });
+    it('a cut that is answered late leaves the contact that was opened since', async () => {
+        let answer!: (said: { ok: true; told: boolean }) => void;
+        await into('rel_1', { cut: () => new Promise((r) => { answer = r; }) });
+        await press('[data-action="contacts-cut"]'); await press('[data-action="contacts-cut-confirm"]');
+        await press('[data-action="contacts-back"]'); await press('[data-contact="rel_2"] [data-action="contacts-open"]');
+        await act(async () => { answer({ ok: true, told: true }); });
+        expect(q('[data-relationship="rel_2"]')).not.toBeNull();
+        expect(words()).toContain('The relationship with Mara Lindqvist is over');
     });
     it('one that ended meanwhile leads back to the list', async () => {
         let now = view(); const { tell } = await into('rel_1', {}, () => now);

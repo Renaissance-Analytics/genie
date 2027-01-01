@@ -220,6 +220,24 @@ describe('a pause and a cut', () => {
         expect(desk.timers).toEqual([]);
     });
 
+    it.each([['cut', { listed: false }], ['paused', { paused: 'you' as const }], ['held', { stands: false }]])('%s while mail is being handed over: what was read here is not told there any more', async (_n, over) => {
+        await harbour.mail.send(harbour.one, 'front-desk@shop@tobias-renner.studio-pc', 'new prices');
+        await desk.inbox.receive({ participant: desk.one.id });
+        const handle = harbour.mail.handle.bind(harbour.mail);
+        harbour.mail.handle = async (method, arg, from) => { const done = await handle(method, arg, from); if (method === 'xstation.deliver') desk.contacts = told('desk', over); return done; };
+        await desk.mail.send(desk.one, TO, 'thanks');
+        await desk.mail.idle();
+        expect(desk.calls.map((c) => c.method)).toEqual(['xstation.deliver']);
+        expect(harbour.inbox.all().find((m) => m.text === 'new prices')?.readAt).toBeNull();
+    });
+    it('CONTROL: where nothing ended, it is told in the same go', async () => {
+        await harbour.mail.send(harbour.one, 'front-desk@shop@tobias-renner.studio-pc', 'new prices');
+        await desk.inbox.receive({ participant: desk.one.id });
+        await desk.mail.send(desk.one, TO, 'thanks');
+        await desk.mail.idle();
+        expect(desk.calls.map((c) => c.method)).toEqual(['xstation.deliver', 'xstation.read']);
+    });
+
     it('while nobody knows yet who the contacts are, what waits goes on waiting', async () => {
         harbour.online = false;
         await desk.mail.send(desk.one, TO, 'kept');

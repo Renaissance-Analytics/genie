@@ -316,6 +316,36 @@ describe('the contact store', () => {
         expect(heard.store.listed()).toEqual([]);
     }, REFUSED);
 
+    it('a cut Tynn answers with "not there" is told: there is nothing left for it to end', async () => {
+        const b = await book({ cut: async () => ({ status: 404, body: { message: 'This is no longer there.' } }) });
+        await b.store.refresh();
+        expect(await b.store.cut('r1')).toEqual({ ok: true, told: true });
+    });
+    it('a cut that was not written down, and that Tynn answered but did not take, does not say that Tynn did not answer', async () => {
+        const home = await mkdtemp(join(tmpdir(), 'contacts-'));
+        homes.push(home);
+        const file = join(home, 'contacts.json'), b = await book({ file, cut: async () => ({ status: 503, body: null }) });
+        await b.store.refresh();
+        await mkdir(join(file, 'in-the-way'), { recursive: true });
+        await expect(b.store.cut('r1')).rejects.toThrow('This is cut only until Genie is started again: it could not be saved on this computer, and Tynn could not take it just now. Cut it again in a while.');
+    }, REFUSED);
+    it('keeps a cut while Tynn lists it in a row this Genie cannot read', async () => {
+        const b = await book({ cut: async () => { throw new Error('offline'); } });
+        await b.store.refresh();
+        await b.store.cut('r1');
+        for (const unread of [row({}, { role: 'a role of later' }), { id: 'r1' }, { contact: {} }, 'a row']) {
+            b.answers['GET '] = { status: 200, body: { relationships: [unread] } };
+            await b.store.refresh();
+            expect(JSON.parse(await readFile(b.file, 'utf8')), JSON.stringify(unread)).toEqual({ cut: ['r1'] });
+        }
+        // And it is over still when that row can be read again.
+        b.answers['GET '] = { status: 200, body: { relationships: [row()] } };
+        await b.store.refresh();
+        expect(b.store.contacts()).toEqual([]);
+        b.answers['GET '] = { status: 200, body: { relationships: [row({ id: 'r7' }, { role: 'a role of later' })] } };
+        await b.store.refresh();
+        expect(JSON.parse(await readFile(b.file, 'utf8')), 'CONTROL: another row that cannot be read keeps none').toEqual({ cut: [] });
+    });
     it('forgets a cut once Tynn no longer lists it, and not before', async () => {
         const b = await book();
         await b.store.refresh();
