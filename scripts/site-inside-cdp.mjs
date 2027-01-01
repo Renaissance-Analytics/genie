@@ -7,7 +7,8 @@
  *   1 a site alone in its tab     2 two sites beside each other     3 (480) a tab that is scrolled sideways     4 Hosting, a part of Genie missing
  * Checked: the page lies in its box and over nothing else, all of the sidebar and of the tab's bars can be pressed, the page can be used,
  * nothing scrolls sideways, and a page goes with its box in the same frame when its tab is scrolled or the window gets another size.
- * The chat's edge follows the mouse also over a site, and stays where it is let go (Tynn #1698).
+ * The chat's edge follows the mouse also over a site, and stays where it is let go; the split between two panes does so over an ArtBoard post; no site
+ * is ever beside the split or the plan's edge (Tynn #1698).
  * `### site-inside <check>=PASS|FAIL`, then `### site-inside=`.
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -43,8 +44,8 @@ const SIZES = [[480, 800], [760, 800], [1000, 800], [1440, 900]];
 const SITE = 'storefront.gen', DOCS = 'handbook-of-the-storefront.gen';
 /** What each site was asked for. */
 const asked = [];
-const page = (name, color, items) => `<!doctype html><meta charset="utf-8"><title>${name}</title><style>body{font:16px sans-serif;margin:0;background:${color};color:#2b2620}header{padding:16px 24px;border-bottom:1px solid #0002}main{padding:8px 24px}a{color:inherit;display:block;padding:14px 0;border-bottom:1px solid #0001}</style><header><b>${name}</b></header><main><a id="first" href="/first">${items[0]}</a>${items.slice(1).map((i) => `<a href="#">${i}</a>`).join('')}</main>`;
-const serve = async (name, color, items) => { const s = createServer((req, res) => { asked.push(`${name} ${req.url}`); res.setHeader('content-type', 'text/html'); res.end(page(name, color, items)); }); await new Promise((r) => s.listen(0, '127.0.0.1', r)); s.unref(); return s.address().port; };
+const page = (name, color, items, long) => `<!doctype html><meta charset="utf-8"><title>${name}</title><style>body{font:16px sans-serif;margin:0;background:${color};color:#2b2620}header{padding:16px 24px;border-bottom:1px solid #0002}main{padding:8px 24px}a{color:inherit;display:block;padding:14px 0;border-bottom:1px solid #0001}</style><header><b>${name}</b></header><main><a id="first" href="/first">${items[0]}</a>${items.slice(1).map((i) => `<a href="#">${i}</a>`).join('')}</main>${long ? '<p style="height:3000px"></p>' : ''}<script>addEventListener('scroll', () => fetch('/scrolled'), { once: true }); addEventListener('keydown', (e) => fetch('/typed-' + e.key));</script>`;
+const serve = async (name, color, items) => { const s = createServer((req, res) => { asked.push(`${name} ${req.url}`); res.setHeader('content-type', 'text/html'); res.end(page(name, color, items, req.url === '/first')); }); await new Promise((r) => s.listen(0, '127.0.0.1', r)); s.unref(); return s.address().port; };
 const GOODS = ['Apples from the orchard', 'Bread, baked this morning', 'Cheese of the week', 'Honey', 'Jam and marmalade', 'Milk', 'Oats', 'Pears', 'Plums', 'Walnuts'];
 const PAGES = ['How an order is packed', 'Opening hours over the holidays', 'Prices and their labels', 'Returns', 'Suppliers', 'The till', 'Who has the keys'];
 const TABS = [
@@ -129,7 +130,12 @@ const picker = (p) => p.evaluate(async (cells) => {
 try {
     const site = (name, gen, port) => ({ repo: '', runMode: 'host', kind: 'http', enabled: true, name, genName: gen, hostPort: port });
     const sites = { storefrontaaaaaaa: site('storefront', SITE, await serve('Storefront', '#f3efe6', GOODS)), handbookaaaaaaaaa: site('handbook', DOCS, await serve('Handbook', '#e6eef3', PAGES)) };
-    const g = live = await twoGenies({ out: OUT, say, host: { port: 9506, agents: ['atlas', 'juno', 'documentation-and-screenshots', 'wren'].map((name, n) => ({ id: `agent_${(n + 1).toString(16).repeat(16)}`, name })), seed: ({ workspace }) => writeFileSync(join(workspace, 'project.json'), `${JSON.stringify({ name: 'sample-project', sites }, null, 2)}\n`) } });
+    const g = live = await twoGenies({ out: OUT, say, host: { port: 9506, agents: ['atlas', 'juno', 'documentation-and-screenshots', 'wren'].map((name, n) => ({ id: `agent_${(n + 1).toString(16).repeat(16)}`, name })), seed: ({ workspace }) => {
+        writeFileSync(join(workspace, 'project.json'), `${JSON.stringify({ name: 'sample-project', sites }, null, 2)}\n`);
+        const board = join(workspace, '.artboard'); mkdirSync(board);
+        writeFileSync(join(board, 'front.html'), '<!doctype html><title>Front page</title><body style="font:16px sans-serif;padding:24px"><h1>The front page</h1><p>Apples, bread and honey</p></body>');
+        writeFileSync(join(board, 'index.json'), JSON.stringify({ posts: [{ id: 'front', title: 'The front page in spring', kind: 'html', file: 'front.html', createdAt: new Date().toISOString(), agentId: 'agent_1111111111111111', askVerdict: true }] }));
+    } } });
     await g.host.start();
     const p = g.host.page;
     await uncover(g.host, p);
@@ -206,7 +212,47 @@ try {
     check(Math.abs(stays - stop) <= 1, '7d-and-it-stays-there-when-the-mouse-comes-back', words({ stop, stays }));
     const pressed = asked.length, link = await p.evaluate(() => { const b = document.querySelector('[data-site-panel-box]').getBoundingClientRect(); return { x: b.left + 60, y: b.top + 85 }; });
     mouse.move(link.x, link.y); mouse.down(); await sleep(80); mouse.up();
-    check(await until(() => asked.length > pressed, 10_000, 100), '7b-the-site-has-its-own-mouse-afterwards', words(asked.slice(pressed)));
+    check(await until(() => asked.slice(pressed).includes('Storefront /first'), 10_000, 100), '7b-the-site-has-its-own-mouse-afterwards', words(asked.slice(pressed)));
+
+    // Scrolling and typing too, as a person does both: the page that was opened is long, and says what reaches it.
+    await sleep(1_500); mouse.wheel();
+    check(await until(() => asked.includes('Storefront /scrolled'), 10_000, 100), '7e-and-it-scrolls', words(asked.slice(pressed)));
+    mouse.move(link.x + 100, link.y - 60); mouse.down(); await sleep(80); mouse.up(); await sleep(300); mouse.key();
+    check(await until(() => asked.includes('Storefront /typed-a'), 10_000, 100), '7f-and-takes-what-is-typed', words(asked.slice(pressed)));
+
+    // THE SPLIT BETWEEN TWO PANES. No site can be beside it: a workspace shows one view at a time, and a site is only in a tab of its own. What an agent
+    // made is, on the ArtBoard: a page in a frame, which has the mouse to itself as a site has.
+    const sitesShown = () => p.evaluate(() => [...document.querySelectorAll('webview')].filter((w) => getComputedStyle(w).visibility === 'visible' && w.getBoundingClientRect().width > 0).length);
+    const SPLIT = '[data-split-handle="0"]', POST = '[data-plugin-pane] iframe';
+    check(await settled(2) !== null && await sitesShown() === 2, '8-CONTROL-the-look-sees-the-sites', String(await sitesShown()));
+    await p.evaluate((workspace) => (window.genieTest ?? window.genie).workspaces.setSetting(workspace, 'panel_layout', 'columns'), WORKSPACE);
+    await go(`workspace/${WORKSPACE}?view=terminals`);
+    const panes = await click(p, '[data-terminal-add-empty]') && await click(p, '[data-action="add-plugin-pane"]') && await click(p, '[data-plugin-panel="ai.genie.artboard/board"]') && await drawn(p, POST, 30_000) && await drawn(p, SPLIT, 10_000);
+    await sleep(1_000);
+    check(panes && await sitesShown() === 0, '8a-CONTROL-a-post-is-beside-the-split-and-no-site-is', words({ panes, sites: await sitesShown() }));
+    const middle = (sel) => p.evaluate((s) => { const b = document.querySelector(s).getBoundingClientRect(); return { x: Math.round(b.left + b.width / 2), y: Math.round((Math.max(0, b.top) + Math.min(window.innerHeight, b.bottom)) / 2) }; }, sel);
+    const splitAt = async () => (await middle(SPLIT)).x, near = (x) => until(async () => Math.abs(await splitAt() - x) <= 8, 5_000, 100);
+    const start = await splitAt(), high = (await middle(POST)).y, far = start + 120, less = start + 50;
+    const lies = (x) => p.evaluate((a) => document.elementFromPoint(a[0], a[1])?.tagName, [x, high]), onto = [await lies(far), await lies(less)];
+    let held = null;
+    for (const by of [0, -3, 3, -6, 6]) { mouse.move(start + by, high); await sleep(300); if (await p.evaluate((s) => document.querySelector(s).matches(':hover'), SPLIT)) { held = by; break; } }
+    check(held !== null && onto.every((tag) => tag === 'IFRAME'), '8b-CONTROL-the-mouse-is-on-the-split-and-the-post-is-where-it-goes', words({ start, held, far, less, onto }));
+    mouse.down(); await sleep(200);
+    mouse.move(far, high); const there = await near(far), farther = await splitAt();
+    mouse.move(less, high); const back = await near(less), nearer = await splitAt();
+    check(there && back, '8c-the-split-follows-the-mouse-over-the-post-both-ways', words({ start, far, farther, less, nearer }));
+    await p.shot(join(OUT, '7-the-split-beside-a-post.png'));
+    mouse.move(far, high); await near(far); mouse.up(); await sleep(700);
+    const left = await splitAt(); mouse.move(start - 80, high); await sleep(700);
+    const after = await splitAt();
+    check(Math.abs(left - far) <= 8 && after === left, '8d-and-stays-where-it-was-let-go', words({ far, left, after }));
+
+    // THE PLAN'S EDGE is on an agent's own page, which takes the place of the workspace: no site there either.
+    await tab('beside'); await settled(2); await p.size(1720, 900); await go('agent/agent_1111111111111111');
+    const plan = await drawn(p, '[data-plan-resize]', 20_000);
+    check(plan && await sitesShown() === 0, '9-the-plans-edge-has-no-site-beside-it', words({ plan, sites: await sitesShown() }));
+    await p.shot(join(OUT, '8-the-plans-edge.png'));
+    await tab('beside'); await settled(2);
 
     // THE BAR while the chat's edge is moved back and forth over the width where its words turn into icons: two sites beside each other
     // in a wide window, and the arrow keys.
