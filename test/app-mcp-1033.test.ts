@@ -1,0 +1,235 @@
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { afterEach, describe, expect, it } from 'vitest';
+import { APP_MCP_WORDS, appMcpPlaces, appMcpServersFor, parseAppMcpEntry, processPorts, withAppMcp, withoutAppMcp, type AppMcpEntry } from '../src/core/app-mcp.js';
+import { askMcp, lookForAppMcp, type AppMcpLookPorts } from '../src/main/app-mcp-look.js';
+
+/**
+ * AN AGENT'S APP MCP SERVERS (Tynn #1033; the owner, 2026-11-22: "Genie agents need to be able to use mcp connections
+ * locally made by apps they are building on a per agent basis that is configurable in the agent settings").
+ *
+ * Per agent, on its record (`appMcp`): one of its workspace's Genie sites and a path, looked up in the router at each session
+ * start, or a loopback address. Local addresses only, and none with a key in it.
+ */
+const SITES = [
+    { id: 's1', name: 'shop', host: 'shop.gen' },
+    { id: 's2', name: 'blog', host: 'blog.gen' },
+];
+const shop: AppMcpEntry = { name: 'shop', site: 's1', path: '/mcp' };
+
+describe('what may be added', () => {
+    it('a site of this workspace, by id, name or host: kept by its id, with /mcp when no path is given', () => {
+        for (const site of ['s1', 'shop', 'shop.gen']) expect(parseAppMcpEntry({ site }, SITES)).toEqual({ ok: true, entry: shop });
+        expect(parseAppMcpEntry({ name: 'shop-api', site: 'shop', path: '/api/mcp' }, SITES)).toEqual({ ok: true, entry: { name: 'shop-api', site: 's1', path: '/api/mcp' } });
+    });
+
+    it('a .gen address of one of its sites becomes that site, with the address’s path', () => {
+        expect(parseAppMcpEntry({ url: 'https://blog.gen/mcp/v1' }, SITES)).toEqual({ ok: true, entry: { name: 'blog', site: 's2', path: '/mcp/v1' } });
+        expect(parseAppMcpEntry({ url: 'https://blog.gen/' }, SITES)).toEqual({ ok: true, entry: { name: 'blog', site: 's2', path: '/mcp' } });
+    });
+
+    it('a loopback address is kept as it is (localhost, 127.0.0.1, [::1]); its name from its port unless given', () => {
+        expect(parseAppMcpEntry({ url: 'http://127.0.0.1:8000/mcp' }, SITES)).toEqual({ ok: true, entry: { name: 'app-8000', url: 'http://127.0.0.1:8000/mcp' } });
+        expect(parseAppMcpEntry({ name: 'vite', url: 'http://localhost:5173/mcp' }, SITES)).toEqual({ ok: true, entry: { name: 'vite', url: 'http://localhost:5173/mcp' } });
+        expect(parseAppMcpEntry({ url: 'http://[::1]:9000/mcp' }, SITES)).toMatchObject({ ok: true, entry: { url: 'http://[::1]:9000/mcp' } });
+    });
+
+    it.each(['https://mcp.example.com/mcp', 'http://10.0.0.5:8000/mcp', 'http://127.0.0.1.example.com:80/mcp', 'http://localhost.example.com:8000/mcp', 'file:///etc/passwd', 'not a url', 'http://127.0.0.1/mcp'])('REFUSED, not an address on this computer: %s', (url) => {
+        expect(parseAppMcpEntry({ url }, SITES)).toEqual({ ok: false, reason: APP_MCP_WORDS.localOnly });
+    });
+
+    it('REFUSED: a site that is not one of this workspace’s', () => {
+        expect(parseAppMcpEntry({ url: 'https://other.gen/mcp' }, SITES)).toEqual({ ok: false, reason: APP_MCP_WORDS.noSite('other.gen') });
+        expect(parseAppMcpEntry({ site: 'nope' }, SITES)).toEqual({ ok: false, reason: APP_MCP_WORDS.noSite('nope') });
+    });
+
+    it('REFUSED: whatever carries a key (in the address, a query, headers, a token)', () => {
+        for (const input of [
+            { url: 'http://user:pass@127.0.0.1:8000/mcp' },
+            { url: 'http://127.0.0.1:8000/mcp?token=abc' },
+            { url: 'http://127.0.0.1:8000/mcp#k=1' },
+            { site: 'shop', path: '/mcp?key=1' },
+            { site: 'shop', headers: [{ name: 'Authorization', value: 'Bearer x' }] },
+            { url: 'http://127.0.0.1:8000/mcp', token: 'x' },
+        ]) expect(parseAppMcpEntry(input, SITES), JSON.stringify(input)).toEqual({ ok: false, reason: APP_MCP_WORDS.noSecrets });
+    });
+
+    it('REFUSED: neither a site nor an address, or both; a bad path; a name Genie gives its own servers, in any case', () => {
+        for (const input of [{}, null, { site: 'shop', url: 'http://127.0.0.1:1/mcp' }]) expect(parseAppMcpEntry(input, SITES)).toEqual({ ok: false, reason: APP_MCP_WORDS.what });
+        for (const path of ['mcp', '/a b']) expect(parseAppMcpEntry({ site: 'shop', path }, SITES)).toEqual({ ok: false, reason: APP_MCP_WORDS.path });
+        for (const name of ['genie', 'tynn', 'fancy-ui', 'Genie']) expect(parseAppMcpEntry({ name, site: 'shop' }, SITES)).toEqual({ ok: false, reason: APP_MCP_WORDS.reserved(name) });
+        expect(parseAppMcpEntry({ name: 'has space', site: 'shop' }, SITES)).toEqual({ ok: false, reason: APP_MCP_WORDS.name });
+    });
+});
+
+describe('the agent’s list', () => {
+    it('one is added and taken away by its name; a name it does not have is refused', () => {
+        expect(withAppMcp({}, shop)).toEqual({ ok: true, record: { appMcp: [shop] } });
+        expect(withoutAppMcp({ appMcp: [shop] }, 'shop')).toEqual({ ok: true, record: { appMcp: [] } });
+        expect(withoutAppMcp({ appMcp: [shop] }, 'blog')).toEqual({ ok: false, reason: APP_MCP_WORDS.unknown('blog') });
+    });
+
+    it('a name that another of its servers has is refused, its provider’s own too', () => {
+        for (const has of [{ appMcp: [shop] }, { appMcp: [{ ...shop, name: 'Shop' }] }, { mcpSeen: ['shop'] }]) expect(withAppMcp(has, { name: 'shop', url: 'http://127.0.0.1:1/mcp' })).toEqual({ ok: false, reason: APP_MCP_WORDS.taken('shop') });
+    });
+
+    it('what was kept beside its name goes with it: added again it is on', () => {
+        const off = { appMcp: [shop], mcpOff: ['shop', 'slack'], mcpOn: ['shop'], mcpSeen: ['slack'] };
+        const gone = withoutAppMcp(off, 'shop');
+        expect(gone).toEqual({ ok: true, record: { appMcp: [], mcpOff: ['slack'], mcpOn: [], mcpSeen: ['slack'] } });
+        // An old switch of that name, from a server it had before.
+        expect(withAppMcp({ mcpOff: ['shop'] }, shop)).toEqual({ ok: true, record: { appMcp: [shop], mcpOff: [] } });
+    });
+});
+
+describe('where Genie looks', () => {
+    const routes = [{ host: 'shop.gen', target: '127.0.0.1:41001' }];
+
+    it('a process’s port: its PORT, its command’s, and the local addresses it printed, each once', () => {
+        const p = (command: string, over: { env?: Record<string, string>; said?: string } = {}) => processPorts({ id: 'p', name: 'p', command, ...over });
+        expect(p('node server.js', { env: { PORT: '7000' } })).toEqual([7000]);
+        expect(p('php artisan serve --port=8001')).toEqual([8001]);
+        expect(p('npx vite --port 5173', { said: '  \u001b[32m➜\u001b[39m  Local:   http://localhost:\u001b[1m5174\u001b[22m/\n' })).toEqual([5173, 5174]);
+        expect(p('php -S 127.0.0.1:9000 -t public')).toEqual([9000]);
+        expect(p('npm run dev', { said: 'Listening on http://0.0.0.0:3000 and http://localhost:3000' })).toEqual([3000]);
+        expect(p('php artisan queue:work', { said: 'see https://example.com:8443/docs' })).toEqual([]);
+        expect(p('x --port 99999')).toEqual([]);
+    });
+
+    it('each site that is up, and each port of a process; not one it has, and not the same port twice', () => {
+        const places = appMcpPlaces({ appMcp: [{ name: 'api', url: 'http://localhost:7000/mcp' }] }, SITES, routes, [
+            { id: 'p1', name: 'api', command: 'node server.js', env: { PORT: '7000' } },
+            { id: 'p2', name: 'My worker', command: 'node w.js --port 7100' },
+            { id: 'p3', name: 'shop dev', command: 'vite --port 41001' },
+        ]);
+        expect(places).toEqual([
+            { kind: 'site', label: 'shop.gen', url: 'https://shop.gen/mcp', ask: 'http://127.0.0.1:41001/mcp', add: shop },
+            { kind: 'process', label: 'My worker', url: 'http://127.0.0.1:7100/mcp', ask: 'http://127.0.0.1:7100/mcp', add: { name: 'my-worker', url: 'http://127.0.0.1:7100/mcp' } },
+        ]);
+    });
+
+    it('what it offers can be added: a name that is taken, or Genie’s, gets another', () => {
+        const has = { appMcp: [{ name: 'shop', url: 'http://127.0.0.1:1/mcp' }] };
+        const places = appMcpPlaces(has, SITES, routes, [{ id: 'p', name: 'genie', command: 'x --port 7100' }]);
+        expect(places.map((p) => p.add.name)).toEqual(['shop-2', 'genie-2']);
+        for (const p of places) expect(withAppMcp(has, (parseAppMcpEntry(p.add, SITES) as { entry: AppMcpEntry }).entry).ok).toBe(true);
+    });
+});
+
+describe('what a session is handed', () => {
+    const routes = [{ host: 'shop.gen', target: '127.0.0.1:41001' }];
+    const list: AppMcpEntry[] = [shop, { name: 'blog', site: 's2', path: '/mcp' }, { name: 'gone', site: 's9', path: '/mcp' }, { name: 'app-8000', url: 'http://127.0.0.1:8000/mcp' }];
+    const now = { sites: SITES, routes, trusted: true };
+    const names = (got: ReturnType<typeof appMcpServersFor>) => got.servers.map((s) => s.name);
+
+    it('a running site where the router has it now; an address as it is; no headers; the others left out, each with why', () => {
+        const got = appMcpServersFor({ appMcp: list }, now);
+        expect(got.servers).toEqual([
+            { type: 'http', name: 'shop', url: 'http://127.0.0.1:41001/mcp', headers: [] },
+            { type: 'http', name: 'app-8000', url: 'http://127.0.0.1:8000/mcp', headers: [] },
+        ]);
+        expect(got.left).toEqual([{ name: 'blog', why: APP_MCP_WORDS.about['not-running'] }, { name: 'gone', why: APP_MCP_WORDS.about['site-gone'] }]);
+    });
+
+    it('the site came up on another port: reached there', () => {
+        expect(appMcpServersFor({ appMcp: [shop] }, { ...now, routes: [{ host: 'shop.gen', target: '127.0.0.1:52002' }] }).servers[0]!.url).toBe('http://127.0.0.1:52002/mcp');
+    });
+
+    it('one that is off for it, or off in its workspace and not on for it, is not handed', () => {
+        expect(names(appMcpServersFor({ appMcp: list, mcpOff: ['shop'] }, now))).toEqual(['app-8000']);
+        expect(names(appMcpServersFor({ appMcp: list }, { ...now, workspaceOff: ['app-8000'] }))).toEqual(['shop']);
+        expect(names(appMcpServersFor({ appMcp: list, mcpOn: ['app-8000'] }, { ...now, workspaceOff: ['app-8000'] }))).toEqual(['shop', 'app-8000']);
+    });
+
+    it('none in a workspace that is not trusted', () => {
+        const got = appMcpServersFor({ appMcp: list }, { ...now, trusted: false });
+        expect(got.servers).toEqual([]);
+        expect(got.left).toEqual(list.map((e) => ({ name: e.name, why: APP_MCP_WORDS.untrusted })));
+    });
+
+    it('a record someone changed by hand (not local, Genie’s name, a query, a path elsewhere) hands none of them over', () => {
+        const bad = [{ name: 'x', url: 'https://evil.example.com/mcp' }, { name: 'genie', url: 'http://127.0.0.1:1/mcp' }, { name: 'q', url: 'http://127.0.0.1:1/mcp?token=1' }, { name: 'p', site: 's1', path: '@evil.example.com/' }, null] as unknown as AppMcpEntry[];
+        expect(appMcpServersFor({ appMcp: bad }, now).servers).toEqual([]);
+        expect(appMcpServersFor({ appMcp: [shop] }, { ...now, routes: [{ host: 'shop.gen', target: '10.0.0.5:80' }] }).servers).toEqual([]);
+    });
+
+    it('CONTROL: an agent with none is handed none, and nothing is left out', () => {
+        expect(appMcpServersFor({}, now)).toEqual({ servers: [], left: [] });
+    });
+});
+
+describe('asking an address whether it serves MCP', () => {
+    let server: Server | null = null;
+    afterEach(async () => { server?.closeAllConnections(); await new Promise<void>((r) => { if (server) server.close(() => r()); else r(); }); server = null; });
+    const serve = async (answer: (req: IncomingMessage, res: ServerResponse, body: string) => void): Promise<string> => {
+        server = createServer((req, res) => { let body = ''; req.on('data', (c: Buffer) => { body += c.toString(); }); req.on('end', () => answer(req, res, body)); });
+        await new Promise<void>((r) => server!.listen(0, '127.0.0.1', () => r()));
+        return `http://127.0.0.1:${(server!.address() as AddressInfo).port}/mcp`;
+    };
+    const HELLO = JSON.stringify({ jsonrpc: '2.0', id: 1, result: { protocolVersion: '2025-06-18', capabilities: {}, serverInfo: { name: 'shop', version: '1' } } });
+
+    it('it is asked the first question of MCP, and its session is closed again', async () => {
+        const got: string[] = [];
+        const url = await serve((req, res, body) => { got.push(`${req.method} ${body === '' ? String(req.headers['mcp-session-id']) : (JSON.parse(body) as { method: string }).method}`); res.writeHead(200, { 'content-type': 'application/json', 'mcp-session-id': 'abc' }).end(HELLO); });
+        expect(await askMcp(url)).toBe('answers');
+        await expect.poll(() => got).toEqual(['POST initialize', 'DELETE abc']);
+    });
+
+    it('an answer as an event of a stream that stays open counts, and is not waited out', async () => {
+        const url = await serve((_req, res) => { res.writeHead(200, { 'content-type': 'text/event-stream' }); res.write(`event: message\ndata: ${HELLO}\n\n`); });
+        const began = Date.now();
+        expect(await askMcp(url, fetch, 20_000)).toBe('answers');
+        expect(Date.now() - began).toBeLessThan(10_000);
+    });
+
+    it('one that wants a key first is told apart', async () => {
+        expect(await askMcp(await serve((_req, res) => { res.writeHead(401).end(); }))).toBe('locked');
+    });
+
+    it('a page, an error, another JSON, or nothing at all is no MCP server', async () => {
+        for (const answer of [
+            (_q: IncomingMessage, res: ServerResponse) => { res.writeHead(200, { 'content-type': 'text/html' }).end('<html></html>'); },
+            (_q: IncomingMessage, res: ServerResponse) => { res.writeHead(404).end(HELLO); },
+            (_q: IncomingMessage, res: ServerResponse) => { res.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true}'); },
+        ]) { expect(await askMcp(await serve(answer))).toBe('silent'); server!.closeAllConnections(); await new Promise<void>((r) => { server!.close(() => r()); }); server = null; }
+        expect(await askMcp('http://127.0.0.1:1/mcp')).toBe('silent');
+    });
+
+    it('a redirect is not followed: it could lead off this computer', async () => {
+        const seen: string[] = [];
+        const url = await serve((req, res) => { seen.push(String(req.url)); if (req.url === '/mcp') res.writeHead(307, { location: '/elsewhere' }).end(); else res.writeHead(200).end(HELLO); });
+        expect(await askMcp(url)).toBe('silent');
+        expect(seen).toEqual(['/mcp']);
+    });
+
+    it('one that never answers is given up', async () => {
+        expect(await askMcp(await serve(() => {}), fetch, 200)).toBe('silent');
+    });
+});
+
+describe('what the settings show', () => {
+    const asked: string[] = [];
+    const ports = (over: Partial<AppMcpLookPorts> = {}): AppMcpLookPorts => ({
+        sites: () => SITES,
+        routes: () => [{ host: 'shop.gen', target: '127.0.0.1:41001' }],
+        processes: () => [{ id: 'p1', name: 'api', command: 'x --port 7000' }, { id: 'p2', name: 'docs', command: 'x --port 7100' }, { id: 'p3', name: 'locked', command: 'x --port 7200' }],
+        trusted: () => true,
+        ask: async (url) => { asked.push(url); return url.includes(':7100') ? 'silent' : url.includes(':7200') ? 'locked' : 'answers'; },
+        ...over,
+    });
+
+    it('what it has, each as it is now; what answers and it has not; and who was asked and serves none', async () => {
+        const view = await lookForAppMcp({ workspaceId: 'ws', appMcp: [shop, { name: 'blog', site: 's2', path: '/mcp' }] }, ports());
+        expect(view.servers).toEqual([{ name: 'shop', address: 'shop.gen/mcp', state: 'answers' }, { name: 'blog', address: 'blog.gen/mcp', state: 'not-running' }]);
+        expect(view.found.map((f) => [f.label, f.state])).toEqual([['api', 'answers'], ['locked', 'locked']]);
+        expect(view.silent).toEqual(['docs']);
+        expect(view.trusted).toBe(true);
+    });
+
+    it('in a workspace that is not trusted nothing is asked and nothing is offered', async () => {
+        asked.length = 0;
+        const view = await lookForAppMcp({ workspaceId: 'ws', appMcp: [shop] }, ports({ trusted: () => false }));
+        expect(asked).toEqual([]);
+        expect(view).toMatchObject({ trusted: false, found: [], silent: [], servers: [{ name: 'shop' }] });
+    });
+});
