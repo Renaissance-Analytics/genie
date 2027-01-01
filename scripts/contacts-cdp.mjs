@@ -11,7 +11,7 @@
  */
 import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { click, gone, has, text, uncover } from './cdp-hands.mjs';
+import { click, clickAt, gone, has, text, uncover } from './cdp-hands.mjs';
 import { HOST_WORKSTATION, twoGenies, until, WORKSPACE } from './two-genies-relay.mjs';
 
 const OUT = resolve(process.argv[2] ?? 'ci-out/contacts');
@@ -255,7 +255,7 @@ try {
     await escape(p); await sleep(600);
     check(await still() && /Copy it first, or press Done/.test(await text(p, '[data-invitation-link]') ?? ''), '2e2-escape-does-not-lose-the-link', await text(p, '[data-invitation-link]'));
     await pictures(p, '5f-the-link-stays');
-    for (const type of ['mousePressed', 'mouseReleased']) await p.send('Input.dispatchMouseEvent', { type, x: 20, y: 880, button: 'left', clickCount: 1 });
+    await clickAt(p, 20, 880);
     await sleep(600);
     check(await still(), '2e3-nor-does-a-click-beside-it');
     await click(p, act('invite-close'));
