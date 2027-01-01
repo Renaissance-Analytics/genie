@@ -10,6 +10,7 @@ import { langManagedOn, type DefaultLang } from '../src/core/toolchain-defaults.
 import { nativeFeatureToolchain } from '../src/main/feature-native-toolchain.js';
 import { withSharedToolchain } from '../src/main/features-host.js';
 import { PatchReplacer, addedPackages, keptProcessesUnder, patchFailuresFile, patchMarksFile, programsUnder, type MoveOutcome, type PatchMarks, type PatchReplacePorts, type PatchSite } from '../src/main/patch-replace.js';
+import type { SetToUse } from '../src/main/set-to-use.js';
 import { phpWorkerAnswers } from '../src/main/port-probe.js';
 import { ProcessSupervisor } from '../src/main/process-supervisor.js';
 import { probeToolNamed } from '../src/main/toolchain-prober.js';
@@ -56,7 +57,7 @@ describe('a line of each language', () => {
 // The replacing, over ports that write down what was done, in order.
 
 interface World { managed: string[]; def: string | null; did: string[]; failures: Record<string, string>; marks: PatchMarks; removeRefuses?: string }
-function world(over: { managed: string[]; def?: string | null; sites?: PatchSite[] | null; move?: (id: string, to: string) => MoveOutcome; inUse?: (dir: string) => string[] | null; added?: string[]; restart?: string[]; removeRefuses?: string; own?: string[]; replaced?: string[] }) {
+function world(over: { managed: string[]; def?: string | null; sites?: PatchSite[] | null; move?: (id: string, to: string) => MoveOutcome; inUse?: (dir: string) => string[] | null; added?: string[]; restart?: string[]; removeRefuses?: string; own?: string[]; replaced?: string[]; set?: () => Partial<SetToUse> }) {
     const w: World = { managed: [...over.managed], def: over.def ?? null, did: [], failures: {}, marks: { own: over.own ?? [], replaced: over.replaced ?? [] }, ...(over.removeRefuses ? { removeRefuses: over.removeRefuses } : {}) };
     const ports: PatchReplacePorts = {
         managed: () => w.managed.map((version) => ({ version, dir: `/t/${version}` })),
@@ -73,6 +74,7 @@ function world(over: { managed: string[]; def?: string | null; sites?: PatchSite
         restartUsers: async (dirs) => { w.did.push(`restart ${dirs.join(',')}`); return over.restart ?? []; },
         inUse: async (dir) => (over.inUse ? over.inUse(dir) : []),
         added: () => over.added ?? [],
+        ...(over.set ? { set: async () => ({ sites: [], commands: [], unread: [], ...over.set!() }) } : {}),
         failures: { read: () => ({ ...w.failures }), write: (all) => { w.failures = all; } },
         marks: { read: () => w.marks, write: (all) => { w.marks = all; } },
         pause: async () => { w.did.push('pause'); },
@@ -151,9 +153,9 @@ describe('after an update of a line, only the new patch is left', () => {
     });
 });
 
-const OWN = 'you installed it yourself, so Genie leaves it to you';
-const UNKNOWN = 'Genie cannot tell whether you installed it yourself, so it leaves it to you';
-const VENV = 'projects may have their own environment made from it, so Genie leaves it to you';
+const OWN = 'you installed it yourself, so Genie removes it only when you ask';
+const UNKNOWN = 'Genie cannot tell whether you installed it yourself, so it removes it only when you ask';
+const VENV = 'projects may have their own environment made from it, so Genie removes it only when you ask';
 
 describe('Genie removes only what an update replaced', () => {
     it('an idle older Python with no added packages stays: a project\'s environment points at its folder; the default moves', async () => {
@@ -520,11 +522,41 @@ describe('the action takes the older one away and says so', () => {
     });
 });
 
+// WHAT IS SET TO USE THE OLDER ONE AND DOES NOT RUN (Tynn #1780): the removal after an update sees it as the button does.
+describe('an older patch that something is set to use', () => {
+    it.each<[string, 'php' | 'node', Partial<SetToUse>, string]>([
+        ['a site of a sleeping workspace, held to exactly it', 'php', { sites: [{ host: 'shop.gen', pin: '=8.4.28' }] }, 'shop.gen is set to exactly this version'],
+        ['a scheduled task that names its folder', 'node', { commands: [{ name: 'nightly in shop', command: '/t/8.4.28/bin/node r.js' }] }, 'nightly in shop is set to use it'],
+        ['a project.json that cannot be read', 'php', { unread: ['project.json in shop'] }, 'Genie could not read project.json in shop, so it does not know what is set to use it'],
+    ])('%s: it stays after the update and at later checks, and goes once nothing is', async (_what, lang, set, why) => {
+        let now = set;
+        const { w, replacer } = world({ managed: ['8.4.29', '8.4.28'], def: '8.4.28', set: () => now });
+        expect((await replacer.replace(lang, { installed: '8.4.29', replaces: '8.4.28' }))[0]).toMatchObject({ removed: [], kept: [{ version: '8.4.28', why }] });
+        // The new one is the default all the same.
+        expect(w.def).toBe('8.4.29');
+        expect((await replacer.replace(lang))[0]!.removed).toEqual([]);
+        expect(w.managed).toEqual(['8.4.29', '8.4.28']);
+        now = {};
+        expect((await replacer.replace(lang))[0]!.removed).toEqual(['8.4.28']);
+    });
+
+    it('a look that fails removes nothing, and says why', async () => {
+        const { w, replacer } = world({ managed: ['8.4.29', '8.4.28'], replaced: ['node:8.4.28'], set: () => { throw new Error('gone'); } });
+        expect((await replacer.replace('node'))[0]!.kept).toEqual([{ version: '8.4.28', why: 'gone' }]);
+        expect(w.managed).toContain('8.4.28');
+    });
+});
+
 describe('the host is wired to it', () => {
     const source = readFileSync(join(process.cwd(), 'src', 'main', 'genie-host.ts'), 'utf8');
     it('moves sites through the site manager, looks at the machine\'s processes, and tidies every language on its own pass', () => {
         expect(source).toMatch(/moveSite: \(id: string, to: string, back: string\) => hostingStack[.]sites[.]movePhp\(id, to, back\)/);
-        expect(source).toMatch(/inUse: async \(dir: string\) => programsUnder\(dir, await listProcessesAsync\(\)\)/);
+        expect(source).toMatch(/inUse: async \(dir: string\) => usersUnder\(dir, await listProcessesAsync\(\{ byCommand: true \}\), /);
+        // Every workspace, process and flow, the hidden ones too (Tynn #1780).
+        expect(source).toMatch(/set: \(\) => setToUse\(\{/);
+        expect(source).toMatch(/workspaces: \(\) => hostRegistry[.]workspaceStates\(\)[.]map/);
+        expect(source).toContain('processBookNow?.everyOne()');
+        expect(source).toContain('flowStoreNow?.everyOne()');
         expect(source).toMatch(/refreshToolchain\(langsOf\(await featureNative[.]older[?][.]tidy\(\) [?][?] \[\]\)\)/);
         expect(readFileSync(join(process.cwd(), 'src', 'main', 'hosting-compose.ts'), 'utf8')).toContain('phpWorkerAnswers');
     });

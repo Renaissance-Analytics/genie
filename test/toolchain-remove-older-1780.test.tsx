@@ -9,7 +9,8 @@ import type { OlderVersion, PatchesView } from '../src/core/patch-line.js';
 import { applyToolchainCoreFeatureAction, rescanToolchain, toolchainSection } from '../src/main/feature-toolchain.js';
 import type { FeaturePorts, FeatureState } from '../src/main/feature-ipc.js';
 import { nativeFeatureToolchain } from '../src/main/feature-native-toolchain.js';
-import { PatchReplacer, isInside, namedUnder, type PatchMarks, type PatchReplacePorts, type PatchSite } from '../src/main/patch-replace.js';
+import { PatchReplacer, isInside, namedUnder, usersUnder, type PatchMarks, type PatchReplacePorts, type PatchSite } from '../src/main/patch-replace.js';
+import type { SetToUse } from '../src/main/set-to-use.js';
 import { ProviderHealthBook } from '../src/main/provider-health.js';
 import { toolchainTrash } from '../src/main/tree-trash.js';
 import { ToolchainSurface } from '../src/renderer/components/FeatureSurfaces.js';
@@ -34,6 +35,7 @@ function world(over: Over & { have: string[]; marks?: PatchMarks; failures?: Rec
     });
     return { w, replacer };
 }
+const set = (over: Partial<SetToUse>) => async (): Promise<SetToUse> => ({ sites: [], commands: [], unread: [], ...over });
 const uses = async (replacer: PatchReplacer, lang: 'php' | 'node' | 'python') => Object.fromEntries((await replacer.look(lang)).older.map((o) => [o.version, o.uses]));
 
 describe('which ones are offered', () => {
@@ -47,12 +49,16 @@ describe('which ones are offered', () => {
         ['the sites are not known yet', { sites: () => null }, 'php', 'Genie does not know yet which sites use it'],
         ['the default', { defaultVersion: () => '8.4.28' }, 'node', 'it is the default'],
         ['the one found first, with no default', { runs: () => '8.4.28' }, 'node', 'it is the one in use now'],
-        ['a process that names it, running or not', { named: (dir) => (dir === '/t/8.4.28' ? ['queue'] : []) }, 'node', 'queue is set to start from it'],
+        ['a site of a sleeping workspace held to exactly it', { set: set({ sites: [{ host: 'shop.gen', pin: '=8.4.28' }, { host: 'blog.gen', pin: '8.4' }] }) }, 'php', 'shop.gen is set to exactly this version'],
+        ['a site known both ways, named once', { sites: () => [site('shop', '=8.4.28')], set: set({ sites: [{ host: 'shop.gen', pin: '=8.4.28' }] }) }, 'php', 'shop.gen is set to exactly this version'],
+        ['a process, a flow or a server that names it, running or not', { set: set({ commands: [{ name: 'nightly in shop', command: '/t/8.4.28/bin/node r.js' }, { name: 'queue in shop', command: 'node w.js' }] }) }, 'node', 'nightly in shop is set to use it'],
+        ['something that could not be read', { set: set({ unread: ['project.json in shop', 'the flows'] }) }, 'node', 'Genie could not read project.json in shop and the flows, so it does not know what is set to use it'],
+        ['the look itself failed', { set: async () => { throw new Error('gone'); } }, 'node', 'gone'],
         ['a program of an agent or a terminal', { inUse: async (dir) => (dir === '/t/8.4.28' ? ['node'] : []) }, 'node', 'node still runs from it'],
         ['nobody could look', { inUse: async () => null }, 'node', 'Genie could not see whether something still runs from it'],
         ['packages of the person', { added: () => ['eslint'] }, 'node', 'eslint is installed in it, and not in 8.4.29 beside it'],
-        ['an environment in a workspace', { environments: async () => ['.venv in shop'] }, 'python', '.venv in shop is an environment made from it'],
-        ['not every workspace could be looked through', { environments: async () => null }, 'python', 'Genie could not look through all your workspaces for environments made from it'],
+        ['an environment in a workspace', { environments: async () => ({ made: ['.venv in shop'], unread: [] }) }, 'python', '.venv in shop is an environment made from it'],
+        ['a folder that could not be looked through', { environments: async () => ({ made: [], unread: ['storage/db in shop'] }) }, 'python', 'Genie could not look through storage/db in shop for environments made from it'],
         ['a folder that is not Genie’s', { ours: () => false }, 'node', 'it leads to a folder that is not Genie’s, so Genie leaves it to you'],
     ])('%s: it is named as what uses it, and the version does not go', async (_what, over, lang, why) => {
         const { w, replacer } = world({ have: ['8.4.29', '8.4.28'], ...over });
@@ -97,6 +103,17 @@ describe('the removal', () => {
     });
 });
 
+describe('a language whose programs do not all show what they run from', () => {
+    it('offers none and removes none: only PHP, Node and Python do', async () => {
+        for (const lang of ['dotnet', 'go', 'rust', 'ruby', 'java'] as const) {
+            const { w, replacer } = world({ have: ['8.4.29', '8.4.28'] });
+            expect((await replacer.look(lang)).older).toEqual([]);
+            expect(await replacer.removeOlder(lang, ['8.4.28'])).toEqual({ removed: [], kept: [{ version: '8.4.28', why: 'Genie removes older versions together only for PHP, Node and Python' }] });
+            expect(w.did).toEqual([]);
+        }
+    });
+});
+
 describe('a new patch that did not serve', () => {
     const failures = { 'php:8.4.29': 'shop.gen did not work on it.', 'node:24.23.0': 'x' };
     it('is said with its reason and what stays in use, until a newer one is here', async () => {
@@ -112,6 +129,20 @@ describe('the folder and the commands', () => {
         const all = [{ name: 'queue', command: '"C:/Genie/node/24.22.1/node.exe" work.js' }, { name: 'web', command: 'c:\\genie\\NODE\\24.22.1\\npm.cmd run dev' }, { name: 'other', command: 'C:/Genie/node/24.22.10/node.exe' }, { name: 'plain', command: 'node x.js' }];
         expect(namedUnder('C:\\Genie\\node\\24.22.1', all, 'win32')).toEqual(['queue', 'web']);
         expect(namedUnder('/g/node/24.22.1', [{ name: 'queue', command: 'cd /x && /g/node/24.22.1/bin/node w.js' }], 'linux')).toEqual(['queue']);
+    });
+});
+
+describe('whose program it is', () => {
+    const run = (pid: number, parentPid: number | null, executable: string) => ({ pid, parentPid, executable });
+    it('the process of Genie’s it belongs to, or its number', () => {
+        const all = [run(10, 1, '/bin/sh'), run(11, 10, '/t/24/bin/node'), run(12, 1, '/t/24/bin/node'), run(13, 1, '/t/240/bin/node')];
+        expect(usersUnder('/t/24', all, [{ id: 'p', name: 'queue', pid: 10 }], 'linux')).toEqual(['node of queue', 'node (process 12)']);
+        expect(usersUnder('/t/25', all, [], 'linux')).toEqual([]);
+        expect(usersUnder('/t/24', [], [], 'linux')).toBeNull();
+    });
+    it('more than three are counted', async () => {
+        const { replacer } = world({ have: ['8.4.29', '8.4.28'], inUse: async () => ['a', 'b', 'c', 'd', 'e'] });
+        expect(await uses(replacer, 'node')).toEqual({ '8.4.28': 'a, b, c and 2 more still run from it' });
     });
 });
 
@@ -173,7 +204,7 @@ describe('the language’s page', () => {
     let root: Root; let box: HTMLElement; let sent: FeatureAction[];
     beforeEach(() => { (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true; box = document.createElement('div'); document.body.append(box); root = createRoot(box); sent = []; });
     afterEach(async () => { await act(async () => { root.unmount(); }); box.remove(); });
-    const one = (version: string, more: Partial<OlderVersion> = {}): OlderVersion => ({ version, dir: `/home/genie/node/${version}`, bytes: 100 * 1024 * 1024, uses: null, note: 'you installed it yourself, so Genie leaves it to you', ...more });
+    const one = (version: string, more: Partial<OlderVersion> = {}): OlderVersion => ({ version, dir: `/home/genie/node/${version}`, bytes: 100 * 1024 * 1024, uses: null, note: 'you installed it yourself, so Genie removes it only when you ask', ...more });
     const show = (lang: 'php' | 'node' | 'python', have: readonly string[], patches: PatchesView) => act(async () => {
         const views = { managed: have.map((version) => ({ version, dir: `/t/${version}`, usedBy: [] })), system: null, available: [] };
         root.render(<ToolchainSurface data={{ ...EMPTY_FEATURES, toolchain: { tools: [], checkedAt: Date.now(), [lang]: views, patches: { [lang]: patches } } as FeatureData['toolchain'] }} onAction={(a) => { sent.push(a); }} onNavigate={() => {}} selected={lang} />);
@@ -190,7 +221,7 @@ describe('the language’s page', () => {
         expect(sent).toEqual([]);
         expect([...question()!.querySelectorAll('[data-older-version]')].map((li) => li.textContent)).toEqual([`${name} 9.3.2100 MB/home/genie/node/9.3.2`, `${name} 9.3.150 MB/home/genie/node/9.3.1`]);
         expect(question()!.textContent).toContain('This frees 150 MB.');
-        expect(/somewhere else would stop working/.test(question()!.textContent!)).toBe(lang === 'python');
+        expect(question()!.textContent!.includes('Genie found no environment made from them in your workspaces. It looks five folders deep and follows no links: one that lies deeper, behind a link or somewhere else would stop working.')).toBe(lang === 'python');
         await press('[data-action="remove-older-confirm"]');
         expect(sent).toEqual([{ kind: 'toolchain.removeOlder', lang, versions: ['9.3.2', '9.3.1'] }]);
         await show(lang, ['9.3.3'], { older: [], failed: [] });
@@ -211,7 +242,7 @@ describe('the language’s page', () => {
         await show('node', ['9.3.3', '9.3.2', '9.3.1'], { older: [one('9.3.2', { uses: 'node still runs from it' }), one('9.3.1')], failed: [] });
         expect(button()!.textContent).toBe('Remove 1 older version');
         expect(box.querySelector('[data-patch-kept="node:9.3.2"]')!.textContent).toBe('Still here: node still runs from it.');
-        expect(box.querySelector('[data-patch-kept="node:9.3.1"]')!.textContent).toBe('Still here: you installed it yourself, so Genie leaves it to you.');
+        expect(box.querySelector('[data-patch-kept="node:9.3.1"]')!.textContent).toBe('Still here: you installed it yourself, so Genie removes it only when you ask.');
         await show('node', ['9.3.3', '9.3.2'], { older: [one('9.3.2', { uses: 'it is the default' })], failed: [] });
         expect(button()).toBeNull();
     });
