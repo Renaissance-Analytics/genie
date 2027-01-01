@@ -2,7 +2,7 @@ import { cpSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AccountRecord } from '../src/core/accounts.js';
 import { AgentShutdownDrain } from '../src/core/agent-shutdown-drain.js';
 import { chatMessages } from '../src/core/chat-view.js';
@@ -12,6 +12,7 @@ import { agentRecord, mintAgentId, type AgentId, type AgentRecord } from '../src
 import type { ProcessInfo, ProcessTree } from '../src/core/process-tree.js';
 import { CANCEL_STATE_UNCERTAIN, type DriverEvents, type SessionDriver } from '../src/core/session.js';
 import { SETTING_CUT } from '../src/core/shell-lines.js';
+import { ThreadStore } from '../src/core/thread-store.js';
 import type { StartRefused } from '../src/core/start-refused.js';
 import { orAboutToStart } from '../src/main/agent-start.js';
 import { restartAgent, switchDriver, type AgentOpsPorts, type AgentRestartPorts } from '../src/main/agent-ops-host.js';
@@ -60,7 +61,7 @@ afterEach(async () => {
 });
 
 /** One Genie. `slow`: a stopped process takes until `letItEnd`. `refuse`: what stands in the way of a start. */
-function genie(options: { slow?: boolean; /** B's folder is no longer ready once the old run has ended, and the way back to A takes until this. */ back?: Promise<void>; /** B's folder is free only then. */ free?: Promise<void>; /** Why no agent starts just now. */ held?: { now: string | null } } = {}) {
+function genie(options: { slow?: boolean; /** B's folder is no longer ready once the old run has ended, and the way back to A takes until this. */ back?: Promise<void>; /** B's folder is free only then. */ free?: Promise<void>; /** Why no agent starts just now. */ held?: { now: string | null }; /** Atlas's next runs are still coming up until this. */ up?: Promise<void> } = {}) {
     const runs: { id: AgentId; prompts: string[]; events: DriverEvents; exit: () => void }[] = [], timers: (() => void)[] = [], said: string[] = [];
     const wayBack = { asked: false, ended: false }, accounts = { active: A }, state: { refuse: StartRefused | null } = { refuse: null };
     let processes: ProcessInfo[] = [{ pid: process.pid, ppid: 1, started: 1, name: 'genie-test' }];
@@ -98,6 +99,7 @@ function genie(options: { slow?: boolean; /** B's folder is no longer ready once
                 kill: () => { if (!running) return; running = false; setImmediate(() => { events.onExit?.(0, null); }); }, get running() { return running; }, get cliSessionId() { return null; },
                 // It cannot take a new tool setting, and ends over it.
                 setShellLines: () => { run.exit(); return Promise.reject(Object.assign(new Error('refused'), { code: 'shell_lines_refused' })); },
+                ...(options.up && record.id === atlas.id && runs.filter((r) => r.id === atlas.id).length > 1 ? { ready: options.up } : {}),
             } as SessionDriver;
             return driver;
         },
@@ -900,47 +902,63 @@ describe('a try that yields', () => {
     });
 });
 
+const alive = (unattended: boolean) => SafeMode.open(join(dir, 'runtime'), { unattended, pid: 7 });
+/** The sign of life of a Genie, as genie-host writes it. */
+const lives = (g: Genie, unattended = true) => {
+    const mode = alive(unattended);
+    ends.push(startBeat({ ...lifeOf(g.host, unattended), onChange: (l) => g.host.subscribe(() => l()), beat: (ids, midTurn) => { mode.beat(ids, midTurn); }, every: () => () => {} }));
+};
+/** Killed now: the next Genie on what is on the disk, as genie-host starts it. */
+const next = async (unattended = true) => {
+    const at = join(tmpdir(), `genie-1745-${mintAgentId()}`);
+    copies.push(at);
+    // In one go, as a kill leaves it; without the locks and the half-written files that come and go with its last writes.
+    cpSync(dir, at, { recursive: true, filter: (from) => !/\.lock|\.tmp$/.test(from) });
+    const was = dir;
+    dir = at;
+    try {
+        const mode = alive(unattended), n = genie(), waits: (() => Promise<void>)[] = [];
+        await comeBackAfterSuddenEnd(n.store, mode.comingBack());
+        await restoreAfterRelaunch({
+            safeMode: () => mode.active(), pending: () => n.store.beginRestore(), started: async (id) => { await n.store.restoreStarted(id); }, schedule: (fn) => { waits.push(fn); },
+            start: async (id, resume) => {
+                expect(n.host.start(n.find(id)!, at, { why: 'boot-restore' })).toEqual({ ok: true });
+                await n.host.deliverKept(id as AgentId, resume ? { text: RESUME_AFTER_SUDDEN_END, by: 'genie' } : undefined);
+            },
+        });
+        for (const one of waits) await one();
+        return n;
+    } finally { dir = was; }
+};
+const got = (n: Genie) => n.of(atlas.id).flatMap((r) => r.prompts);
+const aboutTheCut = (n: Genie) => got(n).flatMap((p) => p.match(/turn was c[a-z]+/g) ?? []);
+/** It runs again, once, and is told `cut` times that its turn was cut: also once a Restart gave it whatever still waited in its chat. */
+const backAndTold = async (n: Genie, cut: number) => {
+    expect(n.of(atlas.id)).toHaveLength(1);
+    expect(n.host.probe(atlas.id)?.running).toBe(true);
+    await expect.poll(() => { n.last().events.onTurnEnd?.(END); return aboutTheCut(n).length; }, { timeout: 5_000 }).toBe(cut);
+    await n.host.deliverOwed(atlas.id);
+    n.last().events.onTurnEnd?.(END);
+    await wait(500);
+    expect({ cut: aboutTheCut(n).length, all: got(n) }).toMatchObject({ cut });
+};
+
 /**
  * A CLOUD WORKSTATION CUT OFF WHILE AN AGENT IS BETWEEN TWO RUNS (Tynn #1745 with #1618): killed, so nothing is written down any more. The
  * next Genie has what was on the disk at that moment, and the last sign of life.
  */
 describe.each(Object.entries({ ...WAYS, 'a busy provider, its process gone': LOADED }))('a sudden end between its two runs: %s', { timeout: 60_000 }, (_name, way) => {
-    const alive = (unattended: boolean) => SafeMode.open(join(dir, 'runtime'), { unattended, pid: 7 });
     /** Its old run is ended and the new one not up. `waits`: its new start waits for something short, and the old run is over. */
-    const between = async (o: { waits?: boolean; unattended?: boolean } = {}) => {
-        const held = { now: null as string | null }, g = genie({ slow: true, held }), mode = alive(o.unattended !== false);
-        ends.push(startBeat({ ...lifeOf(g.host, o.unattended !== false), onChange: (l) => g.host.subscribe(() => l()), beat: (ids, midTurn) => { mode.beat(ids, midTurn); }, every: () => () => {} }));
+    const between = async (o: { waits?: boolean; unattended?: boolean; /** The new run is there, and still coming up. */ up?: Promise<void> } = {}) => {
+        const held = { now: null as string | null }, g = genie({ slow: true, held, ...(o.up ? { up: o.up } : {}) });
+        lives(g, o.unattended !== false);
         g.begins();
         void Promise.resolve(way.go(g)).catch((error: unknown) => { g.said.push(String(error)); });
         await expect.poll(() => g.host.startedIds().includes(atlas.id), { timeout: 5_000 }).toBe(false);
         if (o.waits) { held.now = 'The CLI is being replaced.'; g.letItEnd(); await g.host.ended(atlas.id); await wait(1_200); expect(g.of(atlas.id)).toHaveLength(1); }
+        if (o.up) { g.letItEnd(); await expect.poll(() => g.of(atlas.id).length, { timeout: 5_000 }).toBe(2); await wait(1_200); expect(g.host.probe(atlas.id)?.starting).toBe(true); }
         return g;
     };
-    /** Killed now: the next Genie on what is on the disk, as genie-host starts it. */
-    const next = async (unattended = true) => {
-        const at = join(tmpdir(), `genie-1745-${mintAgentId()}`);
-        copies.push(at);
-        // In one go, as a kill leaves it; without the locks and the half-written files that come and go with its last writes.
-        cpSync(dir, at, { recursive: true, filter: (from) => !/\.lock|\.tmp$/.test(from) });
-        const was = dir;
-        dir = at;
-        try {
-            const mode = alive(unattended), n = genie(), waits: (() => Promise<void>)[] = [];
-            await comeBackAfterSuddenEnd(n.store, mode.comingBack());
-            await restoreAfterRelaunch({
-                safeMode: () => mode.active(), pending: () => n.store.beginRestore(), started: async (id) => { await n.store.restoreStarted(id); }, schedule: (fn) => { waits.push(fn); },
-                start: async (id, resume) => {
-                    expect(n.host.start(n.find(id)!, at, { why: 'boot-restore' })).toEqual({ ok: true });
-                    await n.host.deliverKept(id as AgentId, resume ? { text: RESUME_AFTER_SUDDEN_END, by: 'genie' } : undefined);
-                },
-            });
-            for (const one of waits) await one();
-            return n;
-        } finally { dir = was; }
-    };
-    const got = (n: Genie) => n.of(atlas.id).flatMap((r) => r.prompts);
-    const aboutTheCut = (n: Genie) => got(n).flatMap((p) => p.match(/turn was c[a-z]+/g) ?? []);
-
     it.each([['as its old run ends', false], ['while its new start waits', true]] as const)('%s: it comes back once, and is told once that its turn was cut', async (_when, waits) => {
         await between({ waits });
         const n = await next();
@@ -953,6 +971,11 @@ describe.each(Object.entries({ ...WAYS, 'a busy provider, its process gone': LOA
         n.last().events.onTurnEnd?.(END);
         await wait(500);
         expect({ cut: aboutTheCut(n).length, all: got(n) }).toMatchObject({ cut: way.cut ? 1 : 0 });
+    });
+
+    it('while its new run is still coming up: it comes back once, and is told once that its turn was cut', async () => {
+        await between({ up: new Promise(() => undefined) });
+        await backAndTold(await next(), way.cut ? 1 : 0);
     });
 
     it('stopped by the person there: it stays stopped, and the one that ran comes back', async () => {
@@ -994,6 +1017,7 @@ describe.each(Object.entries({ ...WAYS, 'a busy provider, its process gone': LOA
 describe('a move whose new start waits', { timeout: 30_000 }, () => {
     const waiting = async () => {
         const held = { now: null as string | null }, g = genie({ slow: true, held });
+        lives(g);
         g.begins();
         WAYS['a move to another account']!.go(g);
         await expect.poll(() => g.host.startedIds().includes(atlas.id), { timeout: 5_000 }).toBe(false);
@@ -1016,6 +1040,21 @@ describe('a move whose new start waits', { timeout: 30_000 }, () => {
         expect([g.of(atlas.id).length, cut(g).length]).toEqual([2, 1]);
     });
 
+    it('what the move cut could not be written down, and then a sudden end: it is told once all the same', async () => {
+        const real = ThreadStore.prototype.appendLog;
+        let refused = 0;
+        const full = vi.spyOn(ThreadStore.prototype, 'appendLog').mockImplementation(async function (this: ThreadStore, key, entries) {
+            if (JSON.stringify(entries).includes('Your turn was cut')) { refused += 1; throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' }); }
+            return real.call(this, key, entries);
+        });
+        try {
+            await waiting();
+            await expect.poll(() => refused, { timeout: 5_000 }).toBe(4);
+            await wait(200);
+        } finally { full.mockRestore(); }
+        await backAndTold(await next(), 1);
+    });
+
     it('stopped by the person while it waits: it stays stopped, and its next start is told once', async () => {
         const { g, held } = await waiting();
         g.host.stop(atlas.id);
@@ -1028,5 +1067,81 @@ describe('a move whose new start waits', { timeout: 30_000 }, () => {
         await expect.poll(() => { g.last().events.onTurnEnd?.(END); return cut(g).length; }, { timeout: 5_000 }).toBe(1);
         await wait(500);
         expect(cut(g)).toHaveLength(1);
+    });
+});
+
+describe('told by the new run, or not to be told (Tynn #1745)', { timeout: 30_000 }, () => {
+    it('a move that cut its turn, up and told: a sudden end after that does not tell it again', async () => {
+        let up!: () => void;
+        const g = genie({ slow: true, up: new Promise((resolve) => { up = resolve; }) });
+        lives(g);
+        g.begins();
+        WAYS['a move to another account']!.go(g);
+        await expect.poll(() => g.host.startedIds().includes(atlas.id), { timeout: 5_000 }).toBe(false);
+        g.letItEnd();
+        await expect.poll(() => g.of(atlas.id).length, { timeout: 5_000 }).toBe(2);
+        up();
+        await expect.poll(() => times('Your turn was cut', g.all()), { timeout: 5_000 }).toBe(1);
+        g.last().events.onTurnEnd?.(END);
+        await wait(300);
+        await backAndTold(await next(), 0);
+    });
+
+    it.each(['a move to another account', 'the person’s Restart', 'a restart for its workspace’s trust', 'a new version of its CLI'])('the person was stopping that turn when %s ended the run: it comes back, and is not told to go on', async (name) => {
+        const g = genie({ slow: true });
+        lives(g);
+        g.begins();
+        g.host.cancel(atlas.id, 'you', 'stop');
+        void Promise.resolve(WAYS[name]!.go(g)).catch((error: unknown) => { g.said.push(String(error)); });
+        await expect.poll(() => g.host.startedIds().includes(atlas.id), { timeout: 5_000 }).toBe(false);
+        await backAndTold(await next(), 0);
+    });
+
+    it.each(['a sudden end', 'a quit'])('the person was stopping that turn at %s: it comes back, and is not told to go on', async (how) => {
+        const g = genie();
+        lives(g);
+        g.begins();
+        g.host.cancel(atlas.id, 'you', 'stop');
+        if (how === 'a quit') {
+            await g.quits();
+            expect([(await g.store.readRunningAtQuit()).includes(atlas.id), await g.store.readInterruptedAtQuit()]).toEqual([true, [busy.id]]);
+        } else await backAndTold(await next(), 0);
+    });
+});
+
+// Ended because it was ready, the update called off, and its CLI is being replaced just then (Tynn #1745).
+describe('called off, and its new start waits', { timeout: 30_000 }, () => {
+    const waiting = async () => {
+        const held = { now: null as string | null }, g = genie({ held });
+        lives(g);
+        g.begins();
+        void g.drain.begin('upgrade', () => undefined);
+        expect(g.drain.acknowledge(atlas.id)).toBe(true);
+        await expect.poll(() => g.host.startedIds().includes(atlas.id), { timeout: 5_000 }).toBe(false);
+        await g.host.ended(atlas.id);
+        held.now = 'The CLI is being replaced.';
+        g.drain.release();
+        await expect.poll(() => g.host.startHeld(atlas.id), { timeout: 5_000 }).toBe(true);
+        await wait(500);
+        expect(g.of(atlas.id)).toHaveLength(1);
+        return { g, held };
+    };
+    it('a sudden end then: it comes back once, and is told once that its turn was cut', async () => {
+        await waiting();
+        await backAndTold(await next(), 1);
+    });
+    it('stopped by the person there: it stays stopped', async () => {
+        const { g } = await waiting();
+        g.host.stop(atlas.id);
+        await wait(300);
+        expect((await next()).of(atlas.id)).toHaveLength(0);
+    });
+    it('once it may start, it is told once to go on', async () => {
+        const { g, held } = await waiting();
+        held.now = null;
+        g.host.launchUnblocked();
+        await expect.poll(() => { g.last().events.onTurnEnd?.(END); return times('GO ON', g.all()); }, { timeout: 5_000 }).toBe(1);
+        await wait(500);
+        expect([g.of(atlas.id).length, times('GO ON', g.all())]).toEqual([2, 1]);
     });
 });
