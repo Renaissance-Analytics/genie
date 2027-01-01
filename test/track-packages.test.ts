@@ -371,7 +371,7 @@ describe('the installer: the launcher at Genie.exe, and the packages it installs
         expect(nsh).not.toMatch(/nsDialogs|licensePage|Page custom/);
         expect(nsh).toMatch(/\/PROFILE=/);
         // /S (and electron-updater's silent run): the launcher installs from the packages beside it, and refuses in words.
-        expect(nsh).toMatch(/\$\{if\} \$\{Silent\}[\s\S]*"\$INSTDIR\\Genie\.exe" install --profile \$GenieProfile --from "\$INSTDIR\\packages" --yes[\s\S]*RMDir \/r "\$INSTDIR\\packages"/);
+        expect(nsh).toMatch(/\$\{if\} \$\{Silent\}[\s\S]*"\$INSTDIR\\Genie\.exe" install\$GenieProfile --from "\$INSTDIR\\packages" --yes[\s\S]*RMDir \/r "\$INSTDIR\\packages"/);
         // Genie (doctor mode) beside Genie: a program of its own, a copy of the launcher, so Windows never calls a running
         // Genie the doctor (Tynn #1440). Where the copy could not be made there is no such shortcut, never one to Genie.exe.
         const copy = '"$INSTDIR\\Genie Doctor.exe"';
