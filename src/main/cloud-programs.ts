@@ -66,6 +66,8 @@ const MSI_FORBIDDEN = 1625;
 
 /** Why it was not installed, in words that begin after "not installed:". */
 class NotInstalled extends Error {}
+/** Where a program is told which folder its settings are in. Amazon's writes nothing when it is asked for its version. */
+const SETTINGS_IN: Partial<Record<CloudTool, string>> = { 'azure-cli': 'AZURE_CONFIG_DIR', gcloud: 'CLOUDSDK_CONFIG' };
 const words = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 const sha256 = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
@@ -179,16 +181,17 @@ export class CloudPrograms {
         return windows ? [join(dir, 'platform', 'bundledpython', 'python.exe'), '-S', join(dir, 'lib', 'gcloud.py')] : [join(dir, 'bin', 'gcloud')];
     }
 
+    /** Genie asks in a folder of its own: also for its version such a program writes in the folder of its settings, and the person's are not Genie's to change (Tynn #888). */
     async #version(tool: CloudTool, version: string): Promise<string | null> {
-        const [program, ...first] = this.#argv(tool, version);
+        const [program, ...first] = this.#argv(tool, version), at = SETTINGS_IN[tool], own = at === undefined ? {} : { env: { [at]: join(this.#p.root, `.check-${tool}`) } };
         // Its `--version` asks the network whether there is a newer one.
         if (tool === 'azure-cli') {
             try {
-                const said = (JSON.parse((await this.#p.run(program!, [...first, 'version', '--output', 'json'], { timeoutMs: 180_000 })).stdout) as Record<string, unknown>)['azure-cli'];
+                const said = (JSON.parse((await this.#p.run(program!, [...first, 'version', '--output', 'json'], { ...own, timeoutMs: 180_000 })).stdout) as Record<string, unknown>)['azure-cli'];
                 return typeof said === 'string' ? said : null;
             } catch { return null; }
         }
-        try { return parseVersionOutput(tool, (await this.#p.run(program!, [...first, '--version'], { timeoutMs: 120_000 })).stdout); } catch { return null; }
+        try { return parseVersionOutput(tool, (await this.#p.run(program!, [...first, '--version'], { ...own, timeoutMs: 120_000 })).stdout); } catch { return null; }
     }
 
     async #newest(tool: CloudTool): Promise<string> { return tool === 'aws-cli' ? this.#newestAws() : tool === 'gcloud' ? (await this.#googleList()).version : (await this.#newestAzure()).version; }
