@@ -828,7 +828,7 @@ row_computer-load() { app_check_signed_in 600 computer-load scripts/computer-loa
 row_agent-key-renew() { app_check_signed_in 1140 agent-key-renew scripts/agent-key-renew-cdp.mjs "$OUT/agent-key-renew"; }
 # How an agent's settings stand with Tynn (#1005, #1697). Linux only, for the same keychain.
 row_agent-sync() { app_check_signed_in 900 agent-sync scripts/agent-sync-cdp.mjs "$OUT/agent-sync"; }
-# The Tynn tab, and its rules button (#1366, #1416). Linux only, for the same keychain.
+# The Tynn tab, and its rules button (#1366, #1416, #1816).
 row_tynn-tab() { app_check_signed_in 1140 tynn-tab scripts/tynn-tab-cdp.mjs "$OUT/tynn-tab"; }
 # What an agent's helpers do, above the message box and on the phone page (#1426). Linux only: it ends what it started, and reads what runs, with programs of Linux.
 row_helpers() { app_check_signed_in 840 helpers scripts/helpers-cdp.mjs "$OUT/helpers"; }
