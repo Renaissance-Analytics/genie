@@ -1,5 +1,6 @@
 import { judgeReleaseDecision, releaseDecisionPath, type ReleaseGate, type TagOptions, type TagVersion } from '../core/release-tag.js';
-import { bodyOf, readReleaseRows, refusal, SIGNED_OUT, type TynnBoardPorts } from './tynn-board-client.js';
+import { bodyOf, refusal, SIGNED_OUT, type TynnBoardPorts } from './tynn-board-client.js';
+import { readReleaseRows } from './tynn-release-list.js';
 
 /**
  * PM G-4 (Tynn #937): WHAT THE TAG STEP ASKS TYNN, for a workspace linked to it. Through the person's pairing (the same
@@ -31,9 +32,9 @@ const OFFERED = ['active', 'review', 'accepted', 'draft'] as const;
 export async function tagVersions(ports: TynnBoardPorts | null, _workspaceId: string, projectId: string): Promise<Pick<TagOptions, 'versions' | 'reason'>> {
     if (!ports) return { versions: [], reason: NO_ACCOUNT };
     if (!ports.signedIn()) return { versions: [], reason: SIGNED_OUT.reason };
-    const list = await readReleaseRows(ports, projectId);
-    if (!list.ok) return { versions: [], reason: list.reason };
-    const releases = list.rows.flatMap((r): TagVersion[] => {
+    const read = await readReleaseRows(ports, projectId);
+    if (!read.ok) return { versions: [], reason: read.reason };
+    const releases = read.rows.flatMap((r): TagVersion[] => {
         if (r === null || typeof r !== 'object') return [];
         const row = r as Record<string, unknown>;
         if (typeof row.id !== 'string' || typeof row.status !== 'string') return [];

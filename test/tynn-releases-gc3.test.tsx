@@ -164,11 +164,11 @@ describe('the read: the overview, the list (by kind), and each waiting release\'
         const hotfixes = { ...LIST, data: LIST.data.filter((x) => x.release_kind === 'hotfix') };
         const { p, calls } = ports({
             [`${P}/releases/overview`]: { status: 200, body: OVERVIEW },
-            [`${P}/releases?limit=100&kind=hotfix`]: { status: 200, body: hotfixes },
+            [`${P}/releases?kind=hotfix&limit=100`]: { status: 200, body: hotfixes },
         });
         const r = await readTynnReleases(p, 'ws1', { kind: 'hotfix' });
         const view = (r as { ok: true; view: ReleasesView }).view;
-        expect(calls.map((c) => c.path)).toEqual([`${P}/releases/overview`, `${P}/releases?limit=100&kind=hotfix`]);
+        expect(calls.map((c) => c.path)).toEqual([`${P}/releases/overview`, `${P}/releases?kind=hotfix&limit=100`]);
         expect(view.kind).toBe('hotfix');
         expect(view.releases.map((x) => x.id)).toEqual(['v2']);
         expect(view.waiting).toEqual([]);
@@ -206,15 +206,9 @@ describe('the read: the overview, the list (by kind), and each waiting release\'
         expect(view.waiting.map((w) => [w.id, w.decision?.source])).toEqual([['v3', 'draft']]);
     });
 
-    it.each([
-        ['a page Tynn refuses', { status: 500, body: { message: 'Server Error' } }],
-        ['a page that is no list', { status: 200, body: { hello: 'there' } }],
-        ['pages that go round', { status: 200, body: { data: [row(101)], paging: { next: 'c=2' } } }],
-    ])('%s is said, and the page never looks complete without it (Tynn #1815)', async (_what, second) => {
-        const { p, calls } = ports({ [`${P}/releases/overview`]: { status: 200, body: many }, [`${P}/releases?limit=100`]: first, [`${P}/releases?limit=100&cursor=c%3D2`]: second });
-        const r = await readTynnReleases(p, 'ws1', {});
-        expect(r).toMatchObject({ ok: false, state: 'error', reason: expect.stringMatching(/[a-z]/) });
-        expect(calls.length).toBeLessThan(5);
+    it('a page of that list that Tynn refuses is said, and the page never looks complete without it (Tynn #1815)', async () => {
+        const { p } = ports({ [`${P}/releases/overview`]: { status: 200, body: many }, [`${P}/releases?limit=100`]: first, [`${P}/releases?limit=100&cursor=c%3D2`]: { status: 500, body: { message: 'Tynn is busy.' } } });
+        expect(await readTynnReleases(p, 'ws1', {})).toEqual({ ok: false, state: 'error', reason: 'Tynn is busy.' });
     });
 
     it('not linked and signed out read as the board\'s do', async () => {

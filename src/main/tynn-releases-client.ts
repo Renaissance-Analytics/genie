@@ -1,12 +1,13 @@
 import { RELEASE_KINDS, type ReleaseKind } from '../core/release-kind.js';
 import { parseReleaseDecision, parseReleaseList, parseReleases, RELEASE_WAITING_STATUS, tynnPagePath, type ReleasesView, type WaitingRelease } from '../core/tynn-pages.js';
-import { bodyOf, NOT_LINKED, readReleaseRows, refusal, SIGNED_OUT, thrownRefusal, type TynnBoardPorts, type TynnBoardRefusal } from './tynn-board-client.js';
+import { bodyOf, NOT_LINKED, refusal, SIGNED_OUT, thrownRefusal, type TynnBoardPorts, type TynnBoardRefusal } from './tynn-board-client.js';
+import { readReleaseRows } from './tynn-release-list.js';
 
 /**
  * THE TYNN TAB'S RELEASES, AROUND THE RELEASE DECISION (PM GC-3, Tynn #936; workspace-ux 0.15.0 surface `releases`).
  * Read at the contract's doors only, on the WORKSPACE's project through the person's pairing:
  *   1. GET /releases/overview: the released releases, newest first (the cards);
- *   2. GET /releases (?kind=roadmap|hotfix when the page is narrowed): each release's kind and status, every page of it. The overview names
+ *   2. GET /releases (?kind=roadmap|hotfix when the page is narrowed), to its end: each release's kind and status. The overview names
  *      no kind, so this labels the cards, narrows them, and finds the releases waiting for their go (status `review`);
  *   3. GET /releases/{id}/decision for each waiting release: its decision, or Tynn's reason on that card alone.
  */

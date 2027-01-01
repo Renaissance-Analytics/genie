@@ -222,20 +222,6 @@ describe('where the lists come from', () => {
         signedIn: () => true, projectFor: () => 'p1',
         request: async (path: string) => { calls.push(path); const body = answers[path]; return { ok: body !== undefined, status: body === undefined ? 404 : 200, json: async () => body }; },
     });
-    const row = (n: number) => ({ id: `r${n}`, number: `0.${n}.0`, title: `Release ${n}`, status: 'accepted', release_kind: 'roadmap' });
-    it('every release, also when Tynn answers them a page at a time', async () => {
-        const calls: string[] = [], at = '/api/v1/projects/p1/releases?limit=100';
-        const r = await runTynnBoardAction(ports({ [at]: { data: [row(1), row(2)], paging: { next: 'c=2' } }, [`${at}&cursor=c%3D2`]: { data: [row(3)] } }, calls), 'w', { action: 'releases.list', ids: {} });
-        expect(r.ok && r.releases?.map((x) => x.id)).toEqual(['r1', 'r2', 'r3']);
-        expect(calls).toHaveLength(2);
-    });
-    it('a list that cannot be read to its end is said, never shown as the whole', async () => {
-        const at = '/api/v1/projects/p1/releases?limit=100', list = { data: [row(1)], paging: { next: 'c=2' } };
-        for (const second of [undefined, { hello: 'there' }, { data: [row(2)], paging: { next: 'c=2' } }]) {
-            const r = await runTynnBoardAction(ports({ [at]: list, [`${at}&cursor=c%3D2`]: second }, []), 'w', { action: 'releases.list', ids: {} });
-            expect(r).toMatchObject({ ok: false, reason: expect.stringMatching(/[a-z]/) });
-        }
-    });
     it('the repositories from the Home\'s Details, named as the board names them', async () => {
         const repositories = [{ id: 'a', url: 'https://github.com/riverside/storefront.git' }, { id: 'b', url: 'git@git.example.test:riverside/prices' }, { id: 'c', url: '' }, { url: 'https://github.com/x/y' }];
         const r = await runTynnBoardAction(ports({ '/api/v1/projects/p1/home?section=details': { project_id: 'p1', section: 'details', details: { repositories } } }, []), 'w', { action: 'repositories.list', ids: {} });

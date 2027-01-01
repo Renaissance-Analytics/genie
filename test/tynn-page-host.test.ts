@@ -31,7 +31,7 @@ async function window(local: boolean, service = true) {
         projectFor: id => id === 'work' ? 'host-project' : null,
         request: async (path, init) => {
             requests.push({ path, method: init.method });
-            return { ok: true, status: 200, json: async () => (path.endsWith('/releases?limit=100') ? RELEASE_LIST : path.includes('/releases') ? RELEASES : path.includes('/home') ? HOME : path.includes('/features') ? FEATURES : null) };
+            return { ok: true, status: 200, json: async () => (path.includes('/releases?limit=') ? RELEASE_LIST : path.includes('/releases') ? RELEASES : path.includes('/home') ? HOME : path.includes('/features') ? FEATURES : null) };
         },
     };
     const tynnPages = { read: (id: string, page: unknown, query: unknown) => readTynnPage(ports, id, page as TynnPage, query as TynnPageQuery) };

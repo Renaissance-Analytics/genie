@@ -871,7 +871,7 @@ try {
     await settled('Releases (hotfix)');
     const seenHot = await releasesSeen();
     const askedHot = tynn.log.slice(listAsked).filter((e) => e.path === `/api/v1/projects/${PROJECT}/releases`).map((e) => e.query);
-    check(askedHot.join(' ') === '?limit=100&kind=hotfix' && Object.keys(seenHot.kinds ?? {}).join(',') === 'rel-22' && (seenHot.waiting ?? []).map((w) => w.id).join(',') === 'rel-27' && seenHot.filter?.hotfix === 'true' && seenHot.filter?.all === 'false',
+    check(askedHot.join(' ') === '?kind=hotfix&limit=100' && Object.keys(seenHot.kinds ?? {}).join(',') === 'rel-22' && (seenHot.waiting ?? []).map((w) => w.id).join(',') === 'rel-27' && seenHot.filter?.hotfix === 'true' && seenHot.filter?.all === 'false',
         'D5-the-hotfix-filter-asks-tynn-for-hotfixes-and-shows-only-them', JSON.stringify({ askedHot, kinds: seenHot.kinds, waiting: (seenHot.waiting ?? []).map((w) => w.id), filter: seenHot.filter }));
     await ev(`document.querySelector('[data-tynn-page="releases"]')?.scrollIntoView({ block: 'start' })`); await sleep(300);
     await shot('3d-releases-hotfix');

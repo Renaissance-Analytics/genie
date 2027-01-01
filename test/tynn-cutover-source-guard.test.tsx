@@ -64,6 +64,7 @@ const TYNN_CALLERS: readonly string[] = [
     'src/main/agent-sync-queue.ts',
     'src/main/agi-remote-host.ts',
     'src/main/proof-of-done.ts',
+    'src/main/tynn-release-list.ts',
 ];
 const inPathScope = (file: string) => TYNN_MODULE.test(file) || TYNN_CALLERS.includes(file);
 /** A file that builds a Tynn API path: Tynn's two API roots, or its dated header. */
