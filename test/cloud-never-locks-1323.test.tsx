@@ -10,7 +10,7 @@ import { cloudNeverLocks, hostRemoteApi, RemoteAccessHost, RemoteAccessService }
 import { RemoteAccessReplica } from '../src/main/remote-access-replica.js';
 import { DeviceStore } from '../src/main/remote-devices.js';
 import { RelayHostService } from '../src/main/relay-host-service.js';
-import { readWorkstationRoleOutcome } from '../src/main/workstation-role-reader.js';
+import { readOwnWorkstation, type OwnWorkstation } from '../src/main/own-workstation-reader.js';
 import { ConnectedHereBanner } from '../src/renderer/components/ConnectedHereBanner.js';
 import { SettingsSurface } from '../src/renderer/components/FeatureSurfaces.js';
 import { EMPTY_FEATURES, type RemoteSection } from '../src/renderer/features.js';
@@ -49,45 +49,46 @@ afterEach(async () => { await host.close(); await rm(home, { recursive: true, fo
 const connect = async () => { const pair = inMemoryPair(); for (const cb of connections) cb(pair.server); const c = client(pair.client); await c.hello({ kind: 'token', token }); return c; };
 
 describe('what Tynn says this machine is', () => {
-    const read = (body: unknown, status = 200) => readWorkstationRoleOutcome(async () => ({ ok: status < 300, status, json: async () => body }));
+    const read = (body: unknown, status = 200) => readOwnWorkstation(async () => ({ ok: status < 300, status, json: async () => body }));
     it('its own word alone: is_local false is a cloud machine, true is not', async () => {
-        expect(await read({ role: 'drone', workstation: { id: 'ws_1', is_local: false } })).toMatchObject({ role: 'drone', cloud: true });
-        expect(await read({ role: 'pilot', workstation: { id: 'ws_1', is_local: true } })).toMatchObject({ cloud: false });
+        expect(await read({ workstation: { id: 'ws_1', is_local: false } })).toMatchObject({ answered: true, cloud: true });
+        expect(await read({ workstation: { id: 'ws_1', is_local: true } })).toMatchObject({ cloud: false });
     });
-    it.each<[string, unknown, number]>([['an older Tynn, without it', { role: 'pilot', workstation: { id: 'ws_1' } }, 200], ['bound to nothing', { role: null, workstation: null }, 200], ['not quite false', { role: 'pilot', workstation: { id: 'ws_1', is_local: 0 } }, 200],
-        ['a refusal', { role: 'drone', workstation: { id: 'ws_1', is_local: false } }, 503]])('%s: not known', async (_name, body, status) => {
+    it.each<[string, unknown, number]>([['an older Tynn, without it', { workstation: { id: 'ws_1' } }, 200], ['bound to nothing', { workstation: null }, 200], ['not quite false', { workstation: { id: 'ws_1', is_local: 0 } }, 200],
+        ['a refusal', { workstation: { id: 'ws_1', is_local: false } }, 503]])('%s: not known', async (_name, body, status) => {
         expect(await read(body, status)).not.toHaveProperty('cloud');
     });
 
-    const service = (answers: unknown[], signedIn = () => true) => {
+    const own = (cloud?: boolean): OwnWorkstation => ({ answered: true, words: 'this workstation', ...(cloud === undefined ? {} : { cloud }) });
+    const service = (answers: Array<OwnWorkstation | Error>, signedIn = () => true) => {
         let changes = 0;
         const s = new RelayHostService({
             account: () => ({ host: () => 'https://tynn.example', status: () => ({ signedIn: signedIn() }), request: async () => { throw new Error('not asked'); } }),
             workstation: { identity: async () => null, ensure: async () => ({ ok: false, reason: 'not here' }), legacyDone: async () => null } as never,
             enabled: () => false, start: () => { throw new Error('no link'); }, onChange: () => {}, onCloud: () => { changes += 1; },
-            readRole: async () => { const a = answers.shift(); if (a instanceof Error) throw a; return a as never; },
+            readOwn: async () => { const a = answers.shift()!; if (a instanceof Error) throw a; return a; },
         });
         return { s, changes: () => changes };
     };
     it('is told on when that changed, and only then', async () => {
-        const { s, changes } = service([{ role: 'drone' }, { role: 'drone', cloud: true }, { role: 'drone', cloud: true }, { role: 'pilot', cloud: true }]);
-        await s.readRole();
+        const { s, changes } = service([own(), own(true), own(true), own(true)]);
+        await s.readOwn();
         expect([s.cloud(), changes()]).toEqual([null, 0]);
-        await s.readRole();
+        await s.readOwn();
         expect([s.cloud(), changes()]).toEqual([true, 1]);
-        await s.readRole(); await s.readRole();
-        expect([s.role(), changes()]).toEqual(['pilot', 1]);
+        await s.readOwn(); await s.readOwn();
+        expect([s.cloud(), changes()]).toEqual([true, 1]);
     });
     it('is kept while Tynn does not answer or nobody is signed in, and changed only by its word', async () => {
         let signedIn = true;
-        const { s } = service([{ role: 'drone', cloud: true }, new Error('no network'), { role: null }, { role: 'pilot', cloud: false }], () => signedIn);
-        await s.readRole(); await s.readRole();
+        const { s } = service([own(true), new Error('no network'), { answered: true, words: 'none', unbound: true }, own(false)], () => signedIn);
+        await s.readOwn(); await s.readOwn();
         expect(s.cloud()).toBe(true);
-        await s.readRole();
+        await s.readOwn();
         expect(s.cloud()).toBe(true);
-        signedIn = false; await s.readRole(); signedIn = true;
+        signedIn = false; await s.readOwn(); signedIn = true;
         expect(s.cloud()).toBe(true);
-        await s.readRole();
+        await s.readOwn();
         expect(s.cloud()).toBe(false);
     });
 });
@@ -155,7 +156,6 @@ describe('blocked changes on a cloud machine', () => {
         const src = readFileSync(new URL('../src/main/genie-host.ts', import.meta.url), 'utf8');
         expect(src).toMatch(/onCloud: \(\) => applyCloud\(\),/);
         expect(src).toMatch(/applyCloud = \(\) => \{ cloudNeverLocks\(remoteAccessHost, managed !== null \|\| relayHostService\.cloud\(\), say\); machineLock\.look\(\); \};\s+applyCloud\(\);/);
-        expect(src).toMatch(/return \{ role: outcome\.role, unbound: outcome\.unbound === true, removed: outcome\.removed, cloud: outcome\.cloud \};/);
     });
     it('a window reads it from its genie-host; an older one says nothing of it', async () => {
         const replica = new RemoteAccessReplica('studio', async () => host.status());

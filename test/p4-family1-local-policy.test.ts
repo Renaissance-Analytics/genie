@@ -13,7 +13,7 @@ import { allowEveryPairing } from './support/allow-every-pairing.js';
 
 const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
 const localProof: PreAuth = { kind: 'local', label: 'local window', isOwner: true, workspaceId: null, readonly: false };
-const relayOwner: PreAuth = { label: 'relay owner', isOwner: true, workspaceId: null, readonly: false };
+const relayOwner: PreAuth = { label: 'relay owner', isOwner: true, station: 'ws_laptop', workspaceId: null, readonly: false };
 let dir: string;
 let devices: DeviceStore;
 let baton: Baton;

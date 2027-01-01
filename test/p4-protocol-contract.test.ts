@@ -99,7 +99,7 @@ const ROWS: Partial<Record<RemoteMethod, readonly unknown[]>> = {
     'compliance.reviews': ['work'], 'compliance.report': ['work', '2026-12-23-gap-review'], 'compliance.guides': ['work'], 'compliance.run': ['work', 'builtin:gap-review'], 'compliance.stop': ['work', 'run-1'],
     // Who has access (Tynn #1292): only this machine's own window is answered, and neither way here says that it is one.
     'access.read': [], 'access.newLink': [{ workspaceId: 'work', capability: 'readonly', expiresInDays: 7 }], 'access.endLink': ['link_1'], 'access.takeAway': [{ id: 'share_1', by: 'share' }],
-    'access.lockMachine': [], 'access.letIn': ['000000'], 'access.remove': [], 'access.addAgain': [],
+    'access.lockMachine': [], 'access.remove': [], 'access.addAgain': [],
     'contacts.read': [true], 'contacts.invite': [{ role: 'client', whole: false, workspaces: [], askEachVisit: false, agents: [] }], 'contacts.withdraw': ['rel_1'], 'contacts.open': ['a link'],
     'contacts.accept': [{ link: 'a link', on: 'yours', whole: true, workspaces: [], askEachVisit: false, agents: [] }], 'contacts.decline': ['a link'], 'contacts.change': ['rel_1', { askEachVisit: true }],
     'contacts.show': ['rel_1', [], []], 'contacts.cut': ['rel_1'],

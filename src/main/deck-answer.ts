@@ -111,6 +111,12 @@ function asRead(item: DeckItem, action: DeckAnswerAction, ports: DeckAnswerPorts
     return questions ? { ...item, answer: { kind: 'form', fields: questions.length, questions } } : item;
 }
 
+/** Under which question each image was sent. Whether it is one is checked before anything is answered (`questionImagesOf`). */
+const imagesSaid = (raw: unknown): Array<{ question: number }> => (Array.isArray(raw) ? raw : []).flatMap((x: unknown) => {
+    const question = (x as { question?: unknown } | null | undefined)?.question;
+    return typeof question === 'number' ? [{ question }] : [];
+});
+
 export async function answerDeck(action: DeckAnswerAction, ports: DeckAnswerPorts): Promise<void> {
     // THE ANSWER ONLY (Tynn #861): the id, the option or the picks, the notes. A note over the cap is refused, never cut.
     const refusal = deckNoteRefusal(deckAnswerNotes(action));
@@ -122,7 +128,7 @@ export async function answerDeck(action: DeckAnswerAction, ports: DeckAnswerPort
     const item = asRead(held, action, ports);
     const command = action.kind === 'deck.answer'
         ? resolveDeckAnswer(item, String(action.optionId), typeof action.note === 'string' ? action.note : '')
-        : resolveDeckForm(item, Array.isArray(action.selections) ? action.selections : [], Array.isArray(action.notes) ? action.notes : [], typeof action.note === 'string' ? action.note : '');
+        : resolveDeckForm(item, Array.isArray(action.selections) ? action.selections : [], Array.isArray(action.notes) ? action.notes : [], typeof action.note === 'string' ? action.note : '', imagesSaid((action as { images?: unknown }).images));
     // Images go only with an agent's question (Tynn #1105): on anything else they would be dropped without a word.
     const sent = (action as { images?: unknown }).images;
     if (command.kind !== 'answer-question' && command.kind !== 'refused' && sent !== undefined && sent !== null && (!Array.isArray(sent) || sent.length > 0)) {

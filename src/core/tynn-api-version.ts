@@ -12,10 +12,10 @@
  * A removed call is named with its replacement and is never re-sent there: an old verb is not the new one
  * (`stories/{id}/restart` became `slices/{id}/abandon`), so re-sending would decide for the person.
  *
- * The date is Tynn's `config/tynn_api.php` `current`, and the fixture contracts/tynn-rest/<date>/shapes.json is the
- * shape Tynn serves for it (test/tynn-api-version-gc1.test.ts holds the two together).
+ * The date is Tynn's `config/tynn_api.php` `current`. The fixture contracts/tynn-rest/2026-12-01/shapes.json is the shape of
+ * the dated API as it began; what it lists is the same on this date (test/tynn-api-version-gc1.test.ts).
  */
-export const TYNN_API_VERSION = '2026-12-01';
+export const TYNN_API_VERSION = '2026-12-31';
 export const TYNN_VERSION_HEADER = 'Tynn-Version';
 /** The one path outside /api/v1/ that Genie asks Tynn: unauthenticated, and exempt from the date itself. */
 export const TYNN_META_PATH = '/api/meta';

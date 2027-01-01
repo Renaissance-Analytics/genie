@@ -19,7 +19,7 @@ import { mintContactGrant } from '../src/main/host-contacts.js';
  */
 const key = generateKeyPairSync('ed25519');
 const jwk = { ...(key.publicKey.export({ format: 'jwk' }) as { kty: string; crv: string; x: string }), kid: 't1' } as TynnJwk;
-const CLAIMS = { cap: 'mail', scope: ['mail'], behalf: 'relationship', rel: 'rel1', src: 'relationship', src_ws: 'ws-harbour', sites: {}, cnf: { jkt: 'thumb' }, aud_role: 'pilot' };
+const CLAIMS = { cap: 'mail', scope: ['mail'], behalf: 'relationship', rel: 'rel1', src: 'relationship', src_ws: 'ws-harbour', sites: {}, cnf: { jkt: 'thumb' } };
 function check(over: Record<string, unknown>) {
     const b64 = (v: unknown) => Buffer.from(JSON.stringify(v)).toString('base64url');
     const head = b64({ alg: 'EdDSA', typ: 'wsgrant+jwt', kid: 't1' });
@@ -33,7 +33,7 @@ describe('a mail grant on behalf of a relationship', () => {
     it('is let in for its relationship and its workstation, as mail and nothing more, with nobody signed in here', () => {
         for (const here of ['u1', null]) expect(principalOf(grant(), here, knows)).toEqual({ ok: true, principal: { label: 'Mara', isOwner: false, workspaceId: null, readonly: true, station: 'ws-harbour', mail: true, relationship: 'rel1' } });
     });
-    it('is let in by a restricted workstation too', () => {
+    it('is let in whatever an older Tynn says this machine is', () => {
         expect(principalOf(grant({ aud_role: 'drone' }), null, knows)).toMatchObject({ ok: true });
     });
     it.each([['another relationship', { rel: 'rel2' }], ['another workstation', { src_ws: 'ws-other' }]])('is refused for %s', (_n, over) => {

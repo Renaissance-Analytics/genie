@@ -329,6 +329,8 @@ describe('a card that is higher than its room', () => {
     const onward = () => q<HTMLButtonElement>('[data-toast-corner] [data-action="card-read-on"]');
     const scrollTo = (to: number) => act(() => { column().scrollTop = to; column().dispatchEvent(new Event('scroll')); });
     const byPerson = (to: number) => { act(() => { column().dispatchEvent(new Event('wheel', { bubbles: true })); }); scrollTo(to); };
+    /** A whole press: down and let go of. */
+    const pressOn = (el: Element) => act(() => { for (const name of ['pointerdown', 'pointerup']) el.dispatchEvent(new Event(name, { bubbles: true })); });
     const drawnAgain = () => act(() => { for (const tell of [...watching]) tell(); });
     beforeEach(() => {
         Object.assign(room, { at: 0, high: 389, card: 499, foot: 60, line: 0, page: 0, step: 0, below: 0 });
@@ -468,24 +470,9 @@ describe('a card that is higher than its room', () => {
         says();
         expect([top(), at()]).toEqual([read, was + 16]);
     });
-    it('a press that is as short as one from a program is not lost either: it is put back before the next picture is drawn', async () => {
-        show([approval(1)]); later(); byPerson(-50);
-        const below = document.createElement('button'), at = () => Math.round(below.getBoundingClientRect().top);
-        below.setAttribute('data-test-below', ''); room.below = 400; card().appendChild(below);
-        // Said in the page, and nothing has told of a new size yet.
-        const says = async () => { room.card += 16; room.below += 16; card().insertBefore(document.createElement('p'), below); await Promise.resolve(); };
-        const was = at();
-        act(() => { below.dispatchEvent(new Event('pointerdown', { bubbles: true })); });
-        await says();
-        expect(at()).toBe(was);
-        // CONTROL: let go of, nothing is looked at before the picture is drawn.
-        act(() => { window.dispatchEvent(new Event('pointerup')); });
-        await says();
-        expect(at()).toBe(was + 16);
-    });
     it('the window is made larger or smaller: what stood at the top edge still does, and no line of it is cut', () => {
         show([approval(1)]); later();
-        act(() => { q('[data-approval-question]')!.dispatchEvent(new Event('pointerdown', { bubbles: true })); });
+        pressOn(q('[data-approval-question]')!);
         Object.assign(room, { at: 40, high: 399 }); drawnAgain();
         expect(top()).toBe(0);
         byPerson(-50);
@@ -546,7 +533,7 @@ describe('a card that is higher than its room', () => {
     it('"Show all" in one that fitted shows it from its top', () => {
         room.card = 300;
         show([approval(1)]); later();
-        act(() => { q('[data-approval-question]')!.dispatchEvent(new Event('pointerdown', { bubbles: true })); });
+        pressOn(q('[data-approval-question]')!);
         room.card = 700; drawnAgain();
         expect([top(), foot(), allow()]).toEqual([0, 329, true]);
     });

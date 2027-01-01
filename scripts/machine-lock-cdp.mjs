@@ -56,7 +56,7 @@ async function answers(method, path, body, side, headers) {
     if (REAL) return askReal(method, path, body, headers['tynn-version']);
     if (tynn.away) return 'drop';
     if (live?.state.removed) return [410, { error: 'workstation_removed', message: 'This machine was removed from Tynn.' }];
-    if (method === 'GET' && path === OWN) return [200, { workstation: { id: HOST_WORKSTATION, name: 'Studio PC', is_local: true, status: tynn.status, role: 'pilot' }, manage_url: MANAGE, shares: [], accepted_invites: [], links: [] }];
+    if (method === 'GET' && path === OWN) return [200, { workstation: { id: HOST_WORKSTATION, name: 'Studio PC', is_local: true, status: tynn.status }, manage_url: MANAGE, shares: [], accepted_invites: [], links: [] }];
     if (method === 'POST' && path === `${OWN}/lock`) { tynn.status = 'locked'; return [200, { ok: true }]; }
     return null;
 }
@@ -219,12 +219,8 @@ try {
     // ── WHO IS CUT OFF BY WHAT ──
     await go(mine, 'access');
     await has(mine, '[data-who-has-access="read"]', 30_000);
-    await click(mine, '[data-action="let-in-change"]');
-    check(await has(mine, '[data-let-in] [data-access-by-pin]'), '2-fewer-let-in-does-not-touch-paired-devices', await text(mine, '[data-access-by-pin]'));
-    await shot(mine, '05-let-fewer-in');
-    await click(mine, '[data-action="dialog-cancel"]'); await gone(mine, '[data-let-in]');
     await click(mine, '[data-action="remove-machine"]');
-    check(await has(mine, '[data-remove-machine] [data-access-by-pin]'), '2b-nor-does-removing-it', await text(mine, '[data-access-by-pin]'));
+    check(await has(mine, '[data-remove-machine] [data-access-by-pin]'), '2-removing-it-does-not-touch-paired-devices', await text(mine, '[data-access-by-pin]'));
     await shot(mine, '06-remove');
     await click(mine, '[data-action="dialog-cancel"]'); await gone(mine, '[data-remove-machine]');
     await click(mine, '[data-action="lock-machine"]');

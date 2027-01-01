@@ -96,7 +96,7 @@ async function machine(book: MainErrorBook, options: { older?: boolean; olderWin
         otherWindow: () => open({ ...MAIN, window: 'remote' }, false),
         otherMachine: async () => {
             const pair = inMemoryPair();
-            for (const cb of relay) cb({ ...pair.server, remoteAddress: 'relay:Work laptop', preAuth: { label: 'Work laptop', isOwner: true, workspaceId: null, readonly: false } });
+            for (const cb of relay) cb({ ...pair.server, remoteAddress: 'relay:Work laptop', preAuth: { label: 'Work laptop', isOwner: true, station: 'ws_laptop', workspaceId: null, readonly: false } });
             const page = listen(pair.client);
             pair.client.send(JSON.stringify({ kind: 'hello', auth: { kind: 'relay' }, label: 'Work laptop' }));
             await settle();

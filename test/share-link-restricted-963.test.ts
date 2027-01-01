@@ -26,16 +26,15 @@ const code = (path: string) => readFileSync(resolve(root, path), 'utf8').split(/
 const TYNN = 'https://tynn.example';
 
 describe('a drone opens a share link (Tynn decides, not a local gate)', () => {
-    it('a pasted invite or workstation link is decided on a drone as on a pilot', () => {
-        expect(decideConnectLink(`${TYNN}/invites/accept/tok_1`, TYNN, 'drone')).toEqual({ ok: true, link: { kind: 'invite', url: `${TYNN}/invites/accept/tok_1` } });
-        expect(decideConnectLink('genie://workstation/open?id=ws_1', TYNN, 'drone')).toEqual({ ok: true, link: { kind: 'workstation', workstationId: 'ws_1' } });
+    it('a pasted invite or workstation link is decided alike on every machine', () => {
+        expect(decideConnectLink(`${TYNN}/invites/accept/tok_1`, TYNN)).toEqual({ ok: true, link: { kind: 'invite', url: `${TYNN}/invites/accept/tok_1` } });
+        expect(decideConnectLink('genie://workstation/open?id=ws_1', TYNN)).toEqual({ ok: true, link: { kind: 'workstation', workstationId: 'ws_1' } });
         // Control: signed out is still told to sign in (the host check stays).
-        expect(decideConnectLink(`${TYNN}/invites/accept/tok_1`, null, 'drone')).toMatchObject({ ok: false, note: expect.stringMatching(/Sign in to Tynn/) });
+        expect(decideConnectLink(`${TYNN}/invites/accept/tok_1`, null)).toMatchObject({ ok: false, note: expect.stringMatching(/Sign in to Tynn/) });
     });
 
-    it('the Command Window offers a drone "Open a share link…", and its own workstations too since Tynn #423', () => {
-        expect(connectPaletteActions('drone')).toEqual([OPEN_SHARE_LINK_ACTION, CONNECT_WORKSTATIONS_ACTION]);
-        expect(connectPaletteActions('pilot')).toEqual([OPEN_SHARE_LINK_ACTION, CONNECT_WORKSTATIONS_ACTION]);
+    it('the Command Window offers "Open a share link…", and the person’s own workstations too since Tynn #423', () => {
+        expect(connectPaletteActions()).toEqual([OPEN_SHARE_LINK_ACTION, CONNECT_WORKSTATIONS_ACTION]);
     });
 
     it('the relay dial a share link opens asks Tynn for the grant, whatever role genie-host read', async () => {
@@ -57,34 +56,29 @@ describe('a drone opens a share link (Tynn decides, not a local gate)', () => {
     });
 });
 
-describe('the share screen on a drone says what is true, not "sign in"', () => {
+describe('the share screen says what is true, not "sign in", to a person who is signed in', () => {
     const tynn404 = async () => ({ ok: false, status: 404, json: async () => ({}) });
 
-    it('Tynn’s 404 with the role read again as drone: the drone is named, and signing in is not suggested', async () => {
-        const reread = vi.fn(async () => 'drone' as const);
-        const shares = shareLinksOver({ request: tynn404, workstation: () => 'ws_drone', rereadRole: reread });
+    it('Tynn’s 404 while the sign-in stands: signing in again is not suggested', async () => {
+        const stillSignedIn = vi.fn(async () => true);
+        const shares = shareLinksOver({ request: tynn404, workstation: () => 'ws_old', stillSignedIn });
         for (const out of [await shares.list(null), await shares.mint({ workspaceId: null, capability: 'control', expiresInDays: 7 }), await shares.revoke('l1')]) {
-            expect(out.ok).toBe(false);
-            const reason = (out as { reason: string }).reason;
-            expect(reason).toMatch(/does not let this workstation make share links/);
-            expect(reason).not.toMatch(/sign in/i);
-            // Only {ok, reason} reaches the window.
-            expect(Object.keys(out).sort()).toEqual(['ok', 'reason']);
+            expect(out).toEqual({ ok: false, reason: 'Tynn does not show this workstation’s share links to this Genie, and refused them. You are signed in, so signing in again will not change this' });
         }
-        expect(reread).toHaveBeenCalled();
+        expect(stillSignedIn).toHaveBeenCalledTimes(3);
     });
 
-    it('control: a 404 while Tynn says pilot still says to sign in; a 500 is not re-read', async () => {
-        const reread = vi.fn(async () => 'pilot' as const);
-        const shares = shareLinksOver({ request: tynn404, workstation: () => 'ws_pilot', rereadRole: reread });
-        expect(await shares.list(null)).toEqual({ ok: false, reason: 'Tynn did not let this Genie list share links: sign in to Tynn' });
-        const reread500 = vi.fn(async () => 'drone' as const);
-        const failing = shareLinksOver({ request: async () => ({ ok: false, status: 500, json: async () => ({ message: 'boom' }) }), workstation: () => 'ws_x', rereadRole: reread500 });
+    it('control: a 404 while Tynn does not answer for this sign-in still says to sign in; a 500 asks nothing', async () => {
+        for (const stillSignedIn of [async () => false, async () => { throw new Error('no network'); }]) {
+            expect(await shareLinksOver({ request: tynn404, workstation: () => 'ws_old', stillSignedIn }).list(null)).toEqual({ ok: false, reason: 'Tynn did not let this Genie list share links: sign in to Tynn' });
+        }
+        const asked = vi.fn(async () => true);
+        const failing = shareLinksOver({ request: async () => ({ ok: false, status: 500, json: async () => ({ message: 'boom' }) }), workstation: () => 'ws_x', stillSignedIn: asked });
         expect(await failing.list(null)).toEqual({ ok: false, reason: 'boom' });
-        expect(reread500).not.toHaveBeenCalled();
+        expect(asked).not.toHaveBeenCalled();
     });
 
-    it('genie-host re-reads the role for its share links', () => {
-        expect(code('src/main/genie-host.ts')).toMatch(/shareLinksOver\(\{[\s\S]{0,600}rereadRole:/);
+    it('genie-host asks Tynn about its sign-in for its share links', () => {
+        expect(code('src/main/genie-host.ts')).toMatch(/shareLinksOver\(\{[\s\S]{0,600}stillSignedIn:/);
     });
 });

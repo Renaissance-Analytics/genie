@@ -107,7 +107,7 @@ describe('Remote access', () => {
     const base: RemoteSection = { host: 'alphar', url: 'wss://alphar.tail.ts.net:7421/genie', unavailable: null, locked: false, pin: null, devices: [], connections: [], enabled: true, firewall: false };
 
     it('not registered because Genie is too old: the notice, not "Not registered" or "unreachable"', async () => {
-        const remote = { ...base, tynnWorkstation: { registered: false as const, reason: TOO_OLD.reason, role: null } };
+        const remote = { ...base, tynnWorkstation: { registered: false as const, reason: TOO_OLD.reason } };
         await render(within(<RemoteAccess remote={remote} workspaces={[]} onAction={() => {}} />, TOO_OLD, controls(null)));
         const row = host.querySelector('[data-tynn-workstation]')!;
         expect(row.querySelector('[data-tynn-too-old]')).not.toBeNull();
@@ -176,7 +176,7 @@ describe('the way out: Genie asks Tynn again', () => {
 
 describe('nothing else on those pages says "sign in" or "reachable" while Genie is too old (the shots of 1216-201851)', () => {
     it('Remote access, on: the switch line does not promise Tynn can reach this machine; the tailnet still can', async () => {
-        const remote: RemoteSection = { host: 'alphar', url: null, unavailable: 'no tailnet', locked: false, pin: null, devices: [], connections: [], enabled: true, firewall: false, tynnWorkstation: { registered: false, reason: TOO_OLD.reason, role: null } };
+        const remote: RemoteSection = { host: 'alphar', url: null, unavailable: 'no tailnet', locked: false, pin: null, devices: [], connections: [], enabled: true, firewall: false, tynnWorkstation: { registered: false, reason: TOO_OLD.reason } };
         await render(within(<RemoteAccess remote={remote} workspaces={[]} onAction={() => {}} />, TOO_OLD, controls(null)));
         const line = host.querySelector('[data-remote-enabled]')!.textContent ?? '';
         expect(line).not.toMatch(/can reach alphar through Tynn/);

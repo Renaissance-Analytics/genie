@@ -90,7 +90,7 @@ function answer(req, res) {
     req.on('end', () => {
         const reply = (status, body) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
         const path = (req.url ?? '').split('?')[0];
-        if (path === '/api/meta') return reply(200, { current: '2026-12-01', versions: [{ date: '2026-12-01', sunset: null }], min_genie: '2.0.0-beta.66' });
+        if (path === '/api/meta') return reply(200, { current: '2026-12-31', versions: [{ date: '2026-12-31', sunset: null }], min_genie: '2.0.0-beta.66' });
         if (req.headers.authorization !== `Bearer ${PAIRING}`) return reply(404, { message: 'Not Found' });
         if (path === '/api/v1/me') return reply(200, USER);
         if (path === '/api/v1/projects') return reply(200, { data: [{ id: PROJECT, name: 'Sample Project', slug: 'sample-project' }] });
@@ -164,12 +164,13 @@ async function readDown(card) {
 const says = (selector, want, ms = 30_000) => until(ms, async () => (await textOf(selector))?.includes(want));
 const goTo = (route) => ev((to) => { window.location.hash = `#${to}`; return true; }, route);
 const size = async (width, height) => { await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }); await sleep(600); };
-/** A real mouse press, once nothing lies on top of it. */
+/** A real mouse press, once nothing lies on top of it, where it stands in the picture that is drawn: a card is put in its place as that is made, and a person presses what they see. */
 async function press(selector) {
-    const at = await until(20_000, () => ev((sel) => {
+    const at = await until(20_000, () => ev(async (sel) => {
+        document.querySelector(sel)?.scrollIntoView({ block: 'center' });
+        for (let i = 0; i < 2; i += 1) await new Promise((drawn) => { requestAnimationFrame(drawn); setTimeout(drawn, 250); });
         const b = document.querySelector(sel);
         if (!b || b.disabled) return null;
-        b.scrollIntoView({ block: 'center' });
         const r = b.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2;
         return b.contains(document.elementFromPoint(x, y)) ? { x, y } : null;
     }, selector));
