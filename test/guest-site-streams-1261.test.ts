@@ -416,7 +416,9 @@ describe('the running host asks its RemoteHost, and gives it its own registry', 
     const src = readFileSync(join(import.meta.dirname, '..', 'src/main/genie-host.ts'), 'utf8');
 
     it('the relay’s site port is judged by siteRefusal and told of every change', () => {
-        expect(src).toMatch(/const hostSites: HostSites \| null = hostingStack \? \{[^}]*refusal: \(connection, name\) => remoteAccessHost\.remote\.siteRefusal\(connection, name\),\s*onAccess: \(listener\) => remoteAccessHost\.remote\.onSiteAccess\(listener\),\s*\} : null;/);
+        // The door hands both questions to the RemoteHost it is opened with, tested in relay-site-pipe.test.ts (Tynn #1732).
+        expect(src).toMatch(/const hostSites = hostingStack \? hostSitesDoor\(\{[^}]*\}\) : null;/);
+        expect(src.match(/hostSites\?\.open\(remoteAccessHost\.remote\);/g)).toHaveLength(1);
         expect(src).toMatch(/start: \(\{ host, workstationId, fingerprint, onStatus \}\) => startRelayHost\(\{[\s\S]*?\.\.\.\(hostSites \? \{ site: hostSites \} : \{\}\),\s*\}\)/);
     });
 

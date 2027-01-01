@@ -227,6 +227,23 @@ describe('a site opens only when this host says it may (Tynn #1261)', () => {
     }
 });
 
+describe('asked for a site while this host still starts (Tynn #1732)', () => {
+    it('says so, and never throws; who asked to hear of a change hears it from then on', async () => {
+        const door = (await relaySite()).hostSitesDoor({ dial: async () => { throw new Error('not dialled'); } });
+        const heard: string[] = [], tell = new Set<() => void>();
+        const off = door.onAccess!(() => { heard.push('early'); });
+        door.onAccess!(() => { heard.push('gone'); })();
+        const socket = {};
+        expect(door.refusal(socket, 'shop.gen')).toBe('Genie is still starting on this machine. Try again in a moment.');
+        door.open({ siteRefusal: (_c: unknown, name: string) => (name === 'shop.gen' ? null : `not ${name}`), onSiteAccess: (l: () => void) => { tell.add(l); return () => { tell.delete(l); }; } });
+        expect([door.refusal(socket, 'shop.gen'), door.refusal(socket, 'other.gen')]).toEqual([null, 'not other.gen']);
+        for (const l of tell) l();
+        expect(heard).toEqual(['early']);
+        off();
+        expect(tell.size).toBe(0);
+    });
+});
+
 describe('a stream never has more than one window of bytes in flight', () => {
     /** A connected loopback pair: what `a` writes, `b` reads. */
     const pair = async () => {
@@ -291,8 +308,10 @@ describe('the running host serves its sites over its relay link', () => {
 
     it('genie-host hands the relay a site dialer on its front door, and its CA (counted: exactly one)', () => {
         const main = src('src/main/genie-host.ts');
-        expect(main.match(/const hostSites: HostSites \| null = hostingStack \? \{\s*dial: \(name\) => dialFrontDoor\(hostingStack\.frontDoorPort, name\),\s*ca: \(\) => hostingStack\.browserTrust\(\)\.caPem,\s*refusal: /g) ?? []).toHaveLength(1);
+        expect(main.match(/const hostSites = hostingStack \? hostSitesDoor\(\{\s*dial: \(name\) => dialFrontDoor\(hostingStack\.frontDoorPort, name\),\s*ca: \(\) => hostingStack\.browserTrust\(\)\.caPem,\s*\}\) : null;/g) ?? []).toHaveLength(1);
         expect(main.match(/dialFrontDoor\(/g) ?? []).toHaveLength(1);
+        // Who may open them is asked of RemoteHost, once it is there (Tynn #1732).
+        expect(main.match(/hostSites\?\.open\(remoteAccessHost\.remote\);/g) ?? []).toHaveLength(1);
         expect(main.match(/\{ site: hostSites \}/g) ?? []).toHaveLength(1);
     });
 

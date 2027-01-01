@@ -1,5 +1,5 @@
 import { createHash, generateKeyPairSync, sign, verify } from 'node:crypto';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
     connectableWorkstations,
     grantValidator,
@@ -215,6 +215,33 @@ describe('startRelayHost — this Genie reachable over the Tynn relay', () => {
         expect(relay.log).toEqual(['host ws_me registered']);
         expect(host.status()).toEqual({ state: 'reachable', relay: 'wss://relay.example.com' });
         expect(statuses.at(0)).toEqual({ state: 'connecting' });
+        host.stop();
+        expect(host.status()).toEqual({ state: 'off' });
+    });
+
+    it('a link that cannot be started: unavailable with the reason, never connecting for good, and tried again by itself until it starts', async () => {
+        const relay = fakeRelay(verifyHost);
+        const said: string[] = [];
+        let stands = false;
+        const host = startRelayHost({
+            signedInHere: () => 'user_1',
+            ports: { ticket: async () => ({ ticket: 't1', relayEndpoint: 'wss://relay.example.com' }), keys: async () => [], introspect: async () => false },
+            socket: relay.socket,
+            workstationId: 'ws_me',
+            fingerprint,
+            sign: (d) => sign(null, d, hostKey.privateKey),
+            attach: () => { if (!stands) throw new Error('nothing here to attach it to'); return () => {}; },
+            reconnect: { minMs: 0, maxMs: 0 },
+            ticketRetry: { minMs: 40, maxMs: 40 },
+            log: (line) => { said.push(line); },
+        });
+        await settle();
+        expect(host.status()).toEqual({ state: 'unavailable', reason: 'nothing here to attach it to' });
+        expect(said).toContain('unavailable: nothing here to attach it to (starting the link again in 0 s)');
+        expect(relay.log).toEqual([]);
+        stands = true;
+        await vi.waitFor(() => expect(host.status()).toEqual({ state: 'reachable', relay: 'wss://relay.example.com' }));
+        expect(relay.log).toEqual(['host ws_me registered']);
         host.stop();
         expect(host.status()).toEqual({ state: 'off' });
     });

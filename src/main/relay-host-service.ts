@@ -23,6 +23,8 @@ export interface RelayHostServicePorts {
     readonly enabled: () => boolean;
     /** What Tynn says of this sign-in's workstation (own-workstation-reader.ts). */
     readonly readOwn: (request: TynnRequest) => Promise<OwnWorkstation>;
+    /** Settles once this machine can let people in (Tynn #1732): Tynn may answer before, and the link waits for it. Absent = it can. */
+    readonly ready?: Promise<void>;
     /** Start the link on this identity (`startRelayHost`, wired in genie-host). */
     readonly start: (input: { host: string; workstationId: string; fingerprint: string; onStatus: (status: RelayHostStatus) => void }) => RelayHostHandle;
     readonly onChange: () => void;
@@ -67,10 +69,15 @@ export class RelayHostService {
     #registering: Promise<void> | null = null;
     #legacy: LegacyIdentity | null = null;
     #again = false;
+    #ready: boolean;
     readonly #epoch = randomUUID();
     #rev = 0;
 
-    constructor(ports: RelayHostServicePorts) { this.#ports = ports; }
+    constructor(ports: RelayHostServicePorts) {
+        this.#ports = ports;
+        this.#ready = ports.ready === undefined;
+        void ports.ready?.then(() => { this.#ready = true; return this.apply(); });
+    }
 
     status(): RelayHostView { return { workstation: this.#shown(), relay: this.#relay, epoch: this.#epoch, rev: this.#rev }; }
 
@@ -193,10 +200,10 @@ export class RelayHostService {
         });
     }
 
-    /** The link follows the switch and the registration: on while `remote_access` is on and this machine is registered. */
+    /** The link follows the switch and the registration: on while `remote_access` is on, this machine is registered and can let people in. */
     async apply(): Promise<void> {
         const registered = this.#workstation?.registered ? this.#workstation : null;
-        const want = registered && this.#ports.account() && this.#ports.enabled() ? `${registered.host} ${registered.workstationId}` : null;
+        const want = this.#ready && registered && this.#ports.account() && this.#ports.enabled() ? `${registered.host} ${registered.workstationId}` : null;
         if (want === this.#relayFor) return;
         this.#stopLink();
         this.#relayFor = want;

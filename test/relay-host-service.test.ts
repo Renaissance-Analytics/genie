@@ -2,9 +2,9 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { genieCatalog, RELAY_HOST_ELEMENT } from '../src/main/genie-catalog.js';
 import { RelayHostService, type RelayHostServicePorts } from '../src/main/relay-host-service.js';
+import { startRelayHost, type RelayHostStatus } from '../src/main/tynn-network.js';
 import { TynnUnreached } from '../src/main/tynn-unreached.js';
 import type { OwnWorkstation } from '../src/main/own-workstation-reader.js';
-import type { RelayHostStatus } from '../src/main/tynn-network.js';
 
 /*
  * THIS MACHINE ON THE TYNN RELAY, AS A HOST, IS GENIE-HOST'S (Tynn #410, host split P5d.3). Its registration with Tynn and the
@@ -61,6 +61,70 @@ describe('the relay host, in genie-host, with no window', () => {
         r.s.enabled = false;
         await r.service.apply();
         expect(r.calls).toEqual(['start ws_me', 'stop']);
+    });
+
+    it('Tynn answers before this machine can let anybody in: registered at once, and the link starts when it can, once', async () => {
+        let stands!: () => void;
+        const r = rig({ ready: new Promise<void>((resolve) => { stands = resolve; }) });
+        await r.service.register();
+        await r.service.apply();
+        expect(r.service.status()).toMatchObject({ workstation: { registered: true }, relay: { state: 'off' } });
+        expect(r.calls).toEqual([]);
+        stands();
+        await vi.waitFor(() => expect(r.calls).toEqual(['start ws_me']));
+        await r.service.register();
+        expect(r.calls).toEqual(['start ws_me']);
+    });
+
+    it('asked meanwhile from every side (the sign-in changed, its workstation read, the switch, a revoke): one link, once it can', async () => {
+        let stands!: () => void;
+        const r = rig({ ready: new Promise<void>((resolve) => { stands = resolve; }) });
+        await Promise.all([r.service.register(), r.service.register(), r.service.readOwn(), r.service.apply(), r.service.call('start', []), r.service.call('revalidate', [])]);
+        expect(r.calls).toEqual([]);
+        stands();
+        await Promise.all([r.service.register(), r.service.apply(), r.service.call('start', [])]);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(r.calls).toEqual(['start ws_me']);
+    });
+
+    it.each([['remote access is switched off', 'enabled'], ['this machine is signed out', 'signedIn']] as const)('a link that cannot be started is started again by itself, and no more once %s', async (_when, what) => {
+        let tries = 0;
+        const r = rig({ start: ({ workstationId, fingerprint, onStatus }) => startRelayHost({
+            signedInHere: () => 'user_1', workstationId, fingerprint, onStatus, sign: (d) => d,
+            ports: { ticket: async () => ({ ticket: 't1', relayEndpoint: 'wss://relay.example.com' }), keys: async () => [], introspect: async () => false },
+            socket: () => { throw new Error('not dialled'); },
+            attach: () => { tries += 1; throw new Error('nothing here to attach it to'); },
+            ticketRetry: { minMs: 10, maxMs: 10 },
+        }) });
+        await r.service.register();
+        await vi.waitFor(() => expect(tries, 'CONTROL: it is started again').toBeGreaterThan(2));
+        expect(r.service.status().relay).toEqual({ state: 'unavailable', reason: 'nothing here to attach it to' });
+        r.s[what] = false;
+        await (what === 'enabled' ? r.service.apply() : r.service.register());
+        const then = tries;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        expect([tries, r.service.status().relay]).toEqual([then, { state: 'off' }]);
+    });
+
+    it('it can let people in before Tynn answers: the registration starts the link; with remote access off nothing does', async () => {
+        const r = rig({ ready: Promise.resolve() });
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(r.calls).toEqual([]);
+        await r.service.register();
+        expect(r.calls).toEqual(['start ws_me']);
+        let stands!: () => void;
+        const off = rig({ ready: new Promise<void>((resolve) => { stands = resolve; }) }, { enabled: false });
+        await off.service.register();
+        stands();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(off.calls).toEqual([]);
+    });
+
+    it('genie-host says that it can only after its remote access, its lock and its shared sites stand', () => {
+        const host = readFileSync('src/main/genie-host.ts', 'utf8');
+        const at = (text: string) => { const i = host.indexOf(text); expect(i, text).toBeGreaterThan(0); return i; };
+        const stands = at('letsPeopleIn();');
+        for (const before of ['const remoteAccessHost = await RemoteAccessHost.open(', 'remoteAccessHost.remote.setLockAsk(', 'remoteAccessHost.remote.setMachineLock(', 'remoteAccessHost.remote.setSharedSites(']) expect(at(before), before).toBeLessThan(stands);
     });
 
     it('signed out: not registered, no link; signed in with no answer from Tynn: registered, and known not to be answered', async () => {
