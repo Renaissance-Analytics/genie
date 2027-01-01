@@ -11,6 +11,7 @@ import { drawnWhole, foldApproval, type ApprovalBlock } from '../../core/fold-ap
 import { isAlertUrl } from '../../core/security-notices.js';
 import { ApprovalsBehindContext } from '../approval-behind.js';
 import { useApprovalHold } from '../approval-hold.js';
+import { useHeldWords } from '../card-read.js';
 import { useKeptWords } from '../kept-words.js';
 import { useOnlyLook } from '../only-look.js';
 import { useWeightFields, type CardWeights, type WeightFields } from '../request-weights.js';
@@ -132,7 +133,7 @@ export function ApprovalCard(props: ApprovalCardProps) {
     // One that may only look reads what is asked (Tynn #1265): no answer, no note, no trust step (an alert's page opens on this machine). A note begun is still there after.
     const looking = useOnlyLook() !== null;
     const fields = useWeightFields(props.weights);
-    const { off, pressed } = useApprovalHold(props.heldAs ?? approvalKey(props.approval));
+    const { off, pressed } = useApprovalHold(props.heldAs ?? approvalKey(props.approval)), held = useHeldWords();
     const answered = (optionId: string, words: string): void => { pressed(); props.onAnswer(optionId, words); };
     const shown = looking ? { ...props, approval: { ...props.approval, options: props.approval.options.filter((o) => isAlertUrl(o.link)) }, noNote: true, onTrustWorkspace: undefined, refusal: null } : props;
     return <ApprovalCardView {...shown} onAnswer={answered} off={off} note={note} onNote={setNote} trust={trust} onTrust={pressTrust} noteOpen={noteOpen} onOpenNote={() => setNoteOpen(true)} whole={whole} onWhole={(on) => { if (on) setSeen(lines); setWhole(on); }} seenAll={whole || seen === lines} fields={fields} mayWeigh={!looking && fields !== null && fields.may} />;
@@ -247,11 +248,11 @@ export function ApprovalCardView({ approval, lines: given, fields = null, mayWei
             ) : canTrust && typeof trust === 'object' ? (
                 <div data-approval-trust-failed="" role="alert" className="mb-2 flex flex-wrap items-center gap-2 text-xs text-[var(--danger)]">
                     <span>Couldn’t trust this workspace: {trust.failed}</span>
-                    <Button size="xs" type="button" icon="rotate-ccw" data-action="approval-trust-retry" disabled={off} onClick={onTrust}>Retry</Button>
+                    <Button size="xs" type="button" icon="rotate-ccw" data-action="approval-trust-retry" disabled={off} {...held} onClick={onTrust}>Retry</Button>
                 </div>
             ) : canTrust ? (
                 <div className="mb-2">
-                    <Button size="xs" type="button" icon="shield-check" data-action="approval-trust-workspace" loading={trust === 'pending'} disabled={off || trust === 'pending'} onClick={onTrust}>Trust this workspace</Button>
+                    <Button size="xs" type="button" icon="shield-check" data-action="approval-trust-workspace" loading={trust === 'pending'} disabled={off || trust === 'pending'} {...held} onClick={onTrust}>Trust this workspace</Button>
                 </div>
             ) : null}
 
@@ -282,6 +283,7 @@ export function ApprovalCardView({ approval, lines: given, fields = null, mayWei
                         // nothing and the second press would look ignored.
                         disabled={answering !== null || off || (holds !== null && option.tone === 'ok')}
                         title={option.tone === 'ok' ? holds ?? undefined : undefined}
+                        {...held}
                         loading={answering === option.id}
                         onClick={() => onAnswer(option.id, note)}
                         // What turns stands in the label's place, not beside it: the button stays as wide, and none beside it moves (Tynn #1332).

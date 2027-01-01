@@ -5,6 +5,7 @@ import { CLOUD_NAMES, DEPLOY_APPROVE, DEPLOY_REJECT, type DeployPlanView, type D
 import { personLine } from '../../core/person-text.js';
 import { heldAs } from '../../core/sent-answers.js';
 import { useApprovalHold } from '../approval-hold.js';
+import { useHeldWords } from '../card-read.js';
 import { useKeptWords } from '../kept-words.js';
 import { useOnlyLook } from '../only-look.js';
 import { useStepsBelow } from '../steps-below.js';
@@ -39,7 +40,7 @@ const KEY_LOOK = { count: 'font-medium text-[var(--danger)]', place: 'py-px pl-3
 
 function Step({ step, first }: { step: DeployStepView; /** Nobody approves what they saw nothing of (read-down.ts). */ first: boolean }) {
     return (
-        <li data-deploy-step="" {...(first ? { 'data-read-end': '' } : {})} data-destroys={step.destroys ? 'true' : undefined} className={`relative flex flex-wrap items-start gap-x-3 gap-y-0.5 px-3 py-2 text-[13px] ${step.destroys ? 'text-[var(--danger)]' : ''}`}>
+        <li data-deploy-step="" {...(first ? { 'data-read-end': 'the first step' } : {})} data-destroys={step.destroys ? 'true' : undefined} className={`relative flex flex-wrap items-start gap-x-3 gap-y-0.5 px-3 py-2 text-[13px] ${step.destroys ? 'text-[var(--danger)]' : ''}`}>
             <Icon name={step.icon} size="sm" className="mt-0.5 shrink-0" />
             <span className="flex min-w-32 flex-1 flex-col [overflow-wrap:anywhere]">
                 <span className="font-medium">{step.does} {step.name}</span>
@@ -70,7 +71,7 @@ const NOTHING_TYPED: Readonly<Record<string, string>> = {};
 
 export function DeployPlanCard(props: DeployPlanCardProps) {
     const [typed, setTyped] = useKeptWords<Readonly<Record<string, string>>>('typed', NOTHING_TYPED);
-    const { off, pressed } = useApprovalHold(heldAs(props.item));
+    const { off, pressed } = useApprovalHold(heldAs(props.item)), held = useHeldWords();
     return <DeployPlanCardView {...props} typed={typed} onType={(name, text) => setTyped((was) => ({ ...was, [name]: text }))} off={off} looking={useOnlyLook() !== null}
         onAnswer={(item, optionId) => { pressed(); props.onAnswer(item, optionId); }} />;
 }
@@ -127,8 +128,8 @@ export function DeployPlanCardView({ item, plan, onAnswer, refusal = null, answe
                 {looking ? null : <>
                     {refusal ? <p data-approval-refusal="" role="alert" className="text-xs text-[var(--danger)]">{refusal}</p> : null}
                     <div className="flex flex-wrap items-center gap-2">
-                        <Button type="button" size={size} color="blue" data-approval-option={DEPLOY_APPROVE} loading={answering === DEPLOY_APPROVE} disabled={off || waits || answering !== null} onClick={() => onAnswer({ ...item, typed: plan.type.map((name) => typed[name]!.trim()) }, DEPLOY_APPROVE)}>Approve</Button>
-                        <Button type="button" size={size} data-approval-option={DEPLOY_REJECT} loading={answering === DEPLOY_REJECT} disabled={off || answering !== null} onClick={() => onAnswer(item, DEPLOY_REJECT)}>Reject</Button>
+                        <Button type="button" size={size} color="blue" data-approval-option={DEPLOY_APPROVE} loading={answering === DEPLOY_APPROVE} disabled={off || waits || answering !== null} {...held} onClick={() => onAnswer({ ...item, typed: plan.type.map((name) => typed[name]!.trim()) }, DEPLOY_APPROVE)}>Approve</Button>
+                        <Button type="button" size={size} data-approval-option={DEPLOY_REJECT} loading={answering === DEPLOY_REJECT} disabled={off || answering !== null} {...held} onClick={() => onAnswer(item, DEPLOY_REJECT)}>Reject</Button>
                         {/* In a notice the fields are at the end of what scrolls. */}
                         {waits ? <Button type="button" size={size} icon="pencil" data-action="type-first" disabled={answering !== null} onClick={(e) => toTheName(e.currentTarget, plan.type.find((name) => typed[name]?.trim() !== name))}>Type what is lost first</Button> : null}
                     </div>

@@ -95,13 +95,13 @@ export function useToastRoom(ids: readonly string[], waits: readonly string[], [
 }
 
 /** One card of the column, or its line. `title` is what the line says, `who` the agent it is from, said before it unless it begins with it; `needs` that it waits for the person: then it is one of those of which one is open. */
-export function ToastFold({ id, title, who = null, needs = false, holds = false, atOnce = false, children }: { id: string; title: string; who?: string | null | undefined; needs?: boolean; /** It stays at the top edge where the column has the room (alert-held.ts). */ holds?: boolean; /** Its answers never wait for it to be read (core/at-once.ts). */ atOnce?: boolean; children: ReactNode }) {
+export function ToastFold({ id, title, who = null, needs = false, holds = false, atOnce = false, of = id, children }: { id: string; /** Which request it draws: another one under the same id is not read yet, and rests. */ of?: string; title: string; who?: string | null | undefined; needs?: boolean; /** It stays at the top edge where the column has the room (alert-held.ts). */ holds?: boolean; /** Its answers never wait for it to be read (core/at-once.ts). */ atOnce?: boolean; children: ReactNode }) {
     const room = useContext(ToastRoomContext), { tight, open, onOpen, asked } = room;
     const shown = useShown();
-    const folds = tight || needs, folded = folds && open !== null && open !== cardOf(id), urgent = folded && room.urgent?.has(cardOf(id)) === true, comesUp = useComesUp(shown && !folded);
+    const folds = tight || needs, folded = folds && open !== null && open !== cardOf(id), urgent = folded && room.urgent?.has(cardOf(id)) === true, comesUp = useComesUp(shown && !folded, of);
     const card = useRef<HTMLDivElement | null>(null);
     // What only tells and does not fold asks for nothing that has to be read first.
-    const { unread: below, onward } = useReadDown(card, folds && shown && !folded), unread = below && !atOnce, read = useMemo(() => ({ unread, onward }), [unread, onward]), rests = comesUp || unread;
+    const down = useReadDown(card, folds && shown && !folded, of), unread = down.unread && !atOnce, read = useMemo(() => ({ ...down, unread }), [down, unread]), rests = comesUp || unread;
     // Two at one edge would lie on each other: the one next to the card stays, the others scroll by.
     const stays = urgent && [...room.urgent!][0] === cardOf(id);
     const pressed = useRef(false);

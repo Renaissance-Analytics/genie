@@ -130,7 +130,7 @@ export function ApprovalToastStack({ view, refusedAnswer, answering, onAnswer, o
         >
             {view.shown.map((item) => (
                 // A council's request says something else after a vote weight was changed on it, and is still the same notice (Tynn #1288).
-                <ToastFold key={firstCouncilDeckId(item.id)} id={item.id} needs who={item.agentName} title={personLine(item.title)}>
+                <ToastFold key={firstCouncilDeckId(item.id)} id={item.id} of={heldAs(item)} needs who={item.agentName} title={personLine(item.title)}>
                     <KeptWordsContext.Provider value={kept ? { all: kept, card: cardWords(item) } : null}><ToastCard item={item} refusedAnswer={refusedAnswer} answering={answering} onAnswer={onAnswer} onOpenAgent={onOpenAgent} onTrustWorkspace={onTrustWorkspace} workspaces={workspaces} agents={agents} /></KeptWordsContext.Provider>
                 </ToastFold>
             ))}

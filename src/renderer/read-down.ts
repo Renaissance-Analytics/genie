@@ -1,7 +1,8 @@
-import { useCallback, useContext, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { useCallback, useContext, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { ApprovalHoldContext } from './approval-hold.js';
 import { heldIn, holdAlert } from './alert-held.js';
 import type { CardRead } from './card-read.js';
+import { cardRoom, KEPT_FREE, LINE, TEXT_BESIDE } from './card-room.js';
 
 /** What of a card stands in view, measured from its top. */
 export interface InView {
@@ -15,17 +16,10 @@ export const seenDown = (seen: number, now: InView): number => (now.from <= seen
 /** The person's own hand on the column; from then on Genie does not move the card. */
 const BY_HAND = ['wheel', 'pointerdown', 'pointerup', 'touchstart', 'keydown'] as const;
 const LET_GO = ['pointerup', 'pointercancel'] as const;
-/** A focus this soon after a mouse or a finger was given by it: a finger's comes once it is lifted. */
-const POINTED_MS = 400;
-/** The part of the page over the column that no card takes (9rem), and what of a long text stands over the answers at the least, in px. */
-const KEPT_FREE = 144, TEXT_AT_LEAST = 96;
-/** A line over the open card with the gap under it, in px; so many of them stay in view when a card opens that is higher than its room. The last:
- *  so much of a card stands over its answers, its title with it. */
-const LINE = 36, LINES_SEEN = 3, TEXT_BESIDE_LINES = 200;
-
-/** What a card says of itself in the page: its answers, and the last thing that has to be in view before one of them is pressed. */
-export const FOOT = '[data-card-foot],[data-question-foot]';
-const READ_END = '[data-read-end]';
+/** So many lines over the open card stay in view when one opens that is higher than its room. */
+const LINES_SEEN = 3;
+/** What is read is seen twice by so much, in px, when "More to read" goes on. */
+const TWICE = 24;
 
 /**
  * NO ANSWER OF A CARD BEFORE THE PERSON HAD IN VIEW WHAT IT ANSWERS (Tynn #1744). The column is the one thing that scrolls; no card has a scroll
@@ -35,38 +29,42 @@ const READ_END = '[data-read-end]';
  * lost), of a form its first question (it counts what is still to answer).
  *
  * WHERE THE ANSWERS WOULD LEAVE NO ROOM for a part of it with the title, in a very low window, they stand after the text and are not held at
- * the edge. What is longer than the room, like a list of many keys, is no reason for that: the person reads on, with the answers in view.
+ * the edge. They are held until the card was read to its end then, for what they say themselves is at its end too. What is longer than the
+ * room, like a list of many keys, is no reason for that: the person reads on, with the answers in view.
  *
- * IT LOCKS NOBODY OUT. The keyboard and a screen reader come from the title to "More to read", right before the answers, in one step: all above
- * where the focus goes counts as seen. A card that fits in its room is never held.
+ * ONLY WHAT WAS IN VIEW COUNTS, whoever moved the card there: the mouse, the keyboard, a screen reader. A focus is no reading: the browser gives it again when
+ * the window comes back. IT LOCKS NOBODY OUT: "More to read" stands right before the answers and goes on by one view with each press, back up too, to what was
+ * jumped over, and a held answer says what was not in view yet. A card that fits in its room is never held.
+ *
+ * IT IS THE REQUEST THAT WAS READ, not the card: another one (`of`) in the same card begins anew, at its top. An agent's requests all have one id.
  */
-export function useReadDown(card: RefObject<HTMLElement | null>, up: boolean): CardRead {
-    const window_ = useContext(ApprovalHoldContext) !== null, [through, setThrough] = useState(false);
-    const view = useRef<() => number>(() => 0);
-    if (!up && through) setThrough(false);
+export function useReadDown(card: RefObject<HTMLElement | null>, up: boolean, of: string): CardRead {
+    const window_ = useContext(ApprovalHoldContext) !== null, [read_, setRead] = useState<string | null>(null), [missing, setMissing] = useState('all of it'), through = read_ === of, saidBy = useId();
+    /** How far the card has to be moved for what was not seen yet to stand at the top edge. */
+    const next = useRef<() => number>(() => 0);
+    if (!up && read_ !== null) setRead(null);
     useLayoutEffect(() => {
         const box = card.current, column = box?.closest<HTMLElement>('[data-toast-column]');
         if (!up || !box) return undefined;
+        const setThrough = (is: boolean): void => setRead(is ? of : null);
         if (!column) { setThrough(true); return undefined; }
-        let seen = 0, byHand = false, pointed = -Infinity, put: number | null = null, lines: number | null = null;
+        let seen = 0, byHand = false, put: number | null = null, lines: number | null = null;
         /** `from`: how far the card's top stood under the upper edge. The column hangs at the page's foot, so its edge moves as the window does. */
         let last: { readonly from: number; readonly high: number; readonly room: number; readonly fits: boolean } | null = null;
         /** What the mouse or a finger is down on, and where: a field that is left by that press may say something above it, and it stays under them. */
         let down: { readonly el: Element; readonly top: number } | null = null;
-        const answers = (): HTMLElement | null => box.querySelector<HTMLElement>(FOOT);
         /** All that is in the card, and how it stands in the column now. */
         const read = () => {
-            const at = box.getBoundingClientRect(), foot = answers(), footed = foot?.getBoundingClientRect(), high = footed?.height ?? 0;
-            const end = box.querySelector(READ_END), need = end ? end.getBoundingClientRect().bottom - at.top : at.height - high;
+            const at = box.getBoundingClientRect(), { foot, high, need, reads, end } = cardRoom(box);
             const c = column.getBoundingClientRect(), urgent = Math.max(0, ...[...column.querySelectorAll('[data-urgent]')].map((line) => line.getBoundingClientRect().height)), alert = heldIn(column), over = urgent + alert;
-            return { at, foot, footTop: footed?.top ?? at.bottom, high, need, c, edge: c.top + over, urgent, alert, over, reads: end ? need : Math.min(need, TEXT_AT_LEAST) };
+            return { at, foot, footTop: foot?.getBoundingClientRect().top ?? at.bottom, high, need, c, edge: c.top + over, urgent, alert, over, reads, end };
         };
         const look = (): void => {
             holdAlert(column);
             let now = read();
             // The column may be as high as that takes, and the answers stay at its edge where there is so much room (ToastColumn.tsx).
             const page = column.parentElement?.getBoundingClientRect().height ?? 0, room = page > 0 ? Math.max(page - KEPT_FREE, page / 2) : Infinity;
-            const least = `${Math.ceil(now.high + now.reads + now.over)}px`, flows = now.foot !== null && now.high + Math.min(now.reads, TEXT_BESIDE_LINES) + now.urgent > room;
+            const least = `${Math.ceil(now.high + now.reads + now.over)}px`, flows = now.foot !== null && now.high + Math.min(now.reads, TEXT_BESIDE) + now.over > room;
             if (column.style.getPropertyValue('--toast-least') !== least) column.style.setProperty('--toast-least', least);
             box.toggleAttribute('data-foot-flows', flows);
             const pad = flows ? '' : `${Math.ceil(now.high)}px`;
@@ -78,7 +76,7 @@ export function useReadDown(card: RefObject<HTMLElement | null>, up: boolean): C
             now = read();
             const rises = last === null || Math.abs(last.high - now.at.height) > 0.5 || Math.abs(last.room - now.c.height) > 0.5;
             if (rises && now.at.height > now.c.bottom - now.edge) {
-                lines ??= Math.max(0, Math.min(column.scrollHeight - now.at.height - now.over, LINES_SEEN * LINE, now.c.bottom - now.edge - now.high - Math.max(now.high + now.reads + now.urgent > room ? 0 : now.reads, TEXT_BESIDE_LINES)));
+                lines ??= Math.max(0, Math.min(column.scrollHeight - now.at.height - now.over, LINES_SEEN * LINE, now.c.bottom - now.edge - now.high - Math.max(now.high + now.reads + now.urgent > room ? 0 : now.reads, TEXT_BESIDE)));
                 const moved = down?.el.isConnected && box.contains(down.el) ? down.el.getBoundingClientRect().top - down.top : null;
                 // Drawn higher, or in a lower column: what the person reads stays where it is, at its top until they moved it.
                 // One that fitted before is shown from its top.
@@ -87,6 +85,7 @@ export function useReadDown(card: RefObject<HTMLElement | null>, up: boolean): C
             }
             last = { from: now.at.top - now.edge, high: now.at.height, room: now.c.height, fits: now.at.height <= now.c.bottom - now.edge };
             box.toggleAttribute('data-more-below', !flows && now.footTop + now.high < now.at.bottom - 2);
+            setMissing(flows ? 'all of it' : now.end?.getAttribute('data-read-end') || 'all of it');
             // It fits: all of it is there to be seen.
             if (now.at.height <= now.c.bottom - now.edge) { seen = Math.max(seen, now.at.height); setThrough(true); return; }
             const edge = flows || !now.foot ? now.c.bottom : now.footTop;
@@ -94,42 +93,31 @@ export function useReadDown(card: RefObject<HTMLElement | null>, up: boolean): C
             // None of it is in view: nothing of it can be pressed, and nothing more was seen.
             if (now.at.height > 0 && shows.to <= shows.from) return;
             seen = seenDown(seen, shows);
-            setThrough(flows || !now.foot ? shows.from <= seen + 1 : seen >= now.need - 2);
+            setThrough(!now.foot ? shows.from <= seen + 1 : seen >= (flows ? now.at.height : now.need) - 2);
         };
-        view.current = () => { const now = read(); return now.footTop - now.edge; };
-        const hand = (event: Event): void => { byHand = true; if (event.type === 'wheel') down = null; else pointed = event.type === 'keydown' ? -Infinity : performance.now(); if (event.type === 'pointerdown' && event.target instanceof Element) down = { el: event.target, top: event.target.getBoundingClientRect().top }; };
+        next.current = () => { const now = read(); return now.at.top + seen - TWICE - now.edge; };
+        const hand = (event: Event): void => { byHand = true; if (event.type === 'wheel') down = null; if (event.type === 'pointerdown' && event.target instanceof Element) down = { el: event.target, top: event.target.getBoundingClientRect().top }; };
         const letGo = (): void => { down = null; };
-        const focus = (event: Event): void => {
-            const to = event.target;
-            // The card itself is given the focus by Genie when its line is pressed; a mouse gives it to what lies under it.
-            if (performance.now() - pointed < POINTED_MS || !(to instanceof Element) || to === box || !box.contains(to)) return;
-            byHand = true;
-            const now = read();
-            // The answers stand after all of it, wherever they are drawn.
-            seen = Math.max(seen, now.foot?.contains(to) ? now.need : Math.min(now.at.height, to.getBoundingClientRect().bottom - now.at.top));
-            look();
-        };
         // Also moved without a hand on it: by a screen reader, or by the keyboard's way to the next field.
         const scrolled = (): void => { if (column.scrollTop !== (put ?? 0)) byHand = true; look(); };
         look();
-        const watch = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(look), foot = answers();
+        const watch = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(look), { foot } = cardRoom(box);
         watch?.observe(box); watch?.observe(column);
         if (foot) watch?.observe(foot);
         column.addEventListener('scroll', scrolled, { passive: true });
         for (const name of BY_HAND) column.addEventListener(name, hand, { passive: true });
-        column.addEventListener('focusin', focus);
         for (const name of LET_GO) window.addEventListener(name, letGo, true);
         return () => {
             watch?.disconnect();
             column.removeEventListener('scroll', scrolled);
             for (const name of BY_HAND) column.removeEventListener(name, hand);
-            column.removeEventListener('focusin', focus);
             for (const name of LET_GO) window.removeEventListener(name, letGo, true);
             column.style.removeProperty('--toast-least');
             column.style.scrollPaddingBottom = '';
             column.style.scrollPaddingTop = '';
         };
-    }, [card, up]);
-    const onward = useCallback(() => { const column = card.current?.closest('[data-toast-column]'); if (column) column.scrollTop += Math.max(24, view.current() - 24); }, [card]);
-    return { unread: window_ && up && !through, onward };
+    }, [card, up, of]);
+    const onward = useCallback(() => { const column = card.current?.closest('[data-toast-column]'), by = next.current(); if (column) column.scrollTop += by < 0 ? by : Math.max(TWICE, by); }, [card]);
+    const unread = window_ && up && !through;
+    return useMemo(() => ({ unread, missing, saidBy, onward }), [unread, missing, saidBy, onward]);
 }
