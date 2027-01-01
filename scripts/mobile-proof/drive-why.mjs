@@ -116,7 +116,7 @@ async function onlyLooks(g, page, w) {
     await pictures(page, `${w.is}-only-looks`, (s, width) => check(`${w.is}, only looking, at ${width}: the reason stands, nothing can be pressed, and it says why`, s !== null && w.words.test(s.words) && s.presses.length === 0 && s.buttons.length === 0, JSON.stringify({ presses: s?.presses, text: s?.text })));
     const says = await page.evaluate(() => document.body.innerText.includes('set you to View'));
     check(`${w.is}, only looking: the page says who set it so`, says);
-    await act(g, { kind: 'remote.setMode', label, mode: 'drive' });
+    await act(g, { kind: 'remote.setMode', label, mode: 'control' });
     const back = await until(10_000, async () => (await seen(page))?.buttons.length === 1);
     check(`${w.is}: let act again, its button is back (CONTROL)`, back === true);
 }
