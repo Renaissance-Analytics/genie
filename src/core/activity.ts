@@ -156,8 +156,17 @@ export interface ActivityEvent {
 
 export interface ActivityDayLine { readonly type: 'day'; readonly key: string; readonly label: string }
 
-/** `workspace`: `all`, a workspace's id, or {@link MACHINE} for what belongs to none. */
-export interface ActivityFilter { readonly kind: ActivityKind; readonly workspace: string }
+export interface ActivityFilter {
+    readonly kind: ActivityKind;
+    /** `all`, a workspace's id, or {@link MACHINE} for what belongs to none. */
+    readonly workspace: string;
+    /** What needs the person above the rest, under a line of its own. It hides nothing. */
+    readonly needsFirst?: boolean | undefined;
+    /** Leave out what was seen. */
+    readonly unseenOnly?: boolean | undefined;
+    /** Only the rows that hold each of these words, anywhere in what they show. */
+    readonly text?: string | undefined;
+}
 
 /** The workspace filter's entry for what belongs to no workspace. */
 export const MACHINE = 'machine';
@@ -165,7 +174,7 @@ export const MACHINE_NAME = 'This workstation';
 
 export interface ActivityViewModel {
     readonly items: readonly (ActivityEvent | ActivityDayLine)[];
-    /** Events per chip, of the workspace filtered to. */
+    /** Events per chip, of the workspace filtered to: how many it would show, so of what is unseen or searched for only, when that is on. */
     readonly counts: Record<ActivityKind, number>;
     /**
      * The workspace filter's entries: each workspace with events, by name, in the order of its newest; the machine last. The one
@@ -176,7 +185,12 @@ export interface ActivityViewModel {
     readonly total: number;
     readonly fresh: number;
     readonly needs: number;
+    /** Anything on the list at all, whatever the filter leaves out. */
+    readonly any: boolean;
 }
+
+/** The line over what needs the person, with `needsFirst`. */
+export const NEEDS_LINE = 'Needs you';
 
 const placeOf = (cue: SoundCue): string => cue.workspaceId ?? MACHINE;
 const subjectKey = (cue: SoundCue, subject: string): string => (cue.agentId ? `agent:${cue.agentId}` : cue.workspaceId ? `workspace:${cue.workspaceId}` : `machine:${subject}`);
@@ -184,11 +198,29 @@ const subjectKey = (cue: SoundCue, subject: string): string => (cue.agentId ? `a
 /** What is on the person's Activity list: all but what they cleared (Tynn #1481). */
 const listed = (cues: SoundCues): SoundCues => cues.filter((c) => c.cleared !== true);
 
-/** The tab's rows and totals for `filter`: newest first, a day line wherever the day changes (none for today at the top). */
+const placeName = (cue: SoundCue, names: CueNames): string => (cue.workspaceId === null ? MACHINE_NAME : cueWorkspaceName(cue.workspaceId, names));
+
+/** Everything a row says, and what its alerts are about: what Search looks through. */
+function wordsOf(cue: SoundCue, names: CueNames): string {
+    const { step, text } = activityContext(cue);
+    return [cueSubject(cue, names), placeName(cue, names), eventOf(cue), cue.what, step, text, ...(cue.about ?? []).flatMap((a) => [a.title, a.repo, a.ref])].filter(Boolean).join(' ').toLowerCase();
+}
+
+/**
+ * The tab's rows and totals for `filter`: newest first, a day line wherever the day changes (none for today at the top); with
+ * `needsFirst`, what needs the person before all of it.
+ */
 export function activityView(log: SoundCues, filter: ActivityFilter, ctx: { now: number; names?: CueNames | undefined; waiting?: Waiting | undefined }): ActivityViewModel {
-    const cues = listed(log);
+    const list = listed(log);
     const names = ctx.names ?? {};
     const waiting = ctx.waiting ?? null;
+    const wanted = (filter.text ?? '').toLowerCase().split(' ').filter(Boolean);
+    const cues = list.filter((c) => {
+        if (filter.unseenOnly && c.seen) return false;
+        if (wanted.length === 0) return true;
+        const words = wordsOf(c, names);
+        return wanted.every((w) => words.includes(w));
+    });
     const inPlace = filter.workspace === 'all' ? [...cues] : cues.filter((c) => placeOf(c) === filter.workspace);
     const counts: Record<ActivityKind, number> = { all: inPlace.length, replies: 0, plans: 0, flows: 0, questions: 0, alerts: 0 };
     for (const c of inPlace) { const g = GROUP[c.kind]; if (g) counts[g] += 1; }
@@ -201,11 +233,13 @@ export function activityView(log: SoundCues, filter: ActivityFilter, ctx: { now:
         if (!run) return;
         const newest = run.cues[0]!;
         const needs = run.cues.map((c) => activityNeeds(c, waiting)).find((n) => n !== null) ?? null;
-        items.push({ type: 'event', key: `${newest.id}`, kind: newest.kind, newest, ids: run.cues.map((c) => c.id), count: run.cues.length, unseen: run.cues.some((c) => !c.seen), subject: run.subject, event: eventOf(newest), workspaceId: newest.workspaceId, workspace: newest.workspaceId === null ? MACHINE_NAME : cueWorkspaceName(newest.workspaceId, names), needs });
+        items.push({ type: 'event', key: `${newest.id}`, kind: newest.kind, newest, ids: run.cues.map((c) => c.id), count: run.cues.length, unseen: run.cues.some((c) => !c.seen), subject: run.subject, event: eventOf(newest), workspaceId: newest.workspaceId, workspace: placeName(newest, names), needs });
         run = null;
     };
-    for (const cue of shown) {
-        const label = activityDay(cue.at, ctx.now);
+    const first = filter.needsFirst ? shown.filter((c) => activityNeeds(c, waiting) !== null) : [];
+    const up = new Set(first);
+    for (const cue of [...first, ...shown.filter((c) => !up.has(c))]) {
+        const label = up.has(cue) ? NEEDS_LINE : activityDay(cue.at, ctx.now);
         if (label !== day) {
             close();
             if (day !== null || label !== 'Today') items.push({ type: 'day', key: `day:${label}`, label });
@@ -224,7 +258,9 @@ export function activityView(log: SoundCues, filter: ActivityFilter, ctx: { now:
     close();
 
     const byPlace = new Map<string, number>();
-    for (const c of [...cues].sort((a, b) => b.at - a.at)) byPlace.set(placeOf(c), (byPlace.get(placeOf(c)) ?? 0) + 1);
+    // Every workspace of the list, also one the other filters leave nothing of: the choice does not shrink while someone types.
+    const kept = new Set(cues);
+    for (const c of [...list].sort((a, b) => b.at - a.at)) byPlace.set(placeOf(c), (byPlace.get(placeOf(c)) ?? 0) + (kept.has(c) ? 1 : 0));
     if (filter.workspace !== 'all' && !byPlace.has(filter.workspace)) byPlace.set(filter.workspace, 0);
     const workspaces = [...byPlace].filter(([id]) => id !== MACHINE).map(([id, count]) => ({ id, name: cueWorkspaceName(id, names), count }));
     if (byPlace.has(MACHINE)) workspaces.push({ id: MACHINE, name: MACHINE_NAME, count: byPlace.get(MACHINE)! });
@@ -234,6 +270,7 @@ export function activityView(log: SoundCues, filter: ActivityFilter, ctx: { now:
         total: shown.length,
         fresh: shown.filter((c) => !c.seen).length,
         needs: needsCount(shown, waiting),
+        any: list.length > 0,
     };
 }
 
@@ -255,18 +292,32 @@ export const FOLD_ORDER: readonly ActivityColumn[] = ['workspace', 'context', 'a
 
 /**
  * EACH COLUMN'S FLOOR, in px, for fitting: the width under which its words are cut to a few letters (the #2282 picture).
+ * The agent's holds its dot, its logo and 88 px of its name: its end and some of its start, so two are told apart (Tynn #1134).
  * The dot's track holds the row's left edge too (2 px border, 18 px padding: a subgrid row's padding is taken out of its
  * first track). Actions is as wide as the widest row's buttons: Answer/Review/Retry with Open and Clear, else the two icons.
  */
-const FLOOR_PX: Readonly<Record<Exclude<ActivityColumn, 'actions'>, number>> = { dot: 28, when: 40, agent: 96, workspace: 96, what: 160, context: 120 };
+const FLOOR_PX: Readonly<Record<Exclude<ActivityColumn, 'actions'>, number>> = { dot: 28, when: 40, agent: 124, workspace: 96, what: 160, context: 120 };
 const ACTIONS_PX = { withAction: 132, iconsOnly: 52 } as const;
 /** The table's column gap (`gap-x-3`) and the row's right padding (`pr-5`, added to the last track). */
 const GAP_PX = 12;
 const RIGHT_EDGE_PX = 20;
 
+/**
+ * THE ROOM A NAME NEEDS TO STAND THERE WHOLE (Tynn #1134), from the letters of the longest one on the list: in its column with its dot and
+ * logo, and on a line of its own under the event, in that line's smaller type. Genie's letters are about this wide; one a little wider
+ * is cut in its middle or goes on to a second line, never lost. One name beyond {@link LONGEST_NAME} letters takes no more room from
+ * the rest of the list.
+ */
+const NAME_MARKS_PX = 36;
+const LONGEST_NAME = 32;
+const nameRoomPx = (longest: number, letterPx: number): number => Math.ceil(Math.min(longest, LONGEST_NAME) * letterPx) + NAME_MARKS_PX;
+const nameColumnPx = (longest: number): number => Math.max(FLOOR_PX.agent, nameRoomPx(longest, 7.2));
+const nameLinePx = (longest: number): number => Math.max(FLOOR_PX.what, nameRoomPx(longest, 6.3));
+
 /** The narrowest these columns can be laid out: their floors, the gaps between, the row's right edge. */
-export function activityColumnsMinPx(columns: readonly ActivityColumn[], actions: boolean): number {
-    const tracks = columns.reduce((sum, c) => sum + (c === 'actions' ? (actions ? ACTIONS_PX.withAction : ACTIONS_PX.iconsOnly) : FLOOR_PX[c]), 0);
+export function activityColumnsMinPx(columns: readonly ActivityColumn[], actions: boolean, longest = 0): number {
+    const floor = (c: Exclude<ActivityColumn, 'actions'>): number => (c === 'agent' ? nameColumnPx(longest) : c === 'what' && !columns.includes('agent') ? nameLinePx(longest) : FLOOR_PX[c]);
+    const tracks = columns.reduce((sum, c) => sum + (c === 'actions' ? (actions ? ACTIONS_PX.withAction : ACTIONS_PX.iconsOnly) : floor(c)), 0);
     return tracks + GAP_PX * Math.max(0, columns.length - 1) + RIGHT_EDGE_PX;
 }
 
@@ -275,14 +326,16 @@ export function activityColumnsMinPx(columns: readonly ActivityColumn[], actions
  * 1280 px window the board is ~550 px; mockup A's seven columns at that width cut What happened and Context to a few
  * letters. Columns fold in {@link FOLD_ORDER} — into a second line under the event text, never dropped — until what is left
  * fits `width` (the table's measured width). `actions`: whether any row shown has its Answer/Review/Retry. `width: null`
- * (not measured: a server render, a test with no layout) keeps every column, as mockup A drew them.
+ * (not measured: a server render, a test with no layout) keeps every column, as mockup A drew them. `longest`: the letters of the
+ * longest name on the list; one that its column cannot hold gives the column up before the context does (Tynn #1134).
  */
-export function fitActivityColumns({ width, actions }: { width: number | null; actions: boolean }): { columns: readonly ActivityColumn[]; folded: readonly ActivityColumn[] } {
+export function fitActivityColumns({ width, actions, longest = 0 }: { width: number | null; actions: boolean; longest?: number }): { columns: readonly ActivityColumn[]; folded: readonly ActivityColumn[] } {
     if (width === null) return { columns: ACTIVITY_COLUMNS, folded: [] };
     let columns = [...ACTIVITY_COLUMNS];
     const folded: ActivityColumn[] = [];
-    for (const fold of FOLD_ORDER) {
-        if (activityColumnsMinPx(columns, actions) <= width) break;
+    const order: readonly ActivityColumn[] = nameColumnPx(longest) > FLOOR_PX.agent ? ['workspace', 'agent', 'context'] : FOLD_ORDER;
+    for (const fold of order) {
+        if (activityColumnsMinPx(columns, actions, longest) <= width) break;
         columns = columns.filter((c) => c !== fold);
         folded.push(fold);
     }
@@ -295,7 +348,7 @@ export function fitActivityColumns({ width, actions }: { width: number | null; a
  * last fold the table scrolls sideways rather than cut the event.
  */
 const TRACK: Readonly<Record<ActivityColumn, string>> = {
-    dot: '28px', when: '40px', agent: 'minmax(80px,3fr)', workspace: 'minmax(80px,2.5fr)', what: 'minmax(150px,4fr)', context: 'minmax(100px,6fr)', actions: 'auto',
+    dot: '28px', when: '40px', agent: 'minmax(124px,3fr)', workspace: 'minmax(80px,2.5fr)', what: 'minmax(150px,4fr)', context: 'minmax(100px,6fr)', actions: 'auto',
 };
 
 /**
@@ -303,7 +356,10 @@ const TRACK: Readonly<Record<ActivityColumn, string>> = {
  * folds, its words are on the event's second line, so the event column takes Context's share as well (4 + 6): at ~552 px the
  * Agent column kept its 3 : 4 and the second line was cut to a word (the first #1141 picture at 1280).
  */
-export function activityGridTemplate(columns: readonly ActivityColumn[]): string {
-    const what = columns.includes('context') ? TRACK.what : 'minmax(150px,10fr)';
-    return columns.map((c) => (c === 'what' ? what : TRACK[c])).join(' ');
+export function activityGridTemplate(columns: readonly ActivityColumn[], actions = false, longest = 0): string {
+    // Without the agent's column it is the narrowest board there is (382 px in a 480 px window): the row stays inside it, beside an Answer.
+    const what = columns.includes('context') ? (columns.includes('agent') ? TRACK.what : `minmax(${nameLinePx(longest)}px,5fr)`) : columns.includes('agent') ? 'minmax(150px,10fr)' : 'minmax(112px,10fr)';
+    // Beside Genie's chat the workspace has folded: a name is cut there and the context has room over, so the two share alike (Tynn #1134).
+    const beside = columns.includes('context') && !columns.includes('workspace');
+    return columns.map((c) => (c === 'what' ? what : c === 'agent' ? `minmax(${nameColumnPx(longest)}px,${beside ? 5 : 3}fr)` : beside && c === 'context' ? 'minmax(100px,5fr)' : c === 'actions' && actions ? `minmax(${ACTIONS_PX.withAction + RIGHT_EDGE_PX}px,auto)` : TRACK[c])).join(' ');
 }

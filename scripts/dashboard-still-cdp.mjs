@@ -12,6 +12,8 @@
  *      chat closed and open; and what needs the person is told from what is new without a title or a colour, alone and together.
  *
  *   node scripts/dashboard-still-cdp.mjs [out-dir]     each at a window of 1440, 1050 and 480, each from a fresh start
+ *   7. The Activity tab (Tynn #1134): while somebody types a search, letter by letter, and when only what is new is shown, its controls and its
+ *      columns stand where they are, at 1440, 1280, 1050 and 480; a name cut in the middle has no hole. DASHBOARD_STILL_ONLY=7 runs this one alone.
  *
  * Every frame's table head, tabs and rows are measured (scripts/cdp-still.mjs), not only the two ends. In 4 and 5 an agent's row may go to
  * another place in the list for what it now is, so there the table's head and the tabs are what must stand.
@@ -246,6 +248,70 @@ async function counted(name, { news = 0, asks = 0, pins = 0, alert = false }, sa
     }
 }
 
+// ── 7. THE ACTIVITY TAB WHILE SOMEBODY TYPES ──
+async function typed() {
+    const as = '7-activity';
+    const { page, end } = await started(as, ({ genie, runtime, began }) => {
+        const KINDS = ['replied', 'plans', 'finished'], LONG = ['storefront-release-captain', 'storefront-release-checker', 'invoicing-rounding-keeper'];
+        const rows = Array.from({ length: 107 }, (_, i) => { const a = AGENTS[i % AGENTS.length]; return { id: `day:${i}`, kind: KINDS[i % 3], workspaceId: 'northwind', ...(i % 3 === 0 ? { agentId: null, who: LONG[(i % 9) / 3] } : { agentId: a.id, who: a.name }), detail: 'Replied', context: i % 2 ? 'The settings page saves on blur.' : 'Nothing left to do.', at: began - (i + 1) * 40 * 60_000 }; });
+        const who = AGENTS[3], text = 'Which rounding should invoices follow?';
+        rows.unshift({ id: 'day:ask', kind: 'question', workspaceId: 'northwind', agentId: who.id, who: who.name, detail: text, deckId: 'q_still01', at: began - 60_000 });
+        writeFileSync(join(runtime, 'attention.json'), JSON.stringify({ lists: [], questions: [{ id: 'q_still01', key: 'q_still01', agentId: who.id, agentName: who.name, workspaceId: 'northwind', questions: [{ header: 'Rounding', question: text, options: [{ label: 'Half-up' }, { label: 'Half-even' }] }], priority: 'normal', askedAt: new Date(began - 60_000).toISOString() }] }));
+        writeFileSync(join(genie, 'activity-log.json'), JSON.stringify({ version: 1, rows, seen: { owner: rows.slice(20).map((r) => r.id) } }));
+    });
+    let p = null;
+    try {
+        p = await page();
+        await p.size(1440, 900);
+        await closeWhatsNew((e) => p.evaluate(e));
+        await p.evaluate(() => { window.location.hash = '#genie://dashboard'; });
+        const press = (s) => p.evaluate((x) => { const b = document.querySelector(x); if (!b || b.disabled) return false; b.click(); return true; }, s);
+        await until(() => press(`${BOARD} [data-dashboard-tab="activity"]`), 60_000);
+        const count = () => p.evaluate(() => document.querySelectorAll('[data-activity-row]').length);
+        check(Boolean(await until(async () => (await count()) > 50, 30_000)), `${as}-CONTROL-a-full-list`, await count());
+        check(Boolean(await until(() => p.evaluate(() => document.querySelector('[data-activity-act="answer"]') !== null), 30_000)), `${as}-CONTROL-a-row-with-a-press`);
+        // Each control and each column's head: its left, top, width and height.
+        const places = () => p.evaluate(() => Object.fromEntries([...document.querySelectorAll('[data-activity-filters] button, [data-activity-filters] [data-activity-workspace], [data-activity-search], [data-activity] [role="columnheader"]')].map((e, i) => {
+            const b = e.getBoundingClientRect(), name = [...e.attributes].filter((a) => a.name.startsWith('data-activity')).map((a) => a.name.slice(14) + (a.value && a.name !== 'data-activity-workspace' ? `=${a.value}` : ''))[0] ?? `in-the-search-${i}`;
+            return [name, [b.left, b.top, b.width, b.height].map((v) => Math.round(v * 10) / 10)];
+        }).filter(([name]) => !name.startsWith('in-the-search'))));
+        const moved = (a, b) => [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((k) => !a[k] || !b[k] || a[k].some((v, i) => Math.abs(v - b[k][i]) > 0.15)).map((k) => [k, a[k] ?? null, b[k] ?? null]);
+        for (const width of [1440, 1280, 1050, 480]) {
+            await p.size(width, 900); await sleep(700);
+            const first = await places(), seen = [];
+            await p.evaluate(() => { const f = document.querySelector('[data-activity-search] input'); f.focus(); f.select(); });
+            for (const letter of 'nothing like it') {
+                await p.send('Input.insertText', { text: letter }); await sleep(120);
+                const now = moved(first, await places()); if (now.length > 0) seen.push([letter, now.slice(0, 3)]);
+            }
+            check(await count() === 0, `${as}-CONTROL-nothing-matches-at-${width}`, await count());
+            await p.shot(join(OUT, `${OS}-${as}-typed-${width}.png`));
+            check(Object.keys(first).length >= 14 && seen.length === 0, `${as}-nothing-moves-while-somebody-types-at-${width}`, seen.length === 0 ? { stood: Object.keys(first).length } : seen.slice(0, 2));
+            await p.evaluate(() => { const f = document.querySelector('[data-activity-search] input'); f.focus(); f.select(); });
+            await p.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Delete', code: 'Delete', windowsVirtualKeyCode: 46 }); await sleep(400);
+            check(await count() > 50, `${as}-CONTROL-emptied-it-shows-all-at-${width}`, await count());
+            check(await press('[data-activity-unseen-only]'), `${as}-CONTROL-only-what-is-new-at-${width}`); await sleep(300);
+            const only = moved(first, await places()); check(only.length === 0 && await count() < 50, `${as}-nor-when-only-what-is-new-is-shown-at-${width}`, only.slice(0, 3));
+            await press('[data-activity-unseen-only]'); await sleep(300);
+            // Where a name is cut, its end stands right behind what is left of its start.
+            const names = await p.evaluate(() => [...document.querySelectorAll('[data-name-start]')].map((e) => { const r = document.createRange(); r.selectNodeContents(e); const a = r.getBoundingClientRect(), b = e.parentElement.querySelector('[data-name-end]').getBoundingClientRect(); return { said: e.textContent, hole: Math.round((b.left - a.right) * 10) / 10 }; }));
+            const sideways = await p.evaluate(() => { const t = document.querySelector('[data-activity] [role="table"]'); return t.scrollWidth - t.clientWidth; });
+            check(sideways === 0, `${as}-the-list-does-not-scroll-sideways-at-${width}`, sideways);
+            // On a line of its own a name is whole, and inside its line.
+            const own = await p.evaluate(() => [...document.querySelectorAll('[data-activity-agent-line] [data-activity-name]')].map((e) => { const a = e.getBoundingClientRect(), b = e.parentElement.getBoundingClientRect(); return { said: e.textContent, whole: e.textContent === e.title && e.scrollWidth <= e.clientWidth + 1 && a.right <= b.right + 1 && a.bottom <= b.bottom + 1 }; }));
+            check(own.every((n) => n.whole), `${as}-a-name-on-its-own-line-is-whole-at-${width}`, { own: own.length, cut: own.filter((n) => !n.whole).slice(0, 3) });
+            check(names.length + own.length > 20 && names.every((n) => Math.abs(n.hole) <= 1), `${as}-no-name-has-a-hole-at-${width}`, { names: names.length, cut: names.filter((n) => n.said.endsWith('…')).length, holes: names.filter((n) => Math.abs(n.hole) > 1).slice(0, 3) });
+        }
+    } catch (error) {
+        check(false, `${as}-the-run-finished`, error instanceof Error ? error.stack : String(error));
+        try { await p?.shot(join(OUT, `${OS}-${as}-99-at-the-failure.png`)); } catch { /* gone */ }
+    } finally {
+        await end(p);
+    }
+}
+
+await typed();
+if (process.env.DASHBOARD_STILL_ONLY === '7') { console.log(`### dashboard-still=${failures.length === 0 ? 'PASS' : `FAIL  failed: ${failures.join(', ')}`}`); process.exit(failures.length === 0 ? 0 : 1); }
 for (const [width, height] of [[1440, 900], [1050, 800], [480, 900]]) await at(width, height);
 await counted('none', {}, [null, null, null], true);
 await counted('only-new', { news: 7 }, ['7', null, null], true);

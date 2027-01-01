@@ -73,7 +73,8 @@ describe('Clear all', () => {
         expect(h.asked).toEqual([['q', 'p', 'r2', 'r1', 'f']]);
         await h.answer();
         expect(shown()).toEqual([]);
-        expect(clearAll()).toBeNull();
+        // It keeps its place, so that nothing beside it moves (Tynn #1134).
+        expect([clearAll()!.disabled, clearAll()!.title]).toEqual([true, 'Nothing here to clear']);
         expect(words('[data-activity-empty]')).toBe('Everything is cleared. What happens next shows here.');
         // What is 0 is not said.
         expect(words('[data-activity-footer]')).toBe('0 events, newest first');
@@ -108,12 +109,12 @@ describe('Clear all', () => {
         expect(host.querySelector('[data-activity-workspace]')?.textContent).toContain('ledger-core · 0');
     });
 
-    it('is there when every row is seen, with how many it clears; not with none', async () => {
+    it('is there when every row is seen, with how many it clears; with none it cannot be pressed', async () => {
         await draw(ROWS.map((c) => ({ ...c, seen: true })));
         expect(words('[data-activity-clear-all]')).toBe('Clear all 5');
         act(() => root.unmount()); root = createRoot(host);
         await draw([]);
-        expect(clearAll()).toBeNull();
+        expect(clearAll()!.disabled).toBe(true);
         expect(words('[data-activity-empty]')).toBe('Nothing has happened yet.');
     });
 });
