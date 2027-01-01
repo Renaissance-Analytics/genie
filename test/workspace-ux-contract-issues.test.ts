@@ -67,8 +67,8 @@ const issues = contract.surfaces.find((s) => s.id === 'issues') as Issues | unde
 const triageActions = () => issues!.actions.filter((a) => a.api?.path === issues!.data.triage.door.path);
 
 describe('the Tynn tab\'s Issues, against the contract (0.15.0)', () => {
-    it('is in the 0.15.0 contract, on its own pairing scope', () => {
-        expect(contract.version).toBe('0.15.0');
+    it('is in the 0.17.0 contract, on its own pairing scope', () => {
+        expect(contract.version).toBe('0.17.0');
         expect(issues).toBeDefined();
         expect(ISSUES_SCOPE).toBe(issues!.scope);
     });

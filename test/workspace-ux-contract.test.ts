@@ -25,7 +25,9 @@ import {
     HOME_DATA_API,
     HOME_DETAILS,
     HOME_DETAILS_FIELDS,
+    HOME_DETAILS_GAPS,
     HOME_FIELDS,
+    HOME_FIELD_GAPS,
     HOME_LIVE,
     HOME_QUERY,
     HOME_RANGES,
@@ -101,14 +103,14 @@ const publishedInSharedSchemas = (v: string) => compareVersions(v, LAST_SHARED_S
 const board = contract.surfaces.find((s) => s.id === 'board')!;
 
 describe('the contract file', () => {
-    it('pins the board, Issues, Releases, Home and Features to the 0.15.0 contract (tynn.ai release/pm-cutover, PM C-5/C-7; WIP and VIP are gone)', () => {
+    it('pins the board, Issues, Releases, Home and Features to the 0.17.0 contract', () => {
         expect(pin).toEqual({
             repository: 'Renaissance-Analytics/tynn.ai',
             contract: 'workspace-ux',
-            version: '0.15.0',
-            commit: '954ca34690edb63df6a3df075f1a6bbde6095377',
-            path: 'contracts/workspace-ux/0.15.0/workspace-ux.json',
-            sha256: '9e37c687c5a12a7ae73fb8b6e3d192d4778c84ccc411f3a2bf5dedd129be457a',
+            version: '0.17.0',
+            commit: 'dc5b1d4ba76597a401b3f9bcae3aa5db8d49b8a2',
+            path: 'contracts/workspace-ux/0.17.0/workspace-ux.json',
+            sha256: '0b9fa33698cd46aaf6a7fa797c5ae1b5fa70f1421f3a0977db689d286c73f31a',
         });
     });
 
@@ -157,7 +159,7 @@ describe('WIP and VIP are gone (0.15.0)', () => {
     });
 });
 
-describe('the Tynn tab\'s Releases, against the contract (0.15.0)', () => {
+describe('the Tynn tab\'s Releases, against the contract (0.17.0)', () => {
     type Releases = {
         data: {
             api: { method: string; path: string }; query: string[]; answer: string[]; fields: Record<string, string[]>; order: string; topSlices: number; totals: string[];
@@ -208,7 +210,7 @@ describe('the Tynn tab\'s Releases, against the contract (0.15.0)', () => {
     });
 });
 
-describe('the Tynn tab\'s Home, against the contract (0.15.0)', () => {
+describe('the Tynn tab\'s Home, against the contract (0.17.0)', () => {
     type Home = {
         data: {
             api: { method: string; path: string }; query: string[]; sections: string[]; ranges: number[]; answer: string[]; dashboard: string[]; details: string[];
@@ -230,8 +232,12 @@ describe('the Tynn tab\'s Home, against the contract (0.15.0)', () => {
         expect(HOME_RANGES.map(Number)).toEqual(home!.data.ranges);
         expect(HOME_ANSWER).toEqual(home!.data.answer);
         expect(HOME_DASHBOARD).toEqual(home!.data.dashboard);
-        expect(HOME_DETAILS).toEqual(home!.data.details);
-        expect(HOME_FIELDS).toEqual(home!.data.fields);
+        // What the Details do not show yet is named, each with the Slice that brings it; nothing is silently missing.
+        expect([...HOME_DETAILS]).toEqual(home!.data.details.filter((id) => !Object.hasOwn(HOME_DETAILS_GAPS, id)));
+        expect(HOME_FIELDS).toEqual(Object.fromEntries(Object.entries(home!.data.fields).filter(([id]) => !Object.hasOwn(HOME_FIELD_GAPS, id))));
+        expect(Object.keys(HOME_DETAILS_GAPS).filter((id) => !home!.data.details.includes(id))).toEqual([]);
+        expect(Object.keys(HOME_FIELD_GAPS).filter((id) => !Object.hasOwn(home!.data.fields, id))).toEqual([]);
+        for (const why of [...Object.values(HOME_DETAILS_GAPS), ...Object.values(HOME_FIELD_GAPS)]) expect(why).toMatch(/Tynn #[0-9]+/);
     });
 
     it('saves the Details at exactly the contract\'s door, with the web form\'s fields, behind its guard', () => {

@@ -1,8 +1,8 @@
 {
   "repository": "Renaissance-Analytics/tynn.ai",
   "contract": "workspace-ux",
-  "version": "0.15.0",
-  "commit": "954ca34690edb63df6a3df075f1a6bbde6095377",
-  "path": "contracts/workspace-ux/0.15.0/workspace-ux.json",
-  "sha256": "9e37c687c5a12a7ae73fb8b6e3d192d4778c84ccc411f3a2bf5dedd129be457a"
+  "version": "0.17.0",
+  "commit": "dc5b1d4ba76597a401b3f9bcae3aa5db8d49b8a2",
+  "path": "contracts/workspace-ux/0.17.0/workspace-ux.json",
+  "sha256": "0b9fa33698cd46aaf6a7fa797c5ae1b5fa70f1421f3a0977db689d286c73f31a"
 }
