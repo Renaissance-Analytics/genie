@@ -551,17 +551,100 @@ describe('a card that is higher than its room', () => {
         for (const to of [-611, -300, 0]) byPerson(to);
         expect([top(), allow()]).toEqual([-611, false]);
     });
-    it('the keyboard comes to "More to read" before the answers: where the focus goes counts as seen, and it stays there', () => {
+    it('"More to read" goes back up to what was jumped over', () => {
+        room.card = 1000;
+        show([approval(1)]); later();
+        byPerson(0);
+        enter(onward()!);
+        // The last line that was in view stands at the top once more.
+        expect([top(), allow()]).toEqual([-305, true]);
+        enter(onward()!);
+        expect([top(), allow()]).toEqual([-610, false]);
+    });
+    /** As Enter does it on the button that has the focus. */
+    const enter = (on: HTMLElement) => act(() => { on.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); on.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 0 })); column().dispatchEvent(new Event('scroll')); });
+    /** What a screen reader says of an answer besides its name. */
+    const whyHeld = (answer: Element) => { const id = answer.getAttribute('aria-describedby'); return id === null ? null : document.getElementById(id)?.textContent ?? 'nothing there'; };
+    it('the keyboard comes to "More to read" before the answers: the focus frees nothing, each press goes on by one view and keeps it, then they are free', () => {
         room.card = 1000;
         show([approval(1)]); later();
         const on = onward()!;
         expect(on.compareDocumentPosition(button('appr_1', 'allow')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
         act(() => { on.focus(); });
-        expect([allow(), document.activeElement === on, column().scrollTop]).toEqual([false, true, -611]);
+        expect([allow(), document.activeElement === on, top()]).toEqual([true, true, 0]);
+        const went: number[] = [];
+        for (let i = 0; i < 9 && allow(); i += 1) { enter(on); went.push(top()); }
+        expect([went, allow(), document.activeElement === on]).toEqual([[-305, -610], false, true]);
         act(() => { button('appr_1', 'allow').focus(); });
         expect([onward(), document.activeElement === button('appr_1', 'allow')]).toEqual([null, true]);
         act(() => { button('appr_1', 'allow').click(); });
         expect(answered).toEqual([['appr_1', 'allow']]);
+    });
+    it('the keyboard comes to a link far down in it: what was jumped over is not read', () => {
+        room.card = 1000;
+        show([approval(1)]); later();
+        const link = document.createElement('button'); link.setAttribute('data-test-below', ''); room.below = 900; card().insertBefore(link, card().firstChild);
+        act(() => { link.focus(); });
+        scrollTo(0);
+        expect([allow(), onward() !== null]).toEqual([true, true]);
+    });
+    it('the window that comes back gives the focus again to where it was, and that is no reading', () => {
+        room.card = 1000;
+        show([approval(1)]); later();
+        const on = onward()!;
+        act(() => { for (const name of ['pointerdown', 'pointerup']) on.dispatchEvent(new Event(name, { bubbles: true })); on.focus(); on.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })); column().dispatchEvent(new Event('scroll')); });
+        later();
+        act(() => { window.dispatchEvent(new Event('blur')); });
+        later();
+        act(() => { window.dispatchEvent(new Event('focus')); on.dispatchEvent(new FocusEvent('focusin', { bubbles: true })); });
+        expect([top(), allow()]).toEqual([-305, true]);
+    });
+    describe('a held answer says what was not in view yet', () => {
+        const step = { icon: 'plus', does: 'Make service', name: 'a', detail: null, price: 'No cost', short: 'No cost', destroys: false, also: [] };
+        const deploy = { provider: 'digitalocean', account: 'Main team', service: 'web', environment: null, steps: [step], price: 'Nothing more a month', sources: [], pricesUrls: [], first: [], trial: null, why: 'The rules here.', type: [] } as unknown as DeployPlanView;
+        const question: DeckItem = { ...approval(1, { id: 'q_form', agentId: 'a_gone', agentName: 'wren', title: 'Region' }), answer: { kind: 'form', fields: 1, questions: [{ header: 'Region', question: 'Which region?', options: [{ label: 'The first' }, { label: 'The second' }] }] } };
+        it.each([
+            ['a request', approval(1), '[data-approval-option]', 'all of it', 1000],
+            ['a notice of Genie’s', notice(1), '[data-approval-option]', 'all of it', 1000],
+            ['a plan', { ...approval(1), deploy } as DeckItem, '[data-approval-option]', 'the first step', 400],
+            ['a question', question, '[data-action="deck-submit"]', 'the first question', 400],
+        ] as const)('%s', (_what, item, answers, what, step_) => {
+            Object.assign(room, { card: 1000, step: step_ });
+            show([item]); later();
+            const all_ = all(`[data-toast-corner] ${answers}`);
+            expect(all_.length).toBeGreaterThan(0);
+            for (const one of all_) expect(whyHeld(one)).toBe(`You have not seen ${what} yet. Press “More to read”.`);
+            for (const to of [-611, -300, 0]) byPerson(to);
+            for (const one of all_) expect(whyHeld(one)).toBeNull();
+        });
+    });
+    describe('the next request of the same agent', () => {
+        const asks = (request: string, over: Partial<DeckItem> = {}) => approval(1, { id: 'approval:a_kai', request, ...over } as Partial<DeckItem>), off = () => allow('approval:a_kai');
+        const readDown = () => { for (const to of [-611, -300, 0]) byPerson(to); };
+        it('in the place of one that was read starts unread, at its top', () => {
+            room.card = 1000;
+            show([asks('r1')]); later(); readDown();
+            expect([off(), top()]).toEqual([false, -611]);
+            show([asks('r2')]);
+            expect([off(), top()]).toEqual([true, 0]);
+            later();
+            expect([off(), top(), onward() !== null]).toEqual([true, 0, true]);
+            readDown();
+            expect(off()).toBe(false);
+        });
+        it('CONTROL: the same request drawn again stays read, where it was', () => {
+            room.card = 1000;
+            show([asks('r1')]); later(); readDown();
+            show([asks('r1', { blocking: false })]); drawnAgain();
+            expect([off(), top()]).toEqual([false, -611]);
+        });
+        it('a notice that says something else under the same name as well', () => {
+            room.card = 1000;
+            show([notice(1)]); later(); readDown();
+            expect(allowOf('yes')).toBe(false);
+            show([notice(1, { title: 'Genie asks something else', at: NOW + 99 })]); later();
+            expect([allowOf('yes'), top()]).toEqual([true, 0]);
+        });
     });
     it('the focus on the card itself, which Genie sets when a line is pressed, says nothing of what was seen', () => {
         room.card = 1000;
@@ -641,9 +724,24 @@ describe('a card that is higher than its room', () => {
         room.page = 560; drawnAgain();
         expect(held()).toEqual([true, '98px']);
     });
-    it('the column is as high as the answers with the least of the text need, also where half the page is less', () => {
+    it('an alert, a line of something more urgent and high answers leave room to read, or the alert scrolls with the rest', () => {
+        const step = { icon: 'plus', does: 'Make service', name: 'a', detail: null, price: 'No cost', short: 'No cost', destroys: false, also: [] };
+        const deploy = { provider: 'digitalocean', account: 'Main team', service: 'web', environment: null, steps: [step], price: 'Nothing more a month', sources: [], pricesUrls: [], first: [], trial: null, why: 'The rules here.', type: [] } as unknown as DeployPlanView;
+        // 456 px is the most the column takes of a page of 600: 120 of the alert, 36 of the line and 220 of the answers would leave 80.
+        Object.assign(room, { page: 600, high: 456, line: 28, alert: 112, foot: 220, card: 1000, step: 400 });
+        const plan = [{ ...approval(1), deploy } as DeckItem, approval(5, { priority: 'urgent' })], flows = () => card().hasAttribute('data-foot-flows');
+        show(plan, { alerts: [told('t1')] }); openLine('appr_1'); later();
+        expect([held()[0], flows(), foot() - top() >= 200]).toEqual([false, false, true]);
+        // Answers so high that the alert is not what takes the room stand after the text.
+        room.foot = 300; drawnAgain();
+        expect([held()[0], flows()]).toEqual([false, true]);
+        // CONTROL: in a higher page all of it has its place.
+        Object.assign(room, { page: 900, high: 756, foot: 220 }); drawnAgain();
+        expect([held()[0], flows()]).toEqual([true, false]);
+    });
+    it('the column is as high as the answers with the least of the text need, six lines, also where half the page is less', () => {
         show([approval(1)]); drawnAgain();
-        expect(column().style.getPropertyValue('--toast-least')).toBe('156px');
+        expect(column().style.getPropertyValue('--toast-least')).toBe('180px');
         expect(column().className).toContain('min-h-[round(down,min(100%-9rem,var(--toast-least,0px)),var(--toast-px,1px))]');
     });
     it('in a window with no room for both, the answers stand after the text and are pressed once it was read down to them', () => {
@@ -657,6 +755,17 @@ describe('a card that is higher than its room', () => {
         // CONTROL: with room for them they are at the edge.
         room.page = 900; drawnAgain();
         expect(card().hasAttribute('data-foot-flows')).toBe(false);
+    });
+    it('there no letter answers it either before its answers were in view', () => {
+        const asked = { question: 'x', options: [], request: 'r1' } as unknown as Parameters<ApprovalHold['answers']>[0];
+        Object.assign(room, { high: 150, page: 280, card: 499, foot: 60 });
+        show([approval(1, { id: 'approval:a_kai', request: 'r1' } as Partial<DeckItem>)]); later();
+        expect([foot() > 150, hold.answers(asked)]).toEqual([true, false]);
+        // Its text is read to the end; what is said beside the answers is still below.
+        for (const to of [-349, -230, -110, -60]) byPerson(to);
+        expect(hold.answers(asked)).toBe(false);
+        byPerson(0);
+        expect(hold.answers(asked)).toBe(true);
     });
 });
 

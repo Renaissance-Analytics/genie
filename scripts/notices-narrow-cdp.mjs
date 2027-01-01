@@ -552,8 +552,31 @@ try {
         // ANSWERED: by a real press, once it was read down to its end: before that its answers are held (Tynn #1744).
         await sleep(1_500);
         const held = () => page.evaluate(() => ({ ok: document.querySelector('[data-approval-toast] [data-approval-option][data-tone="ok"]')?.disabled ?? null, more: Boolean(document.querySelector('[data-approval-toast] [data-action="card-read-on"]')) }));
-        const unread = await held(); let presses = 0;
-        for (; presses < 40 && (await held()).ok; presses += 1) { await press('[data-approval-toast] [data-action="card-read-on"]'); await sleep(200); }
+        const unread = await held(), MORE = '[data-approval-toast] [data-action="card-read-on"]'; let presses = 1;
+        // THE WINDOW GOES AND COMES BACK (Tynn #1744): another window of this computer takes the focus for a moment, and the browser gives it again to the button that was pressed.
+        await press(MORE); await sleep(600);
+        await page.send('Emulation.setFocusEmulationEnabled', { enabled: false });
+        await page.evaluate((sel) => {
+            const seen = window.back1744 = { left: 0, came: 0, again: 0, on: document.activeElement === document.querySelector(sel), focused: () => document.hasFocus() };
+            window.addEventListener('blur', () => { seen.left += 1; }); window.addEventListener('focus', () => { seen.came += 1; });
+            document.addEventListener('focusin', (e) => { if (e.target === document.querySelector(sel)) seen.again += 1; }, true);
+            return true;
+        }, MORE);
+        const electron = (what) => main.evaluate(`(() => { const { BrowserWindow } = process.getBuiltinModule('module').createRequire(process.cwd() + '/')('electron'); ${what}; return true; })()`);
+        await electron("globalThis.front1744 = BrowserWindow.getAllWindows().find((w) => w.isVisible()); front1744.focus()");
+        await until('the window in front', () => page.evaluate(() => window.back1744.focused()), 20_000).catch(() => null);
+        await page.evaluate(() => { Object.assign(window.back1744, { left: 0, came: 0, again: 0 }); return true; });
+        await electron("globalThis.other1744 = new BrowserWindow({ width: 300, height: 200, show: true }); other1744.focus()");
+        await until('the window to lose the focus', () => page.evaluate(() => window.back1744.left > 0 && !window.back1744.focused()), 20_000).catch(() => null);
+        await sleep(600);
+        await electron("other1744.destroy(); front1744.focus()");
+        await until('the focus again', () => page.evaluate(() => window.back1744.came > 0 && window.back1744.focused()), 20_000).catch(() => null);
+        await sleep(600);
+        const back = { ...await page.evaluate(() => { const { left, came, again, on } = window.back1744; return { left, came, again, on }; }), ...await held() };
+        await page.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+        check('CONTROL-the-focus-came-back', back.on && back.left > 0 && back.came > 0 && back.again > 0, 'another window had the focus, and the button that was pressed was given it again', back);
+        check('coming-back-is-no-reading', back.ok === true && back.more, 'the window comes back to the front: the answers are held as before', back);
+        for (; presses < 40 && (await held()).ok; presses += 1) { await press(MORE); await sleep(200); }
         const readDown = await held();
         check('held-until-read', unread.ok === true && unread.more && presses > 1 && readDown.ok === false, 'the answers are held until the long command was read down to its end', { unread, readDown, presses });
         // WHAT GENIE SAYS BESIDE IT STAYS IN VIEW (Tynn #1768), however the column is scrolled, and covers and moves nothing (Tynn #1744).
