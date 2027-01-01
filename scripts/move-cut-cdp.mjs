@@ -57,6 +57,8 @@ function filesOf(dir) {
     walk(dir, '');
     return out;
 }
+/** How two lists of files differ, for the line of a check that fails. */
+const differ = (a, b) => ({ files: a?.size ?? null, of: b.size, more: [...(a ?? [])].filter(([rel]) => !b.has(rel)).map(([rel]) => rel).slice(0, 6), less: [...b].filter(([rel]) => !a?.has(rel)).map(([rel]) => rel).slice(0, 6), other: [...(a ?? [])].filter(([rel, size]) => b.has(rel) && b.get(rel) !== size).map(([rel]) => rel).slice(0, 6) });
 const sameFiles = (a, b) => a !== null && b !== null && a.size === b.size && [...a].every(([rel, size]) => b.get(rel) === size);
 function otherDisk(root) {
     const here = statSync(root).dev, sys = `${process.env.SystemDrive ?? 'C:'}/`;
@@ -160,7 +162,7 @@ const trashed = (folder) => { const at = join(folder, '..', '.trash'); return ex
 async function finished({ cdp, is, source, target, whole, awakeIn, record, name }, renamed = false) {
     await awakeIn(target);
     const ended = await until(async () => ((await notice(cdp, ENDED)) ?? null), 60_000);
-    is(sameFiles(filesOf(target), whole), 'every file is in the new folder', { files: filesOf(target)?.size ?? null, of: whole.size });
+    is(sameFiles(filesOf(target), whole), 'every file is in the new folder', differ(filesOf(target), whole));
     is(!existsSync(source), 'the old folder is not left where it was');
     const put = trashed(source);
     is(renamed ? put.length === 0 : put.length === 1 && sameFiles(filesOf(put[0]), whole), renamed ? 'nothing went to a trash' : 'the old folder is in the trash beside it, whole', put);
@@ -226,7 +228,7 @@ await one('quit', {
     },
     after: async ({ cdp, is, source, whole, kept, record }) => {
         const ok = await until(() => (kept()?.path === source && kept()?.asleep !== true ? true : null), 60_000);
-        is(ok === true && sameFiles(filesOf(source), whole), 'it is awake where it was, whole', kept());
+        is(ok === true && sameFiles(filesOf(source), whole), 'it is awake where it was, whole', { kept: kept(), ...differ(filesOf(source), whole) });
         is(record() === null && await notice(cdp, CUT) === null, 'nothing is asked');
     },
 });

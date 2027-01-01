@@ -130,8 +130,8 @@ describe('the records on disk', () => {
 });
 
 describe('the notice’s answer', () => {
-    const item = cutMoveItem({ workspaceId: 'orbit', what: 'copy-left', source: '/srv/work/orbit', target: '/srv/other/orbit', left: { files: 1, bytes: 10 }, at: 5 }, 'Orbit');
-    const press = (optionId: string, more: object) => answerDeck({ kind: 'deck.answer', item, optionId }, { deckItems: () => [item], ...more } as never);
+    const of = (what: 'copy-left' | 'waits' | 'missing') => cutMoveItem({ workspaceId: 'orbit', what, source: '/srv/work/orbit', target: '/srv/other/orbit', left: { files: 1, bytes: 10 }, missing: ['/srv/other/orbit'], at: 5 }, 'Orbit');
+    const press = (optionId: string, more: object, item = of(optionId === 'go' ? 'waits' : optionId === 'look' ? 'missing' : 'copy-left')) => answerDeck({ kind: 'deck.answer', item, optionId }, { deckItems: () => [item], ...more } as never);
     it('goes to the move it is about, with the answer that was pressed; a refusal is said, and so is a host that cannot move', async () => {
         const asked: string[] = [];
         const ports = (ok: boolean) => ({ cutMoves: { answerCut: async (id: string, answer: string) => { asked.push(`${id} ${answer}`); return ok ? { ok: true } : { ok: false, reason: 'It is in use.' }; } } });
@@ -140,6 +140,10 @@ describe('the notice’s answer', () => {
         await expect(press('remove', ports(false))).rejects.toThrow('It is in use.');
         await expect(press('remove', {})).rejects.toThrow(/cannot move/);
         await expect(press('something else', ports(true))).rejects.toThrow();
+    });
+    it('each of them is shown while its workspace sleeps: a move that waits keeps it asleep', () => {
+        for (const what of ['copy-left', 'waits', 'missing'] as const) expect(of(what).whileAsleep).toBe(true);
+        expect(moveToldItem({ workspaceId: 'orbit', at: 1, what: 'stayed', path: '/srv/work/orbit', cutOff: true, notes: [] }, 'Orbit').whileAsleep).toBe(true);
     });
     it('how a move ended is put away by its own button', async () => {
         const ended = moveToldItem({ workspaceId: 'orbit', at: 1, what: 'stayed', path: '/srv/work/orbit', cutOff: true, notes: [] }, 'Orbit'), read: string[] = [];

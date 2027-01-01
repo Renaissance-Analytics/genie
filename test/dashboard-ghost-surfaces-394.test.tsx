@@ -58,6 +58,12 @@ describe('story394: the sidebar is the only ghost-workspace surface', () => {
         expect(html).toContain('Active project');
         expect(html).not.toContain('Hibernated project');
     });
+    it('on the phone too, what a sleeping workspace waits for is shown; its other questions are not (Tynn #1778)', () => {
+        const item = (id: string, title: string, more = {}) => ({ id, source: 'genie', notice: 'action', agentId: null, agentName: null, workspaceId: 'ghost', title, blocking: false, priority: 'normal', at: 1, forwardedFrom: null, answer: { kind: 'inline', options: [{ id: 'go', label: 'Go on with it', tone: 'neutral' }] }, ...more });
+        const html = renderToStaticMarkup(<MobileShell host="test" locked={false} refusal={null} items={[item('a', 'Its move waits', { whileAsleep: true }), item('b', 'Its old question')] as never} answering={null} onAnswer={() => {}} onDisconnect={() => {}} workspaces={[...snapshot.workspaces!, ghost]} onSelectWorkspace={() => {}} />);
+        expect(html).toContain('Its move waits');
+        expect(html).not.toContain('Its old question');
+    });
     it('an estate with only ghosts is not first-run onboarding', () => {
         const empty = { ...snapshot, workspaces: [] };
         const props = { ...shell('genie://dashboard').props, snapshot: empty };
