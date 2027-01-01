@@ -7,6 +7,7 @@ import type { MachineLockView } from '../core/machine-lock.js';
 import { Baton, PairingPins, type PinEnded } from '../core/remote.js';
 import { ACCOUNTS_EVENT, ACTIVITY_LOG_EVENT, COMPLIANCE_EVENT, COUNCILS_EVENT, LOCAL_EVENTS, MODEL_SERVERS_EVENT, PINS_EVENT, type CallContext, type RemoteMethod, type ServerTransport } from '../core/remote-protocol.js';
 import type { LocalUploads } from './local-uploads.js';
+import type { DevicesUnread } from '../core/paired-devices-notice.js';
 import { DeviceStore, type Device } from './remote-devices.js';
 import { GuestMailOff } from './guest-mail-off.js';
 import { RemoteHost, type ContactMailPort, type CrossStationPort, type GuestMailPort, type HostApi } from './remote-host.js';
@@ -183,6 +184,8 @@ export interface RemoteAccessStatus {
     readonly pin: { code: string; expiresAt: number; replaces?: string | undefined } | null;
     /** Why the last PIN went without pairing (Tynn #751); absent from an older host = not said. */
     readonly pinEnded?: PinEnded | null;
+    /** Why the list of paired devices cannot be read now (Tynn #1733); absent = it is known. */
+    readonly devicesUnread?: DevicesUnread;
     readonly devices: Device[];
     readonly connections: ReturnType<RemoteHost['connections']>;
     readonly pairRequests: ReturnType<PairApprovals['requests']>;
@@ -262,7 +265,7 @@ export class RemoteAccessHost {
 
     status(): RemoteAccessStatus {
         const r = this.remote;
-        return { host: r.hostName, url: r.url(), unavailable: r.unavailable(), locked: r.locked(), ...(r.neverLocks() ? { neverLocks: true } : {}), ...(r.alwaysOn() ? { alwaysOn: true } : {}), ...(r.machineLock() ? { machineLock: r.machineLock()! } : {}), ...(r.asksLock() ? { asksLock: true } : {}), pin: r.activePin(), pinEnded: r.pinEnded(), devices: r.devices(), connections: r.connections(), pairRequests: [...this.pairing.requests()] };
+        return { host: r.hostName, url: r.url(), unavailable: r.unavailable(), locked: r.locked(), ...(r.neverLocks() ? { neverLocks: true } : {}), ...(r.alwaysOn() ? { alwaysOn: true } : {}), ...(r.machineLock() ? { machineLock: r.machineLock()! } : {}), ...(r.asksLock() ? { asksLock: true } : {}), pin: r.activePin(), pinEnded: r.pinEnded(), devices: r.devices(), connections: r.connections(), ...(r.devicesUnread() ? { devicesUnread: r.devicesUnread()! } : {}), pairRequests: [...this.pairing.requests()] };
     }
 
     issuePin(options: { replaces?: string } = {}): { code: string; expiresAt: number } {
@@ -357,6 +360,7 @@ export class RemoteAccessService {
             case 'status': return a.status();
             case 'issuePin': return a.issuePin(typeof (args[0] as { replaces?: unknown } | null)?.replaces === 'string' ? { replaces: (args[0] as { replaces: string }).replaces } : {});
             case 'revokeDevice': return a.revokeDevice(String(args[0]));
+            case 'readDevices': await a.remote.readDevicesAgain(); return true;
             case 'lock': a.lock(); return true;
             case 'unlock': a.unlock(); return true;
             case 'askLock': await a.remote.askLock(); return true;

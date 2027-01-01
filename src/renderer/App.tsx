@@ -16,7 +16,6 @@ import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, u
 import { failureButton, goneKeys, waitingFailures, withoutAbout } from './alert-list.js';
 import { signedInNoticesOver } from '../core/signed-in-notice.js';
 import { useAlerts, useAlertToasts } from './use-alerts.js';
-import { TERMINAL_NEEDS_YOU, showTerminalRoute } from '../core/terminal-surface.js';
 import { ChatDraftKeeper } from '../core/chat-draft-keeper.js';
 import { TypingBoard, TypingSender } from '../core/typing-mirror.js';
 const noLocalState = () => null;
@@ -67,21 +66,20 @@ import { useRunningHeard } from './use-running-heard.js';
 import { isReadAlone } from '../core/mail-reads.js';
 import { formStaysOpen, toolchainRefusalOf, type ActOutcome, type FeatureAction } from './features.js';
 import { useFeatures } from './use-features.js';
+import { useTerminalAsks } from './use-terminal-asks.js';
+import { useSmallNotices, type Raise } from './small-notices.js';
 import { refusalReason } from './site-actions.js';
 import { deckAnswerRoute } from '../core/deck-resolve.js';
 import { deckApproval, refusalWords } from '../core/approval-answering.js';
-import { ALERT_KINDS, alertSound, toastFor, type AlertKind } from '../core/alerts.js';
+import { ALERT_KINDS, toastFor, type AlertKind } from '../core/alerts.js';
 import { toolchainSecurityAlerts } from '../core/toolchain-alerts.js';
 import type { ToolStatus } from '../core/toolchain.js';
-import { playAlertSound, setCustomSoundLoader } from './alert-sound.js';
+import { setCustomSoundLoader } from './alert-sound.js';
 import type { SoundCue } from '../core/sound-cues.js';
 import { useActivityLog } from './use-activity-log.js';
 import { PinsContext, usePins } from './use-pins.js';
 import { isAlertUrl } from '../core/security-notices.js';
 import { cueHandledOf, SoundCuesContext, type CueHandled, type SoundCuesView } from './sound-cues-context.js';
-import { alertVolume } from '../core/sound-volume.js';
-import { clientSoundValues } from './client-sound-settings.js';
-import { limitAlertSound } from '../core/limit-alerts.js';
 import { accountSwitchOutcomeOf, accountSwitchToast } from '../core/account-switch.js';
 import type { AccountKeyRequest, KeepKeyResult } from '../core/account-key.js';
 import { PAID_PER_USE, PAYMENT_UNKNOWN } from '../core/account-payment.js';
@@ -144,6 +142,7 @@ import { hostBehind, hostUpdatesFromHere, hostUpdateOffered, hostUpdateRunning, 
 import { HostUpdatePrompt } from './components/HostUpdatePrompt.js';
 import { openedHere } from './opened-here.js';
 import { useOwnTynnSignIn } from './own-tynn-sign-in.js';
+import { DEVICES_LOST_DECK_ID, DEVICES_OPEN_OPTION, REMOTE_ACCESS_ROUTE } from '../core/paired-devices-notice.js';
 import { KEPT_DISK_DECK_ID, KEPT_DISK_OPEN_OPTION, STORAGE_ROUTE } from '../core/kept-files.js';
 import { webSocketTransport } from './ws-transport.js';
 import { MOBILE_PATH, councilsOnPhone, deviceLabelFromUserAgent, fitWithin, mobileEntry, mobileHash, mobilePhase, mobileView, previewKind, previewMime, reconnectDelay, type MobileEntry } from '../core/mobile.js';
@@ -896,16 +895,15 @@ type BridgeAction = Parameters<Parameters<NonNullable<GenieBridge['onAction']>>[
  * tool newly under its security floor raises the `ghsecurity` alert once — the sound and notification the person set
  * for "a security alert" — the moment the probe reports it, not when Settings is next opened.
  */
-function useToolchainSecurityAlerts(tools: readonly ToolStatus[] | null, settings: Readonly<Record<string, boolean | string>> | null, show: (toast: { title: string; body: string }) => void): void {
+function useToolchainSecurityAlerts(tools: readonly ToolStatus[] | null, raise: Raise): void {
     const prev = useRef<readonly ToolStatus[] | null>(null);
     useEffect(() => {
         if (tools === null) return;
         for (const alert of toolchainSecurityAlerts(prev.current, tools)) {
-            playAlertSound(alertSound(alert.kind, settings ?? {}), alertVolume(alert.kind, clientSoundValues()));
-            show(toastFor(alert));
+            raise({ toast: toastFor(alert), sound: alert.kind, key: `tool:${alert.detail}`, needs: true, still: () => toolchainSecurityAlerts(null, prev.current ?? []).some((a) => a.detail === alert.detail) });
         }
         prev.current = tools;
-    }, [tools, settings]);
+    }, [tools, raise]);
 }
 
 export interface AppProps {
@@ -1525,6 +1523,7 @@ function DesktopApp({ bridge }: AppProps) {
     useRunningHeard(features.toolchain?.running);
     // After a switch the window holds the other computer's until the first answer: that one's says nothing of what was put away here.
     const featuresHere = useReadHere(shownAt);
+    const listIsHere = featuresHere(hostSnapshot);
     const refusalsAway = usePutAwayOf(shownAt, featuresHere(features) ? features.toolchain : null);
     // The sites a one-workspace link shares (Tynn #1261): its guest has no feature data to read them from.
     const sharedSites = useSharedSites(resolvedBridge?.sharedSites, remote.state?.connected === true && windowScope.kind === 'workspace', `${remote.state?.viewOnly === true}:${remote.state?.locked === true}`);
@@ -1563,20 +1562,14 @@ function DesktopApp({ bridge }: AppProps) {
     // (On a route change only: what happens while the person stays on the page is new, as it was when it lived here.)
     const seeActivity = activityLog.see;
     useEffect(() => { activityLog.see({ route }); }, [route, seeActivity]);
-    useAlerts(hostSnapshot, features.settings.values, showAlert, resolvedBridge?.activityLog);
-    // A TERMINAL AN AGENT STARTED NEEDS THE PERSON (Tynn #722): main sends it to the window in use. A one-click Show terminal
-    // opens that workspace's Terminals tab; nothing moves on its own (core/view-requests.ts).
-    useEffect(() => resolvedBridge?.onAction?.((action) => {
-        if (action.kind !== TERMINAL_NEEDS_YOU || !action.workspaceId) return;
-        const route = showTerminalRoute(action.workspaceId);
-        showAlert({ title: `${action.agentName ?? 'An agent'} needs you in a terminal`, body: 'A terminal is waiting for you: a login, a code or a question.', action: { label: 'Show terminal', run: () => { window.location.hash = `#${route}`; } } });
-    }), [resolvedBridge, showAlert]);
-    useToolchainSecurityAlerts(features.toolchain?.tools ?? null, features.settings.values, showAlert);
+    // Every small notice that comes by itself goes through here: Do Not Disturb holds them in this one place (Tynn #1768).
+    const raise = useSmallNotices({ at: shownAt, settings: features.settings, settingsHere: featuresHere(features), listHere: listIsHere, deckItems: hostSnapshot.deckItems, agents: hostSnapshot.agents, show: showAlert, alone: ownBridge?.oneNotice });
+    useAlerts(listIsHere ? hostSnapshot : null, raise, resolvedBridge?.activityLog, shownAt);
+    useTerminalAsks(resolvedBridge, raise);
+    useToolchainSecurityAlerts(features.toolchain?.tools ?? null, raise);
     // EVERY KIND OF ACTION (Tynn #766 C): what an agent just did, pushed by main; the sound chosen for it, if any.
     // The send key, to every open composer, the moment the setting changes (Tynn issue #697).
     useEffect(() => { setSendKey(sendKeyFrom(features.settings.values)); }, [features.settings.values]);
-    const soundSettings = useRef(features.settings.values);
-    soundSettings.current = features.settings.values;
     /*
      * OUTSIDE COMMUNICATIONS GOING ON (Tynn #1111): mail from agents on other workstations, for the title bar's right side while
      * each exchange goes on. Kept by the one action handler below (its sound is the generic path's: `outsidemail` is an alert
@@ -1643,6 +1636,8 @@ function DesktopApp({ bridge }: AppProps) {
     // A FAILED SIGN-IN TRIED AGAIN OR PUT AWAY, in any window, takes its notice here with it (Tynn #1165).
     const failedSignIns = useRef<readonly string[]>([]);
     const signInFailures = accountsSnapshot?.signInFailures;
+    const failuresNow = useRef(signInFailures);
+    failuresNow.current = signInFailures;
     useEffect(() => {
         const now = waitingFailures(signInFailures);
         const gone = goneKeys(failedSignIns.current, now);
@@ -1656,9 +1651,8 @@ function DesktopApp({ bridge }: AppProps) {
         const handle = (action: BridgeAction): void => {
             // A RATE-LIMIT ALERT the person set (Tynn #748): its own sound, held by Do not disturb, and a notice naming the account.
             if (action.kind === 'limit-alert' && action.title && action.body) {
-                playAlertSound(limitAlertSound(action.sound ?? 'synth', soundSettings.current ?? {}), alertVolume(null, clientSoundValues()));
                 // Its notice is a toast of its own (Tynn #1068): with Genie in front, no second, passing one.
-                showAlert({ title: action.title, body: action.body, osOnly: true });
+                raise({ sound: { limit: action.sound ?? 'synth' }, toast: { title: action.title, body: action.body, osOnly: true } });
                 return;
             }
             // MAIL FROM ANOTHER WORKSTATION (Tynn #1111): the exchange shows on the title bar's right side; its sound below.
@@ -1675,16 +1669,21 @@ function DesktopApp({ bridge }: AppProps) {
                 // One that failed carries the same thing again as its Retry (Tynn #1160).
                 const retry = accountsActionOf(action.retry);
                 const button = failureButton(action, (key) => { setShowFailureOf(key); navigateRef.current('genie://settings/providers'); }, retry ? () => actOnAccounts(retry, 'Accounts') : undefined);
-                showAlert({ title: action.title ?? 'Accounts', body: action.body ?? '', ...(typeof action.about === 'string' ? { about: action.about } : {}), ...(button ? { action: button } : {}) });
+                const about = typeof action.about === 'string' ? action.about : null;
+                // One with something to press needs the person, for as long as that sign-in has failed (Tynn #1768).
+                const still = button && about !== null ? { still: () => failuresNow.current === undefined || waitingFailures(failuresNow.current).includes(about) } : {};
+                raise({ ...(button ? { needs: true as const } : {}), ...still, toast: { title: action.title ?? 'Accounts', body: action.body ?? '', ...(about !== null ? { about } : {}), ...(button ? { action: button } : {}) } });
                 return;
             }
             // HOW AN ACCOUNT SWITCH CAME OUT (Tynn #482): the account now active, or nothing changed with Retry (one click, again).
             if (action.kind === 'account-switch') {
                 const outcome = accountSwitchOutcomeOf(action.outcome);
-                if (outcome) showAlert(accountSwitchToast(outcome, (provider) => { void resolvedBridge?.switchAccount?.(provider).then((r) => { if (r.ok) openCompanion(r, 'Switch account'); }, () => {}); }));
+                const said = outcome && accountSwitchToast(outcome, (provider) => { void resolvedBridge?.switchAccount?.(provider).then((r) => { if (r.ok) openCompanion(r, 'Switch account'); }, () => {}); });
+                // One that worked takes the place of the one before it that did not.
+                if (said) raise({ toast: said, key: `switch:${outcome.provider}`, ...(said.action ? { needs: true as const } : {}) });
                 return;
             }
-            if (ALERT_KINDS.some((k) => k.kind === action.kind)) playAlertSound(alertSound(action.kind as AlertKind, soundSettings.current ?? {}), alertVolume(action.kind as AlertKind, clientSoundValues()));
+            if (ALERT_KINDS.some((k) => k.kind === action.kind)) raise({ sound: action.kind as AlertKind });
             const emoji = action.agentId ? ROW_EMOJI[action.kind as RowSignalKind] : undefined;
             if (emoji && action.agentId) {
                 const id = action.agentId;
@@ -1700,7 +1699,7 @@ function DesktopApp({ bridge }: AppProps) {
         const activityLog = resolvedBridge?.activityLog;
         if (probe) probe.genieSoundProbe = (action) => { handle(action); void activityLog?.probe?.({ action }); };
         return () => { off?.(); if (probe) delete probe.genieSoundProbe; };
-    }, [resolvedBridge, showAlert, actOnAccounts]);
+    }, [resolvedBridge, raise, actOnAccounts]);
     // MAIL BETWEEN AGENTS ON THE BOARD (genie#1209): a send starts a signal, a read marks it, a tick lets it go.
     const [mailSignalList, setMailSignalList] = useState<readonly MailSignal[]>([]);
     const [outsideTick, setOutsideTick] = useState(0);
@@ -2933,6 +2932,7 @@ function DesktopApp({ bridge }: AppProps) {
             // workspace (core/chat-scope.ts), so the composer never quietly keeps a project the person left (beta.26).
             onNavigate={(r) => navigate(carryChat(r, parsed, snapshot.agents, openedThreads))}
             features={features}
+            listIsHere={listIsHere}
             marketplace={resolvedBridge?.marketplace}
             access={remote.state?.connected === true ? undefined : ownWindowBridge()?.access}
             contacts={remote.state?.connected === true ? undefined : ownWindowBridge()?.contacts}
@@ -2998,6 +2998,8 @@ function DesktopApp({ bridge }: AppProps) {
             onAnswerDeckItem={(item, optionId, note): void | Promise<void> => {
                 // Its page opens in this window; the answer puts the notice away (Tynn #1526).
                 if (item.id === KEPT_DISK_DECK_ID && optionId === KEPT_DISK_OPEN_OPTION) navigate(STORAGE_ROUTE);
+                // The notice stays: the phones are still to be paired (Tynn #1733).
+                if (item.id === DEVICES_LOST_DECK_ID && optionId === DEVICES_OPEN_OPTION) { navigate(REMOTE_ACCESS_ROUTE); return; }
                 if (openedHere(item, optionId, resolvedBridge !== ownBridge, (url) => { window.open(url, '_blank', 'noopener'); })) return;
                 // The Deck answers for an agent the route is NOT on, so the id comes from the
                 // item rather than from the URL — and the item's id says which channel it takes.
