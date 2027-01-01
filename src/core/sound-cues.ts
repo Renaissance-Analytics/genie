@@ -82,7 +82,7 @@ export function cueVerb(kind: CueKind): string {
 export interface SoundCue {
     readonly id: string;
     readonly kind: CueKind;
-    /** The workspace it happened in; `null` = none (a shared service, the toolchain, a rate limit, GitHub). */
+    /** The workspace it happened in; `null` = none (a shared service, the toolchain, a rate limit, GitHub's news of a project with no workspace here). */
     readonly workspaceId: string | null;
     /** The agent it was; `null` = no agent's. */
     readonly agentId: string | null;
@@ -364,18 +364,19 @@ export function cueWorkspaceName(workspaceId: string, names: CueNames = {}): str
     return names.workspaces?.[workspaceId] ?? workspaceId;
 }
 
-const GITHUB_KINDS: ReadonlySet<CueKind> = new Set(['ghissue', 'ghpr', 'ghsecurity', 'ghci']);
+/** What IssueWatch says of GitHub: GitHub raised it, whatever workspace it is about. */
+export const GITHUB_KINDS: ReadonlySet<CueKind> = new Set(['ghissue', 'ghpr', 'ghsecurity', 'ghci']);
 
 /**
- * WHO OR WHERE A CUE IS ABOUT, in words: its agent's name, else its workspace's, else what raised it — GitHub's watch, the
- * accounts' rate-limit alert, else Genie itself. Never blank: a chip with no subject is what #771 was.
+ * WHO OR WHERE A CUE IS ABOUT, in words: its agent's name, else GitHub where its watch raised it, else its workspace's, else what
+ * raised it — the accounts' rate-limit alert, else Genie itself. Never blank: a chip with no subject is what #771 was.
  */
 export function cueSubject(cue: SoundCue, names: CueNames = {}): string {
     const agent = cue.agentId ? names.agents?.[cue.agentId] : undefined;
     if (agent) return agent;
     if (cue.who) return cue.who;
-    if (cue.workspaceId) return cueWorkspaceName(cue.workspaceId, names);
     if (GITHUB_KINDS.has(cue.kind)) return 'GitHub';
+    if (cue.workspaceId) return cueWorkspaceName(cue.workspaceId, names);
     if (cue.kind === 'ratelimit') return 'Accounts';
     return 'Genie';
 }

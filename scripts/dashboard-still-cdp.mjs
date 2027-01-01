@@ -24,7 +24,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { mainWindow } from './cdp-main-window.mjs';
 import { movesInWords, readStill, watchStill } from './cdp-still.mjs';
-import { closeWhatsNew, seedWhatsNewSeen } from './cdp-whats-new.mjs';
+import { closeWhatsNew, seedSettings } from './cdp-whats-new.mjs';
 import { endOwnRun } from './end-own-tree.mjs';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
 import { Page, until } from './two-genies-relay.mjs';
@@ -58,9 +58,8 @@ async function started(as, seed) {
     writeFileSync(join(workspace, 'project.json'), `${JSON.stringify({ name: 'Northwind' })}\n`);
     writeFileSync(join(runtime, 'workspaces.json'), JSON.stringify([{ id: 'northwind', path: workspace }]));
     writeFileSync(join(runtime, 'agents.json'), JSON.stringify(AGENTS.map((a) => ({ id: a.id, workspaceId: 'northwind', provider: 'codex', name: a.name, instructions: null, threadId: null, createdAt: now, lastUsedAt: null, mode: 'manual', accessScope: 'none' }))));
-    writeFileSync(join(runtime, 'settings.json'), JSON.stringify({ theme: 'dark' }));
+    seedSettings(genie, { theme: 'dark' });
     seed({ genie, runtime, began });
-    seedWhatsNewSeen(genie);
     const env = {
         ...process.env, HOME: root, USERPROFILE: root, APPDATA: join(root, 'AppData', 'Roaming'), LOCALAPPDATA: join(root, 'AppData', 'Local'), GENIE_HOME: genie,
         XDG_CONFIG_HOME: join(root, '.config'), XDG_DATA_HOME: join(root, '.local', 'share'), GENIE_PAGE_PROBE: '1', GENIE2_CODEX_BINARY: stub,
@@ -216,7 +215,7 @@ async function counted(name, { news = 0, asks = 0, pins = 0, alert = false }, sa
         await p.evaluate(() => { window.location.hash = '#genie://dashboard'; });
         const TOP = `${BOARD} [data-dashboard-top]`;
         const read = () => p.evaluate((top) => [...['activity-new', 'activity-needs', 'pins-count'].map((x) => document.querySelector(`${top} [data-${x}]`)?.textContent.match(/^[0-9]+[+]?/)?.[0] ?? null), document.querySelectorAll(`${top} [data-dashboard-tab]`).length], TOP);
-        const right = await until(async () => JSON.stringify(await read()) === JSON.stringify([...said, 3]), 60_000, 300);
+        const right = await until(async () => JSON.stringify(await read()) === JSON.stringify([...said, 4]), 60_000, 300);
         check(Boolean(right), `${as}-CONTROL-the-numbers-are-said`, await read());
         const hands = await p.evaluate((top) => ['new', 'needs'].map((x) => (document.querySelector(`${top} [data-activity-${x}] svg`)?.getBoundingClientRect().width ?? 0) > 5), TOP);
         check(hands[0] === false && hands[1] === (said[1] !== null), `${as}-what-needs-the-person-has-a-hand-and-what-is-new-has-none`, hands);
@@ -255,7 +254,7 @@ await counted('both', { news: 7, asks: 2 }, ['7', '2', null], true);
 for (const [n, word] of [[9, '9'], [10, '10'], [99, '99'], [100, '99+']]) await counted(`${n}-of-each`, { news: n, asks: n, pins: n }, [word, word, word], n === 100);
 for (const where of ['1440', '1100', '480', '480-chat-opened']) {
     const all = stood.filter((x) => x.where === where), said = all.map((x) => [x.name, ...x.left]);
-    check(all.length === 8 && all.every((x) => x.left.length === 3 && x.left.every((v, i) => Math.abs(v - all[0].left[i]) < 0.15)), `6-no-number-moves-a-tab-at-${where}`, said);
+    check(all.length === 8 && all.every((x) => x.left.length === 4 && x.left.every((v, i) => Math.abs(v - all[0].left[i]) < 0.15)), `6-no-number-moves-a-tab-at-${where}`, said);
     check(all.length === 8 && all.every((x) => x.whole), `6b-every-tab-is-whole-at-${where}`);
 }
 console.log(`### dashboard-still=${failures.length === 0 ? 'PASS' : `FAIL  failed: ${failures.join(', ')}`}`);

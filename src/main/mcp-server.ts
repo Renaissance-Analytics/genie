@@ -2,6 +2,8 @@ import { request as httpRequest } from 'node:http';
 import { LoopbackHttpTransport, Server, type ServerTransport } from '@particle-academy/prism-mcp-server';
 import { McpPortError, plainListenRefusal } from './mcp-listening.js';
 import { maskKeys } from '../core/account-key.js';
+import { LoopHold } from './loop-hold.js';
+import { SENDS_AND_GOES } from './mcp-callers.js';
 import type { Registration, ToolHandler } from './mcp-tools.js';
 
 /**
@@ -33,6 +35,10 @@ import type { Registration, ToolHandler } from './mcp-tools.js';
 
 export interface GenieMcpServerInput {
     readonly registrations: readonly Registration[];
+    /** A call that was not begun, by its tool's name (Tynn #1629). */
+    readonly log?: ((line: string) => void) | undefined;
+    /** Whether the loop is at what came in during a long hold (a test: its own clock, or a shorter hold). */
+    readonly hold?: LoopHold | undefined;
     /** An in-memory transport for tests; absent = the real loopback. */
     readonly transport?: ServerTransport | undefined;
     /** How long the self-check waits for an answer (a test). */
@@ -62,6 +68,15 @@ export interface GenieMcpServer {
      */
     setRegistrations(registrations: readonly Registration[]): void;
 }
+
+/**
+ * A call and the word that its caller has gone come one after the other: when both lay there while the host was busy, the call is read some
+ * turns of the loop before that word (Tynn #1629; measured: 3 at most on Linux and 2 on Windows, however long the hold). So long a call that
+ * waited through a long hold (loop-hold.ts) waits before it begins; every other one begins at once. The count is close, not exact, when
+ * very many calls come at once. A caller that ended only its own side reads like one that has gone: after such a hold its call is not
+ * begun either.
+ */
+const GONE_TURNS = 4;
 
 const NOT_LISTENING = 'the MCP server is not listening';
 /** The self-check answers in milliseconds; a host busy with its start may take seconds. */
@@ -115,12 +130,22 @@ export function genieMcpServer(input: GenieMcpServerInput): GenieMcpServer {
      * updated, disabled or removed builds a new one and swaps it in whole: there is no moment with half of each, the URL
      * and token do not move, and a call already running finishes on the Server it started on.
      */
+    const hold = input.hold ?? new LoopHold();
     const serving = (registrations: readonly Registration[]): Server => {
         const s = new Server({ server: 'genie', transport: NEVER_LISTENS });
         for (const r of registrations) {
             const visible = r.visible;
             // WHAT AN AGENT HANDS OVER HAS NO API KEY IN IT (Tynn #1452): its mail, its handoff, a note, whatever tool it is, here for all.
-            const handler: ToolHandler = (args, context) => r.handler(maskKeys(args), context);
+            const begin: ToolHandler = (args, context) => r.handler(maskKeys(args), context);
+            // NOTHING IS DONE FOR A CALLER THAT HAS GONE (Tynn #1629): it took its call for failed, and may have asked again or done without.
+            const handler: ToolHandler = async (args, context) => {
+                if (!hold.catchingUp() || SENDS_AND_GOES.some((s) => s.is(r.definition.name, args, context.headers ?? {}))) return begin(args, context);
+                const signal = context.signal;
+                for (let i = 0; signal && !signal.aborted && i < GONE_TURNS; i += 1) await new Promise<void>((next) => { setImmediate(next); });
+                if (!signal?.aborted) return begin(args, context);
+                input.log?.(`tool call not begun, its caller had gone: ${r.definition.name}`);
+                return { text: 'Not begun: the caller had gone.', isError: true };
+            };
             if (visible) s.register(r.definition, handler as never, { visible: (context: { headers: Record<string, string> }) => visible(context) });
             else s.register(r.definition, handler as never);
         }
@@ -174,6 +199,7 @@ export function genieMcpServer(input: GenieMcpServerInput): GenieMcpServer {
             }
             if (stopped) { await transport?.close(); throw new Error(NOT_LISTENING); }
             if (listening === null) throw input.transport ? failed : new McpPortError(await plainListenRefusal());
+            hold.start();
             endpoint = { url: listening.url, token: listening.token ?? '' };
             token = endpoint.token;
             const bound = Number(new URL(endpoint.url).port);
@@ -182,6 +208,7 @@ export function genieMcpServer(input: GenieMcpServerInput): GenieMcpServer {
         },
         stop: async () => {
             stopped = true;
+            hold.stop();
             endpoint = null;
             await transport?.close();
             await current.close();

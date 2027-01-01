@@ -20,7 +20,7 @@
  * column measured at each width), proof.json (what the DOM held). Exit 0 all proven; 1 a check failed; 2 cannot run here.
  */
 import { mainWindow } from './cdp-main-window.mjs';
-import { closeWhatsNew } from './cdp-whats-new.mjs';
+import { closeWhatsNew, seedSettings } from './cdp-whats-new.mjs';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { endOwnRun } from './end-own-tree.mjs';
@@ -66,7 +66,7 @@ writeFileSync(join(runtime, 'agents.json'), JSON.stringify([{
     id: AGENT.id, workspaceId: WS.id, provider: 'codex', name: AGENT.key, instructions: null, threadId: null,
     createdAt: new Date().toISOString(), lastUsedAt: null, mode: 'manual', accessScope: 'none',
 }], null, 2));
-writeFileSync(join(runtime, 'settings.json'), JSON.stringify({ theme: 'dark' }, null, 2));
+seedSettings(genieHome, { theme: 'dark' });
 
 // THE PLAN: 77 steps, 27 done, step 28 in progress (the owner's "27/77"), as the `plan` tool takes them.
 const STEPS = Array.from({ length: 77 }, (_, i) => ({ content: `Step ${i + 1}: ${['read the brief', 'write the failing test', 'build it', 'wire it', 'measure it', 'review it', 'ship it'][i % 7]}`, status: i < 27 ? 'completed' : i === 27 ? 'in_progress' : 'pending' }));

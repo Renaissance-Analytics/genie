@@ -14,7 +14,7 @@
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { click, gone, has, text, uncover } from './cdp-hands.mjs';
+import { click, drawn, gone, has, text, uncover } from './cdp-hands.mjs';
 import { closeWhatsNew } from './cdp-whats-new.mjs';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
 import { askReal, REAL } from './real-tynn.mjs';
@@ -64,7 +64,7 @@ function standIn(method, path, body) {
     const rest = path.startsWith(OWN) ? path.slice(OWN.length) : path.startsWith(OLDER) ? `/share-links${path.slice(OLDER.length)}` : null;
     if (rest === null) return null;
     const [, kind, id] = rest.split('/');
-    if (method === 'GET' && rest === '') return [200, { workstation: { id: HOST_WORKSTATION, name: 'Studio PC', is_local: true, status: tynn.status, role: 'pilot' }, manage_url: `https://tynn.ai/workstations/${HOST_WORKSTATION}?tab=access`, shares: tynn.shares, accepted_invites: tynn.invites, links: tynn.links.map(lasting) }];
+    if (method === 'GET' && rest === '') return [200, { workstation: { id: HOST_WORKSTATION, name: 'Studio PC', is_local: true, status: tynn.status }, manage_url: `https://tynn.ai/workstations/${HOST_WORKSTATION}?tab=access`, shares: tynn.shares, accepted_invites: tynn.invites, links: tynn.links.map(lasting) }];
     if (method === 'GET' && rest === '/share-links') return [200, { links: tynn.links.map(lasting) }];
     if (method === 'POST' && rest === '/share-links') {
         if (tynn.status === 'locked') return [409, { error: 'workstation_held', message: 'This machine is locked. Unlock it on tynn.ai first.' }];
@@ -124,7 +124,8 @@ const letIn = async (g) => { await closeWhatsNew((expression) => g.host.page.eva
 const isIn = (p) => p.evaluate(() => window.genieTestRemote?.state()?.connected === true);
 const connected = (g, p) => until(async () => { if (await letIn(g)) say('  the person there let them in'); return isIn(p); }, 60_000, 700);
 const MENU_ROW = `[data-connect-menu] [data-tynn-workstations="shared"] [data-tynn-workstation-row="${HOST_WORKSTATION}"]`;
-const day = (iso) => new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+/** As the app writes a day (src/renderer/day.ts), with the year when it is another one. */
+const day = (iso) => { const at = new Date(iso); return at.toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...(at.getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' }) }); };
 
 try {
     const g = live = await twoGenies({
@@ -172,7 +173,8 @@ try {
     check(all.length === 6 && /Mara Lindqvist mara@example\.com, since .* Whole machine Full control Take away/.test(all.join('\n')) && /Tobias Renner .* Shop front Full control Take away/.test(all.join('\n')) && /Ines Okafor .* Shop front Only looks Take away/.test(all.join('\n'))
         && /sana@example\.com invited by email, since .* Whole machine Only looks Take away/.test(all.join('\n')) && /Not opened yet ends .* Booking desk Only looks End link/.test(all.join('\n')) && all.some((r) => r.startsWith(inUse) && /Shop front Full control End link$/.test(r)), '3a-everybody-is-on-it', all.join(' | '));
     check(/To Studio PC, the machine this Genie runs on/.test(await text(mine, PAGE) ?? '') && /Your other machines are managed on tynn\.ai/.test(await text(mine, '[data-access-others]') ?? ''), '3b-it-is-this-machine-and-says-where-the-others-are');
-    check(tynn.asked.every((a) => a === `GET ${OWN}` || a.includes(OLDER)) && tynn.asked.includes(`GET ${OWN}`), '3c-no-machine-is-named-to-tynn', tynn.asked.join(', '));
+    // The Dashboard's Contacts (Tynn #1555) ask about this machine as well, and name none either.
+    check(tynn.asked.every((a) => a === `GET ${OWN}` || a === `GET ${OWN}/relationships` || a.includes(OLDER)) && tynn.asked.includes(`GET ${OWN}`), '3c-no-machine-is-named-to-tynn', tynn.asked.join(', '));
     check(await mine.evaluate(() => [...document.querySelectorAll('h1, h2, h3')].filter((h) => h.textContent === 'Who has access').length) === 1, '3d-its-name-stands-there-once');
     await shot(mine, '02-who-has-access');
     const theme = (to) => mine.evaluate((v) => (window.genieTest ?? window.genie).features.act({ kind: 'settings.set', key: 'theme', value: v }).then(() => true, String), to);
@@ -274,7 +276,7 @@ try {
         await click(mine, '[data-action="access-confirm"]');
         check(await has(mine, '[data-who-has-access="offline"]', 45_000) && /Tynn could not be reached.*This is what it said at/.test(await text(mine, PAGE) ?? ''), '10-it-says-so-and-when-the-list-is-from', await text(mine, '[data-access-notice]'));
         check(await has(mine, mara) && await off(mine, 'take-away') && await off(mine, 'end-link') && await off(mine, 'new-share-link'), '10b-the-list-stays-and-nothing-on-it-can-be-pressed');
-        check(await has(mine, '[data-action-refused="access.take-away"]', 15_000) && /Tynn could not be reached/.test(await text(mine, '[data-action-refused="access.take-away"]') ?? ''), '10c-the-press-says-it-was-not-done', await text(mine, '[data-action-refused]'));
+        check(await drawn(mine, '[data-action-refused="access.take-away"]', 15_000) && /Tynn could not be reached/.test(await text(mine, '[data-action-refused="access.take-away"]') ?? ''), '10c-the-press-says-it-was-not-done', await text(mine, '[data-action-refused]'));
         await shot(mine, '13-tynn-not-reached');
         tynn.mode = 'own';
         await click(mine, '[data-action="access-try-again"]');

@@ -4,7 +4,7 @@ import type { AccountMethod } from './accounts.js';
 import type { MoveAfter } from './account-move.js';
 import type { MoveHold } from './move-hold.js';
 import type { AccountHeadroom } from './headroom-board.js';
-import type { Headroom, WindowReading } from './headroom.js';
+import { withRefusal, type Headroom, type RefusedWindow, type WindowReading } from './headroom.js';
 import { planName } from './plan-name.js';
 import type { SwitchOffer } from './switch-offer.js';
 import type { ClaudeAccountLive } from './claude-accounts.js';
@@ -90,6 +90,8 @@ export interface AccountsViewExtras {
     readonly tests?: Readonly<Record<string, CloudTestState>>;
     readonly keys?: Readonly<Record<string, AccountKeyState>>;
     readonly stillOn?: Readonly<Record<string, readonly StillOnAccount[]>>;
+    /** The window each account is refused for now (Tynn #1643), the time it is, and when each account's usage was last asked for. */
+    readonly refused?: { readonly now: number; readonly windows: Readonly<Record<string, RefusedWindow | null>>; readonly checkedAt?: Readonly<Record<string, number | null>> };
 }
 
 /** What `engine.accounts` answers: every provider's accounts, and the switch offers standing (S8). */
@@ -145,7 +147,7 @@ export function accountsView(known: readonly KnownAccountRecord[], readings: rea
         if (!mine.some(listed)) continue;
         const accounts = mine.filter((a) => listed(a) || active[provider] === a.id).map((a): AccountView => {
             const r = readingOf(a.id);
-            const windows: AccountWindowRow[] = [...(r?.windows ?? [])];
+            const windows: AccountWindowRow[] = [...withRefusal(r?.windows ?? [], extras.refused?.windows[a.id], extras.refused?.now ?? 0, extras.refused?.checkedAt?.[a.id])];
             const own = a.configDir !== undefined ? { ownDirectory: true as const, ...(a.method ? { method: a.method } : {}) } : {};
             // From the plan as it was SAID, never its name: a plan billed by use and one that is not have the same name (Tynn #1236).
             // Nothing is said of one that is signed out, or that nobody has signed in to yet, unless it is known to be paid per use.
@@ -179,7 +181,7 @@ export function headerLimits(limits: Readonly<Record<string, Headroom>>, account
         const view = accounts?.providers.find((v) => v.provider === provider);
         if (!view) { if (limits[provider]) out[provider] = limits[provider]!; continue; }
         const active = activeAccountOf(view);
-        const windows = (active?.windows ?? []).flatMap((w) => ('unknown' in w || w.refreshed ? [] : [{ window: w.window, usedPct: 100 - w.leftPct, leftPct: w.leftPct, resetsAtMs: w.resetsAtMs, over: w.over }]));
+        const windows = (active?.windows ?? []).flatMap((w) => ('unknown' in w || w.refreshed ? [] : [{ window: w.window, usedPct: 100 - w.leftPct, leftPct: w.leftPct, resetsAtMs: w.resetsAtMs, over: w.over, ...(w.out ? { out: true as const } : {}) }]));
         if (windows.length === 0) continue;
         const first = windows[0]!;
         out[provider] = { plan: active?.plan ?? null, window: first.window, leftPct: first.leftPct, resetsAtMs: first.resetsAtMs, over: first.over, windows };

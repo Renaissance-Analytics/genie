@@ -23,7 +23,7 @@
  */
 import { callFunction } from './cdp-call.mjs';
 import { mainWindow } from './cdp-main-window.mjs';
-import { closeWhatsNew, seedWhatsNewSeen } from './cdp-whats-new.mjs';
+import { closeWhatsNew, seedSettings } from './cdp-whats-new.mjs';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { chmodSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -69,8 +69,7 @@ writeFileSync(join(runtime, 'workspaces.json'), JSON.stringify([{ id: WORKSPACE,
 const stub = join(ROOT, 'scripts', 'stub-codex.mjs');
 chmodSync(stub, 0o755);
 writeFileSync(join(runtime, 'agents.json'), JSON.stringify([{ id: `agent_${'c1d2e3f4'.repeat(4)}`, workspaceId: WORKSPACE, provider: 'codex', name: 'planner', instructions: null, threadId: null, createdAt: new Date().toISOString(), lastUsedAt: null, mode: 'manual', accessScope: 'none' }], null, 2));
-writeFileSync(join(runtime, 'settings.json'), JSON.stringify({ theme: 'dark', default_agent: 'codex' }, null, 2));
-seedWhatsNewSeen(genieHome);
+seedSettings(genieHome, { theme: 'dark', default_agent: 'codex' });
 writeFileSync(join(genieHome, 'credentials', 'tynn.json'), JSON.stringify({ version: 1, state: 'signed-in', host: 'https://tynn.ai', userId: USER.id, scopes: SCOPES }), { mode: 0o600 });
 
 // The stub provider writes here which MCP servers each start was really given (stub-codex.mjs, record mode).
@@ -101,9 +100,9 @@ function tynnAnswers(req, res) {
         const path = (req.url ?? '/').split('?')[0];
         const body = sent ? JSON.parse(sent) : null;
         const reply = (status, answer) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(answer)); };
-        if (path === '/api/meta') return reply(200, { current: '2026-12-01', versions: [{ date: '2026-12-01', sunset: null }], min_genie: '2.0.0-beta.66' });
+        if (path === '/api/meta') return reply(200, { current: '2026-12-31', versions: [{ date: '2026-12-31', sunset: null }], min_genie: '2.0.0-beta.66' });
         if (req.headers.authorization !== `Bearer ${PAIRING}`) return reply(404, { message: 'Not Found' });
-        if (req.headers['tynn-version'] !== '2026-12-01') return reply(426, { code: 'update_genie' });
+        if (req.headers['tynn-version'] !== '2026-12-31') return reply(426, { code: 'update_genie' });
         if (path === '/api/v1/me') return reply(200, USER);
         if (path === '/api/v1/projects') return reply(200, { data: [{ id: PROJECT, name: 'Sample Project', slug: 'sample-project' }] });
         if (path === '/api/v1/me/approvals') { tynn.lists += 1; return reply(200, { approvals: tynn.waiting }); }

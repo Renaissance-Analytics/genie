@@ -44,6 +44,8 @@ describe('a designed tab', () => {
         expect(html.match(/data-cell="/g) ?? []).toHaveLength(2);
         for (const l of LAYOUTS) expect(html).toContain(`data-layout-option="${l.id}"`);
         expect(html).toMatch(/data-layout-option="columns-2"[^>]*data-current="true"/);
+        // The chosen one is said too, and only that one (Tynn #1706).
+        expect([...html.matchAll(/data-layout-option="([^"]+)"[^>]*aria-pressed="(true|false)"/g)].map((m) => `${m[1]} ${m[2]}`)).toEqual(LAYOUTS.map((l) => `${l.id} ${l.id === 'columns-2'}`));
         expect(html).toContain('data-panel="widget"');
         const empty = html.slice(html.indexOf('data-cell="1"'));
         for (const k of PANEL_KINDS) expect(empty).toContain(`data-add-panel="${k}"`);

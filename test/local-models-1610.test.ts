@@ -133,7 +133,8 @@ describe('looking for a server', () => {
     it('is not sent on to another address', async () => {
         let reached = 0;
         const other = await serve((req, res) => { reached += 1; ollama(req, res); });
-        const at = await serve((req, res) => { res.writeHead(302, { location: `${other}${req.url}` }); res.end(); });
+        // With a list beside it: it is still no answer of a server.
+        const at = await serve((req, res) => { res.setHeader('location', `${other}${req.url}`); json(res, { models: [] }, 302); });
         expect(await lookForServer(at)).toEqual({ kind: 'other', address: at });
         expect(reached).toBe(0);
     });

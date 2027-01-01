@@ -58,6 +58,8 @@ export class DockerKeeper {
     readonly #p: DockerKeeperPorts;
     readonly #listeners = new Set<() => void>();
     #view: DockerView | null = null;
+    /** A start of the person's under way that this keeper does not make itself (`startedBy`). */
+    #theirs: DockerView | null = null;
     #known: 'unknown' | 'up' | 'down' = 'unknown';
     #quit = false;
     #starting: Promise<DockerAvailability> | null = null;
@@ -68,7 +70,7 @@ export class DockerKeeper {
     constructor(ports: DockerKeeperPorts) { this.#p = ports; }
 
     /** What the Services tab says of Docker; `null` = it answers, or nothing has needed it. */
-    view(): DockerView | null { return this.#view; }
+    view(): DockerView | null { return this.#theirs ?? this.#view; }
 
     onChange(listener: () => void): () => void {
         this.#listeners.add(listener);
@@ -102,6 +104,23 @@ export class DockerKeeper {
         const canStart = await this.#p.canStart().catch(() => false);
         if (this.#starting) return starting;
         return this.#quit ? this.#down('quit', canStart, DOCKER_QUIT) : this.#down('down', canStart, docker.reason);
+    }
+
+    /**
+     * The person pressed Start where Docker needs a password (Linux), so the Toolchain starts it: said as starting until it
+     * answers or that is over, and Docker asked at once after it. Nobody who needs an engine waits for it: it may wait for the person.
+     */
+    async startedBy<T>(start: () => Promise<T>): Promise<T> {
+        if (this.#theirs) return start();
+        this.#told(() => { this.#theirs = { state: 'starting', since: this.#p.now() }; });
+        try {
+            return await start();
+        } finally {
+            const up = (await this.#p.available().catch(() => null))?.ok === true;
+            this.#told(() => { this.#theirs = null; if (up) this.#view = null; });
+            // Down until now, whether or not anyone had asked: its engines are looked at.
+            if (up && !this.#starting) { if (this.#known === 'unknown') this.#known = 'down'; this.#up(true); }
+        }
     }
 
     /** Something Genie ran was ended: an agent, a terminal, a kept process that was stopped. */
@@ -179,7 +198,7 @@ export class DockerKeeper {
         const was = this.#known;
         this.#known = 'up';
         this.#quit = false;
-        this.#set(null);
+        this.#told(() => { this.#view = this.#theirs = null; });
         if (tell && was === 'down' && !this.#closed) this.#p.cameUp();
     }
 
@@ -190,8 +209,14 @@ export class DockerKeeper {
     }
 
     #set(view: DockerView | null): void {
-        if (JSON.stringify(view) === JSON.stringify(this.#view)) return;
-        this.#view = view;
+        this.#told(() => { this.#view = view; });
+    }
+
+    /** What the tab says changed: told, and only then. */
+    #told(change: () => void): void {
+        const before = JSON.stringify(this.view());
+        change();
+        if (JSON.stringify(this.view()) === before) return;
         for (const l of [...this.#listeners]) l();
     }
 }

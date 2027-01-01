@@ -391,6 +391,27 @@ describe('genie-host as its own process', () => {
         await rm(added, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
     }, 120_000);
 
+    it('AN AGENT KEEPS ITS CONVERSATION WITH NO WINDOW TO WRITE IT DOWN (Tynn #1685): genie-host writes it, and the last turn, on the agent’s record', async () => {
+        const first = await window();
+        const firstOwn = ownOver(first.client);
+        const agent = agentRecord({ id: mintAgentId(), workspaceId: 'ws', provider: 'codex', name: 'alone' });
+        const onDisk = async () => (JSON.parse((await readText(join(home, 'runtime', 'agents.json'))) ?? '[]') as { id: string; threadId: string | null; lastTurn?: number }[]).find((a) => a.id === agent.id);
+        expect(await ask(firstOwn.own, 'registry.write', ['changeAgents', [{ add: [agent] }]])).toMatchObject({ ok: true });
+        firstOwn.dispose();
+        expect((await onDisk())?.threadId).toBeNull();
+        // This window writes nothing down: it is a link with no answer to what a session tells.
+        expect(await first.client.start(agent, workspace)).toEqual({ ok: true });
+        await until('the agent to take a prompt', () => first.client.promptable(agent.id) !== null, 60_000);
+        expect(await first.client.prompt(agent.id, 'work', 'you')).toBe(true);
+        await until('its conversation on the disk', async () => (await onDisk())?.threadId === 'stub_thread_0001', 30_000);
+        await until('its last turn on the disk', async () => ((await onDisk())?.lastTurn ?? 0) > 0, 30_000);
+        const pids = await until('its provider in the spawn ledger', async () => { const p = await providerPids(); return p.length > 0 ? p : null; }, 90_000);
+        await first.client.stop(agent.id);
+        await until('its provider to leave the spawn ledger', async () => (await providerPids()).length === 0, 30_000);
+        await until('its processes to be gone', () => pids.every((p) => !pidAlive(p)), 30_000);
+        first.transport.close();
+    }, 240_000);
+
     it('an agent keeps running and writing while no window is connected, and the next window adopts it', async () => {
         const first = await window();
         const agent = agentRecord({ id: mintAgentId(), workspaceId: 'ws', provider: 'codex', name: 'busy' });

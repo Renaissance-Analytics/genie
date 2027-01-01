@@ -8,7 +8,8 @@
  *   3 over in both, with the version it found     4 a setting that is saving     5 the setting saved
  * `### feature-actions <check>=PASS|FAIL`, then `### feature-actions=`.
  */
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
 import { click, uncover } from './cdp-hands.mjs';
@@ -50,6 +51,18 @@ const withoutCodex = (dir) => {
     return [others];
 };
 process.env.PATH = [bin, ...(process.env.PATH ?? process.env.Path ?? '').split(delimiter).flatMap(withoutCodex)].join(delimiter);
+/** What a look for that Codex answers and how long it takes, as Genie looks for it and as this computer does: said when Genie reads it as not installed. */
+const lookedFor = (when) => {
+    const timed = (what, look) => { const from = performance.now(); let answer; try { answer = look(); } catch (error) { answer = `${error.code ?? 'no code'}: ${error.message}`; } say(`the look for Codex, ${when}: ${what} -> ${JSON.stringify(answer)} in ${Math.round(performance.now() - from)} ms`); };
+    timed('PATH begins with', () => (process.env.PATH ?? '').split(delimiter).slice(0, 4));
+    timed('its folder names', () => readdirSync(bin));
+    timed('the link itself', () => ({ link: lstatSync(barred).isSymbolicLink() }));
+    timed('what it leads to', () => ({ file: statSync(barred).isFile() }));
+    timed('the other names', () => ['codex', 'codex.exe', 'codex.cmd', 'codex.ps1'].map((name) => [name, existsSync(join(bin, name))]));
+    timed(WIN ? 'where codex' : 'which codex', () => { const r = spawnSync(WIN ? 'where.exe' : 'which', ['codex'], { encoding: 'utf8', timeout: 20_000, windowsHide: true }); return { code: r.status, out: `${r.stdout}${r.stderr}`.trim().slice(0, 400) }; });
+};
+/** What Genie itself holds of Codex, as its page is given it. */
+const heldOf = (p) => p.evaluate(() => window.genieTest.features.snapshot().then((d) => { const all = []; const walk = (v, at, deep) => { if (v === null || typeof v !== 'object' || deep > 5) return; if (!Array.isArray(v) && [v.id, v.tool, v.provider, v.name].includes('codex')) { all.push([at, JSON.stringify(v).slice(0, 700)]); return; } for (const [k, x] of Object.entries(v)) walk(x, `${at}.${k}`, deep + 1); }; walk(d.toolchain, 'toolchain', 0); return all; })).catch((error) => String(error));
 const release = () => rmSync(held, { force: true });
 
 const CARD = '[data-tool-card="codex"] [data-action="toolchain-check-again"]', LIST = '[data-problem-action="codex"]';
@@ -67,11 +80,13 @@ const inView = (p, selector) => p.evaluate(async (sel) => { document.querySelect
 try {
     // A chosen Codex would go before the one on PATH.
     const g = live = await twoGenies({ out: OUT, say, grant: { cap: 'control', scope: ['host:all'] }, host: { codex: null }, viewer: { codex: null } });
+    lookedFor('before Genie starts');
     await g.host.start(); await g.viewer.start();
     const here = await g.connect(), there = g.host.page;
     for (const p of [there, here]) await go(p, 'genie://settings/toolchain');
     // The pages look at this computer by themselves as they open, one tool at a time.
     const rest = [await waitSeen(there, neither, 180_000), await waitSeen(here, neither, 180_000)];
+    if (!rest.every(Boolean)) { lookedFor('when the page says it is not at rest'); for (const [where, p] of [['there', there], ['here', here]]) say(`what Genie holds of Codex, ${where}: ${words(await heldOf(p))}`); }
     if (!check(rest.every(Boolean), '0-CONTROL-at-rest-in-both', words([await seen(there), await seen(here)]))) throw new Error('nothing to press');
     await sleep(20_000);
 
@@ -81,7 +96,10 @@ try {
     program(bin, 'codex', `const { existsSync } = require('node:fs'); const at = ${words(held)}; (function wait() { if (existsSync(at)) setTimeout(wait, 100); else console.log('codex-cli 0.180.0'); })();`);
     await uncover(g.host);
     check(await click(there, CARD), '1a-check-now-pressed-there');
-    const first = await waitSeen(there, both, 6_000), second = await waitSeen(here, both, 8_000);
+    const first = await waitSeen(there, both, 6_000);
+    // Read while it looks: a tool that does not answer is not waited for longer than a few seconds, and Stop goes with the look (Tynn #1769).
+    const stop = (await waitSeen(there, (s) => s.stop !== null && !s.stop.off && !s.stop.busy, 3_000))?.stop ?? null;
+    const second = await waitSeen(here, both, 8_000);
     check(first !== null, '1-both-places-work-where-it-was-pressed', words(first ?? await seen(there)));
     await inView(there, '[data-tool-card="codex"]');
     await there.shot(join(OUT, '1-check-now-on-that-machine.png'));
@@ -89,7 +107,6 @@ try {
     await uncover(g.viewer, here);
     await inView(here, '[data-tool-card="codex"]');
     await here.shot(join(OUT, '2-the-same-check-seen-from-here.png'));
-    const stop = (await seen(there)).stop;
     check(stop !== null && !stop.off && !stop.busy, '2b-stop-can-be-pressed-meanwhile', words(stop));
     release();
     const done = (s) => /0\.180\.0/.test(s.says ?? '') && !s.card?.busy && !s.list?.busy;

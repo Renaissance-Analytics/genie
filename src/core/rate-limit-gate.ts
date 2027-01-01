@@ -67,6 +67,8 @@ export function limitReadingsFromMeta(value: unknown): LimitReading[] {
 interface LoginState {
     /** Rejected windows and when each resets. */
     readonly rejected: Map<string, number>;
+    /** When each of them was last rejected (Tynn #1643). */
+    readonly rejectedAt: Map<string, number>;
     message: string | null;
     retry: { nextTryAtMs: number; attempt: number } | null;
     needsPerson: boolean;
@@ -93,7 +95,7 @@ export class RateLimitGate {
         const id = `${key.provider}\u0000${key.account}`;
         let entry = this.#logins.get(id);
         if (!entry) {
-            entry = { key: { provider: key.provider, account: key.account }, state: { rejected: new Map(), message: null, retry: null, needsPerson: false, retryByReading: false, held: false } };
+            entry = { key: { provider: key.provider, account: key.account }, state: { rejected: new Map(), rejectedAt: new Map(), message: null, retry: null, needsPerson: false, retryByReading: false, held: false } };
             this.#logins.set(id, entry);
         }
         return entry.state;
@@ -109,6 +111,7 @@ export class RateLimitGate {
             } else if (r.status === 'rejected' && r.resetsAtMs !== null) {
                 // A reset already past still waits the margin from NOW: the provider needs a moment to refresh.
                 s.rejected.set(r.window, Math.max(r.resetsAtMs, nowMs));
+                s.rejectedAt.set(r.window, nowMs);
                 s.retry = null; // a known reset replaces a guess-free backoff
                 s.held = true;
             } else if (r.status === 'rejected') {
@@ -140,6 +143,12 @@ export class RateLimitGate {
     limitedByReading(key: GateKey, nowMs: number): boolean {
         const s = this.#state(key), v = this.view(key, nowMs);
         return v.state === 'paused' || v.state === 'needs-person' || (v.state === 'retrying' && s.retryByReading);
+    }
+
+    /** When the provider last rejected this login for that window; `undefined` when it does not now. */
+    refusedAt(key: GateKey, window: string): number | undefined {
+        const s = this.#state(key);
+        return s.rejected.has(window) ? s.rejectedAt.get(window) : undefined;
     }
 
     #retry(s: LoginState, nowMs: number): void {

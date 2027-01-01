@@ -26,6 +26,7 @@ import {
 import { LiveMark } from './TynnBoardPanel.js';
 import { NewerValue, sentFrom, useFormHere, useKeptOvers, wasSaved, whenDeleted, type KeptForm } from '../kept-forms.js';
 import { genieClipboardWriter } from '../clipboard.js';
+import { endOfDay } from '../day.js';
 
 /**
  * THE TYNN TAB'S ISSUES (genie#1295 row I1) — tynn.ai's Issues page, natively.
@@ -122,15 +123,16 @@ function IconButton({ icon, label, word, onClick, disabled = false, data, tone }
     );
 }
 
-/** A real button that looks like one, with its own in-progress label while it runs. */
+/** A real button that looks like one, with its own in-progress label while it runs. Its colour is Fancy's violet, as SendButton's
+ *  (TynnBoardForms): a ghost painted by a class keeps the ghost's soft text, so it read as one that cannot be pressed (Tynn #1720). */
 function PrimaryButton({ icon, label, busyLabel, busy, disabled, data, type = 'button', onClick }: { icon: string; label: string; busyLabel: string; busy: boolean; disabled: boolean; data: Record<string, string>; type?: 'button' | 'submit'; onClick?: () => void }) {
     return (
-        <Button variant="ghost" size="sm"
+        <Button color="violet" size="sm"
             type={type}
             disabled={busy || disabled}
             labelClassName="inline-flex items-center gap-1"
             onClick={onClick}
-            className="inline-flex items-center gap-1 rounded-md bg-[var(--accent)] px-2.5 py-1 text-[12px] font-medium text-[var(--accent-fg,white)] hover:opacity-90 disabled:opacity-50"
+            className="inline-flex items-center gap-1 px-2.5 py-1 text-[12px]"
             {...data}
         >
             <Icon name={busy ? 'loader' : icon} size="xs" className={busy ? 'animate-spin' : ''} />
@@ -228,6 +230,8 @@ function LinksBack({ links }: { links: readonly IssueLink[] }) {
 
 type TriageFields = Record<string, string>;
 const NO_FIELDS: TriageFields = {};
+/** The form keeps the day that was picked; Tynn is sent the end of it, where the person is. */
+const asSent = ({ timebox_ends_at: day, ...rest }: TriageFields): TriageFields => (day === undefined ? rest : { ...rest, timebox_ends_at: endOfDay(day) });
 
 /** The chosen triage action's own fields (the contract's body for it), and its confirm button. */
 function TriageForm({ action, issueId, view, busy, op, onCancel, onSend }: {
@@ -363,7 +367,7 @@ function IssueForm({ view, issue, op, triaging, onTriaging, onAction, onClose, o
                 {op ? <OpLine op={op} onRetry={onRetry} /> : null}
                 {triaging !== null && id !== null && triage.includes(triaging) ? (
                     <TriageForm key={triaging} action={triaging} issueId={id} view={view} busy={busy} op={op} onCancel={() => onTriaging(null)}
-                        onSend={(body, from) => onAction(sentFrom(from, { action: triaging, issueId: id, body }))} />
+                        onSend={(body, from) => onAction(sentFrom(from, { action: triaging, issueId: id, body: asSent(body) }))} />
                 ) : null}
                 {id !== null && triage.length > 0 ? (
                     <div data-issue-triage-row="" role="group" aria-label="Triage" className="flex flex-wrap items-center gap-1.5">
@@ -448,7 +452,7 @@ export function TynnIssuesPanel({ state, onFilters, onAction, open = null, onOpe
                         {op && open === null ? <OpLine op={op} onRetry={onRetry} /> : null}
                         <LiveMark live={live} />
                         {onRefresh ? <IconButton icon="refresh-cw" label="Refresh" onClick={onRefresh} data={{ 'data-issues-refresh': '' }} /> : null}
-                        <Button variant="ghost" size="sm" type="button" aria-label="New issue" title="New issue" data-issues-new="" onClick={() => setOpen('new')} className="inline-flex items-center gap-1 rounded-md bg-[var(--accent)] px-2 py-1 text-[12px] font-medium text-[var(--accent-fg,white)] hover:opacity-90">
+                        <Button color="violet" size="sm" type="button" aria-label="New issue" title="New issue" data-issues-new="" onClick={() => setOpen('new')} className="inline-flex items-center gap-1 px-2 py-1 text-[12px]">
                             <Icon name="plus" size="xs" />
                         </Button>
                     </span>

@@ -75,7 +75,7 @@ export function ComplianceRunsTab({ bridge, workspaceId, touch, after, readOnly,
                 <p data-reviews-by="" className="flex items-start gap-2 text-[13px] text-[var(--fg-2)]"><Icon name="bot" size="sm" className="mt-0.5 shrink-0" /><span className="min-w-0 break-words">{value.instead}</span></p>
             ) : null}
             {value.reviews.map((r) => <Review key={r.id} review={r} reviews={reviews} agent={readOnly || value.cannot ? null : value.agent} canStop={!readOnly} touch={touch} onReport={onReport} onNavigate={onNavigate} form={{ bridge, workspaceId }} />)}
-            {value.unread !== null ? <p data-reports-unread="" className="flex items-center gap-2 text-[13px] text-[var(--warning)]"><Icon name="circle-alert" size="sm" />{`Reports are missing here. ${value.unread}`}</p> : null}
+            {value.unread !== null ? <p data-reports-unread="" className="flex items-center gap-2 text-[13px] text-[var(--warning-text)]"><Icon name="circle-alert" size="sm" />{`Reports are missing here. ${value.unread}`}</p> : null}
             {value.history.length > 0 ? (
                 <section className="flex flex-col gap-3">
                     <h2 className="flex items-center gap-2 text-sm font-semibold"><Icon name="history" size="sm" className="text-[var(--fg-2)]" />History</h2>
@@ -132,7 +132,7 @@ function Review({ review, reviews, agent, canStop, touch, onReport, onNavigate, 
                     <ComplianceForm {...form} flow={id} needs={needs} touch={touch} agent={agent} busy={busy !== null} running={pressed === 'run'} onRun={(given) => reviews.run(id, given)} />
                 ) : null}
                 {ended !== null ? (
-                    <p data-review-ended={ended.kind} role="status" className={`flex items-start gap-2 text-[13px] ${toneOf(ended) === 'waits' ? 'text-[var(--warning)]' : 'text-[var(--fg-2)]'}`}>
+                    <p data-review-ended={ended.kind} role="status" className={`flex items-start gap-2 text-[13px] ${toneOf(ended) === 'waits' ? 'text-[var(--warning-text)]' : 'text-[var(--fg-2)]'}`}>
                         <Icon name={iconOf(ended)} size="sm" className="mt-0.5 shrink-0" /><span className="min-w-0 break-words">{endWords(ended)}</span>
                     </p>
                 ) : null}
@@ -240,7 +240,7 @@ function LeftOutNote({ left, touch, onOpenFile }: { readonly left: LeftOut; read
         return onOpenFile ? <OpenFile open={onOpenFile} path={path} line={path === at ? undefined : line} variant="ghost" size="xs" data-action="open-place" className={`${touch ? 'inline-flex min-h-11 items-center' : 'inline h-auto'} break-all p-0 align-baseline text-[13px] text-[var(--accent)] underline`}>{at}</OpenFile> : at;
     };
     return (
-        <p data-report-left-out="" role="status" className="flex items-start gap-2 text-[13px] text-[var(--warning)]">
+        <p data-report-left-out="" role="status" className="flex items-start gap-2 text-[13px] text-[var(--warning-text)]">
             <Icon name="circle-alert" size="sm" className="mt-0.5 shrink-0" />
             <span className="min-w-0 break-words">{left.says}{left.places.map((at, i) => <Fragment key={at}>{i === 0 ? ': ' : ', '}{place(at)}</Fragment>)}{left.more > 0 ? ` and ${left.more} more` : ''}.</span>
         </p>
@@ -281,7 +281,7 @@ function OneFinding({ control: c, touch }: { control: ReportControl; touch: bool
                             </div>
                         )))}
                         {c.left_out > 0 ? <p className={MUTED}>{`${c.left_out} ${c.left_out === 1 ? 'line' : 'lines'} in the file ${c.left_out === 1 ? 'is' : 'are'} not Genie's and not shown.`}</p> : null}
-                        {c.may_be_out_of_date ? <p className="flex items-center gap-1 text-xs text-[var(--warning)]"><Icon name="clock" size="xs" />{STALE}</p> : null}
+                        {c.may_be_out_of_date ? <p className="flex items-center gap-1 text-xs text-[var(--warning-text)]"><Icon name="clock" size="xs" />{STALE}</p> : null}
                     </div>
                 ) : null}
             </div>
@@ -305,7 +305,7 @@ export function ComplianceGuidesTab({ bridge, workspaceId, touch }: Shared) {
                         <span className="flex min-w-0 flex-1 flex-col">
                             <span className="text-sm font-medium">{g.title}</span>
                             <span className="text-[13px] font-normal text-[var(--fg-2)]">{g.when}</span>
-                            {g.may_be_out_of_date ? <span className="text-xs text-[var(--warning)]">{STALE}</span> : null}
+                            {g.may_be_out_of_date ? <span className="text-xs text-[var(--warning-text)]">{STALE}</span> : null}
                         </span>
                         <Icon name="chevron-right" size="xs" className="shrink-0 text-[var(--fg-3)]" />
                     </Button>

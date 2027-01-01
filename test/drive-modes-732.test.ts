@@ -59,7 +59,7 @@ function client(t: ClientTransport) {
 
 const WREN: PreAuth = { label: 'wren', isOwner: false, workspaceId: 'tynn', readonly: false };
 const PAT: PreAuth = { label: 'Pat', isOwner: false, workspaceId: 'tynn', readonly: false };
-const OWNER: PreAuth = { label: 'studio', isOwner: true, workspaceId: null, readonly: false };
+const OWNER: PreAuth = { label: 'studio', isOwner: true, station: 'ws_laptop', workspaceId: null, readonly: false };
 const VIEW_ONLY = 'alphar set wren to view only';
 
 describe('RemoteHost — view only is enforced at the host (Tynn #732)', () => {

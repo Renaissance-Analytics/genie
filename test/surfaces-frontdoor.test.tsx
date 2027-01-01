@@ -66,10 +66,16 @@ describe('the front door lines', () => {
         expect(html).not.toMatch(/Trust certificate|Set up/);
     });
 
-    it('no bundled Caddy: the reason, and nothing to click', () => {
-        const html = render({ running: false, reason: 'this install has no bundled Caddy; https://<name>.gen in external browsers is off, the in-app browser still works' });
+    it('a part of Genie is missing: the sentence stands alone, and where it looked is in closed details (Tynn #1648)', () => {
+        const html = render({ running: false, reason: 'A part is missing.', detail: 'There is no Caddy at /opt/caddy' });
         expect(lines(html)).toEqual(['data-frontdoor-line="off"']);
-        expect(html).toMatch(/no bundled Caddy/);
+        expect(html).toMatch(/A part is missing[.]<details(?![^>]* open)[^>]*><summary[^>]*>Details<[^]*There is no Caddy at [/]opt[/]caddy<[^]*<[/]details>/);
+    });
+
+    it('no bundled Caddy: the reason, and nothing to click', () => {
+        const html = render({ running: false, reason: 'A part of Genie is missing on this machine: no site opens in your own browser, and sites made of files or PHP do not start. Sites with a dev server still open in Genie’s browser.' });
+        expect(lines(html)).toEqual(['data-frontdoor-line="off"']);
+        expect(html).toMatch(/A part of Genie is missing on this machine/); expect(html).not.toMatch(/Caddy|<details/);
         expect(html).not.toMatch(/Trust certificate|Set up|Try again/);
     });
 });

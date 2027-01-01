@@ -56,6 +56,8 @@ export const FAMILIES: Record<string, readonly Row[]> = {
         row('agents.switchOffCodexEntry', 'refuse', [A, null]),
         row('agents.putBackCodexEntry', 'refuse', [A, 'entry']),
         row('agents.setMcpServer', 'allow', [A, 'genie', false], [[B, 'genie', false]]),
+        row('agents.setAppMcp', 'allow', [A, { remove: 'shop' }], [[B, { remove: 'shop' }]]),
+        row('agents.appMcp', 'allow', [A], [[B]]),
         row('agents.setSkill', 'allow', [A, 'deploy', false], [[B, 'deploy', false]]),
         row('agents.setIssueWatch', 'allow', [A, {}], [[B, {}]]),
         row('agents.setPermissions', 'allow', [A, 'ask'], [[B, 'ask']]),
@@ -213,6 +215,13 @@ export const FAMILIES: Record<string, readonly Row[]> = {
     'the pins': [
         row('pins.list', 'refuse'),
         row('pins.act', 'refuse', [{ kind: 'off', id: 'pin_1' }]),
+    ],
+    // The model servers (Tynn #1610) are the host's owner's.
+    'the model servers': [
+        row('modelServers.list', 'refuse'),
+        row('modelServers.save', 'refuse', [{ name: 'Studio machine', address: 'http://192.168.1.20:11434' }]),
+        row('modelServers.try', 'refuse', [{ address: 'http://192.168.1.20:11434' }]),
+        row('modelServers.act', 'refuse', [{ kind: 'look', id: 'srv_1' }]),
     ],
     // Compliance (Tynn #510): the shared workspace's own, read and answered; never another's.
     compliance: [

@@ -418,11 +418,12 @@ describe('on screen', () => {
     const KNOWN = [A, C].map((id, i) => ({ id, provider: 'claude', label: `Account ${i + 1}`, identity: { email: null, plan: null }, configDir: `/g/${i}`, method: 'subscription' as const }));
     const OFFER: ActiveOutView = { words: 'Account 2’s 5-hour limit has reset.', switchTo: { id: C, label: 'Account 2' }, back: true };
     const FOLLOW: ActiveOutView = { words: 'Back on Account 1: its 5-hour limit has reset. 1 agent follows when it is quiet: tynn runs a command.', moveNow: true, calm: true };
-    const chip = async (activeOut: ActiveOutView, press: string) => {
+    const chip = async (activeOut: ActiveOutView, press: string, inPanel = false) => {
         const onAct = vi.fn<(action: AccountsAction) => Promise<AccountsActResult>>(async () => ({ ok: true }));
         const view = { ...accountsView(KNOWN, [], { claude: A }, {})[0]!, activeOut };
         await act(async () => { root.render(<AccountsChip view={view} offer={null} now={NOW} onSwitch={() => {}} onAccountsAct={onAct} />); });
-        const line = host.querySelector<HTMLElement>('[data-accounts-active-out]')!, button = line.querySelector<HTMLButtonElement>(`[data-action="${press}"]`)!;
+        if (inPanel) await act(async () => { host.querySelector<HTMLElement>('[data-account-chip="claude"]')!.click(); });
+        const line = document.querySelector<HTMLElement>(inPanel ? '[data-accounts-way-back]' : '[data-accounts-active-out]')!, button = line.querySelector<HTMLButtonElement>(`[data-action="${press}"]`)!;
         await act(async () => { button.click(); });
         return { line, button, calls: onAct.mock.calls.map(([a]) => a).filter((a) => a.kind !== 'read-usage') };
     };
@@ -433,8 +434,8 @@ describe('on screen', () => {
         expect(line.className).not.toContain('--warning');
         expect(calls).toEqual([{ kind: 'switch', id: C, way: 'back' }]);
     });
-    it('the Accounts chip: Switch now moves the agents that follow', async () => {
-        const { button, calls } = await chip(FOLLOW, 'switch-now');
+    it('the Accounts panel: Switch now moves the agents that follow (Tynn #1643: no longer beside the chip)', async () => {
+        const { button, calls } = await chip(FOLLOW, 'switch-now', true);
         expect(button.textContent).toBe('Switch now');
         expect(calls).toEqual([{ kind: 'move-now', provider: 'claude' }]);
     });
@@ -444,7 +445,7 @@ describe('on screen', () => {
         expect(calls).toEqual([{ kind: 'switch', id: C }]);
     });
 
-    const thread = (activeOut: ActiveOutView): ChatThread => ({ agentId: 'a1', name: 'tynn', fidelity: 'declared', unread: null, context: { text: 'Ready', tone: 'ok' } as never, messages: [], activeOut } as unknown as ChatThread);
+    const thread = (activeOut: ActiveOutView): ChatThread => ({ agentId: 'a1', name: 'tynn', fidelity: 'declared', unread: null, context: { text: 'Ready', tone: 'ok' } as never, account: { label: 'Account 2', movesTo: 'Account 1', whenQuiet: true }, messages: [], activeOut } as unknown as ChatThread);
     it('the chat: the same two', async () => {
         const onSwitch = vi.fn(), onNow = vi.fn(async () => ({ ok: true }));
         const show = (view: ActiveOutView) => act(async () => { root.render(<ChatFlyout thread={thread(view)} onSend={() => {}} onClose={() => {}} onSwitchAccount={onSwitch} onSwitchNow={onNow} />); });
@@ -454,7 +455,7 @@ describe('on screen', () => {
         await act(async () => { back.click(); });
         expect(onSwitch).toHaveBeenCalledWith(C, 'back');
         await show(FOLLOW);
-        await act(async () => { host.querySelector<HTMLButtonElement>('[data-chat-active-out] [data-action="switch-now"]')!.click(); });
+        await act(async () => { host.querySelector<HTMLButtonElement>('[data-chat-context] [data-action="switch-now"]')!.click(); });
         expect(onNow).toHaveBeenCalledTimes(1);
     });
     it('one piece of news, one colour, in the line, the chat and the popover: going back is no warning, a way back that failed is, and so is the way out', async () => {
@@ -472,7 +473,7 @@ describe('on screen', () => {
             const view = { ...accountsView(KNOWN, [], { claude: A }, {})[0]!, activeOut };
             await act(async () => { root.render(<AccountsChip key={activeOut.words} view={view} offer={null} now={NOW} onSwitch={() => {}} onAccountsAct={async () => ({ ok: true })} />); });
             await act(async () => { host.querySelector<HTMLElement>('[data-account-chip="claude"]')!.click(); });
-            expect(host.querySelector('[data-accounts-active-out]')!.className.includes('--warning')).toBe(activeOut.failed === true);
+            expect(host.querySelector('[data-accounts-active-out]')?.className.includes('--warning') ?? null).toBe(activeOut.calm ? null : activeOut.failed === true);
             return document.querySelector<HTMLElement>('[data-accounts-way-back]')!.className;
         };
         const offered = await box(OFFER);

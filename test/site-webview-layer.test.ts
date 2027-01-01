@@ -57,6 +57,10 @@ interface FakeElement {
 }
 
 const BOX = { x: 10, y: 20, width: 300, height: 200 };
+/** Where the page is in the window: it lies in a frame that cuts it to what can be seen (Tynn #1648). */
+const placed = (page: FakeElement) => { const px = (el: FakeElement, side: string) => Number.parseInt(el.style[side]!, 10), frame = page.parent!; return { left: px(frame, 'left') + px(page, 'left'), top: px(frame, 'top') + px(page, 'top'), width: px(page, 'width'), height: px(page, 'height') }; };
+/** Still in the window, itself and all it lies in. */
+const there = (page: FakeElement) => { let at = page; while (at.parent) at = at.parent; return at.tag === 'body'; };
 const yes = async () => ({ ok: true as const });
 
 describe('showing', () => {
@@ -72,7 +76,8 @@ describe('showing', () => {
     it('placed over the box, and visible', async () => {
         const { doc, views } = fakeDocument();
         await siteWebviewLayer({ doc, prepare: yes }).show('ws:t:0', 'moic.gen', BOX);
-        expect(views()[0]!.style).toMatchObject({ left: '10px', top: '20px', width: '300px', height: '200px', visibility: 'visible' });
+        expect(placed(views()[0]!)).toEqual({ left: 10, top: 20, width: 300, height: 200 });
+        expect([views()[0]!.style.visibility, views()[0]!.parent!.style.visibility]).toEqual(['visible', 'visible']);
     });
 
     it('main is asked first, with the site: the session has to be routed before the page loads', async () => {
@@ -89,8 +94,8 @@ describe('showing', () => {
         await layer.show('ws:t:0', 'moic.gen', BOX);
         await layer.show('ws:t:0', 'moic.gen', { ...BOX, x: 99 });
         expect(views()).toHaveLength(1);
-        expect(views()[0]!.appended).toBe(1);
-        expect(views()[0]!.style.left).toBe('99px');
+        expect([views()[0]!.appended, views()[0]!.parent!.appended]).toEqual([1, 1]);
+        expect(placed(views()[0]!).left).toBe(99);
     });
 
     it('a site main refuses: the words come back, and any page the panel had closes', async () => {
@@ -100,7 +105,7 @@ describe('showing', () => {
         await layer.show('ws:t:0', 'moic.gen', BOX);
         answer = { ok: false, error: 'moic.gen is not served here' };
         expect(await layer.show('ws:t:0', 'moic.gen', BOX)).toEqual({ ok: false, error: 'moic.gen is not served here' });
-        expect(views()[0]!.removed).toBe(true);
+        expect(there(views()[0]!)).toBe(false);
     });
 
     it('a different site is a new element, the old one closed: the renderer never changes where a page points', async () => {
@@ -109,10 +114,10 @@ describe('showing', () => {
         await layer.show('ws:t:0', 'moic.gen', BOX);
         await layer.show('ws:t:0', 'shop.gen', BOX);
         expect(views()).toHaveLength(2);
-        expect(views()[0]!.removed).toBe(true);
+        expect(there(views()[0]!)).toBe(false);
         expect(views()[0]!.attrs.src).toBe('https://moic.gen/');
         expect(views()[1]!.attrsAtAttach).toEqual({ src: 'https://shop.gen/' });
-        expect(views()[1]!.style.left).toBe('10px');
+        expect([placed(views()[1]!).left, there(views()[1]!)]).toEqual([10, true]);
     });
 });
 
@@ -202,8 +207,8 @@ describe('off screen and gone', () => {
         await layer.show('ws:t:0', 'moic.gen', BOX);
         await layer.show('other:t:0', 'shop.gen', BOX);
         layer.retainIn('ws', new Set());
-        expect(views()[0]!.removed).toBe(true);
-        expect(views()[1]!.removed).toBeUndefined();
+        expect(there(views()[0]!)).toBe(false);
+        expect(there(views()[1]!)).toBe(true);
     });
 
     it('reload reloads that page', async () => {

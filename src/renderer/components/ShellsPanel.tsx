@@ -1,8 +1,8 @@
-import type { AgentShell, AgentShells } from '../../core/agent-shells.js';
+import { inBackground, type AgentShell, type AgentShells } from '../../core/agent-shells.js';
 
 /**
  * THE SHELLS TAB — everything the agent has running, and what it ran (`core/agent-shells.ts`). Nothing is hidden:
- * Claude Code's own tasks are listed too, marked, and only left out of the count.
+ * Claude Code's own tasks and a command somebody waits for are listed too, marked, and only left out of the count.
  */
 
 const KIND_LABEL: Record<AgentShell['kind'], string> = { shell: 'shell', subagent: 'subagent', remote: 'remote agent', task: 'task' };
@@ -33,6 +33,7 @@ function ShellRow({ shell }: { shell: AgentShell }) {
                 <span className={`font-medium ${STATE_TONE[shell.state]}`}>{STATE_LABEL[shell.state]}</span>
                 <span className="text-[var(--fg-4)]">{KIND_LABEL[shell.kind]}</span>
                 {shell.ambient ? <span className="text-[var(--fg-4)]">· Claude Code’s own</span> : null}
+                {shell.state === 'running' && !shell.ambient && !inBackground(shell) ? <span data-shell-waited-for="" className="text-[var(--fg-4)]">· not in the background</span> : null}
                 <span className="ml-auto font-mono text-[var(--fg-4)]">
                     {time(shell.startedAt)}
                     {shell.endedAt !== null ? ` → ${time(shell.endedAt)}` : ''}

@@ -1,4 +1,4 @@
-import { clockAmPm, fullDateTime, shortDateTime } from './clock-words.js';
+import { fullDateTime, shortDateTime, timeOrDate } from './clock-words.js';
 import { planName } from './plan-name.js';
 import { providerLogin } from './provider-login.js';
 import type { SaveNote } from './save-note.js';
@@ -39,6 +39,8 @@ export interface LimitWindow {
     readonly leftPct: number;
     readonly resetsAtMs: number;
     readonly over: boolean;
+    /** The provider refuses this account for it now (`withRefusal`). */
+    readonly out?: true;
 }
 
 /**
@@ -60,12 +62,38 @@ export interface ReadingStamp {
 /** A window as it reads at a moment: a window past its reset time is `Refreshed`, and carries no figure at all. */
 export type WindowReading =
     | { readonly refreshed: true; readonly window: string }
-    | { readonly refreshed: false; readonly window: string; readonly leftPct: number; readonly over: boolean; readonly resetsAtMs: number };
+    | { readonly refreshed: false; readonly window: string; readonly leftPct: number; readonly over: boolean; readonly resetsAtMs: number; readonly out?: true; readonly checked?: CheckedSince };
+
+/** Room its provider reported for a window AFTER it refused the account for it: a limit is sometimes reset early (Tynn #1643). `at`: when it was asked. */
+export interface CheckedSince { readonly leftPct: number; readonly at: number }
 
 /** A window whose reset time has come reads Refreshed: its last figure is not the account's figure any more. */
 export function readLimitWindow(w: LimitWindow, nowMs: number): WindowReading {
     if (w.resetsAtMs <= nowMs) return { refreshed: true, window: w.window };
     return { refreshed: false, window: w.window, leftPct: w.leftPct, over: w.over, resetsAtMs: w.resetsAtMs };
+}
+
+/** The window a provider refuses an account for, by the provider's own name for it (core/rate-limit-gate.ts), and until when. */
+export interface RefusedWindow { readonly window: string; readonly resetsAtMs: number; /** When it was last refused. */ readonly at?: number }
+
+/**
+ * AN ACCOUNT'S WINDOWS WITH THE ONE IT IS REFUSED FOR (Tynn #1643). A refusal counts until its reset, whatever share the last reading named:
+ * the pill was red round "35% used" and the panel showed that window in green, while every agent waited for it. So it is `out` in every
+ * place, with nothing left, until the reset the refusal names. One no reading named (Claude Code names it itself) is put beside the others.
+ * A share read after the refusal, with room in it, is kept beside that (`checked`): the agents wait, and the person may let them go. `checkedAt`: when
+ * the account's usage was last asked for; one from before the refusal says nothing.
+ */
+export function withRefusal(windows: readonly WindowReading[], refused: RefusedWindow | null | undefined, nowMs: number, checkedAt: number | null = null): readonly WindowReading[] {
+    if (!refused || refused.resetsAtMs <= nowMs) return windows;
+    const label = claudeLabel(refused.window), named = label !== refused.window;
+    // By its name; by its reset only where the name says no length, as two windows may start again at the same time.
+    const at = windows.findIndex((w) => w.window === label), same = at >= 0 || /^[0-9]+[hdw]( |$)/.test(label) ? at : windows.findIndex((w) => !w.refreshed && Math.abs(w.resetsAtMs - refused.resetsAtMs) < 60_000);
+    // Codex's own names (`primary`) say no length: without a reading of that reset there is no window to name.
+    if (same < 0 && !named) return windows;
+    const read = windows[same], since = checkedAt !== null && refused.at !== undefined && checkedAt > refused.at;
+    const checked = since && read?.refreshed === false && !read.over && read.leftPct > 0 ? { checked: { leftPct: read.leftPct, at: checkedAt } } : {};
+    const out: WindowReading = { refreshed: false, window: read?.window ?? label, leftPct: 0, over: false, resetsAtMs: refused.resetsAtMs, out: true, ...checked };
+    return same < 0 ? [...windows, out] : windows.map((w, i) => (i === same ? out : w));
 }
 
 export const RATE_LIMIT_META = 'particle.academy/rate_limit';
@@ -154,12 +182,12 @@ export function rateLimitWarning(headroom: Headroom | null, nowMs: number, how: 
 
 /**
  * `Pro · 60% of 5h window left · resets 6:30 PM`; spent past the allowance: `over the 5h window · resets 4:00 PM`. With the
- * account the reading is (Tynn #1084): `Max · 67% of 7d window left on wish+ai@ · resets 6:30 PM`.
+ * account the reading is (Tynn #1084): `Max · 67% of 7d window left on wish+ai@ · resets Tue, Jan 5, 6:30 PM`, the day where it is not today.
  */
-export function headroomLine(h: Headroom, account?: string | null): string {
+export function headroomLine(h: Headroom, account: string | null = null, nowMs: number = Date.now()): string {
     const share = h.over ? `over the ${h.window} window` : `${h.leftPct}% of ${h.window} window left`;
     const plan = planName(h.plan);
-    return `${plan ? `${plan} · ` : ''}${share}${account ? ` on ${account}` : ''} · resets ${clockAmPm(h.resetsAtMs)}`;
+    return `${plan ? `${plan} · ` : ''}${share}${account ? ` on ${account}` : ''} · resets ${timeOrDate(h.resetsAtMs, nowMs)}`;
 }
 
 /** The hover on that line: the full date and time the window resets. */
@@ -180,10 +208,20 @@ export function usedPct(w: { readonly leftPct: number }): number {
 /**
  * A window's figure in words, ONE meaning everywhere and the provider's own (Tynn #1070 review: a bare "95%" read one way
  * beside a "0%" read the other, and Claude's page says "95% used"): the share USED, said so, `95% used`; a window spent past
- * its allowance is `over`. Every bar beside it fills by that share, and turns warning, then danger, as it fills.
+ * its allowance is `over`, and one the provider refuses the account for is `out`. Every bar beside it fills by that share, and turns warning, then danger, as it fills.
  */
-export function usedWords(w: { readonly leftPct: number; readonly over: boolean }): string {
-    return w.over ? 'over' : `${usedPct(w)}% used`;
+export function usedWords(w: { readonly leftPct: number; readonly over: boolean; readonly out?: true }): string {
+    return w.out ? 'out' : w.over ? 'over' : `${usedPct(w)}% used`;
+}
+
+/** The same for a screen reader and a tooltip, before the window's name: `out`, `over the limit`, `95% used`. */
+export function usedSaid(w: { readonly leftPct: number; readonly over: boolean; readonly out?: true }): string {
+    return w.over && !w.out ? 'over the limit' : usedWords(w);
+}
+
+/** How near its limit a window is, the nearest lowest: one the account is refused for, then one over it, then by what is left. */
+export function nearness(w: { readonly leftPct: number; readonly over: boolean; readonly out?: true }): number {
+    return w.out ? -2 : w.over ? -1 : w.leftPct;
 }
 
 /** `7d` → `this week`; `5h` → `in the 5-hour window`; anything else → `in the 7d opus window`. */
@@ -218,7 +256,7 @@ export function rateLimitAlert(limits: Readonly<Record<string, Headroom>>, nowMs
             if (nowMs !== undefined && readLimitWindow(w, nowMs).refreshed) continue;
             if (!w.over && w.leftPct > LIMIT_WARNING_LEFT_PCT) continue;
             if (w.over || w.leftPct <= LIMIT_DANGER_LEFT_PCT) danger = true;
-            low.push(`${providerWord(provider)}: ${w.over ? `over the limit ${windowWords(w.window)}` : `${usedPct(w)}% used ${windowWords(w.window)}`}`);
+            low.push(`${providerWord(provider)}: ${usedSaid(w)} ${windowWords(w.window)}`);
         }
     }
     return low.length === 0 ? null : { level: danger ? 'danger' : 'warning', label: low.join('; ') };
@@ -236,7 +274,7 @@ export function tightestWindow(h: Headroom, nowMs?: number): LimitWindow {
     const fallback: LimitWindow = { window: h.window, usedPct: 100 - h.leftPct, leftPct: h.leftPct, resetsAtMs: h.resetsAtMs, over: h.over };
     // With a clock, a window past its reset is Refreshed and cannot be the tightest (Tynn #478).
     const live = nowMs === undefined ? h.windows : h.windows.filter((w) => !readLimitWindow(w, nowMs).refreshed);
-    return live.reduce((best, w) => ((w.over ? -1 : w.leftPct) < (best.over ? -1 : best.leftPct) ? w : best), live[0] ?? h.windows[0] ?? fallback);
+    return live.reduce((best, w) => (nearness(w) < nearness(best) ? w : best), live[0] ?? h.windows[0] ?? fallback);
 }
 
 /** Every window the reading reported is past its reset: the provider reads Refreshed until a new reading arrives. */

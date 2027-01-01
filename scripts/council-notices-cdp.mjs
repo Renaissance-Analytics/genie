@@ -25,7 +25,7 @@
  */
 import { callFunction } from './cdp-call.mjs';
 import { mainWindow } from './cdp-main-window.mjs';
-import { closeWhatsNew, seedWhatsNewSeen } from './cdp-whats-new.mjs';
+import { closeWhatsNew, seedSettings } from './cdp-whats-new.mjs';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { chmodSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -79,8 +79,7 @@ chmodSync(stub, 0o755);
 const NAMES = ['planner', 'builder', 'checker', ...(CARDS ? ['watcher-1', 'watcher-2', 'watcher-3', 'watcher-4', 'watcher-5', 'watcher-6', 'watcher-7', 'watcher-8'] : [])];
 const AGENTS = Object.fromEntries(NAMES.map((name, i) => [name, `agent_${'123456789ab'[i].repeat(32)}`]));
 writeFileSync(join(runtime, 'agents.json'), JSON.stringify(Object.entries(AGENTS).map(([name, id]) => ({ id, workspaceId: WORKSPACE, provider: 'codex', name, instructions: null, threadId: null, createdAt: new Date().toISOString(), lastUsedAt: null, mode: 'manual', accessScope: 'none' })), null, 2));
-writeFileSync(join(runtime, 'settings.json'), JSON.stringify({ theme: 'dark', default_agent: 'codex' }, null, 2));
-seedWhatsNewSeen(genieHome);
+seedSettings(genieHome, { theme: 'dark', default_agent: 'codex' });
 if (CARDS) {
     // MAIL AS IT GROWS IN USE: read already, 20 MB of it, all written again with each new message.
     const messages = Array.from({ length: 2_000 }, (_, i) => ({ seq: i + 1, id: `msg_seed_${i}`, from: AGENTS.planner, to: AGENTS.builder, text: `Seeded ${i}. ${'The build is green and the notes are in the plan. '.repeat(210)}`, attachments: [], sentAt: '2026-12-01T10:00:00.000Z', readAt: '2026-12-01T10:01:00.000Z' }));
@@ -102,7 +101,7 @@ function tynnAnswers(req, res) {
     req.on('end', () => {
         const path = (req.url ?? '/').split('?')[0];
         const reply = (status, answer) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(answer)); };
-        if (path === '/api/meta') return reply(200, { current: '2026-12-01', versions: [{ date: '2026-12-01', sunset: null }], min_genie: '2.0.0-beta.66' });
+        if (path === '/api/meta') return reply(200, { current: '2026-12-31', versions: [{ date: '2026-12-31', sunset: null }], min_genie: '2.0.0-beta.66' });
         if (req.headers.authorization !== `Bearer ${PAIRING}`) return reply(404, { message: 'Not Found' });
         if (path === '/api/v1/me') return reply(200, USER);
         if (path === '/api/v1/projects') return reply(200, { data: [{ id: PROJECT, name: 'Sample Project', slug: 'sample-project' }] });

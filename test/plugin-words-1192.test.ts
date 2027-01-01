@@ -59,6 +59,13 @@ describe('what is said about plugins and the tool setting', () => {
     it('what may have run stays said', () => {
         expect(TOOL_MAY_HAVE_RUN).toBe('The agent may have run a tool for your last message before the session ended. Look at what it did before you send it again.');
         const plugin = { name: 'kit', path: '/w/kit', source: 'kit@shop' };
-        expect(guardReportOf({ code: 'plugin_not_allowed', plugin }, false)).toEqual({ kind: 'ended', words: 'Claude Code loaded the plugin “kit” (/w/kit, from kit@shop), which this agent’s tool setting does not let in, so the session was ended. The plugin’s own code may have run when it was loaded. Remove it or switch it off, then restart the agent.' });
+        const rest = 'This agent’s tool setting does not let it in, so the session was ended. The plugin’s own code may have run when it was loaded.', words = (from: string, more = '') => `Claude Code loaded the plugin “kit”, which comes from ${from}. ${rest}${more}`;
+        const of = (source: string) => { const one = { ...plugin, source }; return [guardReportOf({ code: 'plugin_not_allowed', plugin: one }, false), one] as const; };
+        for (const [source, from, more] of [
+            ['kit@shop', 'the marketplace “shop” (/w/kit)', ''], ['kit@synced', 'the plugins of a claude.ai account (/w/kit)', ''],
+            // One from a folder has no name a start could leave it out by.
+            ['kit@skills-dir', 'the folder /w/kit', ' Remove it, or set the agent to “all tools”.'], ['kit@inline', 'the folder /w/kit', ' Remove it, or set the agent to “all tools”.'],
+        ] as const) { const [report, one] = of(source); expect(report).toEqual({ kind: 'ended', words: words(from, more), plugin: one }); }
+        expect(guardReportOf({ code: 'plugin_not_allowed' }, false)).toEqual({ kind: 'ended', words: `Claude Code loaded a plugin. ${rest} Remove it, or set the agent to “all tools”.`, plugin: null });
     });
 });

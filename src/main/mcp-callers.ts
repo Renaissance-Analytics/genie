@@ -63,6 +63,18 @@ export function isTurnEndReport(args: Readonly<Record<string, unknown>>, headers
 }
 
 /**
+ * WHO SENDS A CALL ONCE AND NEVER LOOKS AT THE ANSWER (Tynn #1629). Any other call is not begun when its caller has gone before it could
+ * be; what these say is as true late as on time, and nobody says it again. All of them, each with its reason. (Sites, processes and scripts
+ * write to their own door, main/app-inbox-service.ts, not to this one.)
+ */
+export const SENDS_AND_GOES: ReadonlyArray<{ readonly who: string; readonly why: string; readonly is: (tool: string, args: Readonly<Record<string, unknown>>, headers: Readonly<Record<string, string>>) => boolean }> = [
+    { who: 'the Stop hook of a Take Over window', why: 'a turn has ended, however late that is heard; the CLI may end a hook that takes too long',
+        is: (tool, args, headers) => tool === 'imDone' && isTurnEndReport(args, headers) },
+    { who: 'the Stop hook as Genie wrote it up to 2.0.0-beta.69', why: 'the same, from a folder whose settings were not written anew yet: it has no header of its own, so it is any `imDone` of a window that hands nothing over',
+        is: (tool, args, headers) => tool === 'imDone' && args['handoff'] === undefined && headers['genie-session'] === undefined },
+];
+
+/**
  * Genie's server as a session's `mcpServers` entry (prism-acp 0.7.0): HTTP on the loopback, the endpoint's bearer
  * token, and the agent's caller key in `SESSION_HEADER`. No endpoint (the server is not up) = no entry.
  */

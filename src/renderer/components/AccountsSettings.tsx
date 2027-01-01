@@ -208,7 +208,8 @@ function AccountRow({ account, now, onSwitch, onAct, onKeepKey, replaceNow, onRe
     // Only an account its provider SAID is signed out is said to be; one not asked yet has Switch, and the host asks (#2139).
     const signedOut = onAct !== undefined && account.live?.signedIn === false;
     // Codex's main account signs in again in Codex itself: here it would get a folder that takes its place (Tynn #1190).
-    const again = onAct !== undefined && !signedOut && (account.provider === 'claude' || account.ownDirectory === true);
+    // Also while it is signed out: an entry that came when it was signed in again pushed the others down in an open menu (Tynn #1643).
+    const again = onAct !== undefined && (account.provider === 'claude' || account.ownDirectory === true);
     const menu: readonly RowAction[] = keyed ? [
         ...(onKeepKey ? [{ id: 'replace-key', label: 'Replace key', icon: 'key-round', acts: [] }] : []),
         { id: 'rename', label: 'Rename', icon: 'pencil', acts: [] },

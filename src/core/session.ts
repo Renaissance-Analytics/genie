@@ -29,7 +29,7 @@ import { randomUUID } from 'node:crypto';
 import { SLEEPING_AFTER_IDLE_MS } from './agent-status.js';
 import { redockReorientation } from './redock.js';
 import { guardReportOf, NO_TOOL_RAN, TOOL_MAY_HAVE_RUN, type DriverStartFailure, type DroppedMarketplace, type GuardReport, type PluginProblem } from './plugin-guard.js';
-import { claudeStartFailure, cliDoesNotRun, cliNotInstalled, LAUNCH_FAILED, PREPARATION_FAILED, QUIT_AT_START, refusedStart, shownLine, startProblemWords, startUnexplained, withoutConfigText, type InstallableCli, type StartFailure } from './claude-start-failure.js';
+import { claudeStartFailure, cliDoesNotRun, cliNotInstalled, endedOverPlugin, LAUNCH_FAILED, PREPARATION_FAILED, QUIT_AT_START, refusedStart, shownLine, startProblemWords, startUnexplained, withoutConfigText, type InstallableCli, type StartFailure } from './claude-start-failure.js';
 import { explainProviderStop, providerStopNote, type ProviderStopState } from './provider-stops.js';
 import { tooLongOf, tooLongWords, type ShellLines, type ShellLinesGate } from './shell-lines.js';
 
@@ -370,10 +370,10 @@ const FAILED_RUN_STDERR = 12;
 const FAILED_RUN_MAX = 3000;
 
 /** The one ledger line a failed run leaves: what failed, how the process ended, and the provider's last words. */
-export function failedRunText(failure: string, code: number | null, signal: string | null, stderr: readonly string[]): string {
+export function failedRunText(failure: string, code: number | null, signal: string | null, stderr: readonly string[], checkSilent = false): string {
     const exit = signal ? `ended by ${signal}` : code === null ? 'exit unknown' : `exit code ${code}`;
     const tail = stderr.slice(-FAILED_RUN_STDERR).join('\n');
-    const text = `The run failed: ${failure} (${exit}).${tail ? `\nLast lines the provider wrote:\n${tail}` : ''}`;
+    const text = `The run failed: ${failure} (${exit}).${checkSilent ? ' Genie checked whether its program runs at all, and that check gave no answer in time.' : ''}${tail ? `\nLast lines the provider wrote:\n${tail}` : ''}`;
     return text.length > FAILED_RUN_MAX ? `${text.slice(0, FAILED_RUN_MAX - 1)}…` : text;
 }
 
@@ -431,6 +431,13 @@ export interface OverloadedPrompt {
     readonly text: string;
     readonly by: string | null;
     readonly sent: { content: readonly PromptBlock[]; attachments: readonly string[] } | null;
+}
+
+/** How long after its grace a driver may take to say that its stop is over. Then Genie ends the programs itself, so a stop always ends (Tynn #1771). */
+export const STOP_ANSWER_MS = 2_000;
+async function answeredWithin<T>(answer: Promise<T> | T, ms: number): Promise<T | undefined> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try { return await Promise.race([answer, new Promise<undefined>((late) => { timer = setTimeout(() => { late(undefined); }, ms); })]); } finally { clearTimeout(timer); }
 }
 
 /**
@@ -620,6 +627,12 @@ export interface AgentSessionOptions {
     onOverloadExited?: (failed: OverloadedPrompt) => void;
     /** The driver's guard against plugins is not in force on this run (Tynn #1192; plugin-guard.ts): why the session is to end, or `null` when it goes on. */
     onGuardMissing?: (unprotected: readonly string[]) => string | null;
+    /** The provider, and the conversation it was started on: whose file says whether a message that is sent again is in it already. */
+    givenTo?: () => { readonly provider: string; readonly chat: string | null };
+    /** That guard ended this run over a plugin. `true`: Genie starts it again itself, with that one or without it (Tynn #1541; `onStartAgain`). */
+    onPluginEnded?: (plugin: NonNullable<PluginProblem['plugin']>) => boolean;
+    /** `cut`: a turn was running, and a tool may have run in it. */
+    onStartAgain?: (cut: boolean) => void;
 }
 
 export class AgentSession {
@@ -751,6 +764,8 @@ export class AgentSession {
     #failure: string | null = null;
     /** Claude Code did not get through its start: why, its own last lines, how it ended (Tynn #1218). `null` = it did. */
     #startFailure: StartFailure | null = null;
+    /** Ended over a plugin, and Genie starts it again. `cut`: whether a tool may have run in its turn; `null` until that turn's end says it. */
+    #startsAgain: { cut: boolean | null } | null = null;
     /** What the start itself said, under the card that its CLI does not run (Tynn #1525). */
     #asItSaid: { readonly card: StartFailure | null; readonly failure: string | null } = { card: null, failure: null };
     /** A check made after this start found that its CLI does not run. */
@@ -759,6 +774,8 @@ export class AgentSession {
     #failureNote: string | null = null;
     /** Waiting for that reason: cancels the wait. */
     #startReasonCancel: (() => void) | null = null;
+    /** The stream's line of a failed run whose reason may still come: written with it, so that the stream and the card say the same (Tynn #1530). */
+    #failureLine: ((checkSilent: boolean) => void) | null = null;
     /** How the provider process ended, as node reported it. `null` until it exits. */
     #exit: { code: number | null; signal: NodeJS.Signals | null } | null = null;
     /** When the parked approval was parked, by Genie's clock — the pill's `waiting on you 0:42`. `null` when nothing is parked. */
@@ -1246,6 +1263,7 @@ export class AgentSession {
      * Never rejects: a failed write is counted (`unpersistedEvents`), not thrown, which is what the chain already does.
      */
     async settled(): Promise<void> {
+        this.writeFailure();
         await this.#written();
         if (this.#unsaved.waiting) await this.#unsaved.flush();
     }
@@ -1332,7 +1350,14 @@ export class AgentSession {
     /** Its CLI is being checked, which may say why it did not start: what an alert says waits for that, START_REASON_MS at most. */
     cliBeingChecked(): void {
         this.#stopStartReasonWait();
-        this.#startReasonCancel = this.#later(START_REASON_MS, () => { this.#startReasonCancel = null; this.#changed(); });
+        this.#startReasonCancel = this.#later(START_REASON_MS, () => { this.#startReasonCancel = null; this.writeFailure(true); this.#changed(); });
+    }
+
+    /** Writes the line of a failed run that waited for its reason, with what is known now. `checkSilent`: the check of its CLI did not answer in time. */
+    writeFailure(checkSilent = false): void {
+        const write = this.#failureLine;
+        this.#failureLine = null;
+        write?.(checkSilent);
     }
 
     /**
@@ -1348,10 +1373,11 @@ export class AgentSession {
             if (now) this.#cliSeenBroken = true;
             this.#startFailure = cliDoesNotRun(tool, problem);
             this.#failure = this.#startFailure.words;
+            this.writeFailure();
             this.#changed();
             return;
         }
-        if (this.#startFailure?.broken === undefined) { if (waited) this.#changed(); return; }
+        if (this.#startFailure?.broken === undefined) { this.writeFailure(); if (waited) this.#changed(); return; }
         // It did not run after this start and does now: that was it, and it is put right.
         if (this.#cliSeenBroken) { this.#nothingWrong(); return; }
         this.#startFailure = this.#asItSaid.card;
@@ -1729,9 +1755,9 @@ export class AgentSession {
         return ids.length > 0;
     }
 
-    discardPrompt(id: string): void {
+    discardPrompt(id: string, status: 'discarded' | 'withdrawn' = 'discarded'): void {
         this.#afterTurn = this.#afterTurn.filter((p) => p.id !== id);
-        void this.#emitRow({ kind: 'prompt_delivery', id, status: 'discarded' });
+        void this.#emitRow({ kind: 'prompt_delivery', id, status });
         this.#changed();
     }
 
@@ -1774,26 +1800,43 @@ export class AgentSession {
      */
     #endedByGuard(outcome: TurnOutcomeLike): TurnOutcomeLike {
         const { failure: _failure, ...rest } = outcome, report = guardReportOf(outcome.pluginGuard, false), refused = refusedStart(outcome.startFailure, outcome.raw ?? '');
-        this.#startFailure ??= refused;
+        this.#startFailure ??= refused ?? endedOverPlugin(report);
         const known = this.#guardEnded || outcome.startFailure !== undefined ? this.#failure : null;
         const words = known ?? refused?.words ?? (report?.kind === 'ended' ? report.words : null);
         this.#guardEnded = true;
-        if (outcome.unsolicited !== true) this.#settleGiven((outcome.startFailure ?? outcome.pluginGuard)?.noToolRan === true);
+        if (outcome.unsolicited !== true) {
+            const none = (outcome.startFailure ?? outcome.pluginGuard)?.noToolRan === true;
+            // It goes to the next start by itself, and what waits behind it too: kept for that, and not the person's to send (Tynn #1541).
+            if (none) this.#carryQueue = true;
+            this.#settleGiven(none);
+        }
         return { ...rest, stopReason: null, isError: true, raw: words ?? (outcome.startFailure === undefined ? null : outcome.raw) };
     }
 
+    /** One that is started again at once: what it was given, and what waits, goes to that start, and nothing is said of it here (Tynn #1541). */
+    #againFor(outcome: TurnOutcomeLike): boolean {
+        if (this.#startsAgain === null) return false;
+        this.#carryQueue = true;
+        // Where a tool may have run, what it was given is looked up in the conversation when the run is stopped (`noteUnread`).
+        this.#startsAgain.cut ??= outcome.pluginGuard?.noToolRan !== true;
+        if (outcome.unsolicited !== true && !this.#startsAgain.cut) this.#settleGiven(true, true);
+        return true;
+    }
+
     /** `none`: the driver says that no tool ran for what the agent was given. */
-    #settleGiven(none: boolean): void {
+    #settleGiven(none: boolean, quiet = false): void {
         const given = this.#given;
         if (given === null) return;
         // Decided here, so not looked up when the run ends (`noteUnread`). The message that is in the chat is not delivered after all.
         if (none) {
-            for (const p of [given, ...this.#queued.splice(0).map((q) => q.handed)]) if (!p.retold) void this.#emitRow({ kind: 'prompt_delivery', id: p.id, status: this.#carryQueue ? 'carried' : 'undelivered', ...toSendAgain(p) });
-            this.#handed.leave(false);
+            // It goes to the next run, unless the provider had written it in the conversation before it ended (`SessionHost.#settleUnread`).
+            const to = this.#options.givenTo?.(), left = new Map(this.#handed.leave(false).map(({ prompt, since, nth }) => [prompt.id, { since, nth }]));
+            for (const p of [given, ...this.#queued.splice(0).map((q) => q.handed)]) if (!p.retold) void this.#emitRow({ kind: 'prompt_delivery', id: p.id, status: this.#carryQueue ? 'carried' : 'undelivered',
+                ...(to && left.has(p.id) ? { given: { provider: to.provider, chat: this.cliSessionId ?? to.chat, ...left.get(p.id)! } } : {}), ...toSendAgain(p) });
         } else this.#handed.openingRead();
         // A Genie notice is not kept: its sender tells it again.
         if (!none) this.notice(TOOL_MAY_HAVE_RUN, { chat: true });
-        else if (!given.retold) this.notice(NO_TOOL_RAN);
+        else if (!given.retold && !quiet) this.notice(NO_TOOL_RAN);
         this.#given = null;
     }
 
@@ -1930,6 +1973,12 @@ export class AgentSession {
                     const guard = report === null ? null : report.kind === 'ended' ? report.words : this.#options.onGuardMissing?.(report.unprotected) ?? null;
                     if (report !== null && guard === null) return;
                     if (guard !== null) this.#guardEnded = true;
+                    const over = refused === null ? endedOverPlugin(report) : null;
+                    if (over !== null && this.#failure === null && detail?.pluginGuard?.plugin && this.#options.onPluginEnded?.(detail.pluginGuard.plugin) === true) {
+                        this.#startsAgain = { cut: null };
+                        if (detail.recoverable) this.#driver?.kill();
+                        return;
+                    }
                     /*
                      * ONE thing lost, the session going on (prism-acp >= 0.13 says so: a frame it could not read, a
                      * temporary file it could not remove). A warning row in the stream, the state untouched. Taking it as
@@ -1961,7 +2010,7 @@ export class AgentSession {
                         const told = missing === null ? this.#options.problemWords?.(problem) ?? null : cliNotInstalled(missing);
                         // Why the guard or the driver itself ended the start comes before what the words alone say (Tynn #1192).
                         const known = guard ?? refused?.words ?? null;
-                        this.#startFailure = refused ?? (told === null || typeof told === 'string' || 'note' in told ? null : told);
+                        this.#startFailure = refused ?? over ?? (told === null || typeof told === 'string' || 'note' in told ? null : told);
                         this.#failureNote = known === null && told !== null && typeof told !== 'string' && 'note' in told ? told.note : null;
                         this.#failure = known ?? (typeof told === 'string' ? told : told?.words) ?? startProblemWords(problem);
                         this.#failedAt = this.#now();
@@ -2011,6 +2060,7 @@ export class AgentSession {
                     }),
                 onTurnEnd: (outcome) => {
                     if (this.#ended) { this.#straggler(); return; }
+                    if (this.#againFor(outcome)) return;
                     const ended = outcome.pluginGuard === undefined && !outcome.startFailure && !this.#guardEnded ? outcome : this.#endedByGuard(outcome);
                     if (outcome.unsolicited !== true && outcome.foldedInto === undefined) this.#given = null;
                     this.#onDriverTurnEnd(ended);
@@ -2018,8 +2068,11 @@ export class AgentSession {
                 onStopVerdict: (verdict) => { this.#nativeVerdict = nativeVerdictOf(verdict); },
                 onExit: (code, signal) => {
                     this.#clearCancelWait();
+                    // Between two turns there is nothing a tool can have run for.
+                    const again = this.#startsAgain !== null && !this.#ended, cut = again && (this.#startsAgain!.cut ?? this.#given !== null);
+                    if (again) this.#carryQueue = true;
                     this.#leaveQueuedAsDrafts();
-                    if (this.#guardEnded) this.#settleGiven(false);
+                    if (this.#guardEnded && !cut) this.#settleGiven(again, again);
                     this.#given = null;
                     // A retry waiting out an overload has nobody to send to now — unless it resends a failed prompt and the
                     // host reloads the conversation for it (Tynn #1060). A run Genie stopped is never brought back.
@@ -2088,10 +2141,12 @@ export class AgentSession {
                      * provider explains itself), capped so a chatty one cannot flood the thread. A clean exit writes
                      * nothing (test/session.test.ts holds both).
                      */
-                    if (this.#failure) void this.#emitRow({ kind: 'notice', level: 'error', message: failedRunText(this.#failure, code, signal, this.#stderr) });
+                    if (this.#failure) this.#failureLine = (checkSilent) => { if (this.#failure) void this.#emitRow({ kind: 'notice', level: 'error', message: failedRunText(this.#failure, code, signal, this.#stderr, checkSilent) }); };
+                    if (!this.startReasonComing) this.writeFailure();
                     const waiters = this.#exitWaiters;
                     this.#exitWaiters = [];
                     for (const w of waiters) w();
+                    if (again) this.#options.onStartAgain?.(cut);
 
                     /*
                      * And TELL somebody. This notified nobody, so a provider dying left its
@@ -2513,7 +2568,7 @@ export class AgentSession {
             // PRISM-ACP 0.21.1 OWNS THE TREE: its stop closes stdin, waits the grace, ends the supervised tree (a Job Object
             // on Windows) and reports. Genie's reading then verifies it as before — and reaps anything it still finds.
             const stopDriver = driver.stop.bind(driver);
-            const ended = (earlyOffLoop ?? Promise.resolve(earlyOnLoop())).then(() => stopDriver({ graceMs }));
+            const ended = (earlyOffLoop ?? Promise.resolve(earlyOnLoop())).then(() => answeredWithin(stopDriver({ graceMs }), graceMs + STOP_ANSWER_MS));
             // The supervisor counted the tree itself and nothing is left: Genie's own sweep has nothing to add. Anything less
             // (a count nobody observed, survivors, a failed stop) gets the sweep (Tynn #575).
             this.#stopping = ended.catch(() => undefined).then((returned): Promise<StopVerdict> | StopVerdict => {

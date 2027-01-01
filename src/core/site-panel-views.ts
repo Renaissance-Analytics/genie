@@ -16,12 +16,15 @@ export interface Bounds {
     readonly y: number;
     readonly width: number;
     readonly height: number;
+    /** What of it can be seen: the rest is cut off (Tynn #1648). Not given: all of it. */
+    readonly seen?: Omit<Bounds, 'seen'>;
 }
 
 export interface PanelViewPort {
     load(url: string): void;
     reload(): void;
-    setBounds(bounds: Bounds): void;
+    /** Where the page is, and what of it can be seen, in whole pixels. */
+    setBounds(bounds: Required<Bounds>): void;
     setVisible(visible: boolean): void;
     destroy(): void;
 }
@@ -32,9 +35,21 @@ export interface SitePanelPorts {
     readonly createView: (panelKey: string) => PanelViewPort;
 }
 
+/** In whole pixels, by its edges: two that meet still do. */
+function whole(b: Omit<Bounds, 'seen'>): Omit<Bounds, 'seen'> {
+    const x = Math.round(b.x), y = Math.round(b.y);
+    return { x, y, width: Math.max(0, Math.round(b.x + b.width) - x), height: Math.max(0, Math.round(b.y + b.height) - y) };
+}
+
+/** What two areas share: with no width or no height, nothing. */
+export function shared(a: Omit<Bounds, 'seen'>, b: Omit<Bounds, 'seen'>): Omit<Bounds, 'seen'> {
+    const x = Math.max(a.x, b.x), y = Math.max(a.y, b.y);
+    return { x, y, width: Math.max(0, Math.min(a.x + a.width, b.x + b.width) - x), height: Math.max(0, Math.min(a.y + a.height, b.y + b.height) - y) };
+}
+
 export class SitePanelViews {
     readonly #ports: SitePanelPorts;
-    readonly #panels = new Map<string, { view: PanelViewPort; url: string }>();
+    readonly #panels = new Map<string, { view: PanelViewPort; url: string; shown: boolean }>();
 
     constructor(ports: SitePanelPorts) {
         this.#ports = ports;
@@ -50,26 +65,34 @@ export class SitePanelViews {
         const url = `https://${new URL(nav.url).hostname}/`;
         let panel = this.#panels.get(panelKey);
         if (!panel) {
-            panel = { view: this.#ports.createView(panelKey), url: '' };
+            panel = { view: this.#ports.createView(panelKey), url: '', shown: false };
             this.#panels.set(panelKey, panel);
         }
         if (panel.url !== url) {
             panel.url = url;
             panel.view.load(url);
         }
-        const box = { x: Math.max(0, Math.round(bounds.x)), y: Math.max(0, Math.round(bounds.y)), width: Math.max(0, Math.round(bounds.width)), height: Math.max(0, Math.round(bounds.height)) };
-        if (box.width === 0 || box.height === 0) {
-            panel.view.setVisible(false);
-            return { ok: true };
-        }
-        panel.view.setBounds(box);
-        panel.view.setVisible(true);
+        panel.shown = true;
+        this.move(panelKey, bounds);
         return { ok: true };
+    }
+
+    /** Its box moved: a page that is shown goes along, and is hidden while nothing of the box can be seen. */
+    move(panelKey: string, bounds: Bounds): void {
+        const panel = this.#panels.get(panelKey);
+        if (!panel?.shown) return;
+        const box = whole(bounds), seen = shared(box, whole(bounds.seen ?? bounds));
+        const any = seen.width > 0 && seen.height > 0;
+        if (any) panel.view.setBounds({ ...box, seen });
+        panel.view.setVisible(any);
     }
 
     /** Off screen: hidden, its page kept. */
     hide(panelKey: string): void {
-        this.#panels.get(panelKey)?.view.setVisible(false);
+        const panel = this.#panels.get(panelKey);
+        if (!panel) return;
+        panel.shown = false;
+        panel.view.setVisible(false);
     }
 
     reload(panelKey: string): void {

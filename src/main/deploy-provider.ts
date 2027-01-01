@@ -29,7 +29,7 @@ export interface HttpAnswer { readonly status: number; readonly headers: Readonl
 
 /**
  * One account, for one call. `http` adds the sign-in itself (a bearer token, SigV4, an Azure token), sends only to the hosts the adapter
- * names in `hosts`, over https, and follows no redirect. So an adapter never holds a token, and none can end up in an error. When there is
+ * names in `hosts`, over https, and follows no redirect. So an adapter sees no sign-in but in a way's `open`. When there is
  * no answer to give, `http` throws a `ProviderProblem`: an adapter lets it through, and the host makes the reply of it.
  */
 export interface ProviderSession {
@@ -37,6 +37,10 @@ export interface ProviderSession {
     http(request: HttpRequest): Promise<HttpAnswer>;
     /** The host's digest of an env var's value, as in `TargetSpec.env[].mark`: for a provider that answers with the values themselves. */
     mark(name: string, value: string): string;
+    /** What `OpenSignIn.granted` said, for a provider that says it nowhere else. Null: not known. */
+    granted(): Promise<readonly string[] | null>;
+    /** A log file at an address that the provider gave in an answer, at a host it does not publish. No sign-in and nothing of Genie goes along. Null: it could not be read. */
+    logFile(address: string): Promise<{ readonly text: string; readonly cut: boolean } | null>;
     readonly signal: AbortSignal;
     now(): number;
 }
@@ -81,16 +85,32 @@ export class ProviderProblem extends Error {
  */
 /** A program that ran to its end. `ok` says only that it ran: `exit` other than 0 is its refusal, and `errors` is where it says why. */
 export interface Ran { readonly text: string; readonly errors: string; readonly exit: number }
-/** `run`, `input`: its standard input. What is secret goes there, never into the arguments, which every program can see. */
-export interface SignInPorts { http(request: HttpRequest): Promise<HttpAnswer>; run(args: readonly string[], input?: string): Promise<Reply<Ran>>; now(): number }
-export interface OpenSignIn { readonly kept: string | null; readonly until: number | null; /** The headers that sign this one request. */ sign(request: HttpRequest): Promise<Readonly<Record<string, string>>> }
+export interface SignInPorts { http(request: HttpRequest): Promise<HttpAnswer>; /** `input`: its standard input. What is secret goes there, never into the arguments, which every program can see. */ run(args: readonly string[], input?: string): Promise<Reply<Ran>>; now(): number }
+export interface OpenSignIn { readonly kept: string | null; readonly until: number | null; /** The scopes the provider named when it gave this sign-in; null or left out: it named none. */ readonly granted?: readonly string[] | null; /** The headers that sign this one request. */ sign(request: HttpRequest): Promise<Readonly<Record<string, string>>>; /** For a provider's own program that sends a request with its own sign-in, which Genie never sees: it goes out this way, after the same checks. */ send?(request: HttpRequest, ports: Pick<SignInPorts, 'run'>): Promise<Reply<{ readonly answer: HttpAnswer }>> }
+
+/**
+ * ONE SIGN-IN ON THE PROVIDER'S PAGE, IN THE PERSON'S BROWSER. The host makes all of it anew each time and catches the answer: the browser is
+ * where the person sits, which may be another computer than the host's, and an adapter is not to know. `ask` opens the page (https, and only
+ * at `pageHost`) and gives the code of the one answer with this `state`; it ends when the person stops it, and after a time.
+ */
+export interface BrowserSignIn {
+    /** An address on 127.0.0.1 at a port of its own. */
+    readonly redirectUri: string;
+    readonly state: string;
+    /** PKCE, S256. */
+    readonly challenge: string;
+    readonly verifier: string;
+    ask(pageUrl: string): Promise<Reply<{ readonly code: string }>>;
+}
+/** `http`: as in `open`, held to the adapter's hosts and without a sign-in. */
+export interface BrowserPorts extends Pick<SignInPorts, 'http' | 'now'> { readonly page: BrowserSignIn; readonly signal: AbortSignal }
 
 /** Pure: it is told the folder, and touches nothing. */
 export type ProgramPlace = (folder: string) => { readonly env: Readonly<Record<string, string>>; readonly args: readonly string[] };
 
 /** A way an account can be connected. `allows`: one plain sentence, shown before the person picks it. */
 export type ConnectWay = { readonly allows: string; open(kept: string | null, ports: SignInPorts): Promise<Reply<OpenSignIn>> } & (
-    | { readonly how: 'browser'; readonly registerUrl: string | null; readonly scopes: readonly string[] }
+    | { readonly how: 'browser'; readonly registerUrl: string | null; readonly scopes: readonly string[]; /** The one host of the provider's sign-in page. Name it in `hosts` only when Genie itself must call it too; `sign` gives the sign-in to the API's host alone. */ readonly pageHost: string; /** Registers when the provider asks for it, asks the person, and changes the code for what is kept. */ signIn(ports: BrowserPorts): Promise<Reply<{ readonly kept: string }>>; /** The person disconnects: the access is ended at the provider too. `pageUrl`: where the person can do it when this fails. */ readonly end?: { readonly pageUrl: string; now(kept: string, ports: Pick<SignInPorts, 'http' | 'now'>): Promise<Reply<object>> } }
     | { readonly how: 'tool'; readonly tool: string; readonly login: readonly string[]; /** Where the program has a setting of its own for its folder: the variables, and the arguments that stand first. */ readonly place?: ProgramPlace }
     | { readonly how: 'key'; readonly pageUrl: string; readonly scopes: readonly string[] });
 
@@ -134,7 +154,8 @@ export interface WantedResource { readonly kind: ResourceKind; readonly name: st
 export interface TargetSpec {
     readonly name: string;
     readonly environment: string;
-    readonly repo: { readonly url: string; readonly branch: string; readonly folder: string | null };
+    /** `commit`: the newest of the branch, in full length, read by the host for this plan; null: it could not be read. Never the asker's word. */
+    readonly repo: { readonly url: string; readonly branch: string; readonly folder: string | null; readonly commit?: string | null };
     readonly kind: 'web' | 'worker' | 'static';
     readonly build: string | null;
     readonly start: string | null;
@@ -145,16 +166,16 @@ export interface TargetSpec {
     readonly env: readonly { readonly name: string; readonly mark: string; readonly secret: boolean }[];
 }
 
-export type Wish =
+export type Want =
     | { readonly kind: 'be'; readonly spec: TargetSpec }
     | { readonly kind: 'deploy'; readonly commit: string }
     | { readonly kind: 'go-back'; readonly deployId: string }
     | { readonly kind: 'destroy'; readonly refs: readonly ProviderRef[] };
 
 /** `with`: exactly what `apply` sends, without secret values. It is part of the hash: what the person approved is what is sent. */
-export interface ProviderStep extends PlanStep { readonly with: Json; /** What goes with it when it is destroyed, in plain words. */ readonly loses?: string; /** What else it brings about there ("It stops deploying by itself"), shown before the approval. */ readonly alsoMeans?: readonly string[]; readonly price: StepPrice }
+export interface ProviderStep extends PlanStep { readonly with: Json; /** The variables whose values `apply` asks for with `secret`. All of them must be there before the first step of the plan is sent. Left out counts as every variable of the plan; one that is not named here is not given. */ readonly asks?: readonly string[]; /** What goes with it when it is destroyed, in plain words. */ readonly loses?: string; /** What else it brings about there ("It stops deploying by itself"), shown before the approval. */ readonly alsoMeans?: readonly string[]; readonly price: StepPrice }
 /** What only the person can do, at the provider's page. The plan cannot be approved before it is done, and reading again says so. */
-export interface PersonFirst { readonly what: string; readonly pageUrl: string }
+export interface PersonFirst { readonly what: string; readonly pageUrl: string | null }
 export interface PlanReading { readonly steps: readonly ProviderStep[]; /** What the provider's own trial run said, for the person. */ readonly trial: string | null; readonly first: readonly PersonFirst[] }
 
 /* ---------- doing it ---------- */
@@ -162,6 +183,12 @@ export interface PlanReading { readonly steps: readonly ProviderStep[]; /** What
 export interface ApplyPorts {
     /** The value of an env var of this plan, for the one request that sends it. Never kept, never logged, never in a reason. */
     secret(name: string): Promise<string>;
+    /**
+     * The newest commit of a branch at the repository itself, read now, in full length. For a provider that takes no commit: a step
+     * that builds the branch, be it a deploy or the making of a service, has `with.repo: { url, branch }`, and the host sends no change of such a step before this was asked and gave the approved
+     * `with.commit`. Never `sign-in-again`: that is the cloud account's.
+     */
+    newestCommit(repo: { readonly url: string; readonly branch: string }): Promise<Reply<{ readonly commit: string }>>;
     /** The same for every try of the same step: sent where the provider takes such a key. */
     readonly operationKey: string;
     /** What earlier steps of this plan made, by their place. */
@@ -206,6 +233,8 @@ export interface ProviderAdapter {
      */
     readonly hook?: { readonly field: string; readonly commitIn: string };
     readonly can: ProviderCan;
+    /** One plain sentence where variables are typed, when the provider keeps them otherwise than a person would think, as when it does not hide them. */
+    readonly variables?: string;
     /** The least time between two readings of the costs, as the provider's own refresh and price ask for, and what one reading costs. */
     readonly costsEvery: { readonly ms: number; readonly price: Money | null };
 
@@ -213,7 +242,7 @@ export interface ProviderAdapter {
     probeScopes(s: ProviderSession): Promise<Reply<{ readonly scopes: ScopeReading }>>;
 
     services(s: ProviderSession): Promise<Reply<{ readonly services: readonly ServiceReading[] }>>;
-    live(s: ProviderSession, service: ProviderRef | null, wish: Wish): Promise<Reply<{ readonly live: LiveState }>>;
+    live(s: ProviderSession, service: ProviderRef | null, want: Want): Promise<Reply<{ readonly live: LiveState }>>;
     deploys(s: ProviderSession, service: ProviderRef): Promise<Reply<{ readonly deploys: readonly DeployReading[] }>>;
     health(s: ProviderSession, service: ProviderRef): Promise<Reply<{ readonly health: HealthReading }>>;
     logs(s: ProviderSession, service: ProviderRef, of: { readonly deployId: string } | 'running', after: string | null): Promise<Reply<{ readonly page: LogPage }>>;
@@ -222,8 +251,8 @@ export interface ProviderAdapter {
     fields(s: ProviderSession, kind: TargetSpec['kind'] | ResourceKind, picked: Readonly<Record<string, string>>): Promise<Reply<{ readonly fields: readonly FieldAsked[] }>>;
     choices(s: ProviderSession, question: ChoiceQuestion): Promise<Reply<{ readonly choices: Choices }>>;
 
-    /** The same wish against the same live state gives the same steps in the same order. An empty list: it is so already. */
-    plan(s: ProviderSession, wish: Wish, live: LiveState): Promise<Reply<{ readonly plan: PlanReading }>>;
+    /** The same want against the same live state gives the same steps in the same order. An empty list: it is so already. */
+    plan(s: ProviderSession, want: Want, live: LiveState): Promise<Reply<{ readonly plan: PlanReading }>>;
     /** One approved step. THE ONLY CALL THAT CHANGES ANYTHING. It does this step and nothing more, and never cleans up. */
     apply(s: ProviderSession, step: ProviderStep, ports: ApplyPorts): Promise<Applied>;
     /** How a begun step stands. A read. */

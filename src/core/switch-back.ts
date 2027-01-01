@@ -232,7 +232,7 @@ export class SwitchBackService {
         this.#tell();
     }
 
-    /** The line beside the Accounts chip. `following`: the agents that have not come along yet. */
+    /** What the Accounts chip and its panel say. `following`: the agents that have not come along yet. */
     view(provider: string, following: readonly Follower[] = []): ActiveOutView | null {
         const said = this.#said.get(provider);
         if (said && this.#p.activeId(provider) === said.id) {

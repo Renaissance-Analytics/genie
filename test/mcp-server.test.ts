@@ -77,11 +77,12 @@ describe('genieMcpServer over the real loopback', () => {
  */
 describe('genieMcpServer — long waits (genie#1360)', () => {
     const call = (id: number) => JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'hold', arguments: {}, _meta: { ...META, progressToken: `p${id}` } } });
-    let aborted: boolean[] = [];
+    let aborted: boolean[] = [], begun = 0;
     let release: () => void = () => {};
     const hold: Registration = {
         definition: new ToolDefinition('hold', 'Waits until released or its call goes away', { type: 'object', properties: {} }),
         handler: (_args: JsonObject, context) => new Promise((resolve) => {
+            begun += 1;
             context.progress?.('holding');
             const done = (text: string) => resolve({ text, isError: false });
             release = () => done('released');
@@ -90,7 +91,7 @@ describe('genieMcpServer — long waits (genie#1360)', () => {
     };
 
     it('a client that drops its connection mid-wait aborts the handler’s signal', async () => {
-        aborted = [];
+        aborted = []; begun = 0;
         server = genieMcpServer({ registrations: [hold], port: 0 });
         const { url, token } = await server.start();
         const client = new AbortController();
@@ -100,6 +101,8 @@ describe('genieMcpServer — long waits (genie#1360)', () => {
         // The stream opened at once, before any result: the client hears something long before 60 s.
         const first = new TextDecoder().decode((await reader.read()).value);
         expect(first).toContain(': open');
+        // The stream opens before the tool begins, and a call whose caller has gone by then is not begun (Tynn #1629).
+        await vi.waitFor(() => expect(begun).toBe(1));
         client.abort();
         const until = Date.now() + 5_000;
         while (aborted.length === 0 && Date.now() < until) await new Promise((r) => setTimeout(r, 20));

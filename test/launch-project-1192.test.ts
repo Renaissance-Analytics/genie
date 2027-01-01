@@ -1,7 +1,8 @@
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { warmLockIdentity } from '@particle-academy/prism-harness';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { agentRecord, mintAgentId, type AgentId, type AgentPermissions, type AgentRecord } from '../src/core/identity.js';
 import type { ProcessInfo, ProcessTree } from '../src/core/process-tree.js';
 import { promptDeliveries } from '../src/core/prompt-delivery.js';
@@ -10,7 +11,7 @@ import { ReminderBook } from '../src/core/inbox-reminders.js';
 import { inboxNotices } from '../src/main/inbox-notices.js';
 import { InboxStore } from '../src/main/inbox-store.js';
 import { wireInboxPush } from '../src/main/inbox-push.js';
-import { CUT_BY_SETTING, CUT_BY_UNTRUST, LOOK_FAILED, MAY_STILL_RUN, NOT_ENDED, notStartedAgain, OUTSIDE_MAY_RUN, STARTING_AGAIN, WORK_STOPPED } from '../src/core/plugin-words.js';
+import { CUT_BY_SETTING, CUT_BY_UNTRUST, fileNotReadWords, LOOK_FAILED, MAY_STILL_RUN, NOT_ENDED, notStartedAgain, OUTSIDE_MAY_RUN, STARTING_AGAIN, WORK_STOPPED } from '../src/core/plugin-words.js';
 import { AgentSession, type DriverEvents } from '../src/core/session.js';
 import { PluginGuardMemory, pluginGuardOption } from '../src/main/plugin-guard-memory.js';
 import { CUT_TURN, type ShellLines } from '../src/core/shell-lines.js';
@@ -27,6 +28,9 @@ import { rmHomeSync } from './helpers/mail.js';
 const tick = (ms = 0): Promise<void> => new Promise((r) => setTimeout(r, ms));
 const noProcessTree: ProcessTree = { snapshot: () => [], killTree: (pids) => ({ killed: pids.length, refused: false }) };
 const roots: string[] = [];
+// As the host does before it takes work (genie-host.ts): on Windows the first write to any chat otherwise waits for a program that reads who this
+// process is, 5 s and more on a busy machine.
+beforeAll(async () => { await warmLockIdentity(); }, 60_000);
 afterAll(() => { for (const d of roots) rmHomeSync(d, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 }); });
 let root = '', ws = '', account = '';
 const THREAD = '11111111-2222-4333-8444-555555555555';
@@ -349,11 +353,11 @@ describe('a Claude agent in a project that brings a plugin', () => {
             }, 40_000);
 
             const at = (where: 'person' | 'project' | 'local') => (where === 'person' ? join(account, 'settings.json') : join(ws, '.claude', where === 'project' ? 'settings.json' : 'settings.local.json'));
-            it.each(['person', 'project', 'local'] as const)('it asks, with a yes to every question, where the settings switch that mode off, or cannot be read (%s)', async (where) => {
-                for (const text of [JSON.stringify(NO_BYPASS), '{ not json']) {
+            it.each(['person', 'project', 'local'] as const)('it asks, with a yes to every question, where the settings switch that mode off, or cannot be read, and then the chat names the file (%s)', async (where) => {
+                for (const [text, says] of [[JSON.stringify(NO_BYPASS), []], ['{ not json', [fileNotReadWords(at(where))]]] as const) {
                     put(at(where), text);
                     await start('all');
-                    expect([runs[0]!.unasked, runs[0]!.launched, runs[0]!.plugins !== undefined, notices()], text).toEqual([false, 'run', true, []]);
+                    expect([runs[0]!.unasked, runs[0]!.launched, runs[0]!.plugins !== undefined, notices()], text).toEqual([false, 'run', true, says]);
                     expect(await runs[0]!.events.onRequestPermission!(call as never)).toEqual({ outcome: 'selected', optionId: 'allow_once' });
                     await again();
                 }
@@ -564,6 +568,7 @@ describe('a Claude agent in a project that brings a plugin', () => {
                 expect(host.start(record, ws)).toEqual({ ok: true });
                 await second(); await host.deliverOwed(record.id);
                 await vi.waitFor(() => { expect(times(1, 'second')).toBe(1); }, slow);
+                await vi.waitFor(() => { expect(times(1, CUT_TURN)).toBe(1); }, slow);
             }, 40_000);
 
             it('no sentence says that nothing is left, and the agent is told that what it did is not undone and to look first', () => {
@@ -630,6 +635,8 @@ describe('a Claude agent in a project that brings a plugin', () => {
                 expect(host.start(record, ws)).toEqual({ ok: true });
                 await second(); await host.deliverOwed(record.id);
                 await vi.waitFor(() => { expect(times(1, 'second')).toBe(1); }, slow);
+                // And that its turn was cut, which Genie did.
+                await vi.waitFor(() => { expect(times(1, CUT_TURN)).toBe(1); }, slow);
                 expect(runs[1]).toMatchObject({ unasked: false, launched: 'block' });
             }, 40_000);
 
@@ -646,11 +653,11 @@ describe('a Claude agent in a project that brings a plugin', () => {
                 await tick(300);
                 expect([runs.length, host.probe(record.id)?.running, host.probe(record.id)?.turnState]).toEqual([2, false, 'failed']);
                 expect([notices().filter((n) => /started this agent again/.test(n)), inChat(STARTING_AGAIN)]).toEqual([[], 1]);
-                // The message is in the chat once, as not delivered: not a second time beside the one that was handed over.
+                // The message is in the chat once, as kept for the next start: not a second time beside the one that was handed over.
                 // It was written while the run before it was up, so it is read from the whole chat (`ledgerFor`), once what that run wrote is in it.
                 const seconds = () => { const rows = host.ledgerFor(record.id), became = promptDeliveries(rows); return rows.flatMap(({ event: e }) => (e.kind === 'message' && e.text === 'second' ? [e.pending ? became.get(e.pending.id) : 'no pending'] : [])); };
                 await vi.waitFor(() => { expect(host.ledgerFor(record.id).filter(({ event: e }) => e.kind === 'message' && e.text === 'first')).toHaveLength(1); }, slow);
-                expect(seconds()).toEqual(['undelivered']);
+                expect(seconds()).toEqual(['carried']);
                 // Updated since: what the card's button and Restart do (`restartAgent`).
                 host.stop(record.id); await host.ended(record.id);
                 expect(host.start(record, ws)).toEqual({ ok: true });
@@ -718,6 +725,31 @@ describe('a Claude agent in a project that brings a plugin', () => {
                 await second();
                 await vi.waitFor(() => { expect(times(1, 'second')).toBe(1); }, slow);
                 expect([times(1, CUT_TURN), host.startHeld(record.id), host.refusals.get(record.id)]).toEqual([when === 'at once' ? 1 : 0, false, undefined]);
+            }, 80_000);
+
+            it('stopped by the person while its old run is still ending: no second start, and what waited is kept as not delivered until their own Start', async () => {
+                let gone = (): void => undefined;
+                const over = new Promise<void>((ok) => { gone = ok; });
+                await quietRestart(() => { const real = host.ended.bind(host); vi.spyOn(host, 'ended').mockImplementationOnce(async (id) => { await over; return real(id); }); });
+                // It is quiet only some 15 seconds after its turn.
+                await vi.waitFor(() => { expect(host.startedIds()).not.toContain(record.id); }, { timeout: 30_000 });
+                expect(host.stop(record.id)).toBe(true);
+                gone(); await tick(400);
+                await vi.waitFor(() => { expect(host.ledgerFor(record.id).flatMap(({ event: e }) => (e.kind === 'prompt_delivery' ? [e.status] : [])).at(-1)).toBe('undelivered'); }, slow);
+                expect(runs).toHaveLength(1);
+                expect(host.start(record, ws)).toEqual({ ok: true });
+                await second(); await host.deliverOwed(record.id);
+                await vi.waitFor(() => { expect(times(1, 'second')).toBe(1); }, slow);
+            }, 80_000);
+
+            it('stopped by the person while its new start waits: it does not start by itself any more', async () => {
+                let hold: string | null = null;
+                bare({ launchHeld: () => hold });
+                await quietRestart(() => { hold = 'It waits.'; });
+                await vi.waitFor(() => { expect(chat()).toContain('It waits.'); }, { timeout: 30_000 });
+                expect(host.stop(record.id)).toBe(true);
+                hold = null; host.launchUnblocked(); await tick(400);
+                expect([runs.length, host.startHeld(record.id)]).toEqual([1, false]);
             }, 80_000);
 
             it('a start that waited and is refused when its time comes is said too', async () => {
@@ -804,9 +836,9 @@ describe('a Claude agent in a project that brings a plugin', () => {
                 expect(runs[0]!.plugins, setting).toMatchObject({ marketplaces: HUB, continueWithoutPolicy: true });
                 await again();
             }
-            put(join(account, 'settings.json'), '{ not json');
+            const broken = put(join(account, 'settings.json'), '{ not json');
             await start('all');
-            expect([runs[0]!.plugins, notices()]).toEqual([{ marketplaces: [], disabled: [], allowed: [], continueWithoutPolicy: true }, []]);
+            expect([runs[0]!.plugins, notices()]).toEqual([{ marketplaces: [], disabled: [], allowed: [], continueWithoutPolicy: true }, [fileNotReadWords(broken)]]);
         });
 
         it('a marketplace of the person’s that the driver left out is said, with why', async () => {
@@ -920,9 +952,14 @@ describe('a Claude agent in a project that brings a plugin', () => {
         };
         const gaveNow = async (text: string) => { host.prompt(record.id, text, 'you'); await vi.waitFor(() => { expect(got(0)).toContain(text); }); };
         const gave = async () => { await start('ask'); await gaveNow('first'); };
-        const byThePerson = async () => {
+        /** How often `first` reaches the run the person starts. It is waited for; and where it is not to come, for a later message, before which it would be. */
+        const byThePerson = async (comes = true) => {
             await restarted();
-            await tick(50); await host.deliverOwed(record.id); await tick(50);
+            await host.deliverOwed(record.id);
+            if (!comes) host.prompt(record.id, 'one after it', 'you');
+            await vi.waitFor(() => { expect(got(1)).toContain(comes ? 'first' : 'one after it'); }, slow);
+            // A second time would come now.
+            await tick(50);
             return got(1).split('first').length - 1;
         };
 
@@ -932,7 +969,7 @@ describe('a Claude agent in a project that brings a plugin', () => {
             [{ code: NOT_EFFECTIVE, reason: 'guard_absent' }, 'did not take the limits'],
             [{ code: NOT_EFFECTIVE, reason: 'skill_shell_not_blocked' }, 'commands in the files of skills'],
             [{ code: 'skill_shell_not_blocked' }, 'commands in the files of skills'],
-            [{ code: 'plugin_not_allowed', plugin: { name: 'odd', path: '/p/odd', source: 'odd@shop' } }, '“odd” (/p/odd, from odd@shop)'],
+            [{ code: 'plugin_not_allowed', plugin: { name: 'odd', path: '/p/odd', source: 'odd@shop' } }, '“odd”, which comes from the marketplace “shop” (/p/odd)'],
             [{ code: 'plugin_not_allowed', plugin: { name: 'odd', path: '/p/odd', source: 'odd@shop' } }, 'own code may have run'],
         ])('the driver ends the session with %o: plain words, no new start by itself; since no tool ran the message is kept, and the chat says that a restart gives it to the agent', async (pluginGuard, words) => {
             await gave();
@@ -947,7 +984,7 @@ describe('a Claude agent in a project that brings a plugin', () => {
             expect(failure()).toContain(words);
             expect(failure()).not.toContain('raw');
             expect(await byThePerson()).toBe(1);
-        });
+        }, 40_000);
 
         const endedUnused = () => {
             const pluginGuard = { code: NOT_EFFECTIVE, reason: 'guard_absent' };
@@ -955,12 +992,12 @@ describe('a Claude agent in a project that brings a plugin', () => {
             runs[0]!.events.onTurnEnd!({ stopReason: null, isError: true, raw: null, pluginGuard: { ...pluginGuard, noToolRan: true } });
             runs[0]!.events.onExit!(1, null);
         };
-        const drafts = () => [...promptDeliveries(host.ledgerFor(record.id))].filter(([, status]) => status === 'undelivered').map(([id]) => id);
+        const keptOnes = () => [...promptDeliveries(host.ledgerFor(record.id))].filter(([, status]) => status === 'carried' || status === 'undelivered').map(([id]) => id);
 
         it.each(['the restart first', 'Send first'])('a kept message reaches the agent once, also when the person presses Send on it while the restart delivers it (%s)', async (which) => {
             await gave(); endedUnused();
-            await vi.waitFor(() => { expect(drafts()).toHaveLength(1); });
-            const id = drafts()[0]!;
+            await vi.waitFor(() => { expect(keptOnes()).toHaveLength(1); });
+            const id = keptOnes()[0]!;
             // While the agent does not run, Send gives it to nobody.
             expect(await host.resolvePrompt(record.id, id, 'send')).toMatchObject({ ok: false });
             await restarted();
@@ -978,7 +1015,7 @@ describe('a Claude agent in a project that brings a plugin', () => {
             await vi.waitFor(() => { expect(got(0)).toContain('you have mail'); });
             endedUnused();
             await tick(100);
-            expect([said(KEPT), said(UNSURE), drafts()]).toEqual([0, 0, []]);
+            expect([said(KEPT), said(UNSURE), keptOnes()]).toEqual([0, 0, []]);
             expect(failure()).toContain('did not take the limits');
         });
 
@@ -992,8 +1029,8 @@ describe('a Claude agent in a project that brings a plugin', () => {
             await tick(100);
             expect([said(KEPT), said(UNSURE)]).toEqual([0, 1]);
             expect(failure()).toContain('“odd”');
-            expect(await byThePerson()).toBe(0);
-        });
+            expect(await byThePerson(false)).toBe(0);
+        }, 40_000);
 
         it.each([{ code: 'something_new' }, { code: NOT_EFFECTIVE, reason: 'something_new' }, { code: NOT_EFFECTIVE }, {}])('a report Genie does not know, %o, ends the session, also when the driver goes on', async (pluginGuard) => {
             await start('ask');
@@ -1017,11 +1054,11 @@ describe('a Claude agent in a project that brings a plugin', () => {
             record = { ...agentRecord({ id: mintAgentId(), workspaceId: 'w', provider: 'claude', name: 'moic' }), permissions: 'ask', threadId: THREAD };
             expect(host.start(record, ws)).toEqual({ ok: true });
             host.prompt(record.id, 'first', 'you');
-            await vi.waitFor(() => { expect(drafts()).toHaveLength(1); });
+            await vi.waitFor(() => { expect(keptOnes()).toHaveLength(1); });
             expect([got(0), said(KEPT), said(UNSURE)]).toEqual(['[]', 0, 0]);
             refuse = null;
             expect(await byThePerson()).toBe(1);
-        });
+        }, 40_000);
 
         describe('an administrator’s settings on commands in the files of skills', () => {
             const AT = '/etc/claude-code/managed-settings.json', LET = 'commands in the files of skills', UNREAD = 'could not read';
@@ -1068,7 +1105,7 @@ describe('a Claude agent in a project that brings a plugin', () => {
                 await tick(300);
                 expect([runs.length, got(0).includes('second'), said(UNSURE), said(KEPT)]).toEqual([1, false, 1, 0]);
                 // The chat says so at once, not only when the next run reads what is owed.
-                expect(drafts()).toHaveLength(1);
+                expect(keptOnes()).toHaveLength(1);
                 // Once it is gone, a restart gives the agent what was kept, and not what it had.
                 shell = null; dying = () => {};
                 await restarted();
@@ -1149,7 +1186,7 @@ describe('a Claude agent in a project that brings a plugin', () => {
                 await tick(50);
                 for (const say of TOLD[how]!) say(of('initialize_timeout'));
                 runs[0]!.events.onExit!(1, null);
-                await vi.waitFor(() => { expect(drafts()).toHaveLength(2); });
+                await vi.waitFor(() => { expect(keptOnes()).toHaveLength(2); });
                 await tick(200);
                 expect(failure()).toContain(SLOW);
                 expect(JSON.stringify([failure(), host.ledgerFor(record.id)])).not.toContain('raw words');
@@ -1161,7 +1198,7 @@ describe('a Claude agent in a project that brings a plugin', () => {
                 expect(got(1).indexOf('first')).toBeLessThan(got(1).indexOf('second'));
                 expect(runs[1]).toMatchObject({ without: false, plugins: { marketplaces: HUB } });
                 expect(() => readFileSync(book())).toThrow();
-            });
+            }, 40_000);
 
             it.each(['ask', 'all'] as const)('its program could not be started, under "%s": what the agent was given is kept, and the words of the driver are the reason until Genie knows a better one', async (setting) => {
                 // Genie knows a better one where no Claude Code is installed, so this does not depend on the machine it runs on.
@@ -1173,7 +1210,7 @@ describe('a Claude agent in a project that brings a plugin', () => {
                 runs[0]!.events.onProtocolError!('failed to spawn: spawn EACCES', { recoverable: false, startFailure: never });
                 runs[0]!.events.onTurnEnd!({ stopReason: null, isError: true, raw: 'Claude exited before prompt completion', startFailure: never });
                 runs[0]!.events.onExit!(null, null);
-                await vi.waitFor(() => { expect(drafts()).toHaveLength(1); });
+                await vi.waitFor(() => { expect(keptOnes()).toHaveLength(1); });
                 expect(failure()).toBe('failed to spawn: spawn EACCES');
                 vi.unstubAllEnvs();
                 expect([said(KEPT), said(UNSURE), runs.length]).toEqual([1, 0, 1]);
@@ -1187,7 +1224,7 @@ describe('a Claude agent in a project that brings a plugin', () => {
                 runs[0]!.events.onProtocolError!(QUIT, { recoverable: false, startFailure: of('initialize_failed') });
                 runs[0]!.events.onTurnEnd!({ stopReason: 'refusal', isError: true, raw: QUIT, startFailure: of('initialize_failed') });
                 runs[0]!.events.onExit!(1, null);
-                await vi.waitFor(() => { expect(drafts()).toHaveLength(1); });
+                await vi.waitFor(() => { expect(keptOnes()).toHaveLength(1); });
                 expect(card()).toMatchObject({ cause: 'unknown', said: ['Error: Invalid MCP configuration:'], ended: 'exit code 1' });
                 expect(said(KEPT)).toBe(1);
             });

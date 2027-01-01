@@ -35,7 +35,7 @@ describe('the person who opened a link', () => {
     it('it stands under Shared with you with its end date, and one click opens it again', async () => {
         const open = vi.fn();
         await draw({ accessUntil: END }, open);
-        expect(words('[data-tynn-workstations="shared"] [data-tynn-workstation-row="ws_link"]')).toMatch(/Studio desk.*until 31 Dec/);
+        expect(words('[data-tynn-workstations="shared"] [data-tynn-workstation-row="ws_link"]')).toMatch(/Studio desk.*until Dec 31(?!,)/);
         await act(async () => { document.querySelector<HTMLElement>('[data-tynn-workstation-row="ws_link"] [data-action="open-workstation"]')!.click(); });
         expect(open).toHaveBeenCalledOnce();
         await draw({ accessUntil: null });
@@ -97,7 +97,7 @@ describe('the person who gave it', () => {
         const minted = { ...made!, url: 'https://tynn.example/invites/accept/tok' };
         await act(async () => { root.render(<ShareWorkspaceModal workspaceName="Shop front" links={[]} minted={minted} problem={null} busy={false} onMint={() => {}} onRevoke={async () => ({ ok: true })} onClose={() => {}} />); });
         expect(document.body.textContent).toContain('Your share link');
-        expect(words('[data-share-minted]')).toMatch(/invites\/accept\/tok.*Opens Shop front on this machine, only to look\. It ends on 31 Dec\..*shown this once/);
+        expect(words('[data-share-minted]')).toMatch(/invites\/accept\/tok.*Opens Shop front on this machine, only to look\. It ends on Dec 31\..*shown this once/);
         expect(document.querySelector('[data-action="mint-share-link"]')).toBeNull();
     });
 });

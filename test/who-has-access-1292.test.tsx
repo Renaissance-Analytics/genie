@@ -7,7 +7,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { ACCESS_METHODS, capabilityOf, inMemoryPair, RESTRICTED_CALL_CONTEXT, type CallContext } from '../src/core/remote-protocol.js';
 import { navGroupsFor } from '../src/core/settings-nav.js';
-import { dayWords, linkEnds, linkTitle, machineAccessOf, personWords, reachWords, tynnUrlOf, type AccessReading, type LinkWithAccess, type NewLinkAnswer, type PersonWithAccess, type WhoHasAccessApi } from '../src/core/who-has-access.js';
+import { linkEnds, linkTitle, machineAccessOf, personWords, reachWords, tynnUrlOf, type AccessReading, type LinkWithAccess, type NewLinkAnswer, type PersonWithAccess, type WhoHasAccessApi } from '../src/core/who-has-access.js';
 import { accessOwnAnswers, GONE, SIGNED_OUT, whoHasAccess } from '../src/main/who-has-access.js';
 import { SettingsSurface } from '../src/renderer/components/FeatureSurfaces.js';
 import { WhoHasAccess } from '../src/renderer/components/WhoHasAccess.js';
@@ -23,7 +23,7 @@ const HOST = 'https://tynn.example', MANAGE = `${HOST}/workstations/ws_own?tab=a
 const share = (over: object = {}) => ({ id: 'sh_1', grantee_name: 'Mara Lindqvist', grantee_email: 'mara@example.com', capability: 'control', all_workspaces: true, workspace_ids: [], created_at: new Date(2026, 8, 12, 12).toISOString(), ...over });
 const invite = (over: object = {}) => ({ id: 'inv_9', email: 'ines@example.com', capability: 'readonly', all_workspaces: false, workspace_ids: ['shop'], created_at: new Date(2026, 9, 3, 12).toISOString(), claimed: false, ...over });
 const link = (over: object = {}) => ({ id: 'ln_1', email: null, capability: 'readonly', all_workspaces: false, workspace_ids: ['desk'], expires_at: new Date(2026, 11, 31, 12).toISOString(), claimed: false, ...over });
-const own = (over: object = {}, machine: object = {}) => ({ workstation: { id: 'ws_own', name: 'Studio PC', is_local: true, status: 'active', role: 'pilot', ...machine }, manage_url: MANAGE, shares: [share()], accepted_invites: [invite()], links: [link()], ...over });
+const own = (over: object = {}, machine: object = {}) => ({ workstation: { id: 'ws_own', name: 'Studio PC', is_local: true, status: 'active', ...machine }, manage_url: MANAGE, shares: [share()], accepted_invites: [invite()], links: [link()], ...over });
 
 type Said = { status: number; body?: unknown } | 'no-answer';
 const OWN = '/api/v1/this-workstation', OLDER = '/api/v1/workstations/ws_own/share-links';
@@ -42,7 +42,7 @@ function host(answers: Record<string, Said>, over: { opens?: Promise<unknown>; s
             return { ok: said.status < 300, status: said.status, json: async () => { if (said.body === undefined) throw new Error('not JSON'); return said.body; } };
         } }),
         workstation: () => (registered ? { registered: true, workstationId: 'ws_own' } : { registered: false, reason: 'its key could not be read' }),
-        register, endSessions: ended, removed: async () => {}, addAgain: async () => ({ ok: true }), nowRestricted: () => {}, locked: async () => {},
+        register, endSessions: ended, removed: async () => {}, addAgain: async () => ({ ok: true }), notLetIn: () => {}, locked: async () => {},
     });
     return { api, asked, bodies, ended, register };
 }
@@ -50,7 +50,7 @@ function host(answers: Record<string, Said>, over: { opens?: Promise<unknown>; s
 describe('what Tynn says, read', () => {
     it('people and links, each with what they reach and whether they only look', () => {
         const m = machineAccessOf(own({ shares: [share(), share({ id: 'sh_2', capability: 'something new' })] }))!;
-        expect(m).toMatchObject({ name: 'Studio PC', cloud: false, held: null, role: 'pilot' });
+        expect(m).toMatchObject({ name: 'Studio PC', cloud: false, held: null });
         expect(m.people.map((p) => [p.id, p.by, p.name, p.email, p.onlyLooks, p.whole, p.workspaceIds])).toEqual([
             ['sh_1', 'share', 'Mara Lindqvist', 'mara@example.com', false, true, []],
             // What Genie does not know is never said to be less than it may be.
@@ -64,11 +64,9 @@ describe('what Tynn says, read', () => {
     });
     it('the line under a person says only what Tynn knows', () => {
         const [mara, ines] = machineAccessOf(own())!.people as [PersonWithAccess, PersonWithAccess];
-        expect(personWords(mara, NOW)).toBe('mara@example.com, since 12 Sep');
-        expect(personWords(ines, NOW)).toBe('invited by email, since 3 Oct');
-        expect(personWords({ ...mara, since: null }, NOW)).toBe('mara@example.com');
-        expect(dayWords(new Date(2025, 0, 2, 12).toISOString(), NOW)).toBe('2 Jan 2025');
-        expect(dayWords('soon', NOW)).toBeNull();
+        expect(personWords(mara, 'Sep 12')).toBe('mara@example.com, since Sep 12');
+        expect(personWords(ines, 'Oct 3')).toBe('invited by email, since Oct 3');
+        expect(personWords(mara, '')).toBe('mara@example.com');
     });
     it.each([
         ['an older Tynn, not opened', {}, 'Not opened yet'],
@@ -81,8 +79,8 @@ describe('what Tynn says, read', () => {
         ['in use, by whom is not said', { state: 'connected', claimed_by: null }, 'In use'],
     ])('a link: %s', (_name, over, words) => {
         const l = machineAccessOf(own({ links: [link(over)] }))!.links[0]!;
-        expect([linkTitle(l), linkEnds(l, NOW)]).toEqual([words, 'ends 31 Dec']);
-        expect(linkEnds({ ...l, endsAt: null }, NOW)).toBe('until you end it');
+        expect([linkTitle(l), linkEnds('Dec 31')]).toEqual([words, 'ends Dec 31']);
+        expect(linkEnds('')).toBe('until you end it');
     });
     it.each(['ended', 'expired', 'cancelled'])('a link that is %s is nobody\'s access', (state) => { expect(machineAccessOf(own({ links: [link({ state })] }))!.links).toEqual([]); });
     it('what is reached, by the names here', () => {
@@ -178,7 +176,7 @@ describe('genie-host changes it at Tynn', () => {
 
 describe('only this machine\'s own window', () => {
     const me: CallContext = { connectionId: 'c1', origin: 'local-window', profile: 'desktop', isOwner: true, workspaceId: null, readonly: false, label: 'here' };
-    const calls = () => { const api = { read: vi.fn(async () => ({ state: 'signed-out' as const })), newLink: vi.fn(async () => ({ ok: false as const, reason: 'x' })), endLink: vi.fn(async () => ({ ok: true as const })), takeAway: vi.fn(async () => ({ ok: true as const })), lock: vi.fn(async () => ({ ok: true as const })), letFewerIn: vi.fn(async () => ({ ok: true as const })), remove: vi.fn(async () => ({ ok: true as const })), addAgain: vi.fn(async () => ({ ok: true as const })) }; return { api, own: accessOwnAnswers(() => api) }; };
+    const calls = () => { const api = { read: vi.fn(async () => ({ state: 'signed-out' as const })), newLink: vi.fn(async () => ({ ok: false as const, reason: 'x' })), endLink: vi.fn(async () => ({ ok: true as const })), takeAway: vi.fn(async () => ({ ok: true as const })), lock: vi.fn(async () => ({ ok: true as const })), remove: vi.fn(async () => ({ ok: true as const })), addAgain: vi.fn(async () => ({ ok: true as const })) }; return { api, own: accessOwnAnswers(() => api) }; };
     it('every call is `local`: no other machine, phone or guest gets them, whatever control it has', () => { for (const m of ACCESS_METHODS) expect(capabilityOf(m), m).toBe('local'); });
     it('and genie-host refuses one from anywhere else itself', async () => {
         const { api, own: answers } = calls();
@@ -226,14 +224,14 @@ describe('Settings', () => {
 describe('the page', () => {
     let box: HTMLDivElement, root: Root;
     beforeEach(() => { (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true; box = document.createElement('div'); document.body.appendChild(box); root = createRoot(box); });
-    afterEach(() => { act(() => root.unmount()); document.body.innerHTML = ''; });
+    afterEach(() => { act(() => root.unmount()); document.body.innerHTML = ''; vi.useRealTimers(); });
     const reading = (over: object = {}, machine: object = {}): AccessReading => ({ state: 'read', tynnUrl: MANAGE, machine: machineAccessOf(own(over, machine))! });
     const words = () => (document.body.textContent ?? '').replace(/\s+/g, ' ');
     const q = <T extends HTMLElement = HTMLButtonElement>(s: string) => document.body.querySelector(s) as T | null;
     const press = (s: string) => act(async () => { q(s)!.click(); });
     const signIn = vi.fn();
     async function page(reads: AccessReading | (() => Promise<AccessReading>), over: Partial<WhoHasAccessApi> = {}, signedInAs: string | null = 'me@example.com') {
-        const api: { [K in keyof WhoHasAccessApi]: Mock<WhoHasAccessApi[K]> } = { read: vi.fn(typeof reads === 'function' ? reads : async () => reads), newLink: vi.fn(async (): Promise<NewLinkAnswer> => ({ ok: false, reason: 'x' })), endLink: vi.fn(async () => ({ ok: true as const })), takeAway: vi.fn(async () => ({ ok: true as const })), lock: vi.fn(async () => ({ ok: true as const })), letFewerIn: vi.fn(async () => ({ ok: true as const })), remove: vi.fn(async () => ({ ok: true as const })), addAgain: vi.fn(async () => ({ ok: true as const })), ...(over as object) };
+        const api: { [K in keyof WhoHasAccessApi]: Mock<WhoHasAccessApi[K]> } = { read: vi.fn(typeof reads === 'function' ? reads : async () => reads), newLink: vi.fn(async (): Promise<NewLinkAnswer> => ({ ok: false, reason: 'x' })), endLink: vi.fn(async () => ({ ok: true as const })), takeAway: vi.fn(async () => ({ ok: true as const })), lock: vi.fn(async () => ({ ok: true as const })), remove: vi.fn(async () => ({ ok: true as const })), addAgain: vi.fn(async () => ({ ok: true as const })), ...(over as object) };
         const draw = (as: string | null) => act(async () => { root.render(<WhoHasAccess api={api} signedInAs={as} onSignIn={signIn} now={() => NOW} workspaces={[{ id: 'shop', name: 'Shop front' }, { id: 'desk', name: 'Booking desk' }]} />); });
         await draw(signedInAs);
         return { api, draw };
@@ -241,9 +239,9 @@ describe('the page', () => {
     it('people and links together, with one line about the other machines', async () => {
         await page(reading());
         expect([...document.querySelectorAll('[data-access-row]')].map((r) => (r.textContent ?? ''))).toEqual([
-            expect.stringMatching(/Mara Lindqvist.*mara@example\.com, since 12 Sep.*Whole machine.*Full control.*Take away/),
-            expect.stringMatching(/ines@example\.com.*invited by email, since 3 Oct.*Shop front.*Only looks.*Take away/),
-            expect.stringMatching(/Not opened yet.*ends 31 Dec.*Booking desk.*Only looks.*End link/),
+            expect.stringMatching(/Mara Lindqvist.*mara@example\.com, since Sep 12.*Whole machine.*Full control.*Take away/),
+            expect.stringMatching(/ines@example\.com.*invited by email, since Oct 3.*Shop front.*Only looks.*Take away/),
+            expect.stringMatching(/Not opened yet.*ends Dec 31(?!,).*Booking desk.*Only looks.*End link/),
         ]);
         expect(words()).toMatch(/To Studio PC, the machine this Genie runs on/);
         expect(q<HTMLAnchorElement>('[data-access-others] a')?.href).toBe(`${HOST}/workstations`);
@@ -272,6 +270,7 @@ describe('the page', () => {
         expect(q('[data-access-id="ln_1"]')).not.toBeNull();
     });
     it('a new link is made here with the same form, shown once, and then in the list', async () => {
+        vi.useFakeTimers({ now: NOW, toFake: ['Date'] }); // the sentence leaves this year out
         const made: NewLinkAnswer = { ok: true, url: `${HOST}/invites/accept/tok`, link: machineAccessOf(own())!.links[0] as LinkWithAccess };
         const { api } = await page(reading(), { newLink: vi.fn(async () => made) });
         await press('[data-action="new-share-link"]');
@@ -280,7 +279,7 @@ describe('the page', () => {
         // The first workspace, never the whole machine unless it is chosen.
         expect(api.newLink.mock.calls).toEqual([[{ workspaceId: 'shop', capability: 'control', expiresInDays: 7 }]]);
         expect(words()).toMatch(/Your share link/);
-        expect(q('[data-share-minted]')?.textContent).toMatch(/invites\/accept\/tok.*Opens Booking desk on Studio PC, only to look\. It ends on 31 Dec\..*Copy it now: it is shown this once\./);
+        expect(q('[data-share-minted]')?.textContent).toMatch(/invites\/accept\/tok.*Opens Booking desk on Studio PC, only to look\. It ends on Dec 31\..*Copy it now: it is shown this once\./);
         expect(api.read).toHaveBeenCalledTimes(2);
         await press('[data-action="share-link-done"]');
         expect(words()).not.toContain('invites/accept/tok');

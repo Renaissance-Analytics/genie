@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { linkEnds, linksOf, linkTitle } from '../src/core/who-has-access.js';
+import { momentDay } from '../src/renderer/day.js';
 import { connectableWorkstations } from '../src/main/tynn-network.js';
 import { ConnectMenu, LINK_RECHECK_MS } from '../src/renderer/components/ConnectMenu.js';
 import { forgetLinkMachines, knownHosts, rememberWorkstation } from '../src/renderer/remote-session.js';
@@ -15,7 +16,7 @@ import { forgetLinkMachines, knownHosts, rememberWorkstation } from '../src/rend
 
 const DAY = 86_400_000;
 const END = new Date(new Date().getFullYear() + 1, 0, 16, 17).toISOString();
-const SAID = `until 16 Jan ${new Date().getFullYear() + 1}`;
+const SAID = `until Jan 16, ${new Date().getFullYear() + 1}`;
 /** One row of `GET /workstations/connectable` with every field Tynn sends (WorkstationController, #1319), for the person a link let in. */
 const NOW_ROW = {
     id: 'ws_link', name: 'Harbour desk', status: 'active', is_local: true, role: 'drone', relay_endpoint: 'wss://relay.example', connectable: true, capability: 'control', scopes: ['workspace:design'],
@@ -89,12 +90,12 @@ describe('a link that is over, or a machine that cannot be opened now', () => {
 
     it('locked by its owner: the link still lasts, so it stays with its day, and there is no Open', async () => {
         await draw([{ ...NOW_ROW, status: 'locked', connectable: false }]);
-        expect([words(), opens()]).toEqual([expect.stringMatching(/until 16 Jan.*not active$/), false]);
+        expect([words(), opens()]).toEqual([expect.stringMatching(/until Jan 16.*not active$/), false]);
     });
 
     it('nothing to reach it by: said as that, not as "not shared with you"', async () => {
         await draw([{ ...NOW_ROW, connectable: false }]);
-        expect([words(), opens()]).toEqual([expect.stringMatching(/until 16 Jan.*cannot be opened now$/), false]);
+        expect([words(), opens()]).toEqual([expect.stringMatching(/until Jan 16.*cannot be opened now$/), false]);
     });
 
     it('CONTROL: a share that is no link keeps its words', async () => {
@@ -133,7 +134,7 @@ describe('the owner’s side, from the answer a real Tynn gave (#1319)', () => {
             link({ id: 'b' }), link({ id: 'c', claimed: false, state: 'unclaimed', claimed_by: null, claimed_at: null }),
             link({ id: 'd', state: 'ended', ended_at: '2026-12-27T04:00:36+00:00' }), link({ id: 'e', state: 'cancelled', ended_at: '2026-12-27T05:00:36+00:00', cancelled_at: '2026-12-27T05:00:36+00:00' }),
         ]);
-        const at = Date.parse('2027-01-16T17:00:00Z') - DAY;
-        expect(links.map((l) => [l.id, linkTitle(l), linkEnds(l, at)])).toEqual([['a', 'In use by Noor Haddad', 'until you end it'], ['b', 'Opened by Ines Okafor', 'ends 16 Jan'], ['c', 'Not opened yet', 'ends 16 Jan']]);
+        const at = new Date(Date.parse('2027-01-16T17:00:00Z') - DAY);
+        expect(links.map((l) => [l.id, linkTitle(l), linkEnds(momentDay(l.endsAt, { now: at }))])).toEqual([['a', 'In use by Noor Haddad', 'until you end it'], ['b', 'Opened by Ines Okafor', 'ends Jan 16'], ['c', 'Not opened yet', 'ends Jan 16']]);
     });
 });

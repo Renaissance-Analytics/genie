@@ -2,7 +2,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BAR_FOLDS_BELOW, barFolds, WORK_FILTERS_BELOW, WORK_KEEP, WORK_NARROW_BELOW } from '../src/core/agent-columns.js';
 import type { LiveSession } from '../src/core/roster.js';
 import type { StreamEvent } from '../src/core/stream-event.js';
@@ -122,8 +122,9 @@ describe('the bar', () => {
     const ops = { mode: 'manual', accessScope: 'self', budgetUsd: null, deletePreview: null, diagnosis: null, lastOutcome: null, onRestart: () => {} } as unknown as AgentOpsProps;
     const session = (account: object) => ({ running: true, turnState: 'working', startedAt: 1, pendingApproval: null, failure: null, contextUsed: null, contextSize: null, lastDelivery: null, collaborators: null, commsAgeSeconds: null, plan: null, account: { id: 'account_1', label: 'Account 1', ...account } }) as unknown as LiveSession;
     const rows: TimedEvent[] = [{ id: 'a1:0', event: { kind: 'turn', n: 1, by: 'you' } as StreamEvent, at: 1_000 }];
+    const moved = vi.fn(async () => ({ ok: true }));
     const draw = (width: number, over: { account?: object; ops?: boolean } = {}) => act(() => root.render(
-        <AgentTabsProvider agents={[{ id: 'a1', name: 'sable', state: 'working' }]}><AgentView agent={agent} session={session(over.account ?? {})} rows={rows} tab="stream" lanes={null} at={null} selectedId={null} turns={1} cost={null} onNavigate={() => {}} onSelect={() => {}} onTakeOver={() => {}} now={() => 2_000}
+        <AgentTabsProvider agents={[{ id: 'a1', name: 'sable', state: 'working' }]}><AgentView agent={agent} session={session(over.account ?? {})} rows={rows} tab="stream" lanes={null} at={null} selectedId={null} turns={1} cost={null} onNavigate={() => {}} onSelect={() => {}} onTakeOver={() => {}} onMoveNow={moved} now={() => 2_000}
             {...(over.ops === false ? {} : { ops })} width={width}
             strip={{ designed: { tabs: [] }, canDesign: true, hasSettings: true, onView: () => {}, onAdd: () => {}, onOpenAgent: () => {} }} /></AgentTabsProvider>,
     ));
@@ -145,10 +146,37 @@ describe('the bar', () => {
         expect(line()).toBeNull();
     });
 
-    it.each([552, 1192])('its words stand apart from the icons on both sides, at %i px (Tynn #1542)', (width) => {
-        draw(width, { account: { movesTo: { id: 'account_2', label: 'Account 2', holds: { helpers: 2, commands: 1, until: 1 } } } });
+    const HOLDS = { movesTo: { id: 'account_2', label: 'Account 2', holds: { helpers: 2, commands: 1, until: 1 } } };
+    it('in a wide bar the words of a move that its helpers hold stand apart from the icons on both sides, with Move now beside them (Tynn #1542)', () => {
+        draw(1192, { account: HOLDS });
         expect(q('[data-agent-runs-on]')!.textContent).toContain('Switching to Account 2 when its 2 helpers and its command are done');
         expect(classes('[data-account-line]')).toContain('px-1.5');
+        expect(q('[data-account-line] [data-action="move-held"]')?.textContent).toBe('Move now');
+        openMenu();
+        expect([line(), document.querySelector('[data-menu-move-held]')]).toEqual([null, null]);
+    });
+
+    it.each([552, 712])('at %i px they are in the menu, whole, over Move now, and the bar stays as it was (Tynn #1643, #1542)', (width) => {
+        draw(width);
+        const before = q('[data-account-line]')!.className;
+        draw(width, { account: HOLDS });
+        expect([q('[data-account-line]')!.className, q('[data-account-line] button')]).toEqual([before, null]);
+        openMenu();
+        expect(line()).toMatch(/^Switching to Account 2 when its 2 helpers and its command are done, by .+ at the latest$/);
+        act(() => { document.querySelector<HTMLElement>('[data-menu-move-held]')!.click(); });
+        expect(moved).toHaveBeenCalledWith('a1');
+    });
+
+    it.each([['once it is quiet', { whenQuiet: true }, 'Switching to Account 2 when it is quiet'], ['with its next work', { withWork: true }, 'Switching to Account 2 with its next work']])('that it moves %s only tells: in the menu too, and nothing in the bar moves for it (Tynn #1643)', (_when, how, words) => {
+        draw(712, { account: { movesTo: { id: 'account_2', label: 'Account 2', ...how } } });
+        expect([classes('[data-agent-runs-on]').includes('sr-only'), q('[data-agent-runs-on]')!.textContent]).toEqual([true, words]);
+        openMenu();
+        expect(line()).toBe(words);
+    });
+
+    it('CONTROL: a move under way stays in the bar', () => {
+        draw(712, { account: { movesTo: { id: 'account_2', label: 'Account 2' } } });
+        expect(classes('[data-agent-runs-on]')).not.toContain('sr-only');
     });
 
     it('an account that asks for the person’s attention stays in the bar at every width', () => {

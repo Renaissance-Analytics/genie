@@ -162,6 +162,20 @@ describe('on screen', () => {
         await click(document.querySelector('[data-row-item="sign-in"]')!.closest('[role="menuitem"]'));
         expect(asked(onAct)).toEqual([{ kind: 'sign-in', id: A }]);
     });
+    it('Settings: nothing comes into an open menu over what the mouse is on: it is the same for an account that is signed out (Tynn #1643)', async () => {
+        // One account in both states: what else a menu has goes by whether the account is the active one.
+        const entries = async (id: string, signedIn: boolean) => {
+            settings(vi.fn<Act>(async () => ({ ok: true })), { providers: [accountsView(KNOWN, [], { claude: A }, { [A]: live(true), [B]: live(true), [C]: live(false), [id]: live(signedIn) })[0]!] });
+            expect(row(id).textContent!.includes('Not signed in')).toBe(!signedIn);
+            await click(row(id).querySelector('[data-row-menu]'));
+            const all = [...document.querySelectorAll('[data-row-item]')].map((e) => e.getAttribute('data-row-item'));
+            await click(row(id).querySelector('[data-row-menu]'));
+            return all;
+        };
+        expect(await entries(B, true)).toEqual(['sign-in', 'rename', 'check-usage', 'forget', 'sign-out']);
+        expect(await entries(B, false)).toEqual(await entries(B, true));
+        expect(await entries(A, false)).toEqual(await entries(A, true));
+    });
     it('Settings: a sign-in running is said in the row, with Cancel; one that failed has Retry, in its row or, its account gone, under the list', async () => {
         const onAct = vi.fn<Act>(async () => ({ ok: true }));
         const gone = `account_${'d'.repeat(32)}`;

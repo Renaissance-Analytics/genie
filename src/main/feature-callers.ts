@@ -38,7 +38,7 @@ export class FeatureCallers {
             openExternal: url => call<void>('openExternal', [url]),
             rendererNotice: { dismiss: () => call('rendererNotice.dismiss') },
             mainErrors: { deckItems: () => call<readonly DeckItem[]>('mainErrors.deckItems'), dismiss: id => call<boolean>('mainErrors.dismiss', [id]),
-                retryHostCopy: id => call('mainErrors.retryHostCopy', [id]), openLog: id => call('mainErrors.openLog', [id]), report: id => call('mainErrors.report', [id]), openUpdates: id => call('mainErrors.openUpdates', [id]) },
+                retryHostCopy: id => call('mainErrors.retryHostCopy', [id]), openLog: id => call('mainErrors.openLog', [id]), report: id => call('mainErrors.report', [id]), openUpdates: id => call('mainErrors.openUpdates', [id]), showKeptMail: name => call('mainErrors.showKeptMail', [name]) },
             ...(binding.browser ? { browser: { snapshot: () => binding.browser!, navigate: url => call<void>('browser.navigate', [url]),
                 back: () => call<void>('browser.back'), forward: () => call<void>('browser.forward'), reload: () => call<void>('browser.reload') } } : {}),
         };

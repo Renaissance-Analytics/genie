@@ -160,8 +160,8 @@ for (let id = 1, deadline = Date.now() + 60_000; door === null; id += 1) {
     if (!/still starting/.test(String(answer.reason)) || Date.now() > deadline) fail('caddy', `features.snapshot answered ${JSON.stringify(answer)}`);
     await sleep(500);
 }
-if (door.running !== false || !String(door.reason).includes(join(resources, 'runtime', 'caddy'))) fail('caddy', `Hosting's front door says ${JSON.stringify(door)}; expected off, naming ${join(resources, 'runtime', 'caddy')}`);
-ok('caddy', `front door off: ${door.reason}`);
+if (door.running !== false || !String(door.detail).includes(join(resources, 'runtime', 'caddy'))) fail('caddy', `Hosting's front door says ${JSON.stringify(door)}; expected off, naming ${join(resources, 'runtime', 'caddy')}`);
+ok('caddy', `front door off: ${door.reason} ${door.detail}`);
 tunnel('close', 'the boot check read it');
 
 // 4. idle exit off: the window goes, nothing is held, and the host stays

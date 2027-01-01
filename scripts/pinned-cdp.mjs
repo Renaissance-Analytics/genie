@@ -22,7 +22,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { callFunction } from './cdp-call.mjs';
 import { movesInWords, readStill, watchStill } from './cdp-still.mjs';
-import { closeWhatsNew } from './cdp-whats-new.mjs';
+import { closeWhatsNew, seedSettings } from './cdp-whats-new.mjs';
 import { attach, gone, hostPid, killHard, launch, makeHome, sleep, until, WIN } from './crash-cdp-lib.mjs';
 import { endOwnRun } from './end-own-tree.mjs';
 
@@ -48,7 +48,7 @@ for (const [id, at] of Object.entries(folders)) {
 const runtime = join(h.genie, 'runtime'), PINS = join(runtime, 'pins.json');
 writeFileSync(join(runtime, 'workspaces.json'), JSON.stringify(Object.entries(folders).map(([id, path]) => ({ id, path }))));
 writeFileSync(join(runtime, 'agents.json'), JSON.stringify(Object.entries(AGENTS).map(([name, a]) => ({ ...a, name, provider: WIN ? 'claude' : 'codex', instructions: null, threadId: null, createdAt: new Date().toISOString(), lastUsedAt: null, mode: 'manual', accessScope: 'self' }))));
-writeFileSync(join(runtime, 'settings.json'), JSON.stringify({ theme: 'dark' }));
+seedSettings(h.genie, { theme: 'dark' });
 chmodSync(join(ROOT, 'scripts', 'stub-codex.mjs'), 0o755);
 h.env = { ...h.env, GENIE2_CLAUDE_BINARY: join(ROOT, 'scripts', 'stub-claude-review.mjs') };
 /** Where a started stand-in writes the servers it was given, and what it answers a turn with. */

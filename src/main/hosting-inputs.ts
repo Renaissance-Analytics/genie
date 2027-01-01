@@ -3,7 +3,7 @@ import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Platform } from '../core/toolchain.js';
 import { caddyBinPath, userCaddyCopy } from './caddy-runtime.js';
-import type { HostingOptions } from './hosting-compose.js';
+import { NO_CADDY, type HostingOptions } from './hosting-compose.js';
 import type { PhpCachePorts } from './php-cache.js';
 import { systemRootsPem } from './php-trust-host.js';
 import { managedPhp, nodePhpVersionsFs, phpVersionsRoot, refreshAllManagedInis, refreshManagedIni, resolvePhpCgi, type PhpCaPort, type PhpCgiPorts } from './php-versions.js';
@@ -98,7 +98,7 @@ export async function hostHostingOptions(paths: HostMachinePaths, log: (line: st
     if (bundled === null) {
         if (paths.resources) {
             const looked = join(paths.resources, 'runtime', platform === 'win32' ? 'caddy.exe' : 'caddy');
-            noCaddyHere = `there is no Caddy at ${looked}, so https://<name>.gen in external browsers is off`;
+            noCaddyHere = `There is no Caddy at ${looked}`;
             log(noCaddyHere);
         }
     } else {
@@ -119,7 +119,7 @@ export async function hostHostingOptions(paths: HostMachinePaths, log: (line: st
         v1CaDirs: [...new Set([...(paths.v1UserData ? [join(paths.v1UserData, 'host-gen')] : []), ...(paths.appData ? [join(paths.appData, 'Genie', 'host-gen')] : [])])],
         ...(paths.v1UserData ? { v1Services: { database: join(paths.v1UserData, 'genie.db') } } : {}),
         frontDoorPort: 0,
-        ...(paths.noCaddyReason ? { noCaddyReason: paths.noCaddyReason } : noCaddyHere ? { noCaddyReason: noCaddyHere } : {}),
+        ...(paths.noCaddyReason ? { noCaddyReason: paths.noCaddyReason } : noCaddyHere ? { noCaddyReason: NO_CADDY, noCaddyDetail: noCaddyHere } : {}),
         // The Caddy one is Hosting's front-door line already; the others are lines of their own.
         problems: paths.problems.filter((p) => p !== paths.noCaddyReason),
     };

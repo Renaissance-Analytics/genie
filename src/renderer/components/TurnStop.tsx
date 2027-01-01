@@ -18,6 +18,13 @@ export function turnStopAnswer(answer: unknown): unknown {
     return words === null ? answer : { ok: false, reason: words };
 }
 
+const WORDED = 'flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--border-1)] px-2 py-0.5 text-xs text-[var(--fg-1)] hover:bg-[var(--bg-2)]';
+
+/** Its place, kept free where another button stands before it: that one does not come under the mouse when the turn ends (Tynn #1643). */
+export function TurnStopPlace() {
+    return <Button size="xs" labelClassName="contents" type="button" disabled aria-hidden tabIndex={-1} data-stop-place="" className={`${WORDED} invisible`}><Icon name="square" size="xs" />Stop this turn</Button>;
+}
+
 /**
  * `STOP THIS TURN` — the one turn Stop, drawn where the running turn is shown: beside the Agent view's state pill
  * (`Turn 14 · running`) and on the chat's context line (`Working · …`). It ends the TURN; the agent keeps running and the
@@ -40,7 +47,7 @@ export function TurnStop({ onStop, of, turn, agentName, stopping, className, ico
             title={`Stop this turn — ${agentName ?? 'the agent'} keeps running`}
             underWay={stopping}
             run={async () => turnStopAnswer(await onStop())}
-            className={iconOnly ? `${BAR_ACTION} ${className ?? ''}` : `flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--border-1)] px-2 py-0.5 text-xs text-[var(--fg-1)] hover:bg-[var(--bg-2)] ${className ?? ''}`}
+            className={iconOnly ? `${BAR_ACTION} ${className ?? ''}` : `${WORDED} ${className ?? ''}`}
         >
             <Icon name="square" size="xs" />
             {iconOnly ? null : 'Stop this turn'}

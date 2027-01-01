@@ -22,7 +22,7 @@
  */
 import { callFunction } from './cdp-call.mjs';
 import { mainWindow } from './cdp-main-window.mjs';
-import { closeWhatsNew, seedWhatsNewSeen } from './cdp-whats-new.mjs';
+import { closeWhatsNew, seedSettings } from './cdp-whats-new.mjs';
 import { READ_TITLE_BAR, buttonsFollow, titleBarWhole } from './title-bar-read.mjs';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
 import { spawn, spawnSync } from 'node:child_process';
@@ -65,8 +65,7 @@ mkdirSync(join(home, 'AppData', 'Roaming'), { recursive: true });
 mkdirSync(join(home, 'AppData', 'Local'), { recursive: true });
 writeFileSync(join(runtime, 'workspaces.json'), '[]');
 writeFileSync(join(runtime, 'agents.json'), '[]');
-writeFileSync(join(runtime, 'settings.json'), JSON.stringify({ theme: 'dark' }, null, 2));
-seedWhatsNewSeen(genieHome);
+seedSettings(genieHome, { theme: 'dark' });
 
 /**
  * A FAKE HOST: welcomes a PIN hello (as its owner or not, on a link to one workspace or to the whole workstation), answers `host.version` and `host.update`, and refuses every other
@@ -190,6 +189,8 @@ async function endEverything() {
     try { rmSync(root, { recursive: true, force: true }); } catch { /* the VM is deleted anyway */ }
     return left;
 }
+/** The window of another machine has no field for a host or a PIN (Tynn #1763). */
+const NO_FORM = `!document.querySelector('[data-form="connect-remote"], input[name="pin"], input[name="host"]')`;
 const proof = { checks: [], notes: [], seen: {} };
 const check = (name, ok, detail) => { proof.checks.push({ name, ok: Boolean(ok), detail }); say(`${ok ? 'PASS' : 'FAIL'} ${name}${detail === undefined ? '' : ` ${JSON.stringify(detail)}`}`); return Boolean(ok); };
 const finish = async (code) => {
@@ -354,6 +355,7 @@ try {
     const restarting = await waitFor(win, 'restarting', `Boolean(document.querySelector('[data-host-update="restarting"]'))`, 30_000);
     proof.seen.restarting = await win.evaluate(`(document.querySelector('[data-host-update="restarting"]')?.textContent ?? '').trim()`);
     check('4-while-the-host-restarts-the-window-says-so', restarting && proof.seen.restarting.includes('studio is restarting on its update.'), proof.seen.restarting);
+    check('4b-with-no-form-for-a-host-and-a-PIN', await win.evaluate(NO_FORM), proof.seen.restarting);
     await shot(win, '4-restarting');
 
     // (5) No PIN is typed again: the window comes back through the token its host kept at the pairing, on the new build,
@@ -390,6 +392,23 @@ try {
     check('5c-it-stays-in-the-host-one-reconnection-no-extra-dial', later.connected && !later.connectingScreen && !later.pinForm && later.done
         && studio.heard.hellos === hellosAtDone && studio.heard.refusedHellos === 0 && studio.heard.tokenHellos === 1 && studio.heard.sockets.size === 1, proof.seen.doneLater);
     await shot(win, '5-done');
+
+    // (5d) It restarts with no update (Tynn #1763): the window says so until it is back, and shows no form for a host and a PIN.
+    studio.heard.downUntil = Date.now() + 25_000;
+    for (const s of studio.heard.sockets) s.terminate();
+    const away = await waitFor(win, 'the window to say that it reconnects', `Boolean(document.querySelector('[data-host-returning]'))`, 15_000);
+    proof.seen.returning = await win.evaluate(`document.querySelector('[data-remote-window]')?.textContent ?? ''`);
+    // Over some of its own dials, which fail: none of them brings the form.
+    let formSeen = 0;
+    for (const until = Date.now() + 6_000; Date.now() < until;) { if (!(await win.evaluate(NO_FORM))) formSeen++; await sleep(200); }
+    check('5d-a-restart-without-an-update-says-so-and-shows-no-form', away && proof.seen.returning.includes('studio is restarting, reconnecting…') && formSeen === 0, { said: proof.seen.returning, formSeen });
+    for (const width of [WIDTH, 480]) {
+        await win.send('Emulation.setDeviceMetricsOverride', { width, height: HEIGHT, deviceScaleFactor: 1, mobile: false });
+        await sleep(500);
+        await shot(win, `5d-returning-${width}`);
+    }
+    await win.send('Emulation.setDeviceMetricsOverride', { width: WIDTH, height: HEIGHT, deviceScaleFactor: 1, mobile: false });
+    check('5e-and-it-is-back-by-itself-no-pin-typed', await waitFor(win, 'the window to be connected again', `Boolean(document.querySelector('[data-remote-badge]'))`, 60_000) && studio.heard.pinHellos === 1, { pinHellos: studio.heard.pinHellos, tokenHellos: studio.heard.tokenHellos });
     check('6-host-update-was-asked-exactly-once', studio.heard.updates === 1, { updates: studio.heard.updates, hellos: studio.heard.hellos, calls: studio.heard.calls.filter((m) => m.startsWith('host.')) });
 
     // (7) CONTROL: a guest of one workspace on an older host is offered nothing, and asks nothing. (8) One with control of the

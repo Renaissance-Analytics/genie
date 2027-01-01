@@ -110,7 +110,7 @@ describe('first paint — skeletons, never zeros or empty states', () => {
 describe('measured empties are a different claim', () => {
     it('flows with an empty list invites the first flow; hosting with no sites offers to add one', () => {
         expect(render('genie://flows', { flows: { flows: [], adding: null } })).toMatch(/first flow|Add a flow/i);
-        expect(render('genie://hosting', { hosting: { sites: [], processes: [], adding: null, frontDoor: { running: false, reason: 'this install has no bundled Caddy; https://<name>.gen in external browsers is off, the in-app browser still works' } } })).toMatch(/Add a site/i);
+        expect(render('genie://hosting', { hosting: { sites: [], processes: [], adding: null, frontDoor: { running: false, reason: 'A part of Genie is missing on this machine: no site opens in your own browser, and sites made of files or PHP do not start. Sites with a dev server still open in Genie’s browser.' } } })).toMatch(/Add a site/i);
     });
 
     it('settings with values shows the chosen value for a setting, on its page', () => {

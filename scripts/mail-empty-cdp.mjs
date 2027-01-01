@@ -14,7 +14,7 @@
 import { hash } from 'bcryptjs';
 import { callFunction } from './cdp-call.mjs';
 import { mainWindow } from './cdp-main-window.mjs';
-import { appVersion, closeWhatsNew, WHATS_NEW_SEEN } from './cdp-whats-new.mjs';
+import { closeWhatsNew, seedSettings } from './cdp-whats-new.mjs';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, writeFileSync } from 'node:fs';
@@ -257,7 +257,7 @@ try {
     writeFileSync(join(runtime, 'workspaces.json'), JSON.stringify(WORKSPACES.map((name) => { const path = join(root, 'work', name); mkdirSync(path, { recursive: true }); writeFileSync(join(path, 'project.json'), JSON.stringify({ name })); return { id: `ws-${name}`, path }; })));
     writeFileSync(join(runtime, 'agents.json'), JSON.stringify([{ id: `agent_${'a'.repeat(32)}`, workspaceId: 'ws-storefront', provider: 'claude', name: 'builder', instructions: null, threadId: null, createdAt: new Date().toISOString(), lastUsedAt: null }]));
     writeFileSync(BOOK, JSON.stringify({ inboxes: [...WORKSPACES, 'old-project'].map(inbox) }), { mode: 0o600 });
-    writeFileSync(SETTINGS, JSON.stringify({ theme: 'light', default_agent: 'claude', [WHATS_NEW_SEEN]: appVersion(resolve('.')) }));
+    seedSettings(join(root, '.genie'), { theme: 'light', default_agent: 'claude' });
 
     // A GENIE MAIL THAT WAS THERE BEFORE THE SETTING: made by one Genie, filled, and opened by the next with nothing chosen.
     await launch();

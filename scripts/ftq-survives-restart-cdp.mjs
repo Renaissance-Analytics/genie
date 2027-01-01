@@ -20,7 +20,7 @@
  * Exit 0 all proven; 1 a check failed; 2 cannot run here.
  */
 import { isGeniePage, mainWindow } from './cdp-main-window.mjs';
-import { closeWhatsNew } from './cdp-whats-new.mjs';
+import { closeWhatsNew, seedSettings } from './cdp-whats-new.mjs';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { endOwnRun } from './end-own-tree.mjs';
@@ -63,7 +63,7 @@ writeFileSync(join(runtime, 'agents.json'), JSON.stringify([{
     id: AGENT.id, workspaceId: WS.id, provider: 'codex', name: AGENT.key, instructions: null, threadId: null,
     createdAt: new Date().toISOString(), lastUsedAt: null, mode: 'manual', accessScope: 'none',
 }], null, 2));
-writeFileSync(join(runtime, 'settings.json'), JSON.stringify({ theme: 'dark' }, null, 2));
+seedSettings(genieHome, { theme: 'dark' });
 
 const QUESTIONS = [{
     header: 'Dev API',

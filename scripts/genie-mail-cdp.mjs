@@ -213,6 +213,45 @@ try {
     const fromRow = await drawn((d) => d.subjects.some((s) => s.includes('Your receipt')), 20_000);
     check('5b', fromRow.subjects?.length === 1 && leads.genie1 === 'https://mail.gen/' && /\/mail$/.test(await page.evaluate(() => window.location.hash)), "Open inbox on Genie's own opens the Inbox with its mail; Genie 1's still opens its web inbox", { leads, ...fromRow.never });
 
+    // STOP AND START IN SERVICES (Tynn #1629), with a Docker that answers late. In every drawn frame: the service goes from what it
+    // was to what it is, never back, and nothing below it moves, so the next service's Stop is still under the pointer.
+    await go('genie://hosting?tab=services');
+    const stateOf = (id) => page.evaluate((s) => document.querySelector(`[data-service="${s}"]`)?.dataset.serviceStatus ?? null, id);
+    await until('both services running in Services', async () => (await stateOf(genie1.id)) === 'running' && (await stateOf(mine.id)) === 'running', 30_000);
+    const quick = readFileSync(join(bin, 'docker'), 'utf8');
+    writeFileSync(join(bin, 'docker'), `#!/bin/sh\nif [ "$1" = container ]; then out=$('${real}' "$@" 2>/tmp/genie-mail-$$); x=$?; sleep 2; printf '%s' "$out"; cat /tmp/genie-mail-$$ >&2; rm -f /tmp/genie-mail-$$; exit $x; fi\nif [ "$1" = stop ]; then sleep 1; fi\nexec '${real}' "$@"\n`);
+    await page.evaluate((pressed, next) => {
+        const tops = () => [...document.querySelectorAll(`[data-service="${next}"] button`)].map((b) => Math.round(b.getBoundingClientRect().top * 10) / 10).join(' ');
+        const watch = window.__still = { frames: 0, states: [], tops: [], begin() { this.frames = 0; this.states = []; this.tops = []; } };
+        const add = (list, v) => { if (list.at(-1) !== v) list.push(v); };
+        const tick = () => {
+            const row = document.querySelector(`[data-service="${pressed}"]`), b = row?.querySelector('button[aria-label="Stop"],button[aria-label="Start"]');
+            watch.frames += 1; add(watch.tops, tops());
+            add(watch.states, `${row?.dataset.serviceStatus ?? 'no row'}, ${b?.getAttribute('aria-label') ?? 'no button'}${b?.disabled || b?.getAttribute('aria-busy') === 'true' ? ' working' : ''}`);
+            requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick); return true;
+    }, genie1.id, mine.id);
+    // Beside the open chat, and in two narrower windows.
+    for (const [width, at] of [[1280, ''], [1000, '-1000'], [480, '-480']]) for (const [n, label, was, end] of [[`5c${at}`, 'Stop', 'running', 'exited'], [`5d${at}`, 'Start', 'exited', 'running']]) {
+        await page.send('Emulation.setDeviceMetricsOverride', { width, height: 860, deviceScaleFactor: 1, mobile: false }); await sleep(800);
+        // A look is under way when it is pressed: Docker says that the other one changed.
+        docker('restart', '-t', '1', OWN);
+        const pressed = await page.evaluate((s, l) => { window.__still.begin(); const b = document.querySelector(`[data-service="${s}"] button[aria-label="${l}"]`); b?.click(); return Boolean(b); }, genie1.id, label);
+        await sleep(1_800); await shot(`4-services-${label.toLowerCase()}-pressed${at}`);
+        await wait(async () => (await stateOf(genie1.id)) === end, 30_000, 50);
+        await sleep(5_000); await shot(`4-services-${label.toLowerCase()}-through${at}`);
+        const seen = await page.evaluate(() => { const { frames, states, tops } = window.__still; return { frames, states, tops }; });
+        const names = seen.states.map((s) => s.split(',')[0]), left = names.findIndex((s) => s !== was);
+        check(n, pressed && left > 0 && names.at(-1) === end && !names.slice(left).includes(was) && docker('container', 'inspect', '--format', '{{.State.Status}}', GENIE1).out === end,
+            `${label}: the row ends as Docker has it, and never goes back`, seen.states);
+        check(`${n}b`, seen.frames > 30 && seen.tops.length === 1 && seen.tops[0] !== '', `${label}: the next service's buttons stay where they are in every frame`, { frames: seen.frames, tops: seen.tops });
+        const over = await page.evaluate(() => [...document.querySelectorAll('[data-service]')].map((row) => Math.round(Math.max(...[...row.querySelectorAll('button')].map((b) => b.getBoundingClientRect().right)) - (row.getBoundingClientRect().right - parseFloat(getComputedStyle(row).paddingRight)))));
+        check(`${n}c`, over.length === 2 && over.every((px) => px <= 1), `${label}: at ${width} every row ends inside its list`, over);
+    }
+    await page.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 860, deviceScaleFactor: 1, mobile: false });
+    writeFileSync(join(bin, 'docker'), quick);
+
     // 2. DOCKER STOPPED: one button, which starts it.
     await go('genie://dashboard');
     await dockerOff();

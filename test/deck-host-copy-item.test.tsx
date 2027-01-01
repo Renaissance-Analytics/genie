@@ -20,7 +20,7 @@ import { DeckOnDashboard } from './helpers/deck-on-dashboard.js';
 const ERROR = 'ENOENT: no such file or directory, copyfile \'C:\\Program Files\\Genie\\resources\\a.exe\' -> \'C:\\Users\\me\\.genie\\host\\x\\a.exe\'';
 const TITLE = 'Genie could not copy its background host, so its next update will stop running agents, terminals and sites.';
 const MADE = 'Genie’s copy of its background host is made.';
-const STILL = 'Genie still could not make the copy. The error is in this item, under Show all.';
+const STILL = 'Genie still could not make the copy. The error is in this item.';
 const QUIET: SignalState = { flowsRunning: 0, uncollectedMail: 0, githubBlocked: false, osAgentWorking: false } as SignalState;
 const NOW = Date.parse('2026-11-11T12:00:00.000Z');
 

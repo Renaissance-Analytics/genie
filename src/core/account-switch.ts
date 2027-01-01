@@ -1,4 +1,4 @@
-import { clockAmPm } from './clock-words.js';
+import { timeOrDate } from './clock-words.js';
 import type { Headroom } from './headroom.js';
 import { providerLogin } from './provider-login.js';
 
@@ -78,7 +78,7 @@ export function accountSwitchNote(label: string, headroom: Headroom | null, nowM
         return `${w.window} ${Math.max(0, Math.round(w.usedPct))}% used`;
     });
     const upcoming = headroom.windows.filter((w) => w.resetsAtMs > nowMs).map((w) => w.resetsAtMs);
-    const resets = upcoming.length > 0 ? `, resets ${clockAmPm(Math.min(...upcoming))}` : '';
+    const resets = upcoming.length > 0 ? `, resets ${timeOrDate(Math.min(...upcoming), nowMs)}` : '';
     return `Account switched to ${label}: ${parts.join(', ')}${resets}. ${after}`;
 }
 

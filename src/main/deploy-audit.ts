@@ -9,9 +9,10 @@ import { canonicalJson, sha256Hex } from './deploy-plan.js';
  * error and credential event. Each line carries `prev` (the previous line's hash) and `hash` (over `prev` and the line's
  * own content), so editing or deleting any past line is found by `verify()`, which names the first line that fails.
  *
- * IT NEVER HOLDS A SECRET. Before a line is written, `redactSecrets` removes:
+ * SECRETS ARE TAKEN OUT BEFORE A LINE IS WRITTEN: those Genie knows, and those whose shape or name says so. `redactSecrets` removes:
  * - every token Genie holds for a cloud account, wherever it appears (`knownSecrets`), whatever its shape;
- * - known key formats: DigitalOcean `dop_v1_`, Vercel `vcp_`, AWS access key ids, `Bearer …`;
+ * - the value behind a name that says it is secret, in any text: in an address, JSON or a header line, whatever the value looks like;
+ * - known key formats: DigitalOcean `dop_v1_`, `doo_v1_`, `dor_v1_`, Vercel `vcp_`, AWS access key ids, `Bearer …`;
  * - the value of any secret-named field (token, secret, password, api key, authorization, value);
  * - the values of env vars (the names stay: "set DB_PASSWORD" is the record, its value is not).
  */
@@ -36,7 +37,7 @@ export const REDACTED = '[redacted]';
 const GENESIS = '0'.repeat(64);
 
 const KEY_FORMATS: readonly RegExp[] = [
-    /dop_v1_[A-Za-z0-9]{16,}/g,
+    /do[opr]_v1_[A-Za-z0-9]{16,}/g,
     /\bvcp_[A-Za-z0-9]{16,}/g,
     /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/g,
     /\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi,
@@ -44,11 +45,37 @@ const KEY_FORMATS: readonly RegExp[] = [
 const SECRET_FIELD = /^(?:token|access_?token|refresh_?token|secret|client_?secret|password|passphrase|api_?key|access_?key|secret_?access_?key|private_?key|authorization|value)$/i;
 const ENV_FIELD = /^(?:env|env_?vars|environment_?variables|variables|secrets)$/i;
 
+/** How a name says that what stands behind it is secret. A plain "key" says it only before an "=": "key: value" is also how anything is listed. */
+const NAME = String.raw`(?:(?:token|passw(?:or)?d|passphrase|pwd|secret|secret_?key|credentials?|signature|(?<![A-Za-z0-9])sig|api_?key|access_?key|private_?key|[_-]key)(?:[_-][A-Za-z0-9_-]{0,40})?)(?![A-Za-z0-9])`;
+const PLAIN_KEY = String.raw`(?<![A-Za-z0-9_-])key(?![A-Za-z0-9_-])`;
+const AFTER = String.raw`(?:\\?["'])?[ \t]{0,8}`, REST = String.raw`[^\s&,;"'\\<>]`;
+/** Not what is cleaned already, nor what is no secret: yes, no and nothing, and where a list or an object of its own begins. */
+const NO_VALUE = String.raw`(?!\[redacted\]|[{[](?:[\s"'\\{}[\]]|$)|(?:true|false|null|undefined)(?![A-Za-z0-9]))`;
+const IN_QUOTES = String.raw`(?<quote>\\?["'])(?!\[redacted\])(?:(?!\k<quote>)(?:\\.|[^\r\n\\])){1,4096}(?=\k<quote>)`;
+const behind = (name: string, sign: string, value: string, quoted = `${IN_QUOTES}|`): RegExp => new RegExp(String.raw`(?<before>${name}${AFTER}(?:${sign})[ \t]{0,8})(?:${quoted}(?:\\?["'])?${NO_VALUE}${value})`, 'gi');
+const NAMED: readonly RegExp[] = [
+    behind('authorization', '=>|=|:', String.raw`(?:[A-Za-z0-9-]{1,40}[ \t]+)?(?!\[redacted\])${REST}+`),
+    behind(NAME, '=>|={1,3}|:', `${REST}+`),
+    behind(PLAIN_KEY, '=>|={1,3}', `${REST}+`),
+    behind(PLAIN_KEY, ':', String.raw`(?:(?=[^\s"']{0,64}[0-9])${REST}{12,}|${REST}{24,})`, ''),
+];
+/** The password in an address: `postgres://app:here@host`. */
+const IN_ADDRESS = /(:[/][/][^\s/:@"']{0,256}:)(?!\[redacted\])[^\s/@"']{1,1024}@/g;
+
 function redactText(text: string, known: readonly string[]): string {
     let out = text;
     for (const secret of known) if (secret.length > 0) out = out.split(secret).join(REDACTED);
     for (const pattern of KEY_FORMATS) out = out.replace(pattern, REDACTED);
+    out = out.replace(IN_ADDRESS, `$1${REDACTED}@`);
+    for (const pattern of NAMED) out = out.replace(pattern, (...all) => { const { before, quote } = all.at(-1) as { before: string; quote?: string }; return `${before}${quote ?? ''}${REDACTED}`; });
     return out;
+}
+
+/** Each text of an answer cleaned, the names of its fields too. Its fields stay: what one is called says nothing here (a choice has a `value`). */
+export function withoutSecretTexts<T>(value: T, known: readonly string[]): T {
+    const clean = (now: unknown): unknown => (typeof now === 'string' ? redactText(now, known) : Array.isArray(now) ? now.map(clean)
+        : now !== null && typeof now === 'object' ? Object.fromEntries(Object.entries(now).map(([name, one]) => [redactText(name, known), clean(one)])) : now);
+    return clean(value) as T;
 }
 
 /** The value with every secret removed (a new value; the input is not changed). */

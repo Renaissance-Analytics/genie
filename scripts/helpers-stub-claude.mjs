@@ -29,7 +29,7 @@ function handle(frame) {
         send({ type: 'control_response', response: { subtype: 'success', request_id: frame.request_id, response } });
     } else if (frame?.type === 'user' && file === null) {
         const content = frame.message?.content, text = typeof content === 'string' ? content : (content ?? []).map((c) => c.text ?? '').join(' ');
-        const word = /(planner|builder)-work/.exec(text)?.[1] ?? 'none';
+        const word = /(planner|builder|sorter)-work/.exec(text)?.[1] ?? 'none';
         send({ type: 'system', subtype: 'init', session_id: SESSION, claude_code_version: VERSION, model: MODEL, tools: [], mcp_servers: [], cwd: process.cwd() });
         file = join(HERE, `frames-${word}`);
     }

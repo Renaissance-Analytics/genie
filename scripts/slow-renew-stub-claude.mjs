@@ -8,10 +8,12 @@
  * folder a while later. One ended in between leaves a number behind that is no longer taken: the sign-in is lost.
  *
  * `how.json` beside this file: `beforeMs` between renewing and saving when it renews before it answers, `afterMs` when it answers first,
+ * `startMs` before anything at all, for a machine on which a program takes long to start,
+ * `whenTold: true` to save only once a file `save` lies beside this one, however long that takes,
  * `deaf: true` for one that never answers and does not end when its input does.
  * `log.jsonl` beside this file has what happened: began, renewing, saved, refused, ended. Neither says anything of a real account.
  */
-import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -23,6 +25,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const send = (frame) => process.stdout.write(`${JSON.stringify(frame)}\n`);
 const SESSION = '5b0c6a1e-84d2-4c3f-9e7a-1378aaaa0001', usage = { input_tokens: 0, output_tokens: 0 };
 
+if (how.startMs) await sleep(how.startMs);
 note('began');
 if (how.deaf) setInterval(() => {}, 1_000);
 
@@ -39,6 +42,7 @@ async function turn() {
         writeFileSync(service, JSON.stringify({ takes: mine + 1 }));
         note('renewing');
         await sleep(ms);
+        while (how.whenTold && !existsSync(join(HERE, 'save'))) await sleep(20);
         writeFileSync(join(DIR, 'sign-in.json'), JSON.stringify({ number: mine + 1 }));
         note('saved');
     };

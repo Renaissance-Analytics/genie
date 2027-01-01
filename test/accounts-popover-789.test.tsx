@@ -149,7 +149,8 @@ describe('the header pill', () => {
         act(() => root.render(<AccountsChip view={view()} offer={null} now={NOW} />));
         const chip = host.querySelector('[data-account-chip="claude"]')!;
         const email = chip.querySelector('[data-account-chip-label]')!;
-        expect(classes(email)).toEqual(expect.arrayContaining(['truncate', 'min-w-0']));
+        // It gives way down to a few letters, not to nothing: whose account it is can still be guessed (Tynn #1643).
+        expect(classes(email)).toEqual(expect.arrayContaining(['truncate', 'min-w-8']));
         expect(email.getAttribute('title')).toBe(LONG);
         expect(classes(chip.querySelector('[data-account-chip-used]'))).toContain('shrink-0');
         expect(classes(chip.querySelector('[data-account-chip-window]'))).toContain('shrink-0');

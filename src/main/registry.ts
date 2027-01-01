@@ -70,6 +70,8 @@ export class Registry {
     #probe: SessionProbe = () => null;
     #observed: (id: AgentId) => TakeOverProbe | null = () => null;
     #coming: (id: AgentId) => ComingAgent | null = () => null;
+    #stoppedByPerson: (id: AgentId) => boolean = () => false;
+    #ending: (id: AgentId) => { readonly left?: string } | null = () => null;
     #waiting: (id: AgentId) => string | null = () => null;
     #tynnMissing: (id: AgentId) => string | null = () => null;
     #leaving: (workspaceId: string) => readonly LeavingAgent[] = () => [];
@@ -292,6 +294,9 @@ export class Registry {
         this.#coming = coming;
     }
 
+    /** Whether the person stopped it (Tynn #1771): part of its stopped row, in every snapshot. */
+    setStoppedByPerson(stopped: (id: AgentId) => boolean): void { this.#stoppedByPerson = stopped; }
+
     /** What an agent is missing of Tynn here, in words (Tynn #1016): part of its row, so a window draws it again when only that changed. */
     setTynnMissing(missing: (id: AgentId) => string | null): void {
         this.#tynnMissing = missing;
@@ -305,10 +310,15 @@ export class Registry {
     /** What an agent waits for, in words (Tynn #1377): beside its row, for the Active Plan column. */
     setWaiting(waiting: (id: AgentId) => string | null): void { this.#waiting = waiting; }
 
+    /** Whether its last run is still ending, or left programs running (Tynn #1771). */
+    setEnding(ending: (id: AgentId) => { readonly left?: string } | null): void { this.#ending = ending; }
+
     #withComing(row: AgentRow): AgentRow {
         const coming = row.state === 'stopped' ? this.#coming(row.id as AgentId) : null;
         const waiting = row.state === 'stopped' ? null : this.#waiting(row.id as AgentId);
-        return coming || waiting ? { ...row, ...(coming ? { coming } : {}), ...(waiting ? { waiting } : {}) } : row;
+        const stoppedByYou = row.state === 'stopped' && this.#stoppedByPerson(row.id as AgentId);
+        const ending = row.state === 'stopped' ? this.#ending(row.id as AgentId) : null;
+        return coming || waiting || stoppedByYou || ending ? { ...row, ...(coming ? { coming } : {}), ...(waiting ? { waiting } : {}), ...(stoppedByYou ? { stoppedByYou: true as const } : {}), ...(ending ? { ending } : {}) } : row;
     }
 
     /** An agent's last finished turn's handoff (the attention store's record), for the workspace dashboard (q_09d1f4a0). */
@@ -796,10 +806,11 @@ export class Registry {
         return written ? { ok: true, record: written } : { ok: false, reason: `No agent ${agentId}.` };
     }
 
-    /** The carry-over went with a prompt (Tynn story #380): it is not carried again. */
-    async clearCarryOver(agentId: AgentId): Promise<AgentRecord | null> {
+    /** The carry-over went with a prompt (Tynn story #380): it is not carried again. `sent` = which one; one a later switch put there stays. */
+    async clearCarryOver(agentId: AgentId, sent?: CarryOver): Promise<AgentRecord | null> {
         const existing = this.#agents.find((a) => a.id === agentId);
         if (!existing || existing.carryOver === undefined) return existing ?? null;
+        if (sent !== undefined && (existing.carryOver.from !== sent.from || existing.carryOver.text !== sent.text)) return existing;
         return this.#update(agentId, ({ carryOver: _sent, ...rest }) => rest, ['carryOver']);
     }
 
@@ -845,6 +856,16 @@ export class Registry {
     /** The MCP servers switched off for this agent (Tynn #628); read when its next session starts. */
     async setMcpOff(agentId: AgentId, mcpOff: readonly string[], mcpOn: readonly string[] = []): Promise<AgentRecord | null> {
         return this.#update(agentId, (a) => ({ ...a, mcpOff: [...mcpOff], mcpOn: [...mcpOn] }), ['mcpOff', 'mcpOn']);
+    }
+
+    /** Its app MCP servers (Tynn #1033), and what is kept beside their names; read when its next session starts. `change` is given the record as it is now. */
+    async setAppMcp(agentId: AgentId, change: (now: AgentRecord) => AgentRecord): Promise<AgentRecord | null> {
+        return this.#update(agentId, change, ['appMcp', 'mcpOff', 'mcpOn']);
+    }
+
+    /** Which agent asked for this one (Tynn #1033). */
+    async setCreatedBy(agentId: AgentId, createdBy: string): Promise<AgentRecord | null> {
+        return this.#update(agentId, (a) => ({ ...a, createdBy }), ['createdBy']);
     }
 
     /** The skills switched off for this agent (Tynn #1114); read when its next session starts. */

@@ -11,8 +11,10 @@ import { asAgentId } from '../core/identity.js';
 import { mailClosedWords, type MailClosed } from '../core/mail-closed.js';
 import { DELETED_KEYS_KEPT, type DeletedKey, type MailState } from '../core/mail-take-over.js';
 import { sequenceV1Mail, type V1InboxPlan } from '../core/v1-inbox.js';
-import { MailCopier, type MailCopyPorts } from './mail-copy.js';
+import type { MailLost } from '../core/mail-lost.js';
+import { MailCopier, type MailCopyPorts, type MailCopyStop } from './mail-copy.js';
 import { MailDamaged, MailDb, setMailAside, whyClosed } from './mail-db.js';
+import { forgetMailLost, readMailLost } from './mail-lost.js';
 import { runtimeDir } from './paths.js';
 import { readJson, writeJsonAtomic } from './store.js';
 import { confineRead, confineWrite } from './workspace-confine.js';
@@ -67,7 +69,7 @@ export interface InboxMessage {
     /** The host's last repeated handoff refusal while this mail waits; cleared when it is acknowledged. */
     readonly deliveryRefusal?: { readonly attempts: number; readonly reason: string; readonly at: string };
     /** Genie-generated status, not an agent-authored reply or a grant of conversation-opening permission. */
-    readonly automaticReply?: { readonly kind: 'paused'; readonly inReplyTo: string };
+    readonly automaticReply?: { readonly kind: 'paused' | 'stopped'; readonly inReplyTo: string };
     /**
      * An APP sent it (genie#1345, core/app-inbox.ts): the site, process or script key, as Genie decided from its
      * credential, and what it reported beside the text. Absent on every message a person or an agent sent — and only
@@ -208,7 +210,7 @@ export interface MailChanged {
 export interface InboxStoreOptions {
     readonly say?: (line: string) => void;
     /** The copy's times, and what runs it (mail-copy.ts). */
-    readonly copy?: Pick<MailCopyPorts, 'quietMs' | 'longestMs' | 'startWorker'>;
+    readonly copy?: Pick<MailCopyPorts, 'quietMs' | 'longestMs' | 'firstMs' | 'startWorker'>;
     /** The waits between the tries to open the mail, and how often it is tried again once Genie runs without it. */
     readonly openWaits?: readonly number[];
     readonly againMs?: number;
@@ -222,6 +224,9 @@ export class InboxStore {
     /** `null`: the mail could not be moved into its database, and mail.json is still it. */
     #db: MailDb | null = null;
     #copier: MailCopier | null = null;
+    #startOver = false;
+    #lost: MailLost | null = null;
+    readonly #lostListeners = new Set<() => void>();
     /** Why the mail is not open, for the person; `null` = it is. Until then this holds none, and every write and `receive` is refused with it. */
     #closed: MailClosed | null = null;
     #again: (() => Promise<void>) | null = null;
@@ -279,7 +284,9 @@ export class InboxStore {
             store.#mail = mail;
             store.#origins = null;
             store.#db = db;
+            store.#lost = readMailLost(dir);
             if (db) store.#copier = new MailCopier({ db, dir, say, foreign: () => store.#follow(db, readMail, say), ...options.copy });
+            if (store.#startOver) store.#copier?.startIsOver();
         };
         try { adopt(await read(options.openWaits)); } catch (error) {
             // GENIE STARTS WITHOUT ITS MAIL rather than not at all, says so, and goes on asking. It never begins another mailbox meanwhile.
@@ -309,6 +316,30 @@ export class InboxStore {
         return store;
     }
     #endAgain: () => void = () => {};
+
+    /** The start is over and the agents are back: a first copy of the mail may be made (mail-copy.ts, Tynn #1684). */
+    startIsOver(): void {
+        this.#startOver = true;
+        this.#copier?.startIsOver();
+    }
+
+    /** The mail was damaged, and the person has not closed the notice of it yet. */
+    lost(): MailLost | null {
+        return this.#lost;
+    }
+    /** They have; `false` = there was none. */
+    async dismissLost(): Promise<boolean> {
+        if (this.#lost === null) return false;
+        forgetMailLost(this.#dir);
+        this.#lost = null;
+        for (const l of this.#lostListeners) l();
+        return true;
+    }
+    /** They closed it, in whichever window. */
+    onLost(listener: () => void): () => void {
+        this.#lostListeners.add(listener);
+        return () => { this.#lostListeners.delete(listener); };
+    }
 
     /** Why there is no mail now, and since when; `null` when there is. */
     closed(): MailClosed | null {
@@ -355,9 +386,9 @@ export class InboxStore {
     }
 
     /** The mail is closed: the last copy for older versions within its limits (mail-copy.ts), then the database. Nothing is written after. */
-    async close(longestMs?: number, standsMs?: number): Promise<void> {
+    async close(longestMs?: number, standsMs?: number, waits?: MailCopyStop): Promise<void> {
         this.#endAgain();
-        await this.#copier?.stop(longestMs, standsMs);
+        await this.#copier?.stop(longestMs, standsMs, waits);
         this.#db?.close();
     }
 
@@ -488,9 +519,9 @@ export class InboxStore {
         const arrivals: InboxMessage[] = [message];
         const fromAgent = asAgentId(input.from);
         const toAgent = asAgentId(input.to);
-        let pauseNotice: string | null = null;
+        let pauseNotice: string | null = null, stopped = false;
         if (fromAgent && toAgent && fromAgent !== toAgent) {
-            try { pauseNotice = pausedAgentReply(this.#sessionOf(toAgent)); } catch {
+            try { const session = this.#sessionOf(toAgent); pauseNotice = pausedAgentReply(session); stopped = session?.stoppedByPerson === true; } catch {
                 // Unknown availability must not refuse ordinary mail or invent a pause.
             }
         }
@@ -498,7 +529,7 @@ export class InboxStore {
             arrivals.push({
                 seq: seq + 1, id: `msg_${randomUUID()}`, from: input.to, to: input.from,
                 text: pauseNotice, attachments: [], sentAt: message.sentAt, readAt: null,
-                automaticReply: { kind: 'paused', inReplyTo: message.id },
+                automaticReply: { kind: stopped ? 'stopped' : 'paused', inReplyTo: message.id },
             });
         }
         // One durable write before either arrival is announced. No recursive send: two paused agents cannot loop.

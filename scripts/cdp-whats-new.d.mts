@@ -3,7 +3,8 @@ export function appVersion(root?: string): string;
 export function seedWhatsNewSeen(genieHome: string, version?: string): string;
 export const CLOSE_WHATS_NEW: string;
 export const WHATS_NEW_GONE: string;
-export interface CloseWhatsNewOptions { log?: (line: string) => void; timeoutMs?: number; pollMs?: number }
+export function seedSettings(genieHome: string, settings?: Readonly<Record<string, unknown>>, version?: string): string;
+export interface CloseWhatsNewOptions { log?: (line: string) => void; timeoutMs?: number; pollMs?: number; lateMs?: number }
 export function closeWhatsNew(
     evaluate: (expression: string) => Promise<unknown>,
     options?: CloseWhatsNewOptions,

@@ -3,8 +3,8 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync, mkdirSyn
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
-import { appVersion, closeWhatsNew, seedWhatsNewSeen, WHATS_NEW_SEEN } from '../scripts/cdp-whats-new.mjs';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { appVersion, closeWhatsNew, seedSettings, seedWhatsNewSeen, WHATS_NEW_SEEN } from '../scripts/cdp-whats-new.mjs';
 import { whatsNewFor } from '../src/core/whats-new.js';
 
 /*
@@ -50,6 +50,28 @@ describe('the seed', () => {
     });
 });
 
+describe('the settings a check chooses', () => {
+    const read = (file: string) => JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
+
+    it('go beside the version that is seen, whatever is in the file already', () => {
+        const genie = tmp();
+        expect(read(seedSettings(genie, { theme: 'dark' }))).toEqual({ theme: 'dark', [WHATS_NEW_SEEN]: appVersion() });
+        expect(read(seedSettings(genie, { default_agent: 'codex' }))).toEqual({ theme: 'dark', default_agent: 'codex', [WHATS_NEW_SEEN]: appVersion() });
+        // Of another app under test.
+        expect(read(seedSettings(genie, { theme: 'light' }, '9.9.9'))).toEqual({ theme: 'light', default_agent: 'codex', [WHATS_NEW_SEEN]: '9.9.9' });
+        // A check of What's new itself says so in its settings.
+        expect(read(seedSettings(genie, { [WHATS_NEW_SEEN]: '1.0.0' }))[WHATS_NEW_SEEN]).toBe('1.0.0');
+    });
+
+    it('are not written over a file that is not JSON', () => {
+        const genie = tmp(), file = join(genie, 'runtime', 'settings.json');
+        mkdirSync(join(genie, 'runtime'), { recursive: true });
+        writeFileSync(file, '{ not json');
+        expect(() => seedSettings(genie, { theme: 'dark' })).toThrow();
+        expect(readFileSync(file, 'utf8')).toBe('{ not json');
+    });
+});
+
 /** The page as Genie draws it (WhatsNewWindow.tsx): the dialog, its backdrop, its body and its Close button. */
 function openWhatsNew(version: string, closesAfterMs = 0) {
     document.body.innerHTML = `<div data-modal><div class="absolute inset-0" aria-hidden="true"></div><div role="dialog">
@@ -90,6 +112,30 @@ describe('the close helper', () => {
     });
 });
 
+describe('the probe of a window that opens late', () => {
+    afterEach(() => { vi.unstubAllEnvs(); vi.resetModules(); });
+    const late = async () => { vi.stubEnv('GENIE_PROBE_WHATS_NEW', 'late'); vi.resetModules(); return (await import('../scripts/cdp-whats-new.mjs')).closeWhatsNew; };
+
+    it('waits until it is there, leaves it over the page, and says so', async () => {
+        const close = await late(), lines: string[] = [];
+        document.body.innerHTML = '';
+        let page: ReturnType<typeof openWhatsNew> | null = null;
+        setTimeout(() => { page = openWhatsNew('2.0.0'); }, 60);
+        expect(await close(evaluate, { log: (l: string) => lines.push(l), pollMs: 10 })).toEqual({ closed: false });
+        expect(await close(evaluate, { log: (l: string) => lines.push(l), pollMs: 10 })).toEqual({ closed: false });
+        expect(document.querySelector('[data-whats-new]')).not.toBeNull();
+        expect(page!.pressed()).toBe(0);
+        expect(lines).toEqual([expect.stringContaining('it OPENED over the page')]);
+    });
+
+    it('says that none opened where the version is seen', async () => {
+        const close = await late(), lines: string[] = [];
+        document.body.innerHTML = '';
+        expect(await close(evaluate, { log: (l: string) => lines.push(l), pollMs: 10, lateMs: 50 })).toEqual({ closed: false });
+        expect(lines).toEqual([expect.stringContaining('it did not open in 50 ms')]);
+    });
+});
+
 /** Source without its comments, line by line (a comment naming the helper is not a use of it). */
 const code = (file: string) => readFileSync(join(__dirname, '..', 'scripts', file), 'utf8')
     .split('\n').filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l)).join('\n');
@@ -100,6 +146,46 @@ const code = (file: string) => readFileSync(join(__dirname, '..', 'scripts', fil
  * shown when there is no host). Each names its window, and the test holds that it does.
  */
 const NOT_GENIE_WINDOWS: Record<string, RegExp> = { 'launcher-setup-cdp.mjs': /Set up Genie/, 'host-directory-cdp.mjs': /host-directory\.html/ };
+
+/**
+ * Files named settings.json that are not Genie's: Claude Code's own, in a project's `.claude` or in the folder of an account
+ * (`dirOf` in claude-accounts-cdp).
+ */
+const CLAUDES_OWN = /['"`]\.claude['"`]|\bdirOf\(/;
+/** Checks that change one thing in the file that is there, by reading it first, as the test holds. */
+const EDITS_WHAT_IS_THERE: Record<string, RegExp> = {
+    'dashboard-buttons-cdp.mjs': /writeFileSync\(settings, JSON\.stringify\(\{ \.\.\.\(existsSync\(settings\) \? JSON\.parse\(/,
+    'local-door-cdp.mjs': /writeFileSync\(settingsFile, JSON\.stringify\(\{ \.\.\.readJson\(settingsFile\)/,
+    'mail-empty-cdp.mjs': /const s = json\(SETTINGS\); delete s\.mail_kept_days; writeFileSync\(SETTINGS, JSON\.stringify\(s\)\)/,
+};
+/** The writes to Genie's own settings.json in a script: by its path, or by a name given to that path. */
+function settingsWrites(source: string): string[] {
+    const named = [...source.matchAll(/\b(\w+) = join\(([^;=]*?)['"`]settings\.json['"`]\)/g)].filter((m) => !CLAUDES_OWN.test(m[2]!)).map((m) => m[1]!);
+    return source.split('\n').flatMap((line) => [...line.matchAll(/writeFileSync\((.*)/g)].map((m) => m[1]!)).filter((rest) => {
+        const path = rest.split(/, (?:JSON\.stringify|`|'|")/)[0]!;
+        return (/settings\.json/.test(rest.split('JSON.stringify')[0]!) && !CLAUDES_OWN.test(rest.split('JSON.stringify')[0]!)) || named.some((n) => path.startsWith(n));
+    });
+}
+
+describe('no check writes over the version that is seen', () => {
+    const scripts = readdirSync(join(__dirname, '..', 'scripts')).filter((f) => f.endsWith('.mjs') && f !== 'cdp-whats-new.mjs');
+
+    it('its settings go in with seedSettings, or are changed in the file that is there', () => {
+        const over = scripts.filter((f) => settingsWrites(code(f)).length > (f in EDITS_WHAT_IS_THERE ? 1 : 0));
+        expect(over, 'write them with seedSettings(genieHome, { … }) from ./cdp-whats-new.mjs').toEqual([]);
+        for (const [f, how] of Object.entries(EDITS_WHAT_IS_THERE)) expect(code(f), f).toMatch(how);
+    });
+
+    it('finds a write in every form, and leaves Claude Code\'s own files alone (a control)', () => {
+        const found = (line: string) => settingsWrites(line).length;
+        expect(found("writeFileSync(join(runtime, 'settings.json'), JSON.stringify({ theme: 'dark' }));")).toBe(1);
+        expect(found("const SETTINGS = join(h.genie, 'runtime', 'settings.json');\nwriteFileSync(SETTINGS, JSON.stringify({ theme: 'dark' }));")).toBe(1);
+        expect(found("writeFileSync(join(ws, '.claude', 'settings.json'), JSON.stringify({ env: {} }));")).toBe(0);
+        expect(found("writeFileSync(join(dirOf(TEAM), 'settings.json'), JSON.stringify({ hooks: {} }));")).toBe(0);
+        expect(found("writeFileSync(join(runtime, 'agents.json'), JSON.stringify([]));")).toBe(0);
+        expect(scripts.filter((f) => /seedSettings\(/.test(code(f))).length).toBeGreaterThan(20);
+    });
+});
 
 describe('every row that clicks uses them', () => {
     const clickers = readdirSync(join(__dirname, '..', 'scripts')).filter((f) => f.endsWith('-cdp.mjs'))

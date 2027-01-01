@@ -14,10 +14,12 @@ export interface IssueWatchSoundSignal {
     readonly sound: IssueWatchSoundKind;
     /** The security alerts a `ghsecurity` sound is for (Tynn #1118): what its chip shows and opens. Absent = none said. */
     readonly alerts?: readonly SecurityAbout[];
+    /** The workspace here it is about (Tynn #1693): its row in Activity. Absent = none here. */
+    readonly workspaceId?: string;
 }
 
-export function issueWatchSoundSignal(sound: IssueWatchSoundKind, alerts: readonly SecurityAlert[] = []): IssueWatchSoundSignal {
-    return sound === 'ghsecurity' && alerts.length > 0 ? { kind: 'issuewatch', sound, alerts: alerts.map(securityAbout) } : { kind: 'issuewatch', sound };
+export function issueWatchSoundSignal(sound: IssueWatchSoundKind, alerts: readonly SecurityAlert[] = [], workspaceId?: string): IssueWatchSoundSignal {
+    return { kind: 'issuewatch', sound, ...(sound === 'ghsecurity' && alerts.length > 0 ? { alerts: alerts.map(securityAbout) } : {}), ...(workspaceId === undefined ? {} : { workspaceId }) };
 }
 
 /** The sound a tool signal names; anything that does not read is no sound. */
@@ -41,11 +43,11 @@ function readAbout(raw: unknown): SecurityAbout | null {
     return { ref, title, repo: text(r.repo, 200), severity: text(r.severity, 40), url: r.url, deckId };
 }
 
-/** THE SOUND AND THE ALERTS IT IS FOR (Tynn #1118), read strictly: no sound, no signal; an alert that does not read is dropped. */
-export function readIssueWatchSignal(raw: unknown): { sound: IssueWatchSoundKind; alerts: SecurityAbout[] } | null {
+/** THE SOUND, THE ALERTS IT IS FOR (Tynn #1118) AND ITS WORKSPACE, read strictly: no sound, no signal; an alert that does not read is dropped. */
+export function readIssueWatchSignal(raw: unknown): { sound: IssueWatchSoundKind; alerts: SecurityAbout[]; workspaceId: string | null } | null {
     const sound = readIssueWatchSound(raw);
     if (sound === null) return null;
     const list = (raw as { alerts?: unknown }).alerts;
     const alerts = sound === 'ghsecurity' && Array.isArray(list) ? list.slice(0, 20).map(readAbout).filter((a): a is SecurityAbout => a !== null) : [];
-    return { sound, alerts };
+    return { sound, alerts, workspaceId: text((raw as { workspaceId?: unknown }).workspaceId, 200) };
 }

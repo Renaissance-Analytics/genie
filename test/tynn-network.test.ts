@@ -1,5 +1,5 @@
 import { createHash, generateKeyPairSync, sign, verify } from 'node:crypto';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
     connectableWorkstations,
     grantValidator,
@@ -103,7 +103,7 @@ describe('mintConnectGrant — a grant for one workstation, bound to this connec
         const pop = PopKeypair.generate();
         expect(await mintConnectGrant(async () => json(409, { message: 'This workstation is not active.' }), 'ws_x', pop.publicJwk)).toEqual({ ok: false, reason: 'This workstation is not active.' });
         for (const status of [408, 429, 500, 503]) expect(await mintConnectGrant(async () => json(status, { message: 'Busy.' }), 'ws_x', pop.publicJwk), String(status)).toEqual({ ok: false, reason: 'Busy.', unanswered: true });
-        expect(await mintConnectGrant(async () => json(404, {}), 'ws_x', pop.publicJwk)).toEqual({ ok: false, reason: 'Tynn did not give this machine a way in: sign in to Tynn, and check the workstation is shared with you', refusedByTynn: true });
+        expect(await mintConnectGrant(async () => json(404, {}), 'ws_x', pop.publicJwk)).toEqual({ ok: false, reason: 'Tynn did not give this machine a way in: sign in to Tynn, and check the workstation is shared with you', refusedByTynn: true, signIn: true });
     });
 });
 
@@ -217,6 +217,98 @@ describe('startRelayHost — this Genie reachable over the Tynn relay', () => {
         expect(statuses.at(0)).toEqual({ state: 'connecting' });
         host.stop();
         expect(host.status()).toEqual({ state: 'off' });
+    });
+
+    it('a link that cannot be started: unavailable with the reason, never connecting for good, and tried again by itself until it starts', async () => {
+        const relay = fakeRelay(verifyHost);
+        const said: string[] = [];
+        let stands = false;
+        const host = startRelayHost({
+            signedInHere: () => 'user_1',
+            ports: { ticket: async () => ({ ticket: 't1', relayEndpoint: 'wss://relay.example.com' }), keys: async () => [], introspect: async () => false },
+            socket: relay.socket,
+            workstationId: 'ws_me',
+            fingerprint,
+            sign: (d) => sign(null, d, hostKey.privateKey),
+            attach: () => { if (!stands) throw new Error('nothing here to attach it to'); return () => {}; },
+            reconnect: { minMs: 0, maxMs: 0 },
+            ticketRetry: { minMs: 40, maxMs: 40 },
+            log: (line) => { said.push(line); },
+        });
+        await settle();
+        expect(host.status()).toEqual({ state: 'unavailable', reason: 'nothing here to attach it to' });
+        expect(said).toContain('unavailable: nothing here to attach it to (starting the link again in 0 s)');
+        expect(relay.log).toEqual([]);
+        stands = true;
+        await vi.waitFor(() => expect(host.status()).toEqual({ state: 'reachable', relay: 'wss://relay.example.com' }));
+        expect(relay.log).toEqual(['host ws_me registered']);
+        host.stop();
+        expect(host.status()).toEqual({ state: 'off' });
+    });
+
+    /** A link whose socket cannot be made while `bad` is set. */
+    const overSocket = (say: string[] = []) => {
+        const relay = fakeRelay(verifyHost), now = { bad: true, tickets: 0 };
+        const sockets: Array<ReturnType<typeof relay.socket>> = [];
+        const host = startRelayHost({
+            signedInHere: () => 'user_1',
+            ports: { ticket: async () => { now.tickets += 1; return { ticket: 't1', relayEndpoint: 'wss://relay.example.com' }; }, keys: async () => [], introspect: async () => false },
+            socket: (url) => { if (now.bad) throw new Error('that is no address'); const s = relay.socket(url); sockets.push(s); return s; },
+            workstationId: 'ws_me', fingerprint, sign: (d) => sign(null, d, hostKey.privateKey),
+            reconnect: { minMs: 10, maxMs: 10 },
+            log: (line) => { say.push(line); },
+        });
+        return { relay, host, now, sockets };
+    };
+
+    it('a socket that cannot be made: unavailable with the reason, never connecting for good, and dialled again until it can', async () => {
+        const said: string[] = [], { relay, host, now } = overSocket(said);
+        await vi.waitFor(() => expect(host.status()).toEqual({ state: 'unavailable', reason: 'that is no address' }));
+        await vi.waitFor(() => expect(now.tickets, 'each dial with a ticket of its own').toBeGreaterThan(2));
+        expect(said.some((line) => /redial in .*that is no address/.test(line))).toBe(true);
+        expect(relay.log).toEqual([]);
+        now.bad = false;
+        await vi.waitFor(() => expect(host.status()).toEqual({ state: 'reachable', relay: 'wss://relay.example.com' }));
+        host.stop();
+    });
+
+    it('the same at a redial: reconnecting with the reason, and up again by itself; stopped, it dials no more', async () => {
+        const { host, now, sockets } = overSocket();
+        now.bad = false;
+        await vi.waitFor(() => expect(host.status().state).toBe('reachable'));
+        now.bad = true;
+        sockets.at(-1)!.drop();
+        await vi.waitFor(() => expect(host.status()).toMatchObject({ state: 'reconnecting', reason: 'that is no address' }));
+        now.bad = false;
+        await vi.waitFor(() => expect(host.status().state).toBe('reachable'));
+        now.bad = true;
+        sockets.at(-1)!.drop();
+        await vi.waitFor(() => expect(host.status()).toMatchObject({ reason: 'that is no address' }));
+        host.stop();
+        const then = now.tickets;
+        await new Promise((resolve) => setTimeout(resolve, 60));
+        expect([now.tickets, host.status()]).toEqual([then, { state: 'off' }]);
+    });
+
+    it('a link that cannot be started waits longer each time, up to its most, and leaves nothing attached behind', async () => {
+        vi.useFakeTimers();
+        try {
+            const said: string[] = [];
+            let attached = 0;
+            const host = startRelayHost({
+                signedInHere: () => 'user_1',
+                ports: { ticket: async () => ({ ticket: 't1', relayEndpoint: 'wss://relay.example.com' }), keys: async () => [], introspect: async () => false },
+                socket: fakeRelay(verifyHost).socket,
+                workstationId: 'ws_me', fingerprint, sign: (d) => sign(null, d, hostKey.privateKey),
+                attach: () => { attached += 1; return () => { attached -= 1; }; },
+                site: { dial: async () => { throw new Error('not dialled'); }, ca: () => null, refusal: () => null, onAccess: () => { throw new Error('not yet'); } },
+                ticketRetry: { minMs: 1_000, maxMs: 3_000 },
+                log: (line) => { said.push(line); },
+            });
+            for (const ms of [0, 1_000, 2_000, 3_000]) { await vi.advanceTimersByTimeAsync(ms); expect(attached).toBe(0); }
+            expect(said).toEqual([1, 2, 3, 3].map((s) => `unavailable: not yet (starting the link again in ${s} s)`));
+            host.stop();
+        } finally { vi.useRealTimers(); }
     });
 
     it('Tynn will not give a ticket: unavailable, in Tynn’s words, and no socket opened', async () => {

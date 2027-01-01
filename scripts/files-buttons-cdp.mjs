@@ -7,7 +7,8 @@
  *   1 a file is read     2 it is saved, and typed in meanwhile     3 why it was not saved
  *   4 "Keep mine" over what another program wrote     5 Show diff     6 a file is made, in its dialog
  *   7 the dialog closed meanwhile: said over the tabs     8 ...and one that was refused, with a long name
- * 1, 3, 7 and 8 also at 1024.
+ *   9 the changed files, with one number at the top and at the foot
+ * 1, 3, 7, 8 and 9 also at 1024.
  * `### files-buttons <check>=PASS|FAIL`, then `### files-buttons=`.
  */
 import { spawnSync } from 'node:child_process';
@@ -185,6 +186,22 @@ try {
     const no = await atBoth(p, '8-closed-and-refused', () => fits(p, PROBLEM));
     check(no.every((s) => s?.fits && s.says.includes(`${LONG} was not created: a file of that name is there already`)), '8c-whole-and-still-there-after-10-seconds-at-both-widths', words(no));
     check(await click(p, '[data-action="file-problem-dismiss"]') && await gone(p, PROBLEM), '8d-gone-with-its-close-button');
+
+    // ONE NUMBER OF CHANGED FILES (Tynn #1678): yours and those nobody reported, each once.
+    const counted = () => p.evaluate((panel) => {
+        const e = document.querySelector(panel), number = (words) => Number(/[0-9]+/.exec(words ?? '')?.[0] ?? NaN);
+        const top = [...e.querySelectorAll('[data-files-filter] [role="radio"]')].find((b) => b.textContent.trim().startsWith('Changed'));
+        return {
+            top: number(top?.textContent), foot: number(e.querySelector('[data-action="show-changed"]')?.textContent),
+            groups: [...e.querySelectorAll('[data-changed-group]')].map((g) => g.getAttribute('data-changed-group')),
+            files: new Set([...e.querySelectorAll('[data-changed-file]')].map((f) => f.getAttribute('data-changed-file'))).size,
+        };
+    }, PANEL);
+    check(await click(p, '[data-action="show-changed"]') && await has(p, '[data-changed-groups]'), '9a-CONTROL-the-foot-opens-the-changed-files');
+    // In a narrow panel the list folds away: the foot brings it back, as a person would.
+    const counts = await atBoth(p, '9-one-number-of-changed-files', async () => { if (!(await has(p, '[data-changed-groups]', 500))) await click(p, '[data-action="show-changed"]') && await has(p, '[data-changed-groups]'); return counted(); });
+    check(counts.every((c) => c.groups.includes('you') && c.groups.includes('?')), '9b-CONTROL-yours-and-some-nobody-reported', words(counts));
+    check(counts.every((c) => c.files > 1 && c.top === c.files && c.foot === c.files), '9-one-number-at-the-top-and-at-the-foot', words(counts));
 } catch (error) {
     check(false, 'the-row-ran-to-its-end', `${error.stack ?? error}`);
     letGo();

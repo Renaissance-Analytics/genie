@@ -1168,9 +1168,19 @@ pub fn swap_host(shared: &Shared, roots: &Roots, after_pid: u32) -> Option<Value
         return None;
     };
     shared.host_phase("stopping", from.as_deref(), &to, None);
-    if !wait_gone(after_pid, host::HOST_GONE) {
-        end(after_pid);
-        wait_gone(after_pid, Duration::from_secs(10));
+    // What it says it is at meanwhile is in the Updates window (Tynn #1684).
+    let (asked_at, mut said) = (Instant::now(), None);
+    while !wait_gone(after_pid, Duration::from_millis(250)) {
+        if asked_at.elapsed() >= host::HOST_GONE {
+            end(after_pid);
+            wait_gone(after_pid, Duration::from_secs(10));
+            break;
+        }
+        let now = host::stopping_said(roots, after_pid);
+        if now != said {
+            said = now;
+            shared.host_phase("stopping", from.as_deref(), &to, said.clone());
+        }
     }
     if exact.is_some() {
         if let Err(why) = exactly(roots, &keys, &to, from.as_deref()) {

@@ -19,6 +19,7 @@
  *   workstation (Tynn #1111): the title bar's right side at 1280, 1920 and 900, its Activity rows, its sound row, its flow
  *   trigger, and gone a minute after the last message. Pictures at 1280x800: ci-out/sound-cues-1057-*-<platform>.png.
  */
+import { callFunction } from './cdp-call.mjs';
 import { mainWindow } from './cdp-main-window.mjs';
 import { closeWhatsNew, seedWhatsNewSeen } from './cdp-whats-new.mjs';
 import { spawn } from 'node:child_process';
@@ -150,6 +151,13 @@ class Cdp {
     }
     async evaluate(expression) {
         const f = await this.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+        if (f.error) throw new Error(`CDP: ${JSON.stringify(f.error)}`);
+        if (f.result.exceptionDetails) throw new Error(`page threw: ${f.result.exceptionDetails.exception?.description ?? '?'}`);
+        return f.result.result.value;
+    }
+    /** `fn` run in the page with these values: they go in as arguments, never as its text. */
+    async call(fn, ...args) {
+        const f = await callFunction((method, params) => this.send(method, params), fn, args);
         if (f.error) throw new Error(`CDP: ${JSON.stringify(f.error)}`);
         if (f.result.exceptionDetails) throw new Error(`page threw: ${f.result.exceptionDetails.exception?.description ?? '?'}`);
         return f.result.result.value;
@@ -291,17 +299,32 @@ try {
         await sleep(1500);
 
         // ELEVEN EVENTS, NINE KINDS: on agents of all three workspaces, on workspaces with no agent, and on no workspace.
-        await alert(cdp, { kind: 'finished', workspace: 'tynn', agent: WREN.name, agentId: WREN.id, detail: 'wren finished: PR #2210 is up' });
-        await action(cdp, { agentId: KAI.id, kind: 'edits' });
-        await action(cdp, { agentId: KAI.id, kind: 'thumbsup', reason: 'tests pass' });
-        await action(cdp, { agentId: null, kind: 'exits', workspaceId: 'aionima' });
-        await action(cdp, { agentId: null, kind: 'ghpr' });
-        await action(cdp, { agentId: null, kind: 'sitedown', workspaceId: 'fancy' });
-        await action(cdp, { agentId: null, kind: 'limit-alert', sound: 'synth', title: 'Claude: 9% of the 5-hour limit left', body: 'Resets at 16:00' });
-        await alert(cdp, { kind: 'ghsecurity', workspace: '—', agent: 'Toolchain', detail: 'git 2.45.1 needs a security update' });
-        await alert(cdp, { kind: 'broken', workspace: 'aionima', agent: MIRA.name, agentId: MIRA.id, detail: 'exited with code 1' });
-        await alert(cdp, { kind: 'question', workspace: 'tynn', agent: ATLAS.name, agentId: ATLAS.id, detail: 'Ship beta.67 now?' });
-        await alert(cdp, { kind: 'mail', workspace: 'aionima', agent: MIRA.name, agentId: MIRA.id, detail: 'mira: the migration plan is ready' });
+        // Each is a row of genie-host's before the next is raised: the window's calls to it can overtake one another, and a row's
+        // place is when it got there (1231-132353-a9181e had the security alert under three that were raised before it).
+        const keptRows = () => cdp.call(async () => (await (window.genieTest ?? window.genie).activityLog.list())?.length ?? -1);
+        let kept = await keptRows();
+        const raised = async (raise, event) => {
+            await raise(cdp, event);
+            const before = kept;
+            for (const until = Date.now() + 15_000; (kept = await keptRows()) <= before && Date.now() < until;) await sleep(50);
+            if (kept <= before) check(false, `genie-host kept the event ${event.kind}`, `${kept} rows, as before`);
+        };
+        await raised(alert, { kind: 'finished', workspace: 'tynn', agent: WREN.name, agentId: WREN.id, detail: 'wren finished: PR #2210 is up' });
+        await raised(action, { agentId: KAI.id, kind: 'edits' });
+        await raised(action, { agentId: KAI.id, kind: 'thumbsup', reason: 'tests pass' });
+        await raised(action, { agentId: null, kind: 'exits', workspaceId: 'aionima' });
+        await raised(action, { agentId: null, kind: 'ghpr' });
+        await raised(action, { agentId: null, kind: 'sitedown', workspaceId: 'fancy' });
+        await raised(action, { agentId: null, kind: 'limit-alert', sound: 'synth', title: 'Claude: 9% of the 5-hour limit left', body: 'Resets at 16:00' });
+        await raised(alert, { kind: 'ghsecurity', workspace: '—', agent: 'Toolchain', detail: 'git 2.45.1 needs a security update' });
+        // An agent that is off the board since: "Broken" of one that stands there and is not broken is over, and seen, at genie-host's
+        // next look at it (ActivityRecorder `#mended`). It was mira's, and red whenever the board changed before check 10.
+        await raised(alert, { kind: 'broken', workspace: 'aionima', agent: 'vega', agentId: agentId('e5f6a7b8'), detail: 'exited with code 1' });
+        await raised(alert, { kind: 'question', workspace: 'tynn', agent: ATLAS.name, agentId: ATLAS.id, detail: 'Ship beta.67 now?' });
+        await raised(alert, { kind: 'mail', workspace: 'aionima', agent: MIRA.name, agentId: MIRA.id, detail: 'mira: the migration plan is ready' });
+        // THE BOARD CHANGES MEANWHILE, as it does in any real workspace: genie-host looks at every agent again.
+        const changed = await cdp.call((id) => (window.genieTest ?? window.genie).agents.setAppWakeCap(id, 7), KAI.id);
+        check(changed?.ok === true, '6b. an agent of the board is changed after the events', JSON.stringify(changed));
         await sleep(1500);
 
         const rows = JSON.parse(await cdp.evaluate(ROWS));
@@ -369,10 +392,10 @@ try {
             const chip = bar.querySelector('[data-title-outside]'); const all = [...bar.querySelectorAll('*')];
             const off = [...bar.children].filter((c) => getComputedStyle(c).position !== 'absolute' && c.getBoundingClientRect().width > 0 && c.getBoundingClientRect().right > inner + 1).map((c) => c.outerHTML.slice(0, 80));
             const first = Math.max(0, ...[...bar.children].map((c) => [getComputedStyle(c).position, c.getBoundingClientRect()]).filter(([p, b]) => p !== 'absolute' && b.width > 0 && b.height > 0 && b.top - box.top < 30).map(([, b]) => Math.round(b.right)));
-            const base = { inner: Math.round(inner), first, second: bar.getAttribute('data-title-second'), off, machine: at('[data-workstation-health]'), logo: at('[data-nav="genie://dashboard"]'), inbox: at('[data-system-icon="AgentInbox"]') };
+            const base = { inner: Math.round(inner), first, second: bar.getAttribute('data-title-second'), off, machine: at('[data-workstation-health]'), exact: bar.querySelector('[data-workstation-health]')?.getBoundingClientRect().width ?? null, logo: at('[data-nav="genie://dashboard"]'), inbox: at('[data-system-icon="AgentInbox"]') };
             if (!chip) return { ...base, chip: null };
             const text = (sel) => chip.querySelector(sel)?.textContent ?? '';
-            return { ...base, chip: at('[data-title-outside]'), n: chip.getAttribute('data-title-outside'), whole: (() => { const t = chip.querySelector('[data-title-outside-to]'); return t.scrollWidth <= t.clientWidth && t.getBoundingClientRect().right <= chip.getBoundingClientRect().right; })(), from: text('[data-title-outside-from]'), to: text('[data-title-outside-to]'), more: text('[data-title-outside-more]'), afterSpacer: all.indexOf(chip) > all.indexOf(bar.querySelector('[data-title-spacer]')), beforeMachine: all.indexOf(chip) < all.indexOf(bar.querySelector('[data-workstation-health]')) };
+            return { ...base, chip: at('[data-title-outside]'), n: chip.getAttribute('data-title-outside'), whole: (() => { const t = chip.querySelector('[data-title-outside-to]'); return t.scrollWidth <= t.clientWidth && t.getBoundingClientRect().right <= chip.getBoundingClientRect().right; })(), from: text('[data-title-outside-from]'), sender: Math.round(chip.querySelector('[data-title-outside-from]')?.getBoundingClientRect().width ?? 0), to: text('[data-title-outside-to]'), more: text('[data-title-outside-more]'), afterSpacer: all.indexOf(chip) > all.indexOf(bar.querySelector('[data-title-spacer]')), beforeMachine: all.indexOf(chip) < all.indexOf(bar.querySelector('[data-workstation-health]')) };
         })())`;
         const title = async () => JSON.parse(await cdp.evaluate(TITLE_OUTSIDE));
         // AT A WIDTH, WITH THE WINDOW'S BUTTONS AT ITS EDGE. The bar keeps clear of the native window buttons by what the REAL
@@ -427,6 +450,18 @@ try {
         };
         const clearOfButtons = (seen, width) => check(seen.first > 0 && seen.first <= width - buttons, `at ${width} nothing of the first row lies under the window's buttons`, JSON.stringify([seen.first, width - buttons, seen.second]));
         await go(cdp, 'genie://dashboard');
+        // THE SMALLEST WIDTH WITH THE BAR ON ONE ROW, where a message has the least room (Tynn #1643). How wide the window's own
+        // buttons are is not the same in every run (15 and 138 px on Linux), and that width goes with them: it is looked for, by halves.
+        const rowsAt = async (width) => { await size(width, 800); return (await title()).second === null ? 1 : 2; };
+        let [low, high] = [860, 1280];
+        const ends = [await rowsAt(low), await rowsAt(high)];
+        while (high - low > 1) { const half = Math.floor((low + high) / 2); if (await rowsAt(half) === 1) high = half; else low = half; }
+        const TIGHT = high;
+        console.log(`  the bar is on one row from ${TIGHT} px on (the window's own buttons take ${buttons} px)`);
+        check(ends[0] === 2 && ends[1] === 1, '25d. there is a smallest width with the bar on one row: two rows at 860, one at 1280', JSON.stringify({ ends, TIGHT, buttons }));
+        // Without a message, in each width where it is measured with one below.
+        const NARROW = [...new Set([900, TIGHT, 1024])].sort((a, b) => a - b), bare = {}, tight = {}, long = {};
+        for (const width of NARROW) { await size(width, 800); bare[width] = await title(); }
         await size(1280, 800);
         const none = await title();
         check(none.chip === null && none.machine !== null, '19. CONTROL: nothing from outside yet, nothing in the title bar; the machine name is there', JSON.stringify(none));
@@ -461,17 +496,27 @@ try {
         check(outsideRows.length === 2 && outsideRows.some((t) => t.includes('atlas') && t.includes('Mail from another workstation') && t.includes('From kai@shop@BetaBox')) && outsideRows.some((t) => t.includes('wren') && t.includes('From lux@blog@GammaBox')) && !outsideRows.some((t) => /agent_|msg_|peer:/.test(t)), '24. the Activity tab: one row per message, its recipient, its sender in words, no id', JSON.stringify(outsideRows));
         await shot(cdp, 'outside-1111-activity');
         // THE LONGEST NAMES the core lets through (40 each), in a window narrower than 1280.
-        await size(900, 800);
-        const tight = await title();
+        for (const width of [...NARROW].reverse()) { await size(width, 800); tight[width] = await title(); }
+        const first = NARROW[0];
         const LONG = 'x'.repeat(40);
         await action(cdp, { agentId: WREN.id, kind: 'outsidemail', id: 'msg_outside_3', from: `${LONG}@${LONG}@${LONG}`, station: LONG });
         await sleep(1000);
-        const long = await title();
-        check(long.whole === true, '25b. and the recipient’s name is still read whole', JSON.stringify(long.chip));
+        long[first] = await title();
+        check(long[first].whole === true, '25b. and the recipient’s name is still read whole', JSON.stringify(long[first].chip));
         // The machine's name ends its row, whichever row that is: with these names it goes to the second one (Tynn #1317).
-        check(long.chip !== null && long.off.length === 0 && long.machine.right === long.inner && tight.machine.right === tight.inner && long.machine.width === tight.machine.width, '25. at 900 with the longest names it truncates; nothing beside it leaves the bar', JSON.stringify({ tight, long }));
-        clearOfButtons(long, 900);
-        await shot(cdp, 'outside-1111-900-title', '[data-title-bar]', 2);
+        for (const width of NARROW) {
+            if (width !== first) { await size(width, 800); long[width] = await title(); }
+            const [b, t, l] = [bare[width], tight[width], long[width]];
+            check(l.chip !== null && l.off.length === 0 && l.machine.right === l.inner && t.machine.right === t.inner && l.machine.width === t.machine.width, `25. at ${width} with the longest names it truncates; nothing beside it leaves the bar`, JSON.stringify({ tight: t, long: l }));
+            // The message gives way, never the workstation's name (Tynn #1643): the sender's is cut, and still there.
+            // Not rounded: a hundredth of a pixel less, and its last letters are an ellipsis.
+            check(b.exact === t.exact && b.exact === l.exact && b.machine.left === t.machine.left && b.machine.width === t.machine.width && b.machine.left === l.machine.left && b.inbox.left === l.inbox.left && l.sender > 0, `25c. at ${width} the workstation's name and the inbox stand where they stood without a message, and its sender is still named`, JSON.stringify({ rows: [b.second, t.second, l.second], exact: [b.exact, t.exact, l.exact], bare: b.machine, tight: t.machine, long: l.machine, sender: [t.sender, l.sender] }));
+            clearOfButtons(l, width);
+            await shot(cdp, `outside-1111-${width}-title`, '[data-title-bar]', 2);
+        }
+        check(bare[TIGHT].second === null && tight[TIGHT].second === null && long[TIGHT].second === null, '25e. at the smallest width a message leaves the bar on one row', JSON.stringify([TIGHT, long[TIGHT].second, buttons]));
+        await size(1440, 800);
+        await shot(cdp, 'outside-1111-1440-title', '[data-title-bar]', 2);
         await size(1280, 800);
 
         // ITS SOUND ROW, in Settings, Notifications & sounds.

@@ -16,13 +16,13 @@ export type FoundServer =
     | { readonly kind: 'running'; readonly server: LocalServer; readonly address: string; readonly models: readonly LocalModel[] }
     | { readonly kind: 'absent' | 'silent' | 'locked' | 'untrusted' | 'other'; readonly address: string };
 
-export interface LookLimits { readonly timeoutMs?: number; readonly maxBytes?: number; /** The certificates to trust. Tests name theirs. */ readonly roots?: () => readonly string[] }
+export interface LookLimits { readonly timeoutMs?: number; readonly maxBytes?: number; /** The certificates to trust. Tests name theirs. */ readonly roots?: () => readonly string[]; /** A key, for the server at that address. */ readonly headers?: Readonly<Record<string, string>> }
 
 type Answer = { readonly kind: 'json'; readonly body: unknown } | { readonly kind: 'absent' | 'silent' | 'locked' | 'untrusted' | 'other' };
 
 /** One GET, never sent on to another address, ended at the limit of time or size. */
-async function read(url: string, { timeoutMs = 5_000, maxBytes, roots }: LookLimits): Promise<Answer> {
-    const said = await askLocal(url, { timeoutMs, ...(maxBytes === undefined ? {} : { maxBytes }), ...(roots === undefined ? {} : { roots }) });
+async function read(url: string, { timeoutMs = 5_000, maxBytes, roots, headers }: LookLimits): Promise<Answer> {
+    const said = await askLocal(url, { timeoutMs, ...(maxBytes === undefined ? {} : { maxBytes }), ...(roots === undefined ? {} : { roots }), ...(headers === undefined ? {} : { headers }) });
     if (said.kind !== 'answer') return { kind: said.kind === 'broken' ? 'other' : said.kind };
     if (said.status !== 200) return { kind: said.status === 401 || said.status === 403 ? 'locked' : 'other' };
     try { return { kind: 'json', body: JSON.parse(said.body.toString('utf8')) }; } catch { return { kind: 'other' }; }

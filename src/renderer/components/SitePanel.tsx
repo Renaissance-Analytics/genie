@@ -1,6 +1,7 @@
 import { Button } from '@particle-academy/react-fancy';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { AtWork } from '../../core/at-work.js';
+import { shared, type Bounds } from '../../core/site-panel-views.js';
 import { HostButton } from './HostButton.js';
 import { NO_SITE_STATE, SingleSiteBar, type SiteState } from './SingleSiteBar.js';
 
@@ -8,7 +9,8 @@ import { NO_SITE_STATE, SingleSiteBar, type SiteState } from './SingleSiteBar.js
 export interface SitePanelLive {
     /** `workspace:tab:cell` (core/workspace-tabs.ts `panelKey`). */
     readonly panelKey: string;
-    readonly onBounds: (panelKey: string, host: string, bounds: { x: number; y: number; width: number; height: number }) => void;
+    /** `moved`: the box alone moved, as what it is in was scrolled. */
+    readonly onBounds: (panelKey: string, host: string, bounds: Bounds, moved: boolean) => void;
     readonly onHide: (panelKey: string) => void;
     readonly onReload: (panelKey: string) => void;
     readonly onBack: (panelKey: string) => void;
@@ -77,6 +79,21 @@ function PanelSite({ host, live }: { host: string; live: SitePanelLive }) {
     );
 }
 
+/** All that cuts what is in it: what scrolls or hides what sticks out. */
+function cutters(of: Element): Element[] {
+    const found: Element[] = [];
+    for (let at = of.parentElement; at !== null; at = at.parentElement) if (!['', 'visible'].includes(getComputedStyle(at).overflow)) found.push(at);
+    return found;
+}
+
+/** Where a box is in the window, and what of it can be seen there. */
+function boundsOf(box: Element): Bounds {
+    const of = ({ left, top, width, height }: DOMRect) => ({ x: left, y: top, width, height });
+    const at = of(box.getBoundingClientRect());
+    const seen = cutters(box).reduce((left, e) => { const r = e.getBoundingClientRect(); return shared(left, { x: r.left + e.clientLeft, y: r.top + e.clientTop, width: e.clientWidth, height: e.clientHeight }); }, shared(at, { x: 0, y: 0, width: window.innerWidth, height: window.innerHeight }));
+    return { ...at, seen };
+}
+
 function LiveSite({ host, live }: { host: string; live: SitePanelLive }) {
     const box = useRef<HTMLDivElement | null>(null);
     const { panelKey } = live;
@@ -84,15 +101,16 @@ function LiveSite({ host, live }: { host: string; live: SitePanelLive }) {
     const calls = useRef(live);
     calls.current = live;
     useLayoutEffect(() => {
-        const report = () => {
-            const r = box.current?.getBoundingClientRect();
-            if (r) calls.current.onBounds(panelKey, host, { x: r.left, y: r.top, width: r.width, height: r.height });
-        };
+        const tell = (moved: boolean) => { if (box.current) calls.current.onBounds(panelKey, host, boundsOf(box.current), moved); };
+        const report = () => tell(false);
+        // Scrolled, whatever it is in: the page lies in a layer of its own and does not go along by itself (Tynn #1648).
+        const scrolled = (e: Event) => { if (e.target instanceof Node && box.current !== null && e.target.contains(box.current)) tell(true); };
         report();
         const ro = new ResizeObserver(report);
-        if (box.current) ro.observe(box.current);
+        if (box.current) for (const e of [box.current, ...cutters(box.current)]) ro.observe(e);
         window.addEventListener('resize', report);
-        return () => { ro.disconnect(); window.removeEventListener('resize', report); };
+        document.addEventListener('scroll', scrolled, { capture: true, passive: true });
+        return () => { ro.disconnect(); window.removeEventListener('resize', report); document.removeEventListener('scroll', scrolled, { capture: true }); };
     }, [panelKey, host]);
     // Off screen (the tab changed, the panel unmounted): the page is hidden and kept.
     useEffect(() => () => calls.current.onHide(panelKey), [panelKey]);

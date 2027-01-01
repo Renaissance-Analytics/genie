@@ -49,6 +49,8 @@ export type AccountsAction =
     | { readonly kind: 'test-account'; readonly id: string }
     /** Tynn #1452: ask the keychain again whether that account's key can be read. The key itself has a call of its own (account-key.ts). */
     | { readonly kind: 'check-key'; readonly id: string }
+    /** Tynn #1643: the agents an account's limit holds go on now, as its usage was read again and has room. */
+    | { readonly kind: 'resume-limit'; readonly id: string }
     /**
      * Tynn #1084: read the provider's accounts' usage. From the panel opening (and every 5 min while open): each account under
      * the probe's 15-min rules. With an id and `manual` ("Check usage now"): that account, at once.
@@ -85,6 +87,7 @@ export function pressOf(action: AccountsAction): { readonly action: HostActionNa
         case 'install-program': return { action: 'accounts.install-program', of: markOf(action.key) };
         case 'set-up-profile': return { action: 'accounts.set-up-profile', of: markOf(action.key) };
         case 'check-key': return { action: 'accounts.check-key', of: action.id };
+        case 'resume-limit': return { action: 'accounts.resume-limit', of: action.id };
         case 'cancel-sign-in': return { action: 'accounts.cancel-sign-in', of: action.id };
         // Which question the code answers; never the code.
         case 'submit-code': return { action: 'accounts.send-code', of: action.requestId };
@@ -165,7 +168,7 @@ export function accountsActionOf(value: unknown): AccountsAction | null {
         return { kind: 'read-usage', provider: v['provider'], ...id, ...('id' in id && v['manual'] === true ? { manual: true as const } : {}) };
     }
     if (typeof v['id'] !== 'string' || v['id'] === '') return null;
-    if (v['kind'] === 'sign-in' || v['kind'] === 'open-sign-in' || v['kind'] === 'cancel-sign-in' || v['kind'] === 'sign-out' || v['kind'] === 'test-account' || v['kind'] === 'check-key') return { kind: v['kind'], id: v['id'] };
+    if (v['kind'] === 'sign-in' || v['kind'] === 'open-sign-in' || v['kind'] === 'cancel-sign-in' || v['kind'] === 'sign-out' || v['kind'] === 'test-account' || v['kind'] === 'check-key' || v['kind'] === 'resume-limit') return { kind: v['kind'], id: v['id'] };
     if (v['kind'] === 'set-active') return { kind: 'set-active', id: v['id'], ...yes };
     if (v['kind'] === 'switch') return { kind: 'switch', id: v['id'], ...yes, ...(v['way'] === 'back' ? { way: 'back' as const } : {}) };
     if (v['kind'] === 'forget') return { kind: 'forget', id: v['id'] };

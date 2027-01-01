@@ -45,6 +45,8 @@ const SAFE_GIT_KEYS: readonly RegExp[] = [
     /^branch\..+\.(remote|merge|rebase|pushremote|description)$/,
     /^user\.(name|email)$/,
     /^submodule\..+\.(url|active|branch)$/,
+    // Written by git itself for a clone made with its submodules: which of them are in use, as paths (Tynn #1686).
+    /^submodule\.active$/,
     /^(pull\.(rebase|ff)|push\.default|fetch\.prune|init\.defaultbranch|extensions\.(objectformat|worktreeconfig)|lfs\.repositoryformatversion)$/,
 ];
 

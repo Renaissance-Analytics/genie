@@ -37,14 +37,15 @@ const BUTTON = '[data-system-icon="Connect"]', MENU = '[data-connect-menu]';
 const ROW = `${MENU} [data-tynn-workstations="shared"] [data-tynn-workstation-row="${HOST_WORKSTATION}"]`;
 const MINE = `${MENU} [data-tynn-workstations="yours"]`;
 const END = new Date(Date.now() + 9 * 86_400_000);
-const DAY = END.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', ...(END.getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' }) });
+/** As the menu says it at that moment: with the year only when it is another one, which changes while the row runs over New Year. */
+const day = () => END.toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...(END.getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' }) });
 /** Closed and opened again: the list is asked for as it opens. */
 async function openMenu(p) {
     if (await p.evaluate((s) => document.querySelector(s) !== null, MENU)) { await click(p, BUTTON); await gone(p, MENU); }
     await click(p, BUTTON);
     return has(p, MENU, 20_000);
 }
-const reads = (p, words) => until(async () => { const said = await text(p, ROW); return said !== null && words.test(said) ? said : null; }, 30_000);
+const reads = (p, words) => until(async () => { const said = await text(p, ROW); return said !== null && (typeof words === 'function' ? words() : words).test(said) ? said : null; }, 30_000);
 const shot = async (p, name) => { await p.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1100, y: 868, button: 'none' }); await sleep(500); await p.shot(join(OUT, `${name}.png`)); };
 const visits = async (g) => (await g.viewer.targets()).filter((t) => t.type === 'page' && decodeURIComponent(String(t.url)).includes(`remote=relay:${HOST_WORKSTATION}`));
 const letIn = async (g) => { await closeWhatsNew((expression) => g.host.page.evaluate(expression)); return g.host.page.evaluate(() => { const b = document.querySelector('[data-action="allow-pair"]'); if (!b || b.disabled) return false; b.click(); return true; }); };
@@ -61,7 +62,7 @@ try {
 
     // 1. WITH AN END DATE.
     await openMenu(theirs);
-    const dated = await reads(theirs, new RegExp(`until ${DAY}`));
+    const dated = await reads(theirs, () => new RegExp(`until ${day()}`));
     check(dated !== null, '1-shared-with-you-until-its-day', dated ?? await text(theirs, MENU));
     check(await canOpen(theirs), '1b-with-open');
     check(/Workbench/.test(await text(theirs, MINE) ?? '') && !(await text(theirs, MINE) ?? '').includes('until'), '1c-CONTROL-the-persons-own-machine-has-no-end');
@@ -91,14 +92,15 @@ try {
     // 4. LOCKED: the link still lasts.
     g.state.until = END.toISOString(); g.state.locked = true;
     await openMenu(theirs);
-    const locked = await reads(theirs, new RegExp(`until ${DAY}.*not active`));
+    const locked = await reads(theirs, () => new RegExp(`until ${day()}.*not active`));
     check(locked !== null && !(await canOpen(theirs)), '4-locked-it-stays-with-its-day-and-no-open', locked ?? await text(theirs, MENU));
     await shot(theirs, '03-locked');
     g.state.locked = false;
 
     // 5. OVER WHILE THE MENU IS OPEN: nobody presses anything, and it leaves.
     await openMenu(theirs);
-    check(await reads(theirs, new RegExp(`until ${DAY}`)) !== null && await canOpen(theirs), '5-CONTROL-there-while-it-lasts');
+    // The menu opens with the list it had, where the machine is still locked, and the answer comes a moment later (run 0101-002737).
+    check(await reads(theirs, () => new RegExp(`until ${day()}`)) !== null && await until(() => canOpen(theirs), 30_000) === true, '5-CONTROL-there-while-it-lasts');
     g.state.active = false; g.state.over = 'link_ended';
     const since = Date.now();
     check(await gone(theirs, ROW, 45_000), '5b-over-it-leaves-the-open-menu', `${Date.now() - since} ms`);
@@ -108,7 +110,7 @@ try {
     // 6. PRESSED IN THE SECONDS BEFORE IT LEAVES: it says why.
     g.state.active = true;
     await openMenu(theirs);
-    check(await reads(theirs, new RegExp(`until ${DAY}`)) !== null, '6-CONTROL-listed-again');
+    check(await reads(theirs, () => new RegExp(`until ${day()}`)) !== null, '6-CONTROL-listed-again');
     g.state.active = false;
     await click(theirs, `${ROW} [data-action="open-workstation"]`);
     const WHY = 'Ask its owner for a new one';

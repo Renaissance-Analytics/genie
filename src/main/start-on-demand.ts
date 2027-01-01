@@ -1,5 +1,6 @@
 import type { AgentRecord } from '../core/identity.js';
 import type { StartRefused } from '../core/start-refused.js';
+import { STOPPED_BY_PERSON } from './stopped-by-person.js';
 
 /**
  * START ON FIRST MESSAGE (the owner, 2026-11-01, q_04ce323c: "opening an agent must NOT start it"). Opening an agent
@@ -11,6 +12,8 @@ import type { StartRefused } from '../core/start-refused.js';
  *   stays exactly as it was, and one whose run ended on its own (Broken) is left to be read, with the chat's Restart;
  * - an agent with none is started in its folder, unless its workspace is asleep or the agent cap is reached, which is
  *   said by name and starts nothing.
+ *
+ * One the PERSON stopped is started by the person alone (Tynn #1771): every other sender asks `stoppedByPerson`, and what it sent waits.
  *
  * A message sent to a session still coming up waits for its `ready` in the session's own queue and goes the moment it is
  * up; the chat shows it waiting for the start (core/chat-view.ts `queuedForStart`).
@@ -25,6 +28,8 @@ export interface StartOnDemandPorts {
     probe(agentId: AgentRecord['id']): { readonly running: boolean } | null;
     start(record: AgentRecord, cwd: string): StartAnswer | Promise<StartAnswer>;
     cwdFor(record: AgentRecord): string;
+    /** The person stopped it (Tynn #1771): given by whoever is not the person. Absent = it is started. */
+    stoppedByPerson?(id: AgentRecord['id']): boolean;
     /** An asleep workspace or the agent cap (workspace-ops-host `startRefusal`); `null` = may start. */
     startRefusal(record: AgentRecord): string | null;
 }
@@ -33,6 +38,7 @@ export type StartForWork = { ok: true; started: boolean } | StartRefused;
 
 export async function startForWork(ports: StartOnDemandPorts, record: AgentRecord): Promise<StartForWork> {
     if (ports.probe(record.id) !== null) return { ok: true, started: false };
+    if (ports.stoppedByPerson?.(record.id) === true) return { ok: false, reason: STOPPED_BY_PERSON };
     const refused = ports.startRefusal(record);
     if (refused !== null) return { ok: false, reason: refused };
     const started = await ports.start(record, ports.cwdFor(record));

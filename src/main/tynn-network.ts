@@ -121,7 +121,7 @@ const LINK_OVER: Readonly<Record<string, string>> = {
  * base64). The member checks the host against it and nothing else (relay-e2e.ts); `null` = Tynn named none, and the
  * member then refuses, in words, before it dials.
  */
-export async function mintConnectGrant(request: SessionRequest, workstationId: string, popJwk: PopJwk): Promise<{ ok: true; token: string; relayEndpoint: string; hostPublicKey: string | null } | { ok: false; reason: string; refusedByTynn?: true; /** Tynn knows this person, and their access there reaches nothing any more. */ accessEnded?: true; /** It was busy or faulty: not a no (Tynn #1587). */ unanswered?: true }> {
+export async function mintConnectGrant(request: SessionRequest, workstationId: string, popJwk: PopJwk): Promise<{ ok: true; token: string; relayEndpoint: string; hostPublicKey: string | null } | { ok: false; reason: string; refusedByTynn?: true; /** Tynn knows this person, and their access there reaches nothing any more. */ accessEnded?: true; /** It was busy or faulty: not a no (Tynn #1587). */ unanswered?: true; /** The Genie on this computer has to sign in to Tynn (Tynn #1654). */ signIn?: true }> {
     let res: Awaited<ReturnType<SessionRequest>>;
     try {
         res = await request(`/api/v1/workstations/${encodeURIComponent(workstationId)}/connect-grant`, { method: 'POST', body: { pop_jwk: popJwk } });
@@ -131,14 +131,14 @@ export async function mintConnectGrant(request: SessionRequest, workstationId: s
     const tooOld = await tooOldSaid(res);
     if (tooOld) return { ok: false, reason: tooOld };
     // Since tynn.ai#303 an unauthenticated OR unentitled request is one 404: Tynn no longer says which.
-    if (signedOut(res.status)) return { ok: false, reason: 'Tynn did not give this machine a way in: sign in to Tynn, and check the workstation is shared with you', refusedByTynn: true };
+    if (signedOut(res.status)) return { ok: false, reason: 'Tynn did not give this machine a way in: sign in to Tynn, and check the workstation is shared with you', refusedByTynn: true, signIn: true };
     if (!res.ok) {
         const said = (await res.json().catch(() => null)) as { error?: unknown } | null;
         // A share link that is over (Tynn #1319) is said as what became of it, and ends here as access that is taken away does.
         const over = res.status === 410 && typeof said?.error === 'string' ? LINK_OVER[said.error] : undefined;
         const ended = over !== undefined || (res.status === 403 && said?.error === 'workspace_out_of_scope');
         const unanswered = res.status === 408 || res.status === 429 || res.status >= 500;
-        return { ok: false, reason: over ?? await tynnSays({ status: res.status, json: async () => said }, 'Tynn refused a connection'), ...(ended ? { accessEnded: true as const } : {}), ...(unanswered ? { unanswered: true as const } : {}) };
+        return { ok: false, reason: over ?? await tynnSays({ status: res.status, json: async () => said }, 'Tynn refused a connection'), ...(ended ? { accessEnded: true as const } : {}), ...(unanswered ? { unanswered: true as const } : {}), ...(said?.error === 'device_removed' ? { signIn: true as const } : {}) };
     }
     const body = (await res.json().catch(() => null)) as { token?: unknown; relay_endpoint?: unknown; host_public_key?: unknown } | null;
     if (typeof body?.token !== 'string' || typeof body.relay_endpoint !== 'string' || body.relay_endpoint === '') return { ok: false, reason: 'Tynn answered without a grant and a relay' };
@@ -238,6 +238,8 @@ export interface RelayHostHandle {
     stop(): void;
     /** Re-check every live session's grant with Tynn now, rather than at the next timer (a link was just revoked): one Tynn does not confirm ends. */
     revalidate(): Promise<void>;
+    /** End now the sessions this machine by itself no longer lets in, asking nobody. */
+    judge(): void;
 }
 
 /**
@@ -258,8 +260,6 @@ export function startRelayHost(input: {
     onRemoved?: () => void;
     /** Whether this workstation has that relationship (Tynn #1556): what mail of a contact's workstation is let in by. */
     knowsContact?: import('./relay-grant.js').KnowsContact;
-    /** Tynn's last word on this machine is that it lets only the owner's machines and share links in (Tynn #1293). */
-    restrictedNow?: () => boolean;
     reconnect?: { minMs: number; maxMs: number };
     /** How long to wait before asking Tynn again for a first ticket that failed: doubling from `minMs` up to `maxMs`. */
     ticketRetry?: { minMs: number; maxMs: number };
@@ -281,6 +281,13 @@ export function startRelayHost(input: {
     // unreachable when the link started must not leave it off until someone toggles remote access. Said in the log.
     const retry = input.ticketRetry ?? { minMs: 5_000, maxMs: 5 * 60_000 };
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    const later = async (attempt: number, reason: string, what: string): Promise<void> => {
+        const wait = Math.min(retry.maxMs, retry.minMs * 2 ** attempt);
+        set({ state: 'unavailable', reason });
+        input.log?.(`unavailable: ${reason} (${what} in ${Math.round(wait / 1000)} s)`);
+        await new Promise<void>((resolve) => { retryTimer = setTimeout(resolve, wait); });
+        retryTimer = null;
+    };
     const firstTicket = (attempt: number): Promise<{ ticket: string; relayEndpoint: string } | null> => input.ports.ticket().catch(async (error: unknown) => {
         if (stopped) return null;
         const reason = error instanceof Error ? error.message : String(error);
@@ -288,15 +295,11 @@ export function startRelayHost(input: {
         if (isTynnTooOld(error)) { set({ state: 'unavailable', reason }); input.log?.(`unavailable: ${reason} (not asking Tynn again until Genie is updated)`); return null; }
         // Taken off Tynn (Tynn #1293): asking again cannot help until somebody adds it again.
         if (error instanceof WorkstationRemovedError) { set({ state: 'unavailable', reason }); input.log?.('unavailable: this machine was removed from Tynn'); input.onRemoved?.(); return null; }
-        const wait = Math.min(retry.maxMs, retry.minMs * 2 ** attempt);
-        set({ state: 'unavailable', reason });
-        input.log?.(`unavailable: ${reason} (asking Tynn again in ${Math.round(wait / 1000)} s)`);
-        await new Promise<void>((resolve) => { retryTimer = setTimeout(resolve, wait); });
-        retryTimer = null;
+        await later(attempt, reason, 'asking Tynn again');
         return stopped ? null : firstTicket(attempt + 1);
     });
 
-    void (async () => {
+    const begin = async (): Promise<void> => {
         const first = await firstTicket(0);
         if (stopped || first === null) return;
         let pending: { ticket: string } | null = first;
@@ -328,7 +331,6 @@ export function startRelayHost(input: {
             validateGrant: grantValidator({ workstationId: input.workstationId, keys: () => input.ports.keys(), introspect: (t) => input.ports.introspect(t) }),
             signedInHere: input.signedInHere,
             ...(input.knowsContact ? { knowsContact: input.knowsContact } : {}),
-            ...(input.restrictedNow ? { restrictedNow: input.restrictedNow } : {}),
             ...(input.reconnect ? { reconnect: input.reconnect } : {}),
             ...(input.site ? { site: input.site } : {}),
             onState: (state, detail) => {
@@ -345,11 +347,22 @@ export function startRelayHost(input: {
         });
         detach = input.attach?.(link) ?? null;
         link.connect();
+    };
+    const drop = (): void => { link?.close(); detach?.(); link = detach = null; };
+    // A link that could not be started dials nothing, and stood as connecting for good (Tynn #1732): said, and started again.
+    void (async () => {
+        for (let attempt = 0; !stopped; attempt += 1) {
+            try { await begin(); return; } catch (error) {
+                drop();
+                if (!stopped) await later(attempt, error instanceof Error ? error.message : String(error), 'starting the link again');
+            }
+        }
     })();
 
     return {
         status: () => status,
         revalidate: async () => { await link?.revalidate(); },
+        judge: () => { link?.judge(); },
         stop() {
             stopped = true;
             if (retryTimer) clearTimeout(retryTimer);

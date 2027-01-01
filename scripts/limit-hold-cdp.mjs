@@ -14,7 +14,8 @@
  *   L3 "Switch to Roomy" (the normal switch): atlas moves to Roomy on its thread; the message waits through the move and is
  *      never "Not delivered" at any moment (shot 03), and is delivered in Roomy's folder (shot 04)
  *   L4 Roomy runs out too: "No Claude account has room: Roomy is out until <reset>. What you send waits and goes then.", no
- *      Switch; two messages wait (shot 05). atlas stopped: both kept "Not delivered" (shot 06, the owner's screen). Roomy has
+ *      Switch; two messages wait (shot 05). No line in the title bar: its pill is red, and one click on it says why (Tynn #1643; shots 05b).
+ *      atlas stopped: both kept "Not delivered" (shot 06, the owner's screen). Roomy has
  *      room again (Check usage now); Send all now restarts atlas once and sends both: "Sending 1 of 2…" (shot 07), then each
  *      message's result at the bar, waiting while held (shot 08); Resume now, and both are Sent (shot 09)
  *   L5 Settings → Providers: "When the active account runs out", Ask me / Switch to the account with the most room (shot 10)
@@ -26,6 +27,7 @@ import { chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync,
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
+import { callFunction } from './cdp-call.mjs';
 
 const WIN = process.platform === 'win32', OUT = resolve('ci-out/limit-hold-1089'), PORT = 9393, INSPECT = 9394, sessions = [], checks = [];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -68,6 +70,8 @@ class Cdp {
 const SPENT = `account_${'e'.repeat(32)}`, ROOMY = `account_${'f'.repeat(32)}`;
 const SESSION = '5b0c6a1e-84d2-4c3f-9e7a-1089aaaa0001';
 const HOUR = 3_600_000;
+// A long name (Tynn #1735): with it the stream's limit line has no room to spare.
+const LONG = 'Spent, the account of the whole harbour team';
 
 let app, page, root, failure = null, code = 1;
 try {
@@ -99,7 +103,7 @@ try {
         // The machine-default Claude login the book always has (no reading of its own: its room is unknown, never offered).
         { id: 'account_legacy_claude', provider: 'claude', legacy: true, label: 'Default', labelEdited: true, home: join(root, '.claude'), identity: { name: null, email: null, plan: null }, createdAt: created },
         { id: 'account_legacy_codex', provider: 'codex', legacy: true, label: 'Account 1', labelEdited: false, home: join(root, '.codex'), identity: { name: null, email: null, plan: null }, createdAt: created },
-        { id: SPENT, provider: 'claude', legacy: false, label: 'Spent', labelEdited: true, home: join(root, '.claude'), identity: { name: null, email: 'spent@example.invalid', plan: 'max' }, createdAt: created, configDir: spentDir, method: 'subscription' },
+        { id: SPENT, provider: 'claude', legacy: false, label: LONG, labelEdited: true, home: join(root, '.claude'), identity: { name: null, email: 'spent@example.invalid', plan: 'max' }, createdAt: created, configDir: spentDir, method: 'subscription' },
         { id: ROOMY, provider: 'claude', legacy: false, label: 'Roomy', labelEdited: true, home: join(root, '.claude'), identity: { name: null, email: 'roomy@example.invalid', plan: 'max' }, createdAt: created, configDir: roomyDir, method: 'subscription' },
     ] }, null, 2));
     // Each account's own last reading, as the host saves them (Tynn #1070): Spent's week used up, Roomy's 65 % left.
@@ -121,6 +125,13 @@ try {
     await page.send('Page.enable');
     const shot = async (name) => { const s = await page.send('Page.captureScreenshot', { format: 'png' }); writeFileSync(join(OUT, `${name}.png`), Buffer.from(s.data, 'base64')); console.log(`SHOT ${name}.png`); };
     const press = (selector) => page.evaluate(`(() => { const el = document.querySelector(${q(selector)}); if (!el || el.disabled) return false; el.scrollIntoView({ block: 'nearest' }); el.click(); return true; })()`);
+    /** A fixed function whose values come in as arguments (scripts/cdp-call.mjs). */
+    const call = async (fn, ...args) => {
+        const frame = await callFunction(async (m, p) => { try { return { result: await page.send(m, p) }; } catch (e) { return { error: { message: e.message } }; } }, fn, args);
+        if (frame?.error) throw new Error(frame.error.message);
+        if (frame?.result?.exceptionDetails) throw new Error(frame.result.exceptionDetails.exception?.description ?? 'page exception');
+        return frame?.result?.result?.value;
+    };
     const text = (selector) => page.evaluate(`document.querySelector(${q(selector)})?.textContent ?? null`);
     await closeWhatsNew((expression) => page.evaluate(expression));
 
@@ -145,10 +156,10 @@ try {
         await press('[data-action="start-agent"]');
     }
     const outLine = await maybe('the active-out line', () => text(`${CHAT} [data-chat-active-out]`), 90_000);
-    check('L1a', /^Spent is out until .+ · Roomy has room\./.test(outLine ?? ''), 'held: the chat line says Spent is out until its reset and Roomy has room', outLine);
-    check('L1b', /Switch to Roomy/.test(outLine ?? ''), 'with one click, Switch to Roomy', outLine);
+    check('L1a', (outLine ?? '').startsWith(`${LONG} is out until `) && /· Roomy has room\./.test(outLine), 'held: the chat line says Spent is out until its reset and Roomy has room', outLine);
+    check('L1b', /has room[.]Switch$/.test(outLine ?? '') && await call((sel) => document.querySelector(sel)?.getAttribute('aria-label'), `${CHAT} [data-chat-active-out] [data-action="switch-account"]`) === 'Switch to Roomy', 'with one click, Switch, named Switch to Roomy on hover and aloud', outLine);
     const chipLine = await maybe('the chip line', () => text('[data-accounts-active-out]'), 15_000);
-    check('L1c', /Spent is out until .+ · Roomy has room\./.test(chipLine ?? '') && /Switch to Roomy/.test(chipLine ?? ''), 'the Accounts chip says the same, with Switch to Roomy', chipLine);
+    check('L1c', (chipLine ?? '').includes(`${LONG} is out until `) && /· Roomy has room\./.test(chipLine) && /Switch to Roomy/.test(chipLine ?? ''), 'the Accounts chip says the same, with Switch to Roomy', chipLine);
     check('L1d', /weekly limit/.test((await chatText()) ?? ''), 'the provider\'s own words are in the chat');
     check('L1e', !calls().some((c) => c.dir === roomyDir && !c.probe && c.args?.includes('--print')), 'Ask me: nothing switched by itself (no run on Roomy)');
     // The sidebar's mark of the pause: there while atlas is held, gone once it runs on Roomy (L3h).
@@ -194,17 +205,46 @@ try {
     // "Not delivered. Kept for you to send again." (the owner's screen). Roomy gets room back; Send all now sends both, with
     // progress and a result each.
     const status = JSON.parse(readFileSync(join(stubDir, 'status.json'), 'utf8'));
+    const pillIs = () => page.evaluate(`(() => { const el = document.querySelector('[data-title-bar] [data-account-chip="claude"]'), r = el.getBoundingClientRect(); return { left: Math.round(r.left), width: Math.round(r.width), text: el.querySelector('[data-account-chip-used]')?.textContent, window: el.querySelector('[data-account-chip-window]')?.textContent }; })()`);
+    const pillWas = await pillIs();
     status[roomyDir] = { ...status[roomyDir], spent: true };
     writeFileSync(join(stubDir, 'status.json'), JSON.stringify(status));
     await type('L1089 hold again');
     const noRoom = await maybe('the no-room line', async () => { const t = await text(`${CHAT} [data-chat-active-out]`); return t && /^No Claude account has room: Roomy is out until .+\. What you send waits and goes then\.$/.test(t) ? t : null; }, 60_000);
     check('L4a', Boolean(noRoom), 'no account with room: said plainly, with the reset, and no Switch', noRoom ?? await text(`${CHAT} [data-chat-active-out]`));
     check('L4a2', !(await page.evaluate(`Boolean(document.querySelector(${q(`${CHAT} [data-chat-active-out] [data-action="switch-account"]`)}))`)), 'nothing to switch to');
+    // The pill and the panel name the limit that is out, the reading from before the refusal notwithstanding (Tynn #1643).
+    const pillNow = await maybe('the pill says out', async () => { const now = await pillIs(); return now.text === 'out' ? now : null; }, 10_000) ?? await pillIs();
+    check('L4m', pillWas.text === '35% used' && pillNow.text === 'out' && pillNow.window === '7d' && pillNow.left === pillWas.left && pillNow.width === pillWas.width, 'the pill says which limit is out, in the room its figure had', { before: pillWas, now: pillNow });
     await type('L1089 first kept');
     await type('L1089 second kept');
     const queued = await maybe('two waiting', () => page.evaluate(`document.querySelectorAll(${q(`${CHAT} [data-chat-queued]`)}).length === 2 || null`), 15_000);
     check('L4b', Boolean(queued), 'both wait while it is held');
     await shot('05-no-room-messages-wait');
+    // Nothing to decide, so no line in the title bar: the pill is red, and one click on it gives the reason (Tynn #1643).
+    const PILL = '[data-title-bar] [data-account-chip="claude"]', PANEL = '[data-account-popover="claude"]', 
+        there = (sel) => call((x) => Boolean(document.querySelector(x)), sel);
+    const looks = async (look) => { await call((l) => { document.documentElement.classList.toggle('dark', l === 'dark'); document.documentElement.setAttribute('data-theme', l); return true; }, look); await sleep(700); };
+    for (const width of [1440, 480]) {
+        await page.send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false }); await sleep(1_000);
+        const pill = await call((sel) => {
+            const el = document.querySelector(sel), used = el.querySelector('[data-account-chip-used]') ?? el.querySelector('[data-account-chip-label]'), probe = document.createElement('span');
+            probe.style.color = 'var(--danger)'; document.body.append(probe); const red = getComputedStyle(probe).color; probe.remove();
+            const r = el.getBoundingClientRect(), s = used.getBoundingClientRect();
+            return { level: el.getAttribute('data-level'), text: used.textContent, color: getComputedStyle(used).color, red, ring: getComputedStyle(el).boxShadow.includes(red), seen: r.left >= 0 && r.right <= innerWidth && s.width > 0 && s.right <= r.right + 1 };
+        }, PILL);
+        check(`L4k-${width}`, !(await there('[data-accounts-active-out]')) && pill.level === 'danger' && pill.color === pill.red && pill.seen, 'no line in the title bar; its pill is there, and red', pill);
+        for (const look of ['light', 'dark']) { await looks(look); await shot(`05b-no-room-title-bar-${width}-${look}`); }
+        await press(PILL); await maybe('its panel', () => there(PANEL), 10_000); await sleep(600);
+        const why = await call((sel) => { const el = document.querySelector(sel); if (!el) return null; el.scrollIntoView({ block: 'nearest' }); const r = el.getBoundingClientRect(); return { words: el.textContent, whole: el.scrollWidth <= el.clientWidth + 1 && r.left >= 0 && r.right <= innerWidth }; }, `${PANEL} [data-accounts-news]`);
+        const row = await call((sel) => { const r = document.querySelector(sel); return r ? { level: r.getAttribute('data-level'), says: r.querySelector('.tabular-nums')?.textContent } : null; }, `${PANEL} [data-account="${ROOMY}"] [data-account-window="7d"]`);
+        check(`L4n-${width}`, pill.text === 'out' && row?.says === 'out' && row.level === 'danger', 'the pill and the panel say the same of it: out', { pill: pill.text, panel: row });
+        check(`L4l-${width}`, /^No Claude account has room: Roomy is out until .+[.] What you send waits and goes then[.]/.test(why?.words ?? '') && why.whole, 'one click on it says why, whole', why);
+        for (const look of ['light', 'dark']) { await looks(look); await shot(`05b-no-room-panel-${width}-${look}`); }
+        await press(PILL); await maybe('its panel closed', async () => !(await there(PANEL)), 10_000);
+        await looks('light');
+    }
+    await page.send('Emulation.clearDeviceMetricsOverride'); await sleep(1_000);
     await page.evaluate(`window.genieTest.stopAgent(${q(atlas.id)}); true`);
     const kept = await maybe('two not delivered', async () => /2 not delivered/.test((await text(`${CHAT} [data-chat-queue="undelivered"]`)) ?? '') || null, 30_000);
     check('L4c', Boolean(kept), 'stopped: both kept "Not delivered", one Send all now', await text(`${CHAT} [data-chat-queue]`));
@@ -214,9 +254,32 @@ try {
     const CHIP = '[data-title-bar] [data-account-chip="claude"]', POP = '[data-account-popover="claude"]';
     if (!(await page.evaluate(`Boolean(document.querySelector(${q(POP)}))`))) await press(CHIP);
     await maybe('the popover', () => page.evaluate(`Boolean(document.querySelector(${q(POP)}))`), 10_000);
+    const weekRow = `${POP} [data-account="${ROOMY}"] [data-account-window="7d"]`, tall = () => call((sel) => { const r = document.querySelector(sel).getBoundingClientRect(); return { top: Math.round(r.top), height: Math.round(r.height), checked: document.querySelector(`${sel} [data-account-checked]`)?.textContent ?? null }; }, weekRow), rowWas = await maybe('the panel in its place', async () => { const r = await tall(); return r.top > 0 ? r : null; }, 10_000) ?? await tall();
+    const readBefore = calls().filter((c) => c.probe && c.dir === roomyDir).length;
     await press(`${POP} [data-account="${ROOMY}"] [data-action="check-usage"]`);
-    const roomy = await maybe('Roomy has room', async () => { const t = await text(`${POP} [data-account="${ROOMY}"]`); return t && /35% used/.test(t) ? t : null; }, 60_000);
-    check('L4d', Boolean(roomy), 'Roomy read again: it has room', roomy);
+    const probes = () => calls().filter((c) => c.probe && c.dir === roomyDir).length, probed = await maybe('Roomy is read again', async () => probes() > readBefore || null, 60_000);
+    await sleep(1_500);
+    // Its agents wait until the reset the refusal named; a look after it that found room is said beside that, with the way to go on now.
+    const roomy = await text(weekRow), rowNow = await tall();
+    check('L4d', Boolean(probed) && /Out until .+[.][^]*Just checked: 35% used[.]/.test(roomy ?? '') && await there(`${weekRow} [data-action="account-resume"]`), 'Roomy read again: out until its reset, what was read just now, and Resume now beside it', roomy);
+    check('L4d2', rowWas.checked === null && rowNow.top === rowWas.top && rowNow.height === rowWas.height, 'before that it said only that it is out; its row is as tall as it was', { rowWas, rowNow });
+    for (const width of [1440, 480]) {
+        await page.send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false }); await sleep(1_000);
+        const whole = await call((sel) => {
+            const row = document.querySelector(sel), pane = row.closest('[data-accounts-pane]').getBoundingClientRect();
+            return [...row.querySelectorAll('[data-account-out-until], [data-account-checked], [data-action="account-resume"]')].map((e) => { e.scrollIntoView({ block: 'nearest' }); const b = e.getBoundingClientRect(); return { words: e.textContent, whole: b.width > 0 && b.left >= pane.left && b.right <= pane.right && e.scrollWidth <= e.clientWidth + 1 }; });
+        }, weekRow);
+        check(`L4p-${width}`, whole.length === 3 && whole.every((x) => x.whole), 'until when, what was read and Resume now are each seen whole', whole);
+        const room = await call((sel) => {
+            const at = (e) => e.getBoundingClientRect(), row = document.querySelector(sel), said = at(row.querySelector('[data-account-checked]')), go = at(row.querySelector('[data-action="account-resume"]'));
+            const ask = at(row.closest('[data-account]').querySelector('[data-action="check-usage"]'));
+            return { overTheRow: Math.round(at(row).top - ask.bottom), under: go.top >= said.bottom ? Math.round(go.top - said.bottom) : null };
+        }, weekRow);
+        check(`L4t-${width}`, room.overTheRow >= 4 && room.overTheRow <= 20 && (room.under === null || room.under >= 4), 'no empty space between Check usage now and the first limit, and Resume now does not touch the words over it', room);
+        for (const look of ['light', 'dark']) { await looks(look); await shot(`06b-out-just-checked-${width}-${look}`); }
+        await looks('light');
+    }
+    await page.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }); await sleep(800);
     await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
     await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
     await sleep(500);
@@ -240,6 +303,55 @@ try {
     check('L4j', Boolean(sentNow), 'the bar now says Sent for each', sentNow);
     await toEnd();
     await shot('09-send-all-delivered');
+
+    // The same from the panel: refused once more, its limit reset early, looked at, and let go there (Tynn #1643).
+    const spend = (spent) => { status[roomyDir] = { ...status[roomyDir], spent }; writeFileSync(join(stubDir, 'status.json'), JSON.stringify(status)); };
+    spend(true);
+    await type('L1089 refused once more');
+    await maybe('out again', async () => (await pillIs()).text === 'out' || null, 60_000);
+    await type('L1089 waits for the panel');
+    await maybe('it waits', () => there(`${CHAT} [data-chat-queued]`), 15_000);
+    spend(false);
+    await press(PILL); await maybe('the panel', () => there(PANEL), 10_000);
+    await maybe('its old look is not said', async () => !(await there(`${weekRow} [data-account-checked]`)) || null, 5_000);
+    check('L4q', !(await there(`${weekRow} [data-account-checked]`)) && (await pillIs()).text === 'out', 'refused after that look: what it said is not shown any more', await text(weekRow));
+    await press(`${POP} [data-account="${ROOMY}"] [data-action="check-usage"]`);
+    await maybe('looked at again', () => there(`${weekRow} [data-action="account-resume"]`), 60_000);
+    check('L4r', await press(`${weekRow} [data-action="account-resume"]`), 'the panel’s Resume now takes a click');
+    const went = await maybe('it went on', async () => said(roomyDir, 'L1089 waits for the panel') || null, 60_000), after = await pillIs();
+    check('L4s', Boolean(went) && after.text === '35% used' && !(await there(`${weekRow} [data-account-out]`)), 'what waited is sent, and pill and panel say the share again', { went: Boolean(went), pill: after, panel: await text(weekRow) });
+    await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+
+    // L6: the stream's own line of the week that ran out says the DAY it resets, six days away, whole beside a long account name (Tynn #1735).
+    await call((id) => { window.location.hash = '#genie://agent/' + id + '?tab=stream'; return true; }, atlas.id);
+    /** The line in the stream: its words, and whether all of them are seen. */
+    const limitLine = () => call((name) => {
+        const row = [...document.querySelectorAll('[data-main]')].filter((e) => /7d window/.test(e.textContent ?? '') && e.textContent.includes(name) && !/Account switched/.test(e.textContent));
+        const at = row.sort((a, b) => a.textContent.length - b.textContent.length)[0];
+        // It is of the first turn, and only rows near the view are on the page: up to the top, then look again.
+        if (!at) { let box = document.querySelector('[data-main]')?.parentElement; while (box && !(/auto|scroll/.test(getComputedStyle(box).overflowY) && box.scrollHeight > box.clientHeight + 1)) box = box.parentElement; if (box) box.scrollTop = 0; return null; }
+        at.scrollIntoView({ block: 'center' });
+        const walk = document.createTreeWalker(at, NodeFilter.SHOW_TEXT); let node = null;
+        for (let n = walk.nextNode(); n; n = walk.nextNode()) if (/resets/.test(n.data)) node = n;
+        if (!node) return { words: at.textContent, whole: false };
+        const range = document.createRange(); range.selectNodeContents(node);
+        let box = node.parentElement; const cut = [];
+        while (box && box !== document.body) { const c = getComputedStyle(box); if (c.overflowX !== 'visible' && box.scrollWidth > box.clientWidth + 1 || c.overflowY === 'hidden' && at.contains(box) && box.scrollHeight > box.clientHeight + 1) cut.push(box.className); box = box.parentElement; }
+        const last = [...range.getClientRects()].pop();
+        const seen = last ? document.elementFromPoint(last.right - 3, last.top + last.height / 2) : null;
+        return { words: node.data, whole: cut.length === 0 && last.right <= innerWidth && Boolean(seen && (at.contains(seen) || seen.contains(at))), cut, right: Math.round(last?.right ?? -1), lines: new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size };
+    }, LONG);
+    for (const width of [1440, 480]) {
+        await page.send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false }); await sleep(1_000);
+        // In a narrow window the chat stands over the page: closed, as a person closes it to read the stream.
+        if (width === 480 && await call(() => Boolean(document.querySelector('[data-chat="pinned"] [aria-label="Close chat"]')))) { await press('[data-chat="pinned"] [aria-label="Close chat"]'); await sleep(600); }
+        const line = await maybe('the limit line', limitLine, 20_000); await sleep(400); const now = await limitLine();
+        check(`L6-${width}`, line && /resets \w{3}, \w{3} \d{1,2}, \d{1,2}:\d{2} [AP]M$/.test(now?.words ?? '') && now.whole, 'the stream says the day the week resets, and the line is whole', now);
+        for (const look of ['light', 'dark']) { await looks(look); await limitLine(); await sleep(300); await shot(`11-limit-line-${width}-${look}`); }
+        await looks('light');
+    }
+    await page.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }); await sleep(800);
 
     // L5: the setting.
     await page.evaluate(`window.location.hash = '#genie://settings'; true`);

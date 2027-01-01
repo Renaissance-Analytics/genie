@@ -33,6 +33,8 @@ import {
     COMPLIANCE_EVENT,
     ACCOUNTS_EVENT,
     COUNCILS_EVENT,
+    MODEL_SERVERS_EVENT,
+    MODEL_SERVERS_METHODS,
     PINS_EVENT,
     PINS_METHODS,
     COUNCILS_METHODS,
@@ -52,7 +54,7 @@ import { fitDetail, roomForRows } from '../core/window-fit.js';
 import { CAP_AGENT_WINDOW, CAP_ANSWER_PARTS, CAP_UNSUPPORTED_RESULT, SUPPORT_WINDOW_DAYS, negotiate, offerOf, remoteOffer, supports, type HostUpdateAnswer, type Negotiated, type ProtocolOffer } from '../core/protocol-version.js';
 import { CAP_ELEVATION_PROMPT, CAP_IDENTITY_PROMPT, type ELEVATION_EVENT } from '../core/elevation.js';
 import type { Device, DeviceStore } from './remote-devices.js';
-import { guestRefusal, pairRefusal, type PairConfirm } from '../core/pair-confirm.js';
+import { COMES_BACK_MS, asksToComeIn, guestRefusal, pairRefusal, waitsForAllow, type PairConfirm, type PairRequest } from '../core/pair-confirm.js';
 import type { DriveMode } from '../core/connected-here.js';
 import { DEVICE_EXPIRY_DAYS } from '../core/device-expiry.js';
 import { UploadStaging, nextWindow, openWindow, widenWindow, type WatchOptions, type WindowState, type WireRow } from '../core/mobile-wire.js';
@@ -168,6 +170,8 @@ export interface HostApi {
     workspaceOfTerminal?(terminalId: string): string | null;
     /** Each workspace's folder on this host — how far a guest may browse (Tynn #835). Absent = a guest browses nothing. */
     workspacePaths?(): Readonly<Record<string, string>>;
+    /** A workspace's name, as its person reads it. Absent or null = it is called by its folder. */
+    workspaceName?(workspaceId: string): string | null;
     /** What this machine's own windows watch per view (Tynn #564): a detail is built only for an agent a view shows. */
     readonly localAgents?: { detailFor(agentId: string): LocalAgentDetail | null; onChanged(listener: (agentId: string) => void): () => void };
     /** A TUI started for another machine's Take Over window is done with: its window closed, or never came (Tynn #529 A). */
@@ -190,7 +194,9 @@ const COMPANION_TERMINAL_METHODS: readonly string[] = ['terminals.write', 'termi
  * The host's OWNER alone, whatever a guest was given: who else its links let in. The lock is the other one (host.lock,
  * and the same two asked through the settings). And an API key for an account (Tynn #1452): it says who pays for the agents here.
  */
-const HOST_OWNER_ONLY: readonly string[] = ['tynnNetwork.shares.list', 'tynnNetwork.shares.mint', 'tynnNetwork.shares.revoke', 'accounts.keepKey'];
+const HOST_OWNER_ONLY: readonly string[] = ['tynnNetwork.shares.list', 'tynnNetwork.shares.mint', 'tynnNetwork.shares.revoke', 'accounts.keepKey',
+    // What agents on such a server read and write goes to its address (Tynn #1610).
+    'modelServers.save', 'modelServers.try', 'modelServers.act'];
 const neverLocked = (hostName: string): string => `${hostName} runs in the cloud and is only reached from somewhere else, so changes to it are never blocked. To keep somebody out, take their access away.`;
 const isLock = (args: unknown[]): boolean => { const kind = (args[0] as { kind?: unknown } | null | undefined)?.kind; return kind === 'remote.lock' || kind === 'remote.unlock'; };
 /** What takes FULL CONTROL of the host (core/full-control.ts): it adds to or changes the host itself (Tynn #835). */
@@ -203,6 +209,7 @@ const FULL_CONTROL_ONLY: readonly string[] = ['workspaces.previewAdd', 'workspac
     'councils.act',
     // What is pinned for this host's person (Tynn #1611).
     'pins.act',
+    'modelServers.list',
     // Where a workspace's folder is (host split P7): it points the workspace at any folder of the host's disk, as
     // adding a folder does. Never a one-workspace link's, the shared workspace's own included.
     'workspaces.relocate',
@@ -266,6 +273,8 @@ interface Connection {
     deviceId: string | null;
     /** The "Pair this device?" prompt this connection is waiting on (q_8c07b142); withdrawn if it hangs up. */
     pendingPair: string | null;
+    /** What somebody who waits to come in was last told (Tynn #1117), to tell them when it changes. */
+    waits: { readonly expiresAt: number; readonly nobodyThere: boolean } | null;
     /** `mobile`: a phone (genie#1346) — the snapshot and its watched agents only, no terminals. */
     profile: 'mobile' | null;
     /** Only the local frame door proves this; a hello alone never does. */
@@ -362,23 +371,27 @@ export function isLocalEvent(channel: string): boolean {
 /** A push a connection does not receive. */
 const NOT_SENT = Symbol('not sent');
 
-/** A feature snapshot for a non-owner: the remote section's secrets emptied, its shape kept (the window still renders). */
+/** A feature snapshot for a non-owner: the remote section's secrets emptied, its shape kept (the window still renders). How many people wait to be let in is its owner's to know. */
 function withoutRemoteSecrets(value: unknown): unknown {
     if (typeof value !== 'object' || value === null || !('remote' in value)) return value;
     const remote = (value as { remote: unknown }).remote;
     if (typeof remote !== 'object' || remote === null) return value;
-    return { ...value, remote: { ...remote, pin: null, devices: [], connections: [], pairRequests: [] } };
+    const own = (remote as { tynnWorkstation?: unknown }).tynnWorkstation;
+    const { notLetIn: _owners, ...tynnWorkstation } = (typeof own === 'object' && own !== null ? own : {}) as Record<string, unknown>;
+    return { ...value, remote: { ...remote, ...(typeof own === 'object' && own !== null ? { tynnWorkstation } : {}), pin: null, devices: [], connections: [], pairRequests: [] } };
 }
 
 /**
- * A feature snapshot for ANY remote connection: no "Pair this device?" requests. Allow is given on this machine's own
- * screen only (q_8c07b142) — a device already paired does not get to let another one in.
+ * A feature snapshot for a remote connection: no "Pair this device?" requests. Allow is given on this machine's own
+ * screen (q_8c07b142) — a device already paired does not get to let another one in. `kept`: the one exception, for the
+ * owner of a machine nobody sits at (`#answersHere`), who sees whoever came through Tynn and waits.
  */
-function withoutPairRequests(value: unknown): unknown {
+function withPairRequests(value: unknown, kept: boolean): unknown {
     if (typeof value !== 'object' || value === null || !('remote' in value)) return value;
     const remote = (value as { remote: unknown }).remote;
     if (typeof remote !== 'object' || remote === null) return value;
-    return { ...value, remote: { ...remote, pairRequests: [] } };
+    const requests = (remote as { pairRequests?: unknown }).pairRequests;
+    return { ...value, remote: { ...remote, pairRequests: kept && Array.isArray(requests) ? (requests as PairRequest[]).filter(asksToComeIn) : [] } };
 }
 
 /**
@@ -450,6 +463,8 @@ export class RemoteHost {
     #locked = false;
     /** A cloud machine (Tynn #1323): only ever reached from somewhere else, so a lock would leave nobody a way to change it. */
     #neverLocks = false;
+    /** The own devices let in by Allow, by the key each proved (Tynn #1117): `until` is null while it is connected. In memory only. */
+    readonly #letIn = new Map<string, { readonly readonly: boolean; until: number | null }>();
     /** A cloud workstation (Tynn #1567): reached through Tynn whatever the `remote_access` setting says. Known before anybody can ask. */
     #alwaysOn = false;
     /**
@@ -668,6 +683,7 @@ export class RemoteHost {
     }
 
     #changed(): void {
+        this.#tellWhoWaits();
         for (const l of this.#changeListeners) l();
     }
 
@@ -720,6 +736,7 @@ export class RemoteHost {
     setMachineLock(lock: MachineLockView | null): void {
         const before = this.#machineLock;
         this.#machineLock = lock;
+        if (lock !== null) this.forgetLetIn();
         if (lock !== null && before === null) {
             this.#pins.cancel();
             this.#endPin('used', false);
@@ -899,6 +916,59 @@ export class RemoteHost {
         return `${this.#hostName} set ${auth.label} to view only`;
     }
 
+    /**
+     * WHO ANSWERS FOR A MACHINE NOBODY SITS AT (Tynn #1117, #384), a cloud workstation: its owner with full control, from one
+     * of their registered computers. On any other machine nobody but its own window does.
+     */
+    #answersHere(connection: Connection): boolean {
+        const pre = connection.socket.preAuth;
+        return this.#alwaysOn && !connection.local && connection.auth !== null && connection.auth.isOwner && pre !== undefined && !waitsForAllow(pre) && pre.mail !== true
+            && this.#fullControl(connection) && !connection.stationLink && !connection.deckOnly && connection.companion === null && connection.profile !== 'mobile' && connection.outside === null;
+    }
+
+    /** A cloud workstation with nobody connected who could answer who waits. */
+    #nobodyThere(): boolean {
+        return this.#alwaysOn && ![...this.#connections.values()].some((c) => this.#answersHere(c));
+    }
+
+    /** Who waits to come in hears when somebody who could let them in comes, or the last one goes. */
+    #tellWhoWaits(): void {
+        const waiting = [...this.#connections.values()].filter((c) => c.pendingPair !== null && c.waits !== null);
+        if (waiting.length === 0) return;
+        const nobodyThere = this.#nobodyThere();
+        for (const c of waiting) if (c.waits!.nobodyThere !== nobodyThere) this.#sayWaits(c, c.waits!.expiresAt, nobodyThere);
+    }
+
+    #sayWaits(connection: Connection, expiresAt: number, nobodyThere: boolean): void {
+        connection.waits = { expiresAt, nobodyThere };
+        this.#send(connection, { kind: 'pairing', host: this.#hostName, expiresAt, guest: true, ...(nobodyThere ? { nobodyThere: true as const } : {}) });
+    }
+
+    /**
+     * THE SAME CONNECTION, BACK AFTER A MOMENT (Tynn #1117): an own device that Allow let in, proving the same key again while it
+     * is still here or soon after it was lost. A guest has no such key here (relay-host.ts), and is not one whatever they say.
+     */
+    #cameBack(pre: PreAuth): boolean {
+        const was = pre.isOwner && pre.key !== undefined ? this.#letIn.get(pre.key) : undefined;
+        if (!was || was.readonly !== pre.readonly || (was.until !== null && this.#now() > was.until)) return false;
+        was.until = null;
+        return true;
+    }
+
+    /** Nobody who was let in comes back without another Allow: this computer was locked, or is signed out of Tynn. */
+    forgetLetIn(): void {
+        this.#letIn.clear();
+    }
+
+    /** One that was let in went. Lost, it may come back for a moment; ended, it may not. */
+    #letInLeft(connection: Connection, ended: boolean): void {
+        const key = connection.socket.preAuth?.key, was = key === undefined ? undefined : this.#letIn.get(key);
+        if (key === undefined || !was || (connection.auth === null && !ended)) return;
+        for (const [k, w] of this.#letIn) if (w.until !== null && this.#now() > w.until) this.#letIn.delete(k);
+        if (ended) this.#letIn.delete(key);
+        else if (![...this.#connections.values()].some((c) => c !== connection && c.auth !== null && c.socket.preAuth?.key === key)) was.until = this.#now() + COMES_BACK_MS;
+    }
+
     /** Full control of this host (core/full-control.ts), as it stands NOW: a person put on View loses it at once. */
     #fullControl(connection: Connection): boolean {
         const auth = connection.auth;
@@ -967,14 +1037,14 @@ export class RemoteHost {
     }
 
     /**
-     * A guest's OWN Take Over window: its live ticket was handed to a connection of the same person that has full control
-     * and was let in at this machine, so the person here is not asked a second time. Any other ticket says nothing.
+     * The OWN Take Over window of somebody who was asked about: its live ticket was handed to a connection of the same person
+     * that has full control and was let in at this machine, so the person here is not asked a second time. Any other ticket says nothing.
      */
     #ownWindow(ticket: string | undefined, pre: PreAuth): boolean {
         const t = ticket === undefined ? undefined : this.#tickets.get(ticket);
         if (!t || this.#now() > t.expiresAt) return false;
         const parent = this.#connections.get(t.parentId);
-        return parent?.auth != null && parent.deviceId === null && !parent.auth.isOwner && this.#fullControl(parent)
+        return parent?.auth != null && parent.deviceId === null && parent.auth.isOwner === pre.isOwner && parent.socket.preAuth?.station === pre.station && this.#fullControl(parent)
             && parent.auth.label === pre.label && pre.workspaceId === null && !pre.readonly;
     }
 
@@ -1017,10 +1087,11 @@ export class RemoteHost {
     }
 
     #accept(socket: ServerConnection): void {
-        const connection: Connection = { id: `conn_${++this.#next}`, socket, auth: null, deviceId: null, pendingPair: null, profile: null, local: false, agentPush: null, watching: new Map(), parts: null, activityViews: new Set(), tynnWatches: new Map(), filesViews: null, blobs: null, uploads: null, uploadOpening: null, pages: null, content: null, batonWatch: false, deckOnly: false, stationLink: false, deckSent: null, summaryOnly: false, remoteOnly: false, settingsOnly: false, registryOnly: false, frontdoorOnly: false, companion: null, negotiated: null, outside: null };
+        const connection: Connection = { id: `conn_${++this.#next}`, socket, auth: null, deviceId: null, pendingPair: null, waits: null, profile: null, local: false, agentPush: null, watching: new Map(), parts: null, activityViews: new Set(), tynnWatches: new Map(), filesViews: null, blobs: null, uploads: null, uploadOpening: null, pages: null, content: null, batonWatch: false, deckOnly: false, stationLink: false, deckSent: null, summaryOnly: false, remoteOnly: false, settingsOnly: false, registryOnly: false, frontdoorOnly: false, companion: null, negotiated: null, outside: null };
         this.#connections.set(connection.id, connection);
         socket.onMessage((text) => { void this.#onFrame(connection, text); });
-        socket.onClose(() => {
+        socket.onClose((ended) => {
+            this.#letInLeft(connection, ended === true);
             const held = this.#baton.connectionLost(connection.id);
             this.#staging.dropOwner(connection.id);
             this.#drop(connection);
@@ -1068,6 +1139,7 @@ export class RemoteHost {
     #refuse(connection: Connection, reason: string, close: boolean, more: { readonly code: 'locked'; readonly unlockAt: string } | null = null): void {
         this.#send(connection, { kind: 'refused', reason, ...(more ?? {}) });
         if (close) {
+            this.#letInLeft(connection, true);
             this.#drop(connection);
             connection.socket.close();
         }
@@ -1185,23 +1257,27 @@ export class RemoteHost {
              * mail, which this host takes only from its owner's own workstations, so it is refused here, before any "Allow
              * guest?" card: a person at this machine is never asked to let in a host that cannot be let in.
              */
-            if (connection.stationLink && !pre.isOwner && pre.mail !== true) return this.#refuse(connection, `${this.#hostName} is signed in to another Tynn account: it would admit this workstation, but not as its owner, so it takes no agent mail from it`, true);
+            if (connection.stationLink && waitsForAllow(pre)) return this.#refuse(connection, pre.isOwner ? `${this.#hostName} takes agent mail only from its owner’s registered computers, and this is not one of them`
+                : `${this.#hostName} is signed in to another Tynn account: it would admit this workstation, but not as its owner, so it takes no agent mail from it`, true);
             /*
-             * A GUEST WAITS AT THE DOOR (Tynn #731; the owner, 2026-11-17): anyone a share admitted — not the owner's own
-             * machine — gets in only when the person at THIS machine presses Allow. Until then `auth` stays null, so every
+             * WHO WAITS AT THE DOOR (Tynn #731, #1117): anyone but one of the owner's own registered computers gets in only
+             * when the person at THIS machine presses Allow. Until then `auth` stays null, so every
              * call is refused ("say hello first"), no event is sent, and the connection is not listed. Deny, no answer
-             * within the prompt's life, or the guest hanging up ends it. The answer is given on this machine's own screen
-             * only: the request is stripped from what any remote connection sees, and answering it from one is refused.
-             * The Take Over window of a guest already let in is not another guest (#ownWindow).
+             * within the prompt's life, or the guest hanging up ends it. The answer is given on this machine's own screen:
+             * the request is stripped from what a remote connection sees, and answering it from one is refused; but where
+             * nobody sits, its connected owner answers (#answersHere). An own device whose connection was lost for a moment goes on
+             * without being asked about again (#cameBack). The Take Over window of somebody already let in is not
+             * asked about again (#ownWindow).
              */
-            if (!pre.isOwner && pre.mail !== true && !this.#ownWindow(message.companion, pre)) {
-                const asked = this.#confirm.ask({ label: pre.label, from: connection.socket.remoteAddress, guest: { workspace: this.#workspaceName(pre.workspaceId), readonly: pre.readonly } });
+            if (waitsForAllow(pre) && !this.#ownWindow(message.companion, pre) && !this.#cameBack(pre)) {
+                const asked = this.#confirm.ask({ label: pre.label, from: connection.socket.remoteAddress, ...(pre.isOwner ? { own: true as const } : { guest: { workspace: this.#workspaceName(pre.workspaceId), readonly: pre.readonly, ...(pre.given ? { given: true as const } : {}) } }) });
                 connection.pendingPair = asked.id;
-                this.#send(connection, { kind: 'pairing', host: this.#hostName, expiresAt: asked.expiresAt, guest: true });
+                this.#sayWaits(connection, asked.expiresAt, this.#nobodyThere());
                 const answer = await asked.answer.catch(() => 'deny' as const);
                 connection.pendingPair = null;
                 if (answer === 'gone' || !this.#connections.has(connection.id)) return;
-                if (answer !== 'allow') return this.#refuse(connection, guestRefusal(answer, this.#hostName), true);
+                if (answer !== 'allow') return this.#refuse(connection, guestRefusal(answer, this.#hostName, this.#nobodyThere()), true);
+                if (pre.isOwner && pre.key !== undefined) this.#letIn.set(pre.key, { readonly: pre.readonly, until: null });
             }
             connection.auth = { label: pre.label, isOwner: pre.isOwner, workspaceId: pre.workspaceId, readonly: pre.readonly };
         }
@@ -1540,7 +1616,14 @@ export class RemoteHost {
         if (capability === 'local' && !connection.local) return refuse(this.#ownWindowOnly());
 
         // Allow is pressed on THIS machine's screen, never sent from another device — not even the owner's (q_8c07b142).
-        if (method === 'features.act' && isAnswerPair(args) && this.#callContext(connection).origin !== 'local-window') return refuse(`a device is allowed on ${this.#hostName}’s own screen, never from another device`);
+        if (method === 'features.act' && isAnswerPair(args) && this.#callContext(connection).origin !== 'local-window') {
+            if (!this.#answersHere(connection)) return refuse(`a device is allowed on ${this.#hostName}’s own screen, never from another device`);
+            const { id, allow } = args[0] as { id?: unknown; allow?: unknown };
+            const asked = this.#confirm.requests?.().find((r) => r.id === id);
+            if (typeof allow !== 'boolean' || (asked !== undefined && !asksToComeIn(asked))) return refuse('that is no answer to somebody who waits here');
+            const r = this.#confirm.answer?.(String(id), allow) ?? { ok: false as const, reason: `${this.#hostName} takes no such answer` };
+            return r.ok ? ok({ revision: ++this.#featuresRevision }) : refuse(r.reason);
+        }
         // A person's mode is the person here's to set (Tynn #732): never from another connection, the person's own included.
         if (method === 'features.act' && isSetMode(args) && this.#callContext(connection).origin !== 'local-window') return refuse(`who may change things on ${this.#hostName} is set on its own screen, never from another device`);
 
@@ -1807,7 +1890,7 @@ export class RemoteHost {
     #actReply(connection: Connection, action: unknown, value: unknown): unknown {
         // A guest of one workspace holds none of the workstation's features (#guestScope): told only that it was done.
         if (connection.profile === 'mobile' || connection.auth?.workspaceId !== null) return { revision: ++this.#featuresRevision };
-        let answer = withoutPairRequests(value);
+        let answer = withPairRequests(value, this.#answersHere(connection));
         if (!connection.auth?.isOwner) answer = withoutRemoteSecrets(answer);
         if (ANSWERED_ALONE.includes((action as { kind?: unknown } | null)?.kind)) return answer;
         return Buffer.byteLength(JSON.stringify(answer) ?? '') > this.#frameBytes(connection) - 4 * 1024 ? { revision: ++this.#featuresRevision } : answer;
@@ -1817,7 +1900,7 @@ export class RemoteHost {
     #forPhone(connection: Connection, channel: string, payload: unknown): unknown {
         // That the councils changed (Tynn #867): a signal; the phone's page reads them again.
         // It has the Compliance page too (Tynn #520): a signal, no more than a workspace's id.
-        if (channel === 'snapshot' || channel === COUNCILS_EVENT || channel === PINS_EVENT || channel === COMPLIANCE_EVENT) return payload;
+        if (channel === 'snapshot' || channel === COUNCILS_EVENT || channel === PINS_EVENT || channel === MODEL_SERVERS_EVENT || channel === COMPLIANCE_EVENT) return payload;
         return channel.startsWith('agent:') ? this.#forWatcher(connection, channel, payload) : NOT_SENT;
     }
 
@@ -1837,9 +1920,11 @@ export class RemoteHost {
         return { seq: next.state.seq, detail: rest, rows: next.rows };
     }
 
-    /** What a guest's "Let it in?" names: its workspace's folder name (the id when the folder is not known), or null = the whole host. */
+    /** What a guest's "Let it in?" names: its workspace's name, else its folder's (the id when neither is known), or null = the whole host. */
     #workspaceName(workspaceId: string | null): string | null {
         if (workspaceId === null) return null;
+        const called = this.#api.workspaceName?.(workspaceId)?.trim();
+        if (called) return called;
         const folder = this.#api.workspacePaths?.()[workspaceId];
         const name = folder ? folder.replace(/[/\\]+$/, '').split(/[/\\]/).pop() : undefined;
         return name || workspaceId;
@@ -1860,6 +1945,7 @@ export class RemoteHost {
         if ((COUNCILS_METHODS as readonly string[]).includes(method)) return `the councils are ${this.#hostName}'s own, not part of the workspace this link shares`;
         // The pins (Tynn #1611) are this host's person's own, from the agents of every workspace.
         if ((PINS_METHODS as readonly string[]).includes(method)) return `what is pinned on ${this.#hostName} is its own, not part of the workspace this link shares`;
+        if ((MODEL_SERVERS_METHODS as readonly string[]).includes(method)) return `the model servers are ${this.#hostName}'s own, not part of the workspace this link shares`;
         // The workstation's roster: hibernating, waking or removing a workspace, or making one govern others.
         if (GUEST_ROSTER_METHODS.includes(method)) return needsFullControl(this.#hostName);
         // By terminal id: one the host places in this workspace, never another's or one it cannot place.
@@ -2065,9 +2151,9 @@ export class RemoteHost {
         push.request();
     }
 
-    /** The host's features for another device: no pair request, and for one that may only look nothing that is there to be pressed. */
+    /** The host's features for another device: no pair request (but see `#answersHere`), and for one that may only look nothing that is there to be pressed. */
     #featuresFor(c: Connection, value: unknown): unknown {
-        const bare = withoutPairRequests(value);
+        const bare = withPairRequests(value, this.#answersHere(c));
         return !c.local && (this.#locked || !this.#fullControl(c)) ? withoutToolOffers(bare) : bare;
     }
 
@@ -2092,7 +2178,7 @@ export class RemoteHost {
         if (channel === ACCOUNTS_EVENT) return payload;
         if (channel === 'snapshot' || channel === 'activity' || channel === 'terminal-data' || channel === 'terminal-exit' || channel === TYPING_EVENT || channel.startsWith('agent:')) return payload;
         // That the activity history (Tynn #1139) or the councils (Tynn #867) changed: a signal with no rows; the read answers this guest its own.
-        if (channel === ACTIVITY_LOG_EVENT || channel === COUNCILS_EVENT || channel === PINS_EVENT) return payload;
+        if (channel === ACTIVITY_LOG_EVENT || channel === COUNCILS_EVENT || channel === PINS_EVENT || channel === MODEL_SERVERS_EVENT) return payload;
         // That a review went on (Tynn #520): of which workspace, and no more.
         if (channel === COMPLIANCE_EVENT) return payload;
         return NOT_SENT;

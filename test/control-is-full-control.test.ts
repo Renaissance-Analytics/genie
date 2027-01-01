@@ -25,7 +25,7 @@ import { A, B, ROWS, STAGED } from './support/relay-bridge-rows.js';
  */
 const PLACED: Readonly<Record<string, readonly string[]>> = {
     'OCVRW': [
-        'snapshot', 'agentDetail', 'agents.previewDelete', 'agents.models', 'agents.diagnose', 'agents.toolOutput', 'agents.attachment',
+        'snapshot', 'agentDetail', 'agents.previewDelete', 'agents.models', 'agents.diagnose', 'agents.toolOutput', 'agents.attachment', 'agents.appMcp',
         'agents.olderMessages', 'activity', 'workspaces.listRepos', 'workspaces.commitsSince', 'workspaces.settings', 'terminals.list',
         'terminals.attach', 'files.children', 'files.open', 'files.readMedia', 'questions.files', 'questions.file', 'questions.visuals',
         'questions.visualPart', 'host.listDir', 'host.home', 'activityLog.list', 'activityLog.see', 'activityLog.clear', 'compliance.scope', 'compliance.record',
@@ -37,7 +37,7 @@ const PLACED: Readonly<Record<string, readonly string[]>> = {
     'OC--W': [
         'openAgent', 'stopAgent', 'cancelTurn', 'stopToolCall', 'resumeLimit', 'prompt', 'resolvePrompt', 'addAgent', 'answerApproval',
         'agents.restart', 'agents.delete', 'agents.switchDriver', 'agents.setBudget', 'agents.setMode', 'agents.setAccessScope',
-        'agents.setAccessAgents', 'agents.setAutoApprove', 'agents.setManageTabs', 'agents.setDrivePages', 'agents.setMcpServer', 'agents.setSkill',
+        'agents.setAccessAgents', 'agents.setAutoApprove', 'agents.setManageTabs', 'agents.setDrivePages', 'agents.setMcpServer', 'agents.setAppMcp', 'agents.setSkill',
         'agents.setIssueWatch', 'agents.setPermissions', 'agents.setModel', 'agents.typing', 'workspaces.addRepo', 'workspaces.removeRepo',
         'workspaces.removeRepoLock', 'workspaces.locateRepo', 'workspaces.setSetting', 'workspaces.resetSetting', 'workspaces.setDefaultAgent',
         'workspaces.setColor', 'workspaces.setMcpServer', 'terminals.open', 'terminals.scratch', 'terminals.write', 'terminals.resize',
@@ -55,11 +55,14 @@ const PLACED: Readonly<Record<string, readonly string[]>> = {
         'accounts.list', 'accounts.act', 'accounts.dismissOffer', 'logins.design', 'accounts.switch', 'logins.provider', 'crashReport.draft',
         'crashReport.send', 'providers.chooseProgram', 'files.openExternal', 'files.reveal', 'host.mkdir', 'features.act', 'elevation.answer',
         'updates.state', 'updates.check', 'updates.download', 'updates.install', 'updates.forceDrain', 'councils.act', 'pins.act',
+        'modelServers.list',
     ],
     'O----': [
         'tynnNetwork.shares.list', 'tynnNetwork.shares.mint', 'tynnNetwork.shares.revoke',
         // It says who pays for the agents here (Tynn #1452).
         'accounts.keepKey',
+        // What agents on such a server read and write goes to its address (Tynn #1610).
+        'modelServers.save', 'modelServers.try', 'modelServers.act',
     ],
     '-----': [
         'features.setBrowserBounds',
@@ -78,7 +81,7 @@ const deckItems = [
 ];
 const features = {
     settings: { values: { theme: 'dark' } }, processes: [{ workspaceId: 'fancy', name: 'queue' }],
-    remote: { url: 'wss://alphar', pin: { code: '771122', expiresAt: 9 }, devices: [{ id: 'd1', label: 'a phone' }], connections: [{ id: 'c9' }], pairRequests: [{ id: 'p1' }] },
+    remote: { url: 'wss://alphar', pin: { code: '771122', expiresAt: 9 }, devices: [{ id: 'd1', label: 'a phone' }], connections: [{ id: 'c9' }], pairRequests: [{ id: 'p1' }], tynnWorkstation: { registered: true, host: 'https://tynn.ai', workstationId: 'ws_alphar', notLetIn: 3 } },
 };
 
 function fakeApi() {
@@ -145,7 +148,7 @@ beforeEach(async () => {
 afterEach(async () => { await devices.flushed(); await rm(dir, { recursive: true, force: true }); });
 
 const WHO = {
-    O: { label: 'the owner', isOwner: true, workspaceId: null, readonly: false },
+    O: { label: 'the owner', isOwner: true, workspaceId: null, readonly: false, station: 'ws_laptop' },
     C: { label: 'wren', isOwner: false, workspaceId: null, readonly: false },
     V: { label: 'vera', isOwner: false, workspaceId: null, readonly: false },
     R: { label: 'rory', isOwner: false, workspaceId: null, readonly: true },
@@ -274,9 +277,9 @@ describe('what a person with Control of the workstation does', () => {
         fake.emit('features', features);
         const heard = await pushed(c, 'features');
         expect(heard).toMatchObject(bare);
-        for (const sent of [reply, heard]) expect(JSON.stringify(sent)).not.toMatch(/771122|a phone|"d1"|"c9"|"p1"/);
+        for (const sent of [reply, heard]) expect(JSON.stringify(sent)).not.toMatch(/771122|a phone|"d1"|"c9"|"p1"|notLetIn/);
         const own = await pushed(o, 'features');
-        expect(own).toMatchObject({ remote: { pin: { code: '771122' }, devices: [{ id: 'd1' }], connections: [{ id: 'c9' }] } });
+        expect(own).toMatchObject({ remote: { pin: { code: '771122' }, devices: [{ id: 'd1' }], connections: [{ id: 'c9' }], tynnWorkstation: { notLetIn: 3 } } });
         expect(JSON.stringify(own), 'Allow is pressed on this screen only, for the owner’s devices too').not.toContain('"p1"');
     });
 
@@ -425,11 +428,11 @@ describe('the one rule', () => {
         ['the owner', { isOwner: true, workspaceId: null }, true], ['the whole workstation with Control', { isOwner: false, workspaceId: null, readonly: false }, true],
         ['one workspace', { isOwner: false, workspaceId: 'w', readonly: false }, false], ['no workspace at all', { isOwner: false, workspaceId: '', readonly: false }, false],
         ['read-only', { isOwner: false, workspaceId: null, readonly: true }, false], ['View', { isOwner: false, workspaceId: null, viewOnly: true }, false],
-        ['the owner, read-only', { isOwner: true, workspaceId: null, readonly: true }, false], ['the owner on View', { isOwner: true, workspaceId: null, viewOnly: true }, false],
+        ['the owner, read-only', { isOwner: true, workspaceId: null, readonly: true, station: 'ws_laptop' }, false], ['the owner on View', { isOwner: true, workspaceId: null, viewOnly: true }, false],
     ])('%s', (_who, who, full) => { expect(hasFullControl(who)).toBe(full); });
 
     it('the owner’s own device on a read-only link still reads what is the host’s, and changes none of it', async () => {
-        const o = connectRelay({ label: 'finch', isOwner: true, workspaceId: null, readonly: true });
+        const o = connectRelay({ label: 'finch', isOwner: true, workspaceId: null, readonly: true, station: 'ws_laptop' });
         o.send({ kind: 'hello', auth: { kind: 'relay' }, label: 'finch' });
         await o.next();
         for (const [method, args] of [['accounts.list', []], ['updates.state', []], ['workspaces.tynnProjects', []], ['host.listDir', ['/etc']]] as const) expect(await o.call(method, ...args), method).toMatchObject({ ok: true });

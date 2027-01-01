@@ -14,7 +14,17 @@ fn the_page_is_the_mockups_install_screens_with_its_css_bundled() {
     for id in ["s-choose", "s-install", "s-ready"] {
         assert!(html.contains(&format!("id=\"{id}\"")), "the {id} screen");
     }
-    assert!(html.contains("Genie + this computer as a host") && html.contains("Genie only"), "the owner's choice");
+}
+
+/// "Genie only" does not do its work yet, so no window offers it, and nothing speaks of a choice that is not there (Tynn #1801).
+#[test]
+fn the_first_screen_offers_no_choice_and_names_none() {
+    let html = setup_html();
+    for gone in ["Genie only", "Choose how", "change it later", "Recommended", "data-profile", "class=\"opt"] {
+        assert!(!html.contains(gone), "the setup page still has {gone}");
+    }
+    assert!(html.contains("Your agents run on this computer, and you can reach them from your other devices."), "what is installed is said");
+    assert!(html.contains("send({ kind: 'install' })"), "the page asks for the install and names no kind of it");
 }
 
 #[test]

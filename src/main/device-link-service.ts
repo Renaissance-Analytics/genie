@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { DeviceTokens } from './device-tokens.js';
 import type { VisitMail } from '../core/guest-mail.js';
+import { COMES_BACK_MS } from '../core/pair-confirm.js';
 import { machineName, machineSites, type BrowserMachine } from '../core/browser-machines.js';
 import { CAP_DIRECT_SITES, parseCapability } from '../core/protocol-version.js';
 import { relayWorkstationOf } from '../core/remote-window.js';
@@ -70,7 +71,7 @@ export interface RelayMemberPorts {
 /** What a window is told when its relay connection could not open: where, and Tynn's own refusal for it to word. */
 export type RelayOpened =
     | { readonly ok: true; readonly channel: string }
-    | { readonly ok: false; readonly reason: string; readonly stage?: 'relay' }
+    | { readonly ok: false; readonly reason: string; readonly stage?: 'relay'; /** The Genie on this computer has to sign in to Tynn. */ readonly signIn?: true }
     | { readonly ok: false; readonly stage: 'tynn'; readonly refusal: Extract<ConnectGrant, { ok: false }> };
 
 export type DeviceLinkOpened = { readonly ok: true; readonly channel: string } | { readonly ok: false; readonly reason: string };
@@ -89,6 +90,7 @@ export interface DeviceLinkServiceOptions {
     readonly mail?: Pick<GuestMailVisitor, 'joined' | 'left' | 'heard' | 'state'>;
     /** `machines()` may answer something else now (Tynn #1078). */
     readonly onMachines?: () => void;
+    readonly now?: () => number;
 }
 
 /** A channel to another machine as the browser sees it, whichever way the machine was reached (Tynn #1078). */
@@ -107,6 +109,8 @@ interface Browsed {
 }
 
 interface RelayChannel extends Browsed {
+    /** The person disconnected, or the window went: it does not come back as itself. */
+    left: boolean;
     readonly workstationId: string;
     readonly transport: RelayMemberTransport;
 }
@@ -174,11 +178,16 @@ export class DeviceLinkService {
     readonly #options: DeviceLinkServiceOptions;
     readonly #channels = new Map<string, Channel>();
     readonly #relays = new Map<string, RelayChannel>();
+    /** The keys of connections that were let in and then lost (Tynn #1117), by window and workstation: coming back soon, each proves the same. */
+    readonly #lost = new Map<string, { readonly pop: PopKeypair; readonly until: number; readonly timer: ReturnType<typeof setTimeout> }>();
     #next = 0;
     #nextRelay = 0;
 
+    readonly #now: () => number;
+
     constructor(options: DeviceLinkServiceOptions) {
         this.#options = options;
+        this.#now = options.now ?? Date.now;
         this.#hearRefusals(options.browsers);
         // The door learned a host's CA (or moved): each window browsing through it is told, so its browser trusts that CA.
         options.browsers?.onChange((key) => {
@@ -206,13 +215,37 @@ export class DeviceLinkService {
         });
     }
 
+    /** The key of the connection that was just lost. A try that fails leaves it for the next one, until its time is over. */
+    #keyOf(lost: string): PopKeypair | null {
+        const kept = this.#lost.get(lost);
+        return kept && this.#now() <= kept.until ? kept.pop.again() : null;
+    }
+
+    #keepKey(lost: string, pop: PopKeypair): void {
+        this.#forgetKey(lost);
+        const timer = setTimeout(() => this.#forgetKey(lost), COMES_BACK_MS + 1);
+        timer.unref?.();
+        this.#lost.set(lost, { pop, until: this.#now() + COMES_BACK_MS, timer });
+    }
+
+    #forgetKey(lost: string): void {
+        const kept = this.#lost.get(lost);
+        if (!kept) return;
+        clearTimeout(kept.timer);
+        kept.pop.discard();
+        this.#lost.delete(lost);
+    }
+
     /** A relay connection to a Tynn workstation, for a window (Tynn #552): the grant and the key stay here. */
     async openRelay(owner: string, workstationId: string): Promise<RelayOpened> {
         const relay = this.#options.relay;
         if (!relay) return { ok: false, reason: 'this Genie connects to no Tynn workstations' };
         if (typeof workstationId !== 'string' || workstationId.length === 0 || relayWorkstationOf(`relay:${workstationId}`) === null) return { ok: false, reason: 'not a Tynn workstation' };
-        if (!relay.signedIn()) return { ok: false, reason: 'sign in to Tynn to connect to a Tynn workstation' };
-        const pop = relay.keypair();
+        if (!relay.signedIn()) {
+            for (const lost of [...this.#lost.keys()]) this.#forgetKey(lost);
+            return { ok: false, reason: 'sign in to Tynn to connect to a Tynn workstation', signIn: true };
+        }
+        const mine = JSON.stringify([owner, workstationId]), pop = this.#keyOf(mine) ?? relay.keypair(), again = pop.again();
         // Each step is said where it fails (core/relay-connect.ts): Tynn's way in, then the relay to the machine.
         const naming = relay.name ? relay.name(workstationId).catch(() => null) : Promise.resolve(null);
         const grant = await relay.mint(workstationId, pop.publicJwk);
@@ -221,6 +254,7 @@ export class DeviceLinkService {
         if (!grant.ok) {
             this.#options.log(`relay open ${workstationId}: Tynn gave no way in: ${grant.reason}`);
             // Only Tynn's own word that the access is gone. Its 404 says the same for a sign-in that ran out: a drop, no more.
+            if (grant.accessEnded) this.#forgetKey(mine);
             if (grant.accessEnded) this.#left(owner, `relay:${workstationId}`, true);
             return { ok: false, stage: 'tynn', refusal: grant };
         }
@@ -236,7 +270,7 @@ export class DeviceLinkService {
         }
         const id = `relay_${++this.#nextRelay}`;
         this.#options.log(`relay open ${workstationId}: open (${id})`);
-        const channel: RelayChannel = { id, owner, workstationId, key: `relay:${workstationId}`, transport: opened.transport, carrier: opened.transport, machine: null, sites: null, closed: false };
+        const channel: RelayChannel = { id, owner, workstationId, key: `relay:${workstationId}`, transport: opened.transport, carrier: opened.transport, machine: null, sites: null, closed: false, left: false };
         this.#relays.set(id, channel);
         opened.transport.onMessage((text) => {
             if (this.#options.mail?.heard(id, text)) return;
@@ -254,6 +288,9 @@ export class DeviceLinkService {
             if (channel.closed) return;
             channel.closed = true;
             this.#relays.delete(id);
+            // Lost, not left: one that was let in may come back as itself for a moment.
+            if (channel.left) this.#forgetKey(mine);
+            if (channel.machine !== null && !channel.left) this.#keepKey(mine, again); else again.discard();
             this.#options.mail?.left(id);
             this.#options.onMachines?.();
             this.#options.send(owner, { type: 'closed', channel: id, reason: opened.transport.closedBecause() });
@@ -409,7 +446,7 @@ export class DeviceLinkService {
 
     close(owner: string, id: string): void {
         const relay = this.#relays.get(id);
-        if (relay) { if (relay.owner === owner) relay.transport.close(); return; }
+        if (relay) { if (relay.owner === owner) { relay.left = true; relay.transport.close(); } return; }
         const channel = this.#channels.get(id);
         if (channel && channel.owner === owner) this.#shut(channel, null);
     }
@@ -426,7 +463,8 @@ export class DeviceLinkService {
 
     dropOwner(owner: string): void {
         for (const channel of [...this.#channels.values()]) if (channel.owner === owner) this.#shut(channel, null);
-        for (const relay of [...this.#relays.values()]) if (relay.owner === owner) relay.transport.close();
+        for (const relay of [...this.#relays.values()]) if (relay.owner === owner) { relay.left = true; relay.transport.close(); }
+        for (const lost of [...this.#lost.keys()]) if ((JSON.parse(lost) as string[])[0] === owner) this.#forgetKey(lost);
     }
 
     /** That machine let this connection in: it is in the browser's list, and its sites travel here if its Genie can (Tynn #1078). */

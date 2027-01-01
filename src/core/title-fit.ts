@@ -1,15 +1,22 @@
 /**
- * WHAT OF THE TITLE BAR IS DRAWN, AND WHERE (Tynn #1317), from widths measured in the window, never from a fixed window width.
+ * WHAT OF THE TITLE BAR IS DRAWN, AND ON WHICH ROW (Tynn #1317, #1643).
  *
- * One row while everything that must stay fits in it. Only then a second row, for what did not fit: first the right end (the
- * other machine's badge, the update, the account pills, the machine's name), then the workspace's name and the running flows as
- * well. What may go, goes in this order: the version, then the address, then the word "Genie". The icons and the names never go.
+ * How many rows it has is a matter of the window's width alone: one from `ONE_ROW` px of room, two below, never a third. So nothing on
+ * the page under it moves when an account is read, runs out or offers another. What has no room gives way in its row: the version, the
+ * address and the word "Genie" go, a name is cut with the whole of it on hover, and the right end takes its shorter words (`TIGHTER`).
+ * Every icon and every button stays.
  */
 export const TITLE_GAP = 12;
 /** The bar's own padding, both sides together. */
 export const TITLE_PADDING = 20;
 /** An address with less room than this says nothing. */
 export const ADDRESS_LEAST = 64;
+/** From this much room beside the window's own buttons, one row: a window of 1024 has 867 px of it on Windows. */
+export const ONE_ROW = 860;
+/** What the workspace's name is left with, at least. */
+export const PLACE_LEAST = 130;
+/** On one row, what stays free for the place and the right end before the version may stand there: it does not come and go with them. */
+const OTHERS = 640;
 
 /** Each in CSS pixels, as wide as it is when nothing is cut. 0 = not there. */
 export interface TitleWidths {
@@ -20,11 +27,13 @@ export interface TitleWidths {
     readonly word: number;
     readonly version: number;
     readonly icons: number;
-    /** The workspace's name and the running flows. */
-    readonly place: number;
+    /** The running flows, whose buttons are never cut. */
+    readonly flows: number;
     readonly address: number;
-    /** The right end. */
-    readonly end: number;
+    /** What is free where the address stands. */
+    readonly room: number;
+    /** There is a right end at all: a workspace's own window has none. */
+    readonly end: boolean;
 }
 export interface TitleFit {
     /** What the second row begins with; null: there is one row. */
@@ -32,26 +41,30 @@ export interface TitleFit {
     readonly word: boolean;
     readonly version: boolean;
     readonly address: boolean;
+    /** The least width of the place: the workspace's name and the flows. */
+    readonly place: number;
 }
 
 /** Nothing measured yet: one row, all of it. */
-export const ALL_FITS: TitleFit = { second: null, word: true, version: true, address: true };
+export const ALL_FITS: TitleFit = { second: null, word: true, version: true, address: true, place: PLACE_LEAST };
 
 export function titleFit(w: TitleWidths): TitleFit {
     if (!(w.bar > 0)) return ALL_FITS;
-    const row = w.bar - TITLE_PADDING;
     // The window's own buttons lie over the first row only.
-    const first = row - w.controls;
+    const first = w.bar - TITLE_PADDING - w.controls;
     const bare = w.mark + TITLE_GAP + w.icons;
     const word = bare + w.word <= first;
     const tools = word ? bare + w.word : bare;
-    const end = w.end > 0 ? TITLE_GAP + w.end : 0;
-    const together = tools + TITLE_GAP + w.place;
-    const second = together + end <= first || w.place + w.end === 0 ? null : together <= first ? 'end' : 'place';
-    // What each row has left once everything that stays is in it.
-    const left = first - (second === 'place' ? tools : second === 'end' ? together : together + end);
-    const beside = (second === 'place' ? row - w.place - end : left) - TITLE_GAP;
-    const address = w.address > 0 && beside >= Math.min(w.address, ADDRESS_LEAST);
-    const taken = address && second !== 'place' ? TITLE_GAP + w.address : 0;
-    return { second, word, version: left - taken >= w.version, address };
+    const beside = first - tools - TITLE_GAP;
+    const second = first >= ONE_ROW ? null : beside < PLACE_LEAST ? 'place' : w.end ? 'end' : null;
+    const least = PLACE_LEAST + (w.flows > 0 ? TITLE_GAP + w.flows : 0);
+    const spare = first - tools - (second === 'place' ? 0 : TITLE_GAP + (second === 'end' || !w.end ? PLACE_LEAST : OTHERS));
+    return {
+        second, word, version: spare >= w.version, address: w.address > 0 && w.room >= Math.min(w.address, ADDRESS_LEAST),
+        // Never wider than its row, or it would begin a third.
+        place: second === 'place' ? Math.min(least, Math.floor((w.bar - TITLE_PADDING) * 0.6)) : Math.min(least, Math.max(0, beside)),
+    };
 }
+
+/** What the right end gives up, one after the other, while its names are cut as far as they go and it still has no room. */
+export const TIGHTER = ['names', 'words', 'small'] as const;

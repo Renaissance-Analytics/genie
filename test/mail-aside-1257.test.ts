@@ -64,7 +64,8 @@ describe('a damaged database that cannot be set aside', () => {
     it('its log was renamed and it was refused: the log is put back, both are whole, and the next try has all of it', async () => {
         const was = await laterOnlyInTheLog();
         const tried: string[] = [];
-        fs.refuse = (from) => { tried.push(from.slice(db().length)); return from === db(); };
+        // Of the database only: what the person is to be told is written beside it, before (Tynn #1684).
+        fs.refuse = (from) => { if (from.startsWith(db())) tried.push(from.slice(db().length)); return from === db(); };
         const store = await open();
         expect(tried.slice(0, 2)).toEqual(['-wal', '']);
         expect(store.closed()?.why).toBe(WHY);

@@ -23,7 +23,7 @@ const base: FilesPanelProps = {
         ],
         activity: [{ agent: 'kora', verb: 'writing', path: 'src/ipc.ts' }, { agent: 'zane', verb: 'reading', path: 'model.ts' }],
         unreported: ['mystery.ts'],
-        changed: [{ who: 'kora', files: ['src/ipc.ts'] }, { who: '?', files: ['mystery.ts'] }],
+        changed: [...Array.from({ length: 20 }, (_, i) => ({ who: `agent${i}`, files: ['src/db.ts'] })), { who: 'kora', files: ['src/ipc.ts'] }, { who: '?', files: ['mystery.ts'] }],
     },
     tabs: ['src/ipc.ts'],
     open: { ok: true, path: 'src/ipc.ts', text: 'export const a = 1;\n', sha: 'sha_ipc_1' },

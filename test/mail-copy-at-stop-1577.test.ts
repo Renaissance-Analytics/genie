@@ -11,7 +11,7 @@ import { Worker } from 'node:worker_threads';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { mintAgentId } from '../src/core/identity.js';
 import { InboxStore } from '../src/main/inbox-store.js';
-import { MAIL_COPY_AT_STOP_MS, MAIL_COPY_STANDS_MS } from '../src/main/mail-copy.js';
+import { MAIL_COPY_AT_STOP_MS, MAIL_COPY_BEGINS_MS, MAIL_COPY_STANDS_MS, type MailCopyStop } from '../src/main/mail-copy.js';
 import { rmHome } from './helpers/mail.js';
 
 let home: string; let said: string[];
@@ -21,7 +21,7 @@ beforeEach(async () => { home = await mkdtemp(join(tmpdir(), 'mail-1577-')); sai
 afterEach(async () => { await rmHome(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 }); });
 
 /** The product's own worker, on a disk that behaves as `disk` says. */
-const open = (disk = ''): Promise<InboxStore> => InboxStore.open(home, () => '2026-12-26T12:00:00.000Z', () => null, { say: (l) => { said.push(l); }, copy: { quietMs: 3_600_000, longestMs: 3_600_000, startWorker: (source, workerData) => new Worker(`${disk}\n${source}`, { eval: true, workerData: workerData as object }) } });
+const open = (disk: string | ((nth: number) => string) = '', nth = 0): Promise<InboxStore> => InboxStore.open(home, () => '2026-12-26T12:00:00.000Z', () => null, { say: (l) => { said.push(l); }, copy: { quietMs: 3_600_000, longestMs: 3_600_000, startWorker: (source, workerData) => new Worker(`${typeof disk === 'string' ? disk : disk(nth += 1)}\n${source}`, { eval: true, workerData: workerData as object }) } });
 const WAIT = 'const wait0 = (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); }; const fs0 = require("node:fs");';
 /** To say that a file is kept takes this long. */
 const slowToKeep = (ms: number): string => `${WAIT} const sync0 = fs0.fsyncSync; fs0.fsyncSync = (fd) => { wait0(${ms}); sync0(fd); };`;
@@ -89,6 +89,35 @@ describe('a clean stop', () => {
         expect(said.join()).not.toMatch(/not ready|stood still/);
     }, 30_000);
 
+    it('it is held, and the next try has not begun when the longest time is over: that is the end all the same', async () => {
+        const store = await open((nth) => (nth === 1 ? heldFor(3_600_000) : `${WAIT} wait0(20_000);`)); await send(store, 'in the copy');
+        const ms = await took(() => store.close(4_000, 1_000));
+        expect(ms).toBeGreaterThan(3_500);
+        expect(ms).toBeLessThan(7_000);
+        expect(said.join()).toContain('another program held the file');
+    }, 30_000);
+
+    it('one that begins late and then stands still is given up as soon as any other', async () => {
+        const store = await open(`${WAIT} wait0(2_000); ${slowToKeep(20_000).slice(WAIT.length)}`); await send(store, 'in the copy');
+        const ms = await took(() => store.close(20_000, 1_000));
+        expect(ms).toBeGreaterThan(2_500);
+        expect(ms).toBeLessThan(7_000);
+        expect(said.join()).toContain('stood still for 1000 ms');
+    }, 30_000);
+
+    it('a stop the system asks for has the longest time from the stop, not from when the copy began', async () => {
+        const slow = `${WAIT} wait0(2_500); ${slowToWrite(300).slice(WAIT.length)}`, stop = async (waits: MailCopyStop): Promise<number> => {
+            const store = await open(slow);
+            for (let i = 0; i < 30; i += 1) await send(store, `${i} `.padEnd(1_100_000, 'x'));
+            said = [];
+            const ms = await took(() => store.close(4_000, 3_000, waits));
+            expect(said.join()).toContain('not ready within 4000 ms');
+            return ms;
+        };
+        expect(await stop({ beginsMs: 20_000, fromTheStop: true })).toBeLessThan(5_500);
+        expect(await stop({ beginsMs: 20_000 }), 'CONTROL: any other stop').toBeGreaterThan(6_000);
+    }, 60_000);
+
     it('CONTROL: a failure that waiting does not mend is not tried again', async () => {
         const store = await open('const fs0 = require("node:fs"); fs0.fsyncSync = () => { throw Object.assign(new Error("ENOSPC: no space left on device, fsync"), { code: "ENOSPC" }); };');
         await send(store, 'in the copy');
@@ -109,12 +138,12 @@ describe('an update stops Genie', () => {
         const gone = Number(/HOST_GONE: Duration = Duration::from_secs[(]([0-9]+)[)]/.exec(source('native', 'launcher', 'src', 'host.rs'))?.[1]) * 1_000;
         const host = source('src', 'main', 'genie-host.ts'), of = (name: string): number => Number(new RegExp(`const ${name} = ([0-9_]+);`).exec(host)?.[1]?.replaceAll('_', ''));
         // The agents and the readings of accounts side by side, then a tool being replaced (30 s, in the shutdown itself), this copy, and the saves.
-        const longest = of('QUIT_READING_MS') + 30_000 + MAIL_COPY_AT_STOP_MS + of('SAVES_ON_STOP_MS');
+        const longest = of('QUIT_READING_MS') + 30_000 + MAIL_COPY_BEGINS_MS + MAIL_COPY_AT_STOP_MS + of('SAVES_ON_STOP_MS');
         expect(longest).toBeGreaterThan(MAIL_COPY_AT_STOP_MS);
         expect(longest).toBeLessThan(gone);
     });
     it('it is a step of its own, so that time is counted from where it begins', () => {
-        const host = source('src', 'main', 'genie-host.ts'), close = host.indexOf('await own.inbox.close();');
+        const host = source('src', 'main', 'genie-host.ts'), close = host.indexOf('await own.inbox.close(');
         expect(close).toBeGreaterThan(0);
         expect([...host.slice(0, close).matchAll(/stopping[.]step[(]'([a-z ]+)'/g)].at(-1)![1]).toBe('mail');
     });

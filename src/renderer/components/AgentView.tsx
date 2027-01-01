@@ -22,10 +22,11 @@ import { readIndexCollapsed, turnNumbers, writeIndexCollapsed } from '../../core
 import type { McpRow } from '../../core/agent-mcp.js';
 import type { CodexNotUsed, CodexPutBack } from '../../core/codex-not-used.js';
 import { McpServerSwitches, SkillsAndCommands } from './AgentSkills.js';
+import { AppMcpServers, type AppMcpProps } from './AppMcpServers.js';
 import { AppWakeCapControl } from './AppWakeCapControl.js';
 import { FidelityDot } from './Dashboard.js';
 import { Flash } from './Flash.js';
-import { BAR_ACTION, TopBar } from './TopBar.js';
+import { BAR_ACTION, BAR_SQUARE, TopBar } from './TopBar.js';
 import { ErrorBoundary } from './ErrorBoundary.js';
 import type { WorkspaceTabsProps } from './WorkspaceTabs.js';
 import { AgentPageTabs } from '../agent-tabs-context.js';
@@ -57,6 +58,7 @@ import { approvalPlacement, approvalPolicySentence, budgetFor, parkedDivider, pl
 import { ApprovalCard, ApprovalMarker } from './ApprovalCard.js';
 import { LookOff, OnlyLookLine, useOnlyLook } from '../only-look.js';
 import { comingStatus, type Fidelity } from '../../core/dashboard-view.js';
+import { stopAndSee } from '../stop-agent.js';
 import type { ComingAgent } from '../../core/restore-states.js';
 import { inspectorFor } from '../../core/inspector.js';
 import type { LiveSession } from '../../core/roster.js';
@@ -233,6 +235,8 @@ export interface AgentOpsProps {
     readonly onSetMcpServer?: (name: string, on: boolean) => Promise<{ ok: true } | { ok: false; reason: string }>;
     /** What it does not use of Codex's own files, and Put it back (Tynn #1246); absent = this window may not. */
     readonly codexNotUsed?: readonly CodexNotUsed[];
+    /** The MCP servers of its workspace's apps (Tynn #1033). Absent = the host cannot give it any. */
+    readonly appMcp?: Omit<AppMcpProps, 'agentId' | 'agentName'>;
     readonly onPutBackEntry?: ((id: string) => Promise<CodexPutBack>) | undefined;
     /** Its skills switched off (Tynn #1114), and the switch; absent = the list alone. */
     readonly skillsOff?: readonly string[];
@@ -559,7 +563,7 @@ function AgentViewBody({
     }, [files, workspace, agent.name]);
     // The row can lag the session: an agent that runs is not about to start.
     const coming = session?.running === true ? null : comingSaid;
-    const heldWords = startHeld && startRefusal ? startRefusal : coming?.phase === 'starting' && !startRefusal ? coming.words : null;
+    const heldWords = startHeld && startRefusal ? startRefusal : coming && coming.phase !== 'not-started' && !startRefusal ? coming.words : null;
     const pill = statePill(session, now ?? (() => Date.now()), { turns, coming, takeOver: agent.fidelity === 'observed' ? takeOver : null });
     const actions = headerActions(session, agent.fidelity, providerSignedOut === true);
     // A CALL THAT HAS GONE SILENT (Tynn #950): in the stream, at the call's own entry — never in the bar, which carries the
@@ -573,7 +577,7 @@ function AgentViewBody({
     /** Its answer goes back to what was pressed, which shows it. */
     const act = (id: string): unknown => {
         if (!ops) return undefined;
-        if (id === 'stop-agent') return onStop?.(agent.id);
+        if (id === 'stop-agent') return onStop ? stopAndSee(() => onStop(agent.id)) : undefined;
         if (id === 'restart-fresh') return ops.onRestart('fresh');
         if (id.startsWith('switch:')) return ops.onSwitchDriver(id.slice('switch:'.length));
         if (id === 'diagnose') return ops.onDiagnose();
@@ -648,10 +652,13 @@ function AgentViewBody({
     // THE TERMINAL BLOCK (the board's blind state): an observed agent's column carries its Take Over window's facts.
     const termBlock = agent.fidelity === 'observed' && takeOver ? takeOver : null;
 
-    // THE ACCOUNT'S WORDS IN A NARROW BAR (Tynn #1297): at the top of the ⋯ menu, when they only tell. A move, a restart or an
-    // account it stays on asks for the person's attention, and stays in the bar.
+    // THE ACCOUNT'S WORDS IN A NARROW BAR (Tynn #1297): at the top of the ⋯ menu, when they only tell: also that it moves once
+    // it is quiet, with its next work, or when its helpers are done (Tynn #1643, #1542), for which nothing in the bar moves: `Move now` is in
+    // that menu then. A move under way, a restart or an account it stays on asks for the person's attention, and stays in the bar.
     const accountSaid = session?.account ? accountLine({ label: session.account.label, movesTo: session.account.movesTo?.label, after: session.account.movesTo?.after, whenQuiet: session.account.movesTo?.whenQuiet, withWork: session.account.movesTo?.withWork, holds: session.account.movesTo?.holds, restarting: session.account.restarting }) : null;
-    const accountInMenu = barFolds(viewWidth) && menu.length > 0 && session?.account && !session.account.movesTo && !session.account.restarting && !session.account.stays ? accountSaid : null;
+    /** Its helpers or its commands hold the move (Tynn #1542), and this window can have it moved now. */
+    const moveHeld = agent.fidelity === 'declared' && onMoveNow && session?.account?.movesTo?.holds && !session.account.stays && !session.account.restarting ? () => onMoveNow(agent.id) : null;
+    const accountInMenu = barFolds(viewWidth) && menu.length > 0 && session?.account && (!session.account.movesTo || session.account.movesTo.whenQuiet || session.account.movesTo.withWork || session.account.movesTo.holds) && !session.account.restarting && !session.account.stays ? accountSaid : null;
 
     // A tab the agent does not have falls back to its first one, rather than rendering an empty
     // body under a tab strip that does not contain the selected tab.
@@ -831,7 +838,7 @@ function AgentViewBody({
                 const barEnd = (
                     <>
                         <span data-bar-status="" className="flex min-w-0 shrink items-center gap-2 overflow-hidden">
-                    <FidelityDot fidelity={agent.fidelity} state={coming ? comingStatus(coming).state : pill.tone === 'ok' ? 'working' : pill.tone === 'cool' ? 'cooling' : pill.tone === 'warn' ? 'waiting' : pill.tone === 'bad' ? 'broken' : 'idle'} />
+                    <FidelityDot fidelity={agent.fidelity} state={coming ? (coming.phase === 'stopped-by-you' || coming.phase === 'ending' ? 'sleeping' : comingStatus(coming).state) : pill.tone === 'ok' ? 'working' : pill.tone === 'cool' ? 'cooling' : pill.tone === 'warn' ? 'waiting' : pill.tone === 'bad' ? 'broken' : 'idle'} />
                     <span data-provider-chip={agent.provider} title={`${providerName(agent.provider)} · ${agent.fidelity === 'observed' ? 'pty' : 'ACP'}`} className="flex shrink-0 items-center text-[var(--fg-3)]"><ProviderLogo provider={agent.provider} size="xs" className="text-[var(--fg-2)]" /></span>
                     <span data-pill={pill.word} title={pill.title ?? pill.word} className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap text-xs ${PILL_TONE[pill.tone]}`}>
                         <span className="size-1.5 rounded-full bg-current" />
@@ -919,8 +926,8 @@ function AgentViewBody({
                                     : accountSaid!.words}
                             </span>
                         ) : null}
-                        {agent.fidelity === 'declared' && onMoveNow && session?.account?.movesTo?.holds && !session.account.stays ? (
-                            <HostButton action="accounts.move-now" of={agent.id} type="button" size="xs" className="shrink-0 whitespace-nowrap" data-action="move-held" title={MOVE_NOW_TITLE} run={() => onMoveNow(agent.id)}>Move now</HostButton>
+                        {moveHeld && !accountInMenu ? (
+                            <HostButton action="accounts.move-now" of={agent.id} type="button" size="xs" className="shrink-0 whitespace-nowrap" data-action="move-held" title={MOVE_NOW_TITLE} run={moveHeld}>Move now</HostButton>
                         ) : null}
                         {actions.moveNow && onMoveNow && session?.account?.stays ? (
                             // It does not move by itself: Restart starts it FRESH there, asked first (MoveFreshConfirm).
@@ -979,16 +986,15 @@ function AgentViewBody({
                             {/* RESTART — THE ONE (genie#1238): whenever it has a session, running or Broken; primary when Broken.
                                 It keeps the conversation, starts a Broken agent again and sends what it is owed. */}
                             {actions.restart ? (
-                                <HostButton action="agent.restart" of={agent.id} underWay={session?.starting === true || session?.account?.restarting === true} variant="ghost" size="xs" icon="rotate-ccw"
+                                <HostButton action="agent.restart" of={agent.id} underWay={session?.starting === true || session?.account?.restarting === true} variant={actions.openTerminal ? 'default' : 'ghost'} {...(actions.openTerminal ? { color: 'blue' as const } : {})} className={actions.openTerminal ? BAR_SQUARE : BAR_ACTION} size="xs" icon="rotate-ccw"
                                     type="button"
                                     data-action="restart"
                                     title="Restart — same conversation; anything not yet delivered to it is sent once it is up"
                                     run={() => ops.onRestart('graceful')}
                                     aria-label="Restart"
-                                    className={actions.openTerminal ? `${BAR_ACTION} bg-[var(--primary)] text-white hover:bg-[var(--primary-hover)] hover:text-white` : BAR_ACTION}
                                 />
                             ) : null}
-                            <HostMenu asks={menu.map((item) => askOf(item.id, agent.id, session?.startedAt))}>{({ busy }) => <Dropdown placement="bottom-end">
+                            <HostMenu asks={[...menu.map((item) => askOf(item.id, agent.id, session?.startedAt)), ...(moveHeld && accountInMenu ? [{ action: 'accounts.move-now' as const, of: agent.id }] : [])]}>{({ busy }) => <Dropdown placement="bottom-end">
                                 <Dropdown.Trigger>
                                     <Button size="xs" labelClassName="contents" type="button" data-action="agent-more" aria-label="More operations" aria-busy={busy ? true : undefined} title="More" className={BAR_ACTION}>
                                         <Icon name={busy ? 'loader' : 'ellipsis'} size="xs" className={busy ? 'animate-spin' : ''} />
@@ -996,6 +1002,11 @@ function AgentViewBody({
                                 </Dropdown.Trigger>
                                 <Dropdown.Items>
                                     {accountInMenu ? <p data-menu-account="" title={accountInMenu.title} className="border-b border-[var(--border-1)] px-3 py-1.5 text-[11px] text-[var(--fg-3)]">{accountInMenu.words}</p> : null}
+                                    {moveHeld && accountInMenu ? (
+                                        <HostItem action="accounts.move-now" of={agent.id} run={moveHeld}>
+                                            <span data-menu-move-held="" className="flex flex-col"><span>Move now</span><span className="text-[11px] text-[var(--fg-4)]">What it runs is stopped, and it starts that again</span></span>
+                                        </HostItem>
+                                    ) : null}
                                     {menu.map((item) => (
                                         <HostItem key={item.id} {...askOf(item.id, agent.id, session?.startedAt)} danger={item.danger} run={() => act(item.id)}>
                                             <span className="flex flex-col"><span>{item.label}</span><span className="text-[11px] text-[var(--fg-4)]">{item.hint}</span></span>
@@ -1064,7 +1075,7 @@ function AgentViewBody({
                 plan, one had 66 px at a 1280 px window with the chat open: a letter to a line. A tall one scrolls here. */}
             {active === 'stream' ? (
                 <div data-view-notices="" className="max-h-[60%] shrink-0 overflow-y-auto border-b border-[var(--border-1)] empty:hidden">
-                    {heldWords ? <StartHeld words={heldWords} retry={heldRetry} className="mx-3 my-2 shrink-0 rounded-[10px] border border-[var(--border-1)] bg-[var(--bg-1)] px-3 py-2" />
+                    {heldWords ? <StartHeld words={heldWords} spin={startHeld || coming?.phase === 'starting' || coming?.phase === 'ending'} retry={heldRetry} className="mx-3 my-2 shrink-0 rounded-[10px] border border-[var(--border-1)] bg-[var(--bg-1)] px-3 py-2" />
                         : <ProviderStartRefusal reason={startRefusal} {...(ops?.onChooseProviderProgram && !looking ? { onChoose: (provider: string) => ops.onChooseProviderProgram!(provider).then((r) => { if (r.ok) onStart?.(agent.id); return r; }) } : {})} />}
                     {/* THE ERROR CARD (the board): the turn did not finish, and nothing after the break was received. */}
                     {session?.failure?.start ? (
@@ -1252,8 +1263,10 @@ function AgentViewBody({
                         const touch = (c: SettingsControl) => setTouched({ control: c, before: ops?.lastOutcome ?? null });
                         const rowClass = 'flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-[var(--border-1)] py-2 last:border-b-0';
                         const labelClass = 'w-44 shrink-0 text-[var(--fg-2)]';
-                        // ONE short line of help; the whole of it on hover when the row is too narrow to show it.
-                        const help = (text: string) => <span className="min-w-0 flex-1 truncate text-[11px] text-[var(--fg-4)]" title={text}>{text}</span>;
+                        // Help is there whole (Tynn #1676): what a setting lets an agent do is read before it is pressed, never cut to a few letters.
+                        // With little room it takes a line of its own. `room` is the longest it can become, kept free: no row under it moves.
+                        const help = (text: string, room?: string) => <span data-explains="" {...(room ? { 'data-room': room } : {})} className={`min-w-[min(15rem,100%)] flex-1 text-[11px] leading-snug text-[var(--fg-4)] [overflow-wrap:anywhere] ${room ? 'grid after:invisible after:[grid-area:1/1] after:content-[attr(data-room)]' : ''}`}>{room ? <span className="[grid-area:1/1]">{text}</span> : text}</span>;
+                        const stricter = `A stricter setting stops what ${agent.name} is doing and starts it again, on the same conversation.`, waiting = 'A shell command already waiting on you is answered by the new setting.';
                         const selectClass = 'rounded-md border border-[var(--border-1)] bg-transparent px-1 py-0.5';
                         const showStrip = budget || budgetLimit !== null || headroom || policy || session?.mcpServers || note;
                         return (
@@ -1286,7 +1299,7 @@ function AgentViewBody({
                                             </span>
                                         ) : null}
                                         {headroom ? (
-                                            <span data-rail-headroom title={headroomTitle(headroom)} className={`font-mono ${headroom.over || headroom.leftPct < 10 ? 'text-[var(--warning)]' : ''}`}>{headroomLine(headroom, session?.account?.label ?? null)}</span>
+                                            <span data-rail-headroom title={headroomTitle(headroom)} className={`font-mono ${headroom.over || headroom.leftPct < 10 ? 'text-[var(--warning)]' : ''}`}>{headroomLine(headroom, session?.account?.label ?? null, clock())}</span>
                                         ) : null}
                                         {/* Whether this session was STARTED with Genie's MCP — the servers the host handed the driver. */}
                                         {session?.mcpServers ? (
@@ -1351,7 +1364,7 @@ function AgentViewBody({
                                                         // knows only the provider's default, which is not a reading of this agent.
                                                         const inUseId = listed?.inUse ?? (listed?.source === 'session' ? listed.current : null);
                                                         const inUse = inUseId === null ? null : listed?.models.find((m) => m.modelId === inUseId) ?? null;
-                                                        const reading = inUse ? modelLabel(inUse) : inUseId ?? session?.model ?? null;
+                                                        const reading = inUse ? inUse.resolvedModel ?? inUse.name : inUseId ?? session?.model ?? null;
                                                         const defaultEntry = listed?.models.find((m) => m.isDefault === true) ?? null;
                                                         const selected = ops.model ?? defaultEntry?.modelId ?? '';
                                                         const selectedEntry = listed?.models.find((m) => m.modelId === selected) ?? null;
@@ -1368,8 +1381,8 @@ function AgentViewBody({
                                                             : `A change applies at once — ${agent.name}’s running session switches models on the same conversation.`;
                                                         return (
                                                             <section data-rail-model={session?.model ?? ''} className="text-[11px] text-[var(--fg-3)]">
-                                                                {/* The reading: what the provider says it runs — in the heading's place, so the select sits level with the provider's. */}
-                                                                <p data-model-reported={reading ? 'yes' : 'no'} className="mb-1 truncate text-[11px]">
+                                                                {/* The reading: what the provider says it runs — in the heading's place, so the select sits level with the provider's. What it resolved to alone: the select says its name too (Tynn #1676). */}
+                                                                <p data-model-reported={reading ? 'yes' : 'no'} title={inUse ? modelLabel(inUse) : reading ?? undefined} className="mb-1 truncate text-[11px]">
                                                                     Model{' '}
                                                                     {reading ? (
                                                                         <span className="font-mono text-[var(--fg-2)]">{reading}</span>
@@ -1503,7 +1516,7 @@ function AgentViewBody({
                                                         <option value="ask">ask me before shell commands</option>
                                                         <option value="edits">edits only — shell refused</option>
                                                     </select>}</HostChoice>
-                                                    {help(`${session?.running === true && session.asksNothing === true ? `A stricter setting stops what ${agent.name} is doing and starts it again, on the same conversation.` : 'A change applies at once.'} A shell command already waiting on you is answered by the new setting.`)}
+                                                    {help(`${session?.running === true && session.asksNothing === true ? stricter : 'A change applies at once.'} ${waiting}`, `${stricter} ${waiting}`)}
                                                     {outcomeFor('tools')}
                                                 </label>
                                             ) : null}
@@ -1595,6 +1608,7 @@ function AgentViewBody({
                                             {ops?.mcp && has.has('mcp') ? (
                                                 <McpServerSwitches rows={ops.mcp} notUsed={ops.codexNotUsed} onPutBack={ops.onPutBackEntry} agentName={agent.name} onSet={ops.onSetMcpServer} />
                                             ) : null}
+                                            {ops?.appMcp && has.has('mcp') ? <AppMcpServers key={agent.id} {...ops.appMcp} agentId={agent.id} agentName={agent.name} /> : null}
                                             {/* A skill switched off stays listed while no session has reported the list, so it can be switched back on (Tynn #1114). */}
                                             {(session?.extensions || (ops?.skillsOff?.length ?? 0) > 0) && has.has('skills') ? (
                                                 <SkillsAndCommands extensions={session?.extensions ?? { commands: [], plugins: null, subagents: null }} provider={agent.provider} agentName={agent.name} skillsOff={ops?.skillsOff} onSetSkill={ops?.onSetSkill} />

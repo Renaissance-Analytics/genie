@@ -1,5 +1,6 @@
 import type { ApprovalOption } from './approval.js';
 import type { Question } from './attention.js';
+import type { DeployPlanView } from './deploy-view.js';
 
 /**
  * THE DECK — "does anything need me?"
@@ -55,7 +56,7 @@ export type DeckAnswer =
     | { kind: 'elsewhere'; host: string };
 
 /** A line said under an item's title, with its label in bold ("May not"). */
-export interface DeckLine { readonly label?: string | undefined; readonly text: string; /** The page its label opens (Tynn #1195). */ readonly link?: string | undefined; /** One of the changes it asks for (Tynn #1394): nobody approves before each was on screen. */ readonly change?: true | undefined; /** The members with their vote weights: `DeckItem.weights` says it in fields where a window draws them (Tynn #1288). */ readonly weights?: true | undefined }
+export interface DeckLine { readonly label?: string | undefined; readonly text: string; /** As {@link DeckItem.arrivedAt}, said after the text (Tynn #1693). */ readonly arrivedAt?: number | undefined; /** The page its label opens (Tynn #1195). */ readonly link?: string | undefined; /** One of the changes it asks for (Tynn #1394): nobody approves before each was on screen. */ readonly change?: true | undefined; /** The members with their vote weights: `DeckItem.weights` says it in fields where a window draws them (Tynn #1288). */ readonly weights?: true | undefined }
 
 /** A member of a council that is asked for, and the vote weight it would get (Tynn #1288). */
 export interface RequestWeight { readonly id: string; readonly name: string; /** The workspace it is in; null when it is not in Genie any more. */ readonly workspace: string | null; readonly weight: number; /** What its agent asked for. */ readonly asked: number }
@@ -101,14 +102,24 @@ export interface DeckItem {
      * Deck, greyed and said, with one-click Dismiss and "Dismiss all stale".
      */
     stale?: StaleReason | undefined;
+    /** The person stopped its agent (Tynn #1771): the answer is kept, and read when the person starts the agent. Absent = not so. */
+    stoppedByYou?: true | undefined;
     /** Why this was asked although its agent is Autonomous (Tynn #439), in words. Absent = nothing to explain. */
     why?: string | undefined;
+    /**
+     * When what it is about arrived (epoch ms), said after the first line of `why` (Tynn #1693): "It arrived 4 days ago." The
+     * window makes the words (renderer/arrived.ts): the day is the reader's, and it goes on while the item stands. Absent = not said.
+     */
+    arrivedAt?: number | undefined;
     /** The rest of what there is to know: drawn once, folded with the rest of the item, never in its title (Tynn #693). */
     detail?: string | undefined;
     /** The detail is technical output (an error, lines for a file), drawn as it was written; absent = sentences (Tynn #1363). */
     detailAs?: 'output' | undefined;
     /** What an approval says before its answer, a line each (Tynn #1184: what a new agent may and may not do, and why). */
     lines?: readonly DeckLine[] | undefined;
+    /** The deployment plan it asks about (Tynn #874), drawn as a plan with each step and its price. `typed`: the names typed in its card, on the way back only. */
+    deploy?: DeployPlanView | undefined;
+    typed?: readonly string[] | undefined;
     /** The vote weights the person may change before approving (Tynn #1288); each that is changed makes another thing to approve. */
     weights?: readonly RequestWeight[] | undefined;
     /** Nobody would read a note with its answer, so its card offers none (Tynn #866: a council member that is gone). */

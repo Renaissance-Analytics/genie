@@ -36,7 +36,12 @@ export interface ProviderExtensions {
     readonly plugins: readonly ProviderPlugin[] | null;
     /** `null` = the provider did not report its subagents. */
     readonly subagents: readonly string[] | null;
+    /** The person's plugins that are not used because the agent works in the folder where they are stored (Tynn #1541), as `name@marketplace`. Genie adds it. */
+    readonly notHere?: readonly string[] | undefined;
 }
+
+export const notHereWords = (notHere: readonly string[]): string =>
+    `${notHere.map((n) => n.slice(0, n.lastIndexOf('@'))).join(', ')}: not used here, because the agent works in the folder where ${notHere.length === 1 ? 'it is' : 'they are'} stored.`;
 
 function isRecord(v: unknown): v is Record<string, unknown> {
     return typeof v === 'object' && v !== null && !Array.isArray(v);

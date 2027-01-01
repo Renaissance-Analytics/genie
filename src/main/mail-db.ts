@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, renameSync, rmSync, statSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
 import { highestSeq, takeOver, type MailCopyMark, type MailState, type TakenOver } from '../core/mail-take-over.js';
 import type { InboxMessage } from './inbox-store.js';
+import { pendingMailLost, writeMailLost } from './mail-lost.js';
 
 /**
  * THE MAIL, ONE ROW A MESSAGE (Tynn #1257). It was one file, mail.json, written whole for every send and every read mark: at
@@ -143,14 +144,24 @@ export class MailDb {
             // mail.json FIRST, while the damaged one is still in its place: when it cannot be read or written now, the next try has
             // everything again. What only the damaged one had is in it before anything is moved: a crash in between loses nothing.
             const { mail, mark } = await readMail(ports);
+            const copyAt = mark === null ? null : new Date(Number(mark.slice(mark.indexOf(':') + 1))).toISOString();
             const more = takeOver(mail, { messages: read, cursors: {} }, { moved: { db: '', rev: 0, lastSeq: 0 }, addedAt: () => Infinity, gone: () => false, now: ports.now(), partial: true });
-            if (more.added.length + more.updated.length > 0) {
-                if (fileMark(join(ports.dir, 'mail.json')) !== mark) throw new Error('mail.json was written meanwhile; it is read again');
-                await ports.writeJson(more.next);
-            }
+            const changes = more.added.length + more.updated.length > 0;
+            if (changes && fileMark(join(ports.dir, 'mail.json')) !== mark) throw new Error('mail.json was written meanwhile; it is read again');
             const aside = `${file}.damaged-${stamp(ports.now())}`;
+            // WHAT THE PERSON IS TOLD (Tynn #1684), written before anything is changed. One that is there and whose file is not: a try that was
+            // cut off. Its time of the copy stays: mail.json may be younger since. What it counted is in mail.json only when that was written
+            // after it; else the same messages were read again just now, and are counted once.
+            const cut = pendingMailLost(ports.dir), taken = cut === null ? copyAt : cut.copyAt;
+            const had = cut === null ? 0 : cut.mark === mark ? cut.had ?? 0 : cut.more, all = had + more.added.length;
+            try {
+                writeMailLost(ports.dir, { at: cut?.at ?? ports.now(), kept: basename(aside), copyAt: taken, more: all, mark, had });
+            } catch (failed) { ports.say(`that the mail database was damaged could not be written down for the person: ${(failed as Error).message}`); }
+            if (changes) await ports.writeJson(more.next);
             setDbAside(file, aside);
-            ports.say(`the mail database is damaged and was set aside as ${aside} (${(error as Error).message}); the mail is taken from its copy, and with it ${more.added.length} messages its copy did not have`);
+            ports.say(`the mail database is damaged and was set aside as ${aside} (${(error as Error).message}); ${taken === null
+                ? `there was no copy of it, so the mail begins anew, with ${more.next.messages.length} messages that could still be read`
+                : `the mail is taken from its copy, and with it ${all} messages its copy did not have`}`);
             return await MailDb.#move(file, ports);
         }
     }

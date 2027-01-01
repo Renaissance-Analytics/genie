@@ -9,6 +9,7 @@ import { keepAnswer, letAnswerGo, useKeptAnswer } from '../kept-answers.js';
 import { DeckPress } from './DeckPress.js';
 import { ProviderLogo } from './ProviderLogo.js';
 import { useOnlyLook } from '../only-look.js';
+import { useArrived } from '../arrived.js';
 import { personText } from '../../core/person-text.js';
 import { answeringFor, deckApproval, type ApprovalAnswering } from '../../core/approval-answering.js';
 import {
@@ -22,6 +23,7 @@ import {
 } from '../../core/deck.js';
 import { heldAs, refusedOn, whyBesides, type RefusedAnswer } from '../../core/sent-answers.js';
 import { ApprovalCard, ApprovalMarker } from './ApprovalCard.js';
+import { DeployPlanCard } from './DeployPlanCard.js';
 import { MaximizeButton, usePreviewFull } from './PreviewFull.js';
 import { previewFullClass } from '../../core/preview-full.js';
 
@@ -90,7 +92,7 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, o
     // What the person has written in it, and with it the version they are reading (Tynn #1250). Held by the window, so a
     // folded row, another page or a row redrawn costs nothing.
     const draft = useKeptAnswer(item.id);
-    const read = questionRead(item, draft);
+    const read = questionRead(item, draft), says = useArrived(item);
     const questions = read.answer.kind === 'form' ? (read.answer.questions ?? null) : null;
     // One that may only look reads the row (Tynn #1265): no answer, no Dismiss, no form. What it had written is kept (kept-answers.ts).
     const looking = useOnlyLook() !== null;
@@ -113,11 +115,11 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, o
     const onCard = item.answer.kind === 'inline' && item.source === 'agent-question' && (looking || !toastIds?.has(item.id));
     /* WHY GENIE ASKS, in place (Tynn #743): what the computer will be asked and why — "Open shop.gen in your
        browser" says the one prompt before it is clicked, never behind Show all. Drawn from the first paint. */
-    const why = item.source === 'genie' && item.why ? <p data-deck-why={item.id} className="mt-1 max-w-[72ch] whitespace-pre-line text-[12px] leading-snug text-[var(--fg-3)]">{item.why}</p> : null;
+    const why = item.source === 'genie' && says.why ? <p data-deck-why={item.id} className="mt-1 max-w-[72ch] whitespace-pre-line text-[12px] leading-snug text-[var(--fg-3)]">{says.why}</p> : null;
     /* ONE NOTICE FOR SEVERAL THINGS (Tynn #1195): each by its title, which opens its page, with why under it. */
-    const listed = item.source === 'genie' && item.lines && item.lines.length > 0 ? (
+    const listed = item.source === 'genie' && says.lines && says.lines.length > 0 ? (
         <ul data-deck-lines={item.id} className={`mt-1.5 flex flex-col gap-2 text-[12px] leading-snug text-[var(--fg-3)] [overflow-wrap:anywhere] ${stacked ? '' : 'max-h-[50vh] overflow-y-auto'}`}>
-            {item.lines.map((line, i) => (
+            {says.lines.map((line, i) => (
                 <li key={i} data-deck-line="" className="flex flex-col items-start gap-0.5">
                     {line.label && line.link ? (
                         <Button variant="ghost" size="xs" href={line.link} target="_blank" rel="noreferrer" data-deck-link="" className="inline h-auto justify-start whitespace-normal p-0 text-left text-[12px] font-medium text-[var(--accent)] underline">{line.label}</Button>
@@ -230,7 +232,9 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, o
             {item.answer.kind === 'inline' && item.source === 'agent-question' && toastIds?.has(item.id) && !looking ? (
                 <ApprovalMarker where="the toast at the bottom left" item={item.id} />
             ) : null}
-            {onCard && item.answer.kind === 'inline' ? (
+            {onCard && item.deploy ? (
+                <DeployPlanCard item={item} plan={item.deploy} {...refusedOn(refused, item)} onAnswer={(it, optionId) => onAnswer(it, optionId)} />
+            ) : onCard && item.answer.kind === 'inline' ? (
                 <ApprovalCard key={item.request} compact heldAs={heldAs(item)} noNote={item.noNote} noteHint={item.noteHint} {...refusedOn(refused, item)} approval={{ question: item.title, options: item.answer.options, why: whyBesides(item, refused) }} lines={item.lines} weights={item.weights && { item: item.id, members: item.weights }} answering={answeringHere} onAnswer={(optionId, note) => onAnswer(item, optionId, note)} onTrustWorkspace={onTrustWorkspace && item.workspaceId ? () => onTrustWorkspace(item.workspaceId!) : undefined} />
             ) : null}
 

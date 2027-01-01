@@ -11,11 +11,11 @@
  * to the fake) and trusts the fake's CA through SSL_CERT_FILE (agent-never-minted-cdp.mjs does the same). All names and
  * keys are test words.
  *
- * The fake: any /api/v1 request without `Tynn-Version: 2026-12-01` is answered 426 {code: 'update_genie'}; GET /api/meta
+ * The fake: any /api/v1 request without `Tynn-Version: 2026-12-31` is answered 426 {code: 'update_genie'}; GET /api/meta
  * answers with no credential; /api/v1/me, the Home (dashboard and details), Releases overview, Issues and the board
  * (board.v1, ?repo=all and /repos/{id}/board) answer 0.15.0 bodies; anything else is 404 (Tynn's every refusal) and named.
  *
- * A. A MATCHING TYNN (meta serves 2026-12-01): every /api/v1 request carried the date (and the fake's 426 is live: the
+ * A. A MATCHING TYNN (meta serves 2026-12-31): every /api/v1 request carried the date (and the fake's 426 is live: the
  *    control); /api/meta was read with no credential; the tab opens on Home with no WIP or VIP in its nav; Home's
  *    Dashboard, Home's Details (the Rules link, no claim settings), Releases, Issues and the Board are photographed.
  *    Issues: its status tabs (no 'converted'), the five triage buttons on an open issue, and a Propose sent through the
@@ -52,7 +52,7 @@ const WIDTH = 1440;
 const HEIGHT = 1100;
 /** The owner's Tynn board row (board + Slice panel), chat dock open at its default width (coordinator, GC-2 review). */
 const OWNER_BOARD = 1130;
-const API_DATE = '2026-12-01';
+const API_DATE = '2026-12-31';
 const NEWER_DATE = '2027-03-01';
 const PAIRING = `gpk_01ARZ3NDEKTSV4RRFFQ69G5FAV.${'ab'.repeat(32)}`;
 const USER = { id: 'vm-user-1', name: 'Test Person', email: 'person@example.invalid' };
@@ -474,6 +474,8 @@ function tynnAnswers(req, res) {
         if (req.method === 'GET' && path === `${base}/issues`) return reply(200, issuesBody(url.searchParams.get('status') ?? 'open'));
         // The triage door (workspace-ux 0.15.0): Propose answers the issue as Tynn now has it, with the Slice it became; from
         // then on the queue has it under Proposed, as Tynn's does.
+        // A Spike is refused here, so what the form sent and what it keeps can both be read.
+        if (req.method === 'POST' && path === `${base}/issues/i1/triage` && body?.action === 'spike') return reply(422, { refused: true, code: 'spike.max_timebox', message: 'The time-box is longer than this project allows.', rule: { scope: 'project', key: 'spike.max_timebox' }, missing: [], fix_by: null });
         if (req.method === 'POST' && path === `${base}/issues/i1/triage`) { tynn.triaged = true; return reply(200, BECAME); }
         if (req.method === 'GET' && path === `${base}/board`) return reply(200, boardBody(url.searchParams.get('repo') === 'all' ? null : null));
         // PM GC-2: the board's writes.
@@ -619,6 +621,19 @@ async function waitFor(label, expression, ms = 30_000) {
     say(`NOTE timed out waiting for ${label}`);
     return null;
 }
+/** How strongly the mark at the right end of a date field stands out from the field: the greatest contrast in there. */
+async function markSeen(selector) {
+    const box = await ev((s) => { const r = document.querySelector(s)?.getBoundingClientRect(); return r ? { x: r.right - 30, y: r.top + 4, width: 26, height: r.height - 8, scale: 1 } : null; }, selector);
+    if (!box) return null;
+    const { result: { data } } = await cdp.send('Page.captureScreenshot', { format: 'png', clip: box }, 30_000);
+    return ev(async (png) => {
+        const img = await createImageBitmap(new Blob([Uint8Array.from(atob(png), (c) => c.charCodeAt(0))], { type: 'image/png' }));
+        const pen = Object.assign(document.createElement('canvas'), { width: img.width, height: img.height }).getContext('2d'); pen.drawImage(img, 0, 0);
+        const px = pen.getImageData(0, 0, img.width, img.height).data, light = [];
+        for (let i = 0; i < px.length; i += 4) light.push([0, 1, 2].map((k) => px[i + k] / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((sum, v, k) => sum + v * [0.2126, 0.7152, 0.0722][k], 0));
+        return Math.round(((Math.max(...light) + 0.05) / (Math.min(...light) + 0.05)) * 10) / 10;
+    }, data);
+}
 async function shot(name) {
     await sleep(900);
     const r = await cdp.send('Page.captureScreenshot', { format: 'png' }, 30_000);
@@ -747,7 +762,7 @@ try {
     await new AsyncEntry('Genie', 'tynn/pairing', { linux: { store: 'secret-service' } }).setPassword(PAIRING);
 
     // ── A. A MATCHING TYNN ──
-    say('A: launching against a Tynn that serves 2026-12-01');
+    say('A: launching against a Tynn that serves 2026-12-31');
     const signedIn = await launch('a');
     check(signedIn === USER.name, 'A1-the-host-signed-in-over-real-tls-through-the-proxy', `${signedIn}; tunnels ${tunnels.length}`);
     const opened = await openTynnTab();
@@ -856,7 +871,7 @@ try {
     await settled('Releases (hotfix)');
     const seenHot = await releasesSeen();
     const askedHot = tynn.log.slice(listAsked).filter((e) => e.path === `/api/v1/projects/${PROJECT}/releases`).map((e) => e.query);
-    check(askedHot.includes('?kind=hotfix') && Object.keys(seenHot.kinds ?? {}).join(',') === 'rel-22' && (seenHot.waiting ?? []).map((w) => w.id).join(',') === 'rel-27' && seenHot.filter?.hotfix === 'true' && seenHot.filter?.all === 'false',
+    check(askedHot.includes('?kind=hotfix&limit=100') && Object.keys(seenHot.kinds ?? {}).join(',') === 'rel-22' && (seenHot.waiting ?? []).map((w) => w.id).join(',') === 'rel-27' && seenHot.filter?.hotfix === 'true' && seenHot.filter?.all === 'false',
         'D5-the-hotfix-filter-asks-tynn-for-hotfixes-and-shows-only-them', JSON.stringify({ askedHot, kinds: seenHot.kinds, waiting: (seenHot.waiting ?? []).map((w) => w.id), filter: seenHot.filter }));
     await ev(`document.querySelector('[data-tynn-page="releases"]')?.scrollIntoView({ block: 'start' })`); await sleep(300);
     await shot('3d-releases-hotfix');
@@ -1099,6 +1114,81 @@ try {
     })())`) ?? '{}');
     check(fit.tab !== null && fit.form !== null && fit.form <= fit.tab + 1 && fit.del !== null && fit.del <= fit.tab + 1 && fit.delWidth > 0, 'A10b-the-open-issue-fits-the-tab-delete-in-sight', JSON.stringify(fit));
     await shot('4-issues');
+    // A button that can be pressed and one that cannot are told apart at a glance, in both looks (Tynn #1720): the confirm is
+    // pale until its form is filled, and stands beside a Save that cannot be pressed because the title is empty.
+    const typeInto = (sel, text) => ev((q, t) => {
+        const field = document.querySelector(q);
+        if (!field) return null;
+        const was = field.value;
+        const proto = field instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+        Object.getOwnPropertyDescriptor(proto, 'value').set.call(field, t);
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+        return was;
+    }, sel, text);
+    const buttonLooks = () => ev(() => {
+        // As it is once every fade is through.
+        for (const fade of document.getAnimations()) { try { fade.finish(); } catch { /* one without an end */ } }
+        const look = (sel) => {
+            const el = document.querySelector(sel);
+            if (!el) return null;
+            const cs = getComputedStyle(el); const r = el.getBoundingClientRect(); const word = el.querySelector('span') ?? el;
+            return { off: el.disabled === true, opacity: cs.opacity, bg: cs.backgroundColor, color: getComputedStyle(word).color, size: `${Math.round(r.width)}x${Math.round(r.height)}` };
+        };
+        return { confirm: look('[data-issue-confirm-triage]'), save: look('[data-issue-action="save"]'), plus: look('[data-issues-new]'), chatSend: look('[data-react-fancy-prompt-input-send]') };
+    });
+    const themeIs = async (to) => { await ev((t) => { document.documentElement.classList.toggle('dark', t === 'dark'); document.documentElement.setAttribute('data-theme', t); return true; }, to); await sleep(500); };
+    const themeWas = await ev(() => (document.documentElement.classList.contains('dark') ? 'dark' : 'light'));
+    await ev(() => { document.querySelector('[data-issue-action="discard"]')?.click(); return true; });
+    await waitFor('the Discard form', [() => Boolean(document.querySelector('[data-issue-triage-form="issue.discard"] textarea'))], 15_000);
+    const titleField = '[data-issue-form="i1"] input[aria-label="Title"]';
+    const solid = (b, like) => b !== null && like !== null && !b.off && b.opacity === '1' && b.bg === like.bg && b.color === like.color;
+    const pale = (b) => b !== null && b.off && Number(b.opacity) <= 0.5;
+    for (const to of ['light', 'dark']) {
+        await themeIs(to);
+        const empty = await buttonLooks();
+        await typeInto('[data-issue-triage-form="issue.discard"] textarea', 'Another issue asks for the same');
+        const titleWas = await typeInto(titleField, '');
+        await sleep(400);
+        const filled = await buttonLooks();
+        await ev(() => { document.querySelector('[data-issue-confirm-triage]')?.scrollIntoView({ block: 'center' }); return true; });
+        await shot(`4-1720-confirm-can-be-pressed-save-cannot-${to}`);
+        await typeInto(titleField, titleWas);
+        await typeInto('[data-issue-triage-form="issue.discard"] textarea', '');
+        await sleep(300);
+        await shot(`4-1720-save-can-be-pressed-confirm-cannot-${to}`);
+        check(solid(filled.confirm, filled.chatSend) && solid(empty.save, empty.chatSend) && solid(empty.plus, empty.chatSend), `A10d-a-button-that-can-be-pressed-is-painted-like-the-chat-send-${to}`, JSON.stringify({ confirm: filled.confirm, save: empty.save, plus: empty.plus, chatSend: empty.chatSend }));
+        check(pale(empty.confirm) && pale(filled.save), `A10e-a-button-that-cannot-be-pressed-is-pale-${to}`, JSON.stringify({ confirm: empty.confirm, save: filled.save }));
+    }
+    await themeIs(themeWas);
+    await ev(() => { document.querySelector('[data-issue-cancel-triage]')?.click(); return true; });
+    // The day picked for a Spike's time-box is sent as the end of that day where the person is, and stays in the form after a no (Tynn #1640).
+    await ev(`(() => { document.querySelector('[data-issue-action="spike"]')?.click(); return true; })()`);
+    await waitFor('the Spike form', `Boolean(document.querySelector('[aria-label="Time-box ends"]'))`, 15_000);
+    const box = JSON.parse(await ev(`(() => {
+        const at = new Date(); at.setDate(at.getDate() + 4);
+        const day = [at.getFullYear(), String(at.getMonth() + 1).padStart(2, '0'), String(at.getDate()).padStart(2, '0')].join('-');
+        const field = document.querySelector('[aria-label="Time-box ends"]');
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, day);
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+        field.scrollIntoView({ block: 'center' });
+        return JSON.stringify({ day, end: new Date(day + 'T23:59').toISOString() });
+    })()`));
+    await sleep(300);
+    await shot('4a-issues-a-spikes-time-box');
+    // The field's calendar can be seen in both looks (Tynn #1720): the mark against its ground, as the screen has them.
+    for (const to of ['light', 'dark']) {
+        await themeIs(to);
+        const seen = await markSeen('[aria-label="Time-box ends"]');
+        await shot(`4a-1720-time-box-calendar-${to}`);
+        check(seen !== null && seen >= 3, `A10f-the-calendar-of-the-time-box-can-be-seen-${to}`, `contrast ${seen}`);
+    }
+    await themeIs(themeWas);
+    await ev(`(() => { document.querySelector('[data-issue-confirm-triage="issue.spike"]')?.click(); return true; })()`);
+    const refusedSpike = await waitFor('why the Spike was refused', `(document.querySelector('[data-issue-form="i1"]')?.innerText ?? '').includes('The time-box is longer than this project allows.')`, 15_000);
+    const spikeSent = tynn.log.find((e) => e.method === 'POST' && e.path.endsWith('/issues/i1/triage') && e.body?.action === 'spike')?.body;
+    const keptDay = await ev(`document.querySelector('[aria-label="Time-box ends"]')?.value ?? null`);
+    check(Boolean(refusedSpike) && spikeSent?.timebox_ends_at === box.end && keptDay === box.day, 'A10c-a-spikes-time-box-is-the-end-of-the-picked-day', `picked ${box.day}, sent ${JSON.stringify(spikeSent ?? null)}, wanted ${box.end}, kept ${keptDay}`);
+    await ev(`(() => { document.querySelector('[data-issue-cancel-triage]')?.click(); return true; })()`);
     // A triage, end to end: Propose into the Winter release; Tynn answers what the issue became.
     await ev(`(() => { document.querySelector('[data-issue-action="propose"]')?.click(); return true; })()`);
     await waitFor('the Propose form', `Boolean(document.querySelector('[data-issue-triage-form="issue.propose"] select'))`, 15_000);
@@ -1113,7 +1203,7 @@ try {
     await sleep(300);
     await ev(`(() => { const b = document.querySelector('[data-issue-confirm-triage="issue.propose"]'); b?.click(); return Boolean(b) && !b.disabled; })()`);
     const became = await waitFor('"Became" with the Slice link', [(url) => { const f = document.querySelector('[data-issue-form="i1"] [data-issue-links]'); const l = f?.querySelector('[data-issue-link="slice"]'); return Boolean(f && l && (f.innerText ?? '').includes('Became') && l.getAttribute('href') === url); }, BECAME_SLICE.url], 20_000);
-    const sentTriage = tynn.log.find((e) => e.method === 'POST' && e.path.endsWith('/issues/i1/triage'));
+    const sentTriage = tynn.log.find((e) => e.method === 'POST' && e.path.endsWith('/issues/i1/triage') && e.body?.action !== 'spike');
     const becameText = await ev(`(document.querySelector('[data-issue-form="i1"] [data-issue-links]')?.innerText ?? '') + ' || ' + (document.querySelector('[data-issue-form="i1"] [data-issue-link="slice"]')?.getAttribute('href') ?? '')`);
     check(Boolean(became) && sentTriage?.body?.action === 'propose' && sentTriage?.body?.release_id === 'rel-24', 'A11-a-triage-shows-what-the-issue-became', `sent ${JSON.stringify(sentTriage?.body ?? null)} (Tynn-Version ${sentTriage?.version ?? 'none'}); shown: ${String(becameText).replace(/\s+/g, ' ').slice(0, 160)}`);
     await ev(`document.querySelector('[data-issue-form="i1"] [data-issue-links]')?.scrollIntoView({ block: 'center' })`);
@@ -1360,7 +1450,7 @@ try {
 
     const v1 = tynn.log.filter((e) => e.path.startsWith('/api/v1/'));
     const undated = v1.filter((e) => e.version !== API_DATE);
-    check(v1.length > 0 && undated.length === 0, 'A13-every-api-v1-request-carried-tynn-version-2026-12-01', `${v1.length} /api/v1 request(s), ${undated.length} without the date${undated.length ? `: ${undated.slice(0, 5).map((e) => `${e.method} ${e.path} (${e.version})`).join('; ')}` : ''}`);
+    check(v1.length > 0 && undated.length === 0, 'A13-every-api-v1-request-carried-tynn-version-2026-12-31', `${v1.length} /api/v1 request(s), ${undated.length} without the date${undated.length ? `: ${undated.slice(0, 5).map((e) => `${e.method} ${e.path} (${e.version})`).join('; ')}` : ''}`);
     const metaA = tynn.log.filter((e) => e.path === '/api/meta');
     check(metaA.length > 0 && metaA.every((e) => !e.auth), 'A14-api-meta-was-read-with-no-credential', `${metaA.length} read(s); with a credential: ${metaA.filter((e) => e.auth).length}`);
     const pages = [...new Set(v1.filter((e) => PAGE_CALL.test(e.path)).map((e) => `${e.method} ${e.path}${e.query} -> ${e.status}`))];

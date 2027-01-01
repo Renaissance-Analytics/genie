@@ -54,6 +54,71 @@ function events() {
     };
 }
 
+describe('an answer Docker was asked for before a change is not kept after it (Tynn #1629)', () => {
+    /** Docker answers a look only when the test says so, with what was true when it was asked. */
+    function slowDocker() {
+        let state = RUNNING, up = true;
+        const held: Array<() => void> = [], calls: string[] = [];
+        const run: DockerRunner = async (args) => {
+            calls.push(args.slice(0, 2).join(' '));
+            if (args[0] === 'stop') { state = EXITED; return { stdout: '', exitCode: 0 }; }
+            const answer = args[0] === 'version' ? (up ? { stdout: '28.1.0', exitCode: 0 } : { stdout: 'Cannot connect', exitCode: 1 }) : { stdout: state, exitCode: 0 };
+            await new Promise<void>((r) => held.push(r));
+            return answer;
+        };
+        return { run, calls, land: () => { for (const r of held.splice(0)) r(); }, set: (p: { state?: string; up?: boolean }) => { state = p.state ?? state; up = p.up ?? up; } };
+    }
+    const watched = (d: ReturnType<typeof slowDocker>, e = events()) => { const driver = new ServiceDriver(d.run, { now: () => 0, schedule: () => () => {} }); driver.watch(e.port); return driver; };
+    /** One look, answered. */
+    const landed = async <T>(d: ReturnType<typeof slowDocker>, look: Promise<T>): Promise<T> => { await new Promise((r) => setTimeout(r, 0)); d.land(); return look; };
+
+    it('stopped while a look is under way: the next look asks again', async () => {
+        const d = slowDocker(), driver = watched(d), older = driver.status('pg');
+        await driver.stop('pg');
+        expect((await landed(d, older)).state).toBe('running');
+        expect((await landed(d, driver.status('pg'))).state).toBe('exited');
+    });
+
+    it('stopped while a look is under way: one made after it does not wait for the older, and is the one kept', async () => {
+        const d = slowDocker(), driver = watched(d), older = driver.status('pg');
+        await driver.stop('pg');
+        const newer = driver.status('pg');
+        expect((await landed(d, older)).state).toBe('running');
+        expect((await newer).state).toBe('exited');
+        expect((await driver.status('pg')).state).toBe('exited');
+        expect(d.calls.filter((c) => c === 'container inspect')).toHaveLength(2);
+    });
+
+    it('a look made while the Stop is under way is not kept either', async () => {
+        const d = slowDocker();
+        let over = (): void => {};
+        const wait = new Promise<void>((r) => { over = r; });
+        const driver = watched({ ...d, run: async (args) => { if (args[0] === 'stop') await wait; return d.run(args); } });
+        const stopping = driver.stop('pg');
+        const during = driver.status('pg');
+        expect((await landed(d, during)).state).toBe('running');
+        over();
+        await stopping;
+        expect((await landed(d, driver.status('pg'))).state).toBe('exited');
+    });
+
+    it('Docker says that it changed while a look is under way: the next look asks again', async () => {
+        const d = slowDocker(), e = events(), driver = watched(d, e), older = driver.status('pg');
+        d.set({ state: EXITED });
+        e.push('pg', 'die');
+        expect((await landed(d, older)).state).toBe('running');
+        expect((await landed(d, driver.status('pg'))).state).toBe('exited');
+    });
+
+    it('whether Docker answers at all: the same', async () => {
+        const d = slowDocker(), driver = watched(d), older = driver.available();
+        d.set({ up: false });
+        await driver.stop('pg');
+        expect((await landed(d, older)).ok).toBe(true);
+        expect((await landed(d, driver.available())).ok).toBe(false);
+    });
+});
+
 describe('Docker state is read on change, not on every look (genie#1397)', () => {
     it('50 looks at a quiet engine: one docker version and one container inspect (before: 50 of each)', async () => {
         const d = docker();

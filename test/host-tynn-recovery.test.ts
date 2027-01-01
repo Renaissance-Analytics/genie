@@ -3,7 +3,8 @@ import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { McpServer } from '@particle-academy/prism-acp';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { HOLD_LATE_HELPER_MS } from '../src/core/move-hold.js';
 import { agentRecord, mintAgentId, type AgentId, type AgentRecord } from '../src/core/identity.js';
 import { memoryPair } from '../src/core/line-transport.js';
 import type { SessionDriverFactory } from '../src/core/session.js';
@@ -117,7 +118,7 @@ describe('THE BUG: an agent started during an outage, with no window, gets its t
         const agent: AgentRecord = { ...record(), threadId: 'thread-of-this-conversation' };
         const recovery = hostTynnRecovery({
             names: (asked) => keys.recovery(asked), waiting: () => keys.waiting(), account: () => ACCOUNT, recheck: async () => {},
-            host: host as never, record: () => agent, threadOf: () => null, cwdFor: () => workspace,
+            host: host as never, record: () => agent, cwdFor: () => workspace,
         });
         expect(server.windowConnected()).toBe(false);
         expect(await host.start(agent, workspace)).toEqual({ ok: true });
@@ -143,7 +144,7 @@ describe('THE BUG: an agent started during an outage, with no window, gets its t
         const due: Array<() => void> = [];
         const recovery = hostTynnRecovery({
             names: (asked) => keys.recovery(asked), waiting: () => keys.waiting(), account: () => ACCOUNT, recheck: async () => {},
-            host: host as never, record: () => agent, threadOf: () => null, cwdFor: () => workspace,
+            host: host as never, record: () => agent, cwdFor: () => workspace,
             schedule: (_ms, fn) => { due.push(fn); return () => {}; },
         });
         await host.start(agent, workspace);
@@ -193,7 +194,7 @@ describe('THE BUG: an agent started during an outage, with no window, gets its t
         t.state.signedIn = false;
         const { starts, keys, host } = world(t);
         const agent = record();
-        const recovery = hostTynnRecovery({ names: (asked) => keys.recovery(asked), waiting: () => keys.waiting(), account: () => ACCOUNT, recheck: async () => {}, host: host as never, record: () => agent, threadOf: () => null, cwdFor: () => workspace });
+        const recovery = hostTynnRecovery({ names: (asked) => keys.recovery(asked), waiting: () => keys.waiting(), account: () => ACCOUNT, recheck: async () => {}, host: host as never, record: () => agent, cwdFor: () => workspace });
         await host.start(agent, workspace);
         await until(() => starts.length === 1);
         await recovery.recover();
@@ -212,7 +213,7 @@ describe('Tynn ends the sign-in', () => {
         const w = world(t), agent = record();
         const recovery = hostTynnRecovery({
             names: (asked) => w.keys.recovery(asked), waiting: () => w.keys.waiting(), account: () => t.port.userId!(), recheck: async () => {},
-            host: w.host as never, record: () => agent, threadOf: () => null, cwdFor: () => workspace,
+            host: w.host as never, record: () => agent, cwdFor: () => workspace,
         });
         /** Tynn's word, as the account tells it: once for the sign-out, once more for "Tynn ended it". */
         const heard = async () => { await recovery.recover(); await recovery.recover(); await new Promise((r) => { setTimeout(r, 50); }); };
@@ -260,7 +261,7 @@ describe('Tynn ends the sign-in', () => {
         const f = fakeHost(), agent = record();
         let who: string | null = 'user-7', named = [agent.id as string];
         f.state.inTurn = true;
-        const recovery = hostTynnRecovery({ names: async () => named, waiting: () => false, account: () => who, recheck: async () => {}, host: f.host as never, record: () => agent, threadOf: () => null, cwdFor: () => workspace });
+        const recovery = hostTynnRecovery({ names: async () => named, waiting: () => false, account: () => who, recheck: async () => {}, host: f.host as never, record: () => agent, cwdFor: () => workspace });
         await recovery.recover();
         who = null; named = [];
         await recovery.recover();
@@ -277,6 +278,24 @@ describe('Tynn ends the sign-in', () => {
         f.fire(agent.id);
         await settle();
         expect(f.calls.filter((c) => c === 'stop')).toHaveLength(1);
+    });
+
+    it('and another account follows with no signed-out moment between: what was owed for the first is not carried out for them', async () => {
+        const f = fakeHost(), agent = record();
+        let who = 'user-7', named = [agent.id as string];
+        f.state.inTurn = true;
+        const recovery = hostTynnRecovery({ names: async () => named, waiting: () => false, account: () => who, recheck: async () => {}, host: f.host as never, record: () => agent, cwdFor: () => workspace });
+        await recovery.recover();
+        who = 'user-8'; named = [];
+        f.state.inTurn = false;
+        f.fire(agent.id);
+        await recovery.recover();
+        await settle();
+        expect(f.calls).toEqual([]);
+        named = [agent.id];
+        await recovery.recover();
+        await settle();
+        expect(f.calls.filter((c) => c === 'stop'), 'CONTROL: named for them, it is done').toHaveLength(1);
     });
 
     it('and another person signs in after Tynn had refused the first one\'s key: named only once Tynn has given them one', async () => {
@@ -296,6 +315,81 @@ describe('Tynn ends the sign-in', () => {
         expect(bearer(r.starts[2]!.servers)).toContain(`rpk_${'2'.padStart(26, '0')}`);
         await r.host.stopAll();
     });
+
+    /** In a turn, and its key has just come from an older Genie: that is said once, when the keys were moved, and by no sign-in. */
+    const keyMoved = async () => {
+        const t = tynnFake(), f = fakeHost(), agent = record(), secrets = fakeKeychain(), given: (string | null)[] = [];
+        const keys = hostAgentKeys({ vaultFile, keychain: secrets, tynn: () => t.port, workspaces: () => [{ id: 'ws', path: workspace }] });
+        await keys(agent, workspace);
+        const [entry, key] = [...secrets.held.entries()][0]!;
+        secrets.held.clear();
+        await keys(agent, workspace);
+        secrets.held.set(entry, key);
+        const start = f.host.start;
+        f.host.start = async (r) => { given.push(bearer((await keys(agent, workspace)).servers)); return start(r); };
+        const recovery = hostTynnRecovery({ names: (asked) => keys.recovery(asked), waiting: () => keys.waiting(), account: () => t.port.userId!(), recheck: async () => {}, host: f.host as never, record: () => agent, cwdFor: () => workspace });
+        f.state.inTurn = true;
+        await recovery.recover({ secretsMoved: true });
+        t.state.signedIn = false;
+        await recovery.recover();
+        f.state.inTurn = false;
+        f.fire(agent.id);
+        await settle();
+        expect(f.calls, 'nobody is signed in').toEqual([]);
+        return { t, f, recovery, given };
+    };
+
+    it('a key that an older Genie left is named only once: the same person signs in again, and the agent still gets it, once', async () => {
+        const { t, f, recovery, given } = await keyMoved();
+        t.state.signedIn = true;
+        await recovery.recover();
+        await until(() => given.length === 1, 10_000);
+        await recovery.recover();
+        await settle();
+        expect(f.calls.filter((c) => c === 'stop')).toHaveLength(1);
+        expect(given).toEqual([expect.stringContaining(`rpk_${'1'.padStart(26, '0')}`)]);
+    }, 30_000);
+
+    it('a key that an older Genie left, and ANOTHER person signs in: the agent gets theirs, once', async () => {
+        const { t, f, recovery, given } = await keyMoved();
+        Object.assign(t.state, { signedIn: true, user: 'user-8' });
+        await recovery.recover();
+        await until(() => given.length === 1, 10_000);
+        await recovery.recover();
+        await settle();
+        expect(f.calls.filter((c) => c === 'stop')).toHaveLength(1);
+        expect(given).toEqual([expect.stringContaining(`rpk_${'2'.padStart(26, '0')}`)]);
+    }, 30_000);
+
+    /** An older Genie's keys arrive while nobody is signed in; Genie knows who was, so it finds the key, and nobody can check it. */
+    const movedSignedOut = async () => {
+        const t = tynnFake(), f = fakeHost(), agent = record(), secrets = fakeKeychain(), given: (string | null)[] = [];
+        const keys = hostAgentKeys({ vaultFile, keychain: secrets, tynn: () => t.port, workspaces: () => [{ id: 'ws', path: workspace }] });
+        await keys(agent, workspace);
+        const [entry, key] = [...secrets.held.entries()][0]!;
+        secrets.held.clear();
+        t.state.signedIn = false;
+        expect(bearer((await keys(agent, workspace)).servers), 'CONTROL: it runs without').toBeNull();
+        secrets.held.set(entry, key);
+        const start = f.host.start;
+        f.host.start = async (r) => { given.push(bearer((await keys(agent, workspace)).servers)); return start(r); };
+        const recovery = hostTynnRecovery({ names: (asked) => keys.recovery(asked), waiting: () => keys.waiting(), account: () => t.port.userId!(), recheck: async () => {}, host: f.host as never, record: () => agent, cwdFor: () => workspace });
+        await recovery.recover({ secretsMoved: true });
+        await settle();
+        expect(f.calls, 'nobody is signed in').toEqual([]);
+        return { t, f, recovery, given };
+    };
+
+    it.each([['the same person', 'user-7', '1'], ['another person', 'user-8', '2']])('the keys of an older Genie arrive while nobody is signed in, then %s signs in: the agent gets its key, once', async (_who, user, nth) => {
+        const { t, f, recovery, given } = await movedSignedOut();
+        Object.assign(t.state, { signedIn: true, user });
+        await recovery.recover();
+        await until(() => given.length === 1, 10_000);
+        await recovery.recover();
+        await settle();
+        expect(f.calls.filter((c) => c === 'stop')).toHaveLength(1);
+        expect(given).toEqual([expect.stringContaining(`rpk_${nth.padStart(26, '0')}`)]);
+    }, 30_000);
 
     it('CONTROL: the same person signs in again: what was owed them stands', async () => {
         const t = tynnFake(), r = rig(t);
@@ -332,7 +426,7 @@ describe('Tynn ends the sign-in', () => {
         f.state.inTurn = true;
         const start = f.host.start;
         f.host.start = async (r) => { needs = false; return start(r); };
-        const recovery = hostTynnRecovery({ names: async () => (signedIn && needs ? [agent.id] : []), waiting: () => false, account: () => (signedIn ? 'user-7' : null), recheck: async () => {}, host: f.host as never, record: () => agent, threadOf: () => null, cwdFor: () => workspace });
+        const recovery = hostTynnRecovery({ names: async () => (signedIn && needs ? [agent.id] : []), waiting: () => false, account: () => (signedIn ? 'user-7' : null), recheck: async () => {}, host: f.host as never, record: () => agent, cwdFor: () => workspace });
         await recovery.recover();
         signedIn = false;
         await recovery.recover();
@@ -356,15 +450,15 @@ describe('Tynn ends the sign-in', () => {
 function fakeHost() {
     const calls: string[] = [];
     const listeners = new Set<(id: AgentId) => void>();
-    const state = { inTurn: false, running: true, startOk: true, survivors: false, helpers: [] as { state: string; since: number; last: { at: number } | null }[] };
+    const state = { inTurn: false, running: true, startOk: true, survivors: false, alone: true, whileItEnds: null as (() => void) | null, helpers: [] as { state: string; since: number; last: { at: number } | null }[] };
     const host = {
         probe: () => (state.running ? { running: true, inTurn: state.inTurn, helpers: state.helpers } : null),
         subscribe: (l: (id: AgentId) => void) => { listeners.add(l); return () => { listeners.delete(l); }; },
         notice: (_id: AgentId, text: string) => { calls.push(`notice: ${text}`); return true; },
         stop: () => { calls.push('stop'); return true; },
-        ended: async () => (state.survivors ? { verified: false, survivors: [1], reason: 'one left' } : { verified: true, survivors: [], reason: '' }),
+        ended: async () => { await Promise.resolve(); state.whileItEnds?.(); return state.survivors ? { verified: false, survivors: [1], reason: 'one left' } : { verified: true, survivors: [], reason: '' }; },
         start: async (r: AgentRecord) => { calls.push(`start:${r.threadId ?? 'no-thread'}`); return state.startOk ? { ok: true } : { ok: false, reason: 'refused by name' }; },
-        deliverOwed: async () => { calls.push('deliverOwed'); return 0; }, againTry: () => () => undefined,
+        deliverOwed: async () => { calls.push('deliverOwed'); return 0; }, againTry: () => ({ over: () => undefined, wanted: () => state.alone }),
     };
     return { host, calls, state, fire: (id: string) => { for (const l of [...listeners]) l(id as AgentId); } };
 }
@@ -376,7 +470,7 @@ describe('never through a running turn', () => {
         const agent = record();
         f.state.inTurn = true;
         const lines: string[] = [];
-        const recovery = hostTynnRecovery({ names: async () => [agent.id], waiting: () => false, account: () => ACCOUNT, recheck: async () => {}, host: f.host as never, record: () => agent, threadOf: () => null, cwdFor: () => workspace, log: (l) => lines.push(l) });
+        const recovery = hostTynnRecovery({ names: async () => [agent.id], waiting: () => false, account: () => ACCOUNT, recheck: async () => {}, host: f.host as never, record: () => agent, cwdFor: () => workspace, log: (l) => lines.push(l) });
         await recovery.recover();
         await settle();
         expect(f.calls).toEqual([]);
@@ -397,7 +491,7 @@ describe('never through a running turn', () => {
     it('a helper at work is not stopped by it: it waits until the helper is done, then restarts once', async () => {
         const f = fakeHost(), agent = record();
         f.state.helpers = [{ state: 'working', since: Date.now(), last: null }, { state: 'stopped', since: 0, last: null }];
-        const recovery = hostTynnRecovery({ names: async () => [agent.id], waiting: () => false, account: () => ACCOUNT, recheck: async () => {}, host: f.host as never, record: () => agent, threadOf: () => null, cwdFor: () => workspace });
+        const recovery = hostTynnRecovery({ names: async () => [agent.id], waiting: () => false, account: () => ACCOUNT, recheck: async () => {}, host: f.host as never, record: () => agent, cwdFor: () => workspace });
         await recovery.recover();
         f.fire(agent.id);
         await settle();
@@ -412,7 +506,7 @@ describe('never through a running turn', () => {
     it('a helper that shows no step for half an hour hangs, and holds it no longer', async () => {
         const f = fakeHost(), agent = record(), due: { ms: number; fn: () => void }[] = [];
         f.state.helpers = [{ state: 'working', since: 0, last: { at: Date.now() - 10 * 60_000 } }];
-        const recovery = hostTynnRecovery({ names: async () => [agent.id], waiting: () => false, account: () => ACCOUNT, recheck: async () => {}, host: f.host as never, record: () => agent, threadOf: () => null, cwdFor: () => workspace, schedule: (ms, fn) => { due.push({ ms, fn }); return () => {}; } });
+        const recovery = hostTynnRecovery({ names: async () => [agent.id], waiting: () => false, account: () => ACCOUNT, recheck: async () => {}, host: f.host as never, record: () => agent, cwdFor: () => workspace, schedule: (ms, fn) => { due.push({ ms, fn }); return () => {}; } });
         await recovery.recover();
         f.fire(agent.id);
         await settle();
@@ -426,10 +520,95 @@ describe('never through a running turn', () => {
         expect(f.calls.filter((c) => c === 'stop')).toHaveLength(1);
     });
 
+    describe('helpers that take turns without a break', () => {
+        const MIN = 60_000, T0 = Date.UTC(2030, 0, 1);
+        beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'], now: T0 }); });
+        afterEach(() => { vi.useRealTimers(); });
+        /** A new helper every ten minutes, as the one before is done; Tynn's word comes by each time too. */
+        const turns = () => {
+            const f = fakeHost(), agent = record(), due: { at: number; fn: () => void }[] = [], state = { needs: true, who: 'user-7' as string | null };
+            const start = f.host.start;
+            f.host.start = async (r) => { state.needs = false; return start(r); };
+            const recovery = hostTynnRecovery({
+                names: async () => (state.needs && state.who !== null ? [agent.id] : []), waiting: () => false, account: () => state.who, recheck: async () => {}, host: f.host as never, record: () => agent, cwdFor: () => workspace,
+                schedule: (ms, fn) => { const one = { at: Date.now() + ms, fn }; due.push(one); return () => { const i = due.indexOf(one); if (i >= 0) due.splice(i, 1); }; },
+            });
+            const at = async (ms: number) => {
+                vi.setSystemTime(T0 + ms);
+                f.state.helpers = [{ state: 'working', since: T0 + ms, last: null }];
+                f.fire(agent.id);
+                await recovery.recover();
+                await settle();
+            };
+            /** Only the clock runs: no step of a helper, no word from Tynn. */
+            const clock = async (ms: number) => {
+                vi.setSystemTime(T0 + ms);
+                for (const one of due.filter((d) => d.at <= T0 + ms)) { due.splice(due.indexOf(one), 1); one.fn(); }
+                await settle();
+            };
+            const stops = () => f.calls.filter((c) => c === 'stop').length;
+            return { f, agent, state, at, clock, stops };
+        };
+
+        it('hold the restart three hours from when it was first owed, and no longer; then it comes once', async () => {
+            const g = turns();
+            for (let ms = 0; ms < HOLD_LATE_HELPER_MS; ms += 10 * MIN) { await g.at(ms); expect(g.stops(), `after ${ms / MIN} minutes`).toBe(0); }
+            await g.clock(HOLD_LATE_HELPER_MS - 1);
+            expect(g.stops()).toBe(0);
+            await g.clock(HOLD_LATE_HELPER_MS);
+            expect(g.stops()).toBe(1);
+            for (let ms = HOLD_LATE_HELPER_MS + MIN; ms < 2 * HOLD_LATE_HELPER_MS + 30 * MIN; ms += 30 * MIN) await g.at(ms);
+            expect(g.stops()).toBe(1);
+        });
+
+        it('a turn is not cut then either: it comes at its end', async () => {
+            const g = turns();
+            await g.at(0);
+            g.f.state.inTurn = true;
+            await g.at(HOLD_LATE_HELPER_MS + MIN);
+            expect(g.stops()).toBe(0);
+            g.f.state.inTurn = false;
+            await g.at(HOLD_LATE_HELPER_MS + 2 * MIN);
+            expect(g.stops()).toBe(1);
+        });
+
+        it('signed out for a while: for the same person the time goes on, for another one it begins anew', async () => {
+            const same = turns();
+            await same.at(0);
+            same.state.who = null; await same.at(20 * MIN);
+            same.state.who = 'user-7'; await same.at(40 * MIN);
+            await same.at(HOLD_LATE_HELPER_MS - MIN);
+            expect(same.stops()).toBe(0);
+            await same.at(HOLD_LATE_HELPER_MS);
+            expect(same.stops()).toBe(1);
+            const other = turns();
+            await other.at(0);
+            other.state.who = null; await other.at(20 * MIN);
+            other.state.who = 'user-8'; await other.at(40 * MIN);
+            await other.at(HOLD_LATE_HELPER_MS + 39 * MIN);
+            expect(other.stops()).toBe(0);
+            await other.at(HOLD_LATE_HELPER_MS + 40 * MIN);
+            expect(other.stops()).toBe(1);
+        });
+
+        it('a new run of the agent begins it anew, also one that began while nobody was signed in', async () => {
+            const g = turns();
+            await g.at(0);
+            g.state.who = null; await g.at(20 * MIN);
+            g.f.state.running = false; await g.at(30 * MIN);
+            g.f.state.running = true; await g.at(35 * MIN);
+            g.state.who = 'user-7'; await g.at(60 * MIN);
+            await g.at(HOLD_LATE_HELPER_MS + 59 * MIN);
+            expect(g.stops()).toBe(0);
+            await g.at(HOLD_LATE_HELPER_MS + 60 * MIN);
+            expect(g.stops()).toBe(1);
+        });
+    });
+
     it('stop, then the end, then start, and only then the notice, in the new run', async () => {
         const f = fakeHost();
         const agent = record();
-        const recovery = hostTynnRecovery({ names: async () => [agent.id], waiting: () => false, account: () => ACCOUNT, recheck: async () => {}, host: f.host as never, record: () => agent, threadOf: () => null, cwdFor: () => workspace });
+        const recovery = hostTynnRecovery({ names: async () => [agent.id], waiting: () => false, account: () => ACCOUNT, recheck: async () => {}, host: f.host as never, record: () => agent, cwdFor: () => workspace });
         await recovery.recover();
         await settle();
         expect(f.calls[0]).toBe('stop');
@@ -441,7 +620,7 @@ describe('never through a running turn', () => {
         const f = fakeHost();
         f.state.running = false;
         const agent = record();
-        const recovery = hostTynnRecovery({ names: async () => [agent.id], waiting: () => false, account: () => ACCOUNT, recheck: async () => {}, host: f.host as never, record: () => agent, threadOf: () => null, cwdFor: () => workspace });
+        const recovery = hostTynnRecovery({ names: async () => [agent.id], waiting: () => false, account: () => ACCOUNT, recheck: async () => {}, host: f.host as never, record: () => agent, cwdFor: () => workspace });
         await recovery.recover();
         await settle();
         expect(f.calls).toEqual([]);
@@ -451,7 +630,7 @@ describe('never through a running turn', () => {
         const f = fakeHost();
         const agent = record();
         f.state.inTurn = true;
-        const recovery = hostTynnRecovery({ names: async () => [agent.id], waiting: () => false, account: () => ACCOUNT, recheck: async () => {}, host: f.host as never, record: () => agent, threadOf: () => null, cwdFor: () => workspace });
+        const recovery = hostTynnRecovery({ names: async () => [agent.id], waiting: () => false, account: () => ACCOUNT, recheck: async () => {}, host: f.host as never, record: () => agent, cwdFor: () => workspace });
         await recovery.recover();
         f.state.running = false;
         f.fire(agent.id);
@@ -461,13 +640,70 @@ describe('never through a running turn', () => {
 });
 
 describe('its conversation is kept', () => {
-    it('A THREAD THE HOST HEARD WITH NO WINDOW IS THE ONE IT RESUMES: the registry cannot know it yet', async () => {
+    it('the conversation on its record is the one it goes on with', async () => {
         const f = fakeHost();
-        const agent = record();
-        const recovery = hostTynnRecovery({ names: async () => [agent.id], waiting: () => false, account: () => ACCOUNT, recheck: async () => {}, host: f.host as never, record: () => agent, threadOf: () => 'heard-with-no-window', cwdFor: () => workspace });
+        const agent: AgentRecord = { ...record(), threadId: 'on-the-record' };
+        const recovery = hostTynnRecovery({ names: async () => [agent.id], waiting: () => false, account: () => ACCOUNT, recheck: async () => {}, host: f.host as never, record: () => agent, cwdFor: () => workspace });
         await recovery.recover();
         await settle();
-        expect(f.calls).toContain('start:heard-with-no-window');
+        expect(f.calls).toContain('start:on-the-record');
+    });
+
+    it('A CHAT THE PERSON STARTED AFRESH DOES NOT COME BACK with the tools (Tynn #1685): what this Genie heard before that is not asked', async () => {
+        const f = fakeHost();
+        const agent: AgentRecord = { ...record(), threadId: null };
+        const heardBefore = { threadOf: () => 'the-chat-that-was-cleared' };
+        const recovery = hostTynnRecovery({ ...heardBefore, names: async () => [agent.id], waiting: () => false, account: () => ACCOUNT, recheck: async () => {}, host: f.host as never, record: () => agent, cwdFor: () => workspace });
+        await recovery.recover();
+        await settle();
+        expect(f.calls.filter((c) => c.startsWith('start:'))).toEqual(['start:no-thread']);
+    });
+
+    describe('WHAT THE PERSON DOES WHILE THE OLD RUN ENDS STANDS (Tynn #1685): the record is read again before the start', () => {
+        /** The old run's end takes a while; `meanwhile` is what happens to the agent's record in it. */
+        const restarted = async (meanwhile: (agent: AgentRecord) => AgentRecord | null, alone = true) => {
+            const f = fakeHost(), lines: string[] = [], started: AgentRecord[] = [];
+            let agent: AgentRecord | null = { ...record(), threadId: 'the-old-chat' };
+            const id = agent.id;
+            f.state.whileItEnds = () => { agent = agent && meanwhile(agent); f.state.alone = alone; };
+            const start = f.host.start;
+            f.host.start = async (r) => { started.push(r); return start(r); };
+            await hostTynnRecovery({ names: async () => [id], waiting: () => false, account: () => ACCOUNT, recheck: async () => {}, host: f.host as never, record: () => agent, cwdFor: () => workspace, log: (l) => lines.push(l) }).recover();
+            await settle();
+            return { started, lines: lines.join(' / '), notices: f.calls.filter((c) => c.startsWith('notice:')) };
+        };
+
+        it('CONTROL: nothing happened, so it goes on with its conversation and says so', async () => {
+            const got = await restarted((agent) => agent);
+            expect(got.started.map((r) => r.threadId)).toEqual(['the-old-chat']);
+            expect(got.notices.join()).toContain('on the same conversation');
+        });
+
+        it('a chat cleared meanwhile stays cleared, and no line says that it is the same one', async () => {
+            const got = await restarted((agent) => ({ ...agent, threadId: null }));
+            expect(got.started.map((r) => r.threadId)).toEqual([null]);
+            expect(got.notices).toHaveLength(1);
+            expect(got.notices.join()).not.toContain('same conversation');
+        });
+
+        it('a provider switched meanwhile is the one it runs on', async () => {
+            const got = await restarted((agent) => ({ ...agent, provider: 'claude', threadId: null }));
+            expect(got.started.map((r) => [r.provider, r.threadId])).toEqual([['claude', null]]);
+        });
+
+        it('an agent removed meanwhile does not come back, and the log says why', async () => {
+            const got = await restarted(() => null);
+            expect(got.started).toEqual([]);
+            expect(got.notices).toEqual([]);
+            expect(got.lines).toContain('atlas is gone');
+        });
+
+        it('stopped, or restarted by somebody else, meanwhile: it is left to them', async () => {
+            const got = await restarted((agent) => agent, false);
+            expect(got.started).toEqual([]);
+            expect(got.notices).toEqual([]);
+            expect(got.lines).toContain('left to them');
+        });
     });
 
     it('a restart that could not end the old run, or could not start, is said and starts nothing else', async () => {
@@ -475,7 +711,7 @@ describe('its conversation is kept', () => {
         f.state.survivors = true;
         const agent = record();
         const lines: string[] = [];
-        const recovery = hostTynnRecovery({ names: async () => [agent.id], waiting: () => false, account: () => ACCOUNT, recheck: async () => {}, host: f.host as never, record: () => agent, threadOf: () => null, cwdFor: () => workspace, log: (l) => lines.push(l) });
+        const recovery = hostTynnRecovery({ names: async () => [agent.id], waiting: () => false, account: () => ACCOUNT, recheck: async () => {}, host: f.host as never, record: () => agent, cwdFor: () => workspace, log: (l) => lines.push(l) });
         await recovery.recover();
         await settle();
         expect(f.calls.some((c) => c.startsWith('start:'))).toBe(false);
@@ -493,7 +729,7 @@ describe('one at a time, and it keeps asking only while someone waits', () => {
         const f = fakeHost();
         const agent = record();
         let named = [agent.id as string];
-        const recovery = hostTynnRecovery({ names: async () => { const n = named; named = []; return n; }, waiting: () => false, account: () => ACCOUNT, recheck: async () => {}, host: f.host as never, record: () => agent, threadOf: () => null, cwdFor: () => workspace });
+        const recovery = hostTynnRecovery({ names: async () => { const n = named; named = []; return n; }, waiting: () => false, account: () => ACCOUNT, recheck: async () => {}, host: f.host as never, record: () => agent, cwdFor: () => workspace });
         await Promise.all([recovery.recover(), recovery.recover()]);
         await settle();
         expect(f.calls.filter((c) => c === 'stop')).toHaveLength(1);
@@ -508,7 +744,7 @@ describe('one at a time, and it keeps asking only while someone waits', () => {
         let rechecks = 0;
         const recovery = hostTynnRecovery({
             names: async () => (answers ? [agent.id] : []), waiting: () => waiting, account: () => ACCOUNT, recheck: async () => { rechecks += 1; },
-            host: f.host as never, record: () => agent, threadOf: () => null, cwdFor: () => workspace, schedule: t.schedule,
+            host: f.host as never, record: () => agent, cwdFor: () => workspace, schedule: t.schedule,
         });
         recovery.kick();
         expect(t.due.map((d) => d.ms)).toEqual([RECOVERY_STEPS_MS[0]]);
@@ -529,7 +765,7 @@ describe('one at a time, and it keeps asking only while someone waits', () => {
     it('the backoff stops growing at its last step and does not stop while someone waits', async () => {
         const f = fakeHost();
         const t = timers();
-        const recovery = hostTynnRecovery({ names: async () => [], waiting: () => true, account: () => ACCOUNT, recheck: async () => {}, host: f.host as never, record: () => null, threadOf: () => null, cwdFor: () => workspace, schedule: t.schedule });
+        const recovery = hostTynnRecovery({ names: async () => [], waiting: () => true, account: () => ACCOUNT, recheck: async () => {}, host: f.host as never, record: () => null, cwdFor: () => workspace, schedule: t.schedule });
         recovery.kick();
         for (let i = 0; i < RECOVERY_STEPS_MS.length + 3; i += 1) { t.due.shift()!.fn(); await settle(); }
         expect(t.due.map((d) => d.ms)).toEqual([RECOVERY_STEPS_MS.at(-1)]);
@@ -549,7 +785,7 @@ describe('one at a time, and it keeps asking only while someone waits', () => {
             const recovery = hostTynnRecovery({
                 names: options.names ?? (async () => []), waiting: options.waiting ?? (() => true),
                 account: () => ACCOUNT, recheck: async () => { rechecks += 1; await options.recheck?.(); },
-                host: f.host as never, record: () => agent, threadOf: () => null, cwdFor: () => workspace, schedule: t.schedule,
+                host: f.host as never, record: () => agent, cwdFor: () => workspace, schedule: t.schedule,
                 ...(options.watchWake ? { watchWake: options.watchWake } : {}),
             });
             return { f, t, agent, recovery, rechecks: () => rechecks };
@@ -683,7 +919,7 @@ describe('one at a time, and it keeps asking only while someone waits', () => {
         const f = fakeHost();
         const t = timers();
         let waiting = false;
-        const recovery = hostTynnRecovery({ names: async () => [], waiting: () => waiting, account: () => ACCOUNT, recheck: async () => {}, host: f.host as never, record: () => null, threadOf: () => null, cwdFor: () => workspace, schedule: t.schedule });
+        const recovery = hostTynnRecovery({ names: async () => [], waiting: () => waiting, account: () => ACCOUNT, recheck: async () => {}, host: f.host as never, record: () => null, cwdFor: () => workspace, schedule: t.schedule });
         recovery.kick();
         expect(t.due).toEqual([]);
         waiting = true;

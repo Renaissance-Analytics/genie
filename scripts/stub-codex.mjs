@@ -31,6 +31,7 @@
  */
 
 import { appendFileSync, existsSync, readFileSync, rmSync } from 'node:fs';
+import { spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -190,7 +191,7 @@ function limitsScript() {
 /**
  * A REVIEW (Tynn #1461): launched with a permission profile of Genie's, it says what the real Codex 0.180.0 says of one in force, for
  * the look Genie takes before each review. `<tmpdir>/genie-stub-codex-review` with `{ owner, version }` and a live owner pid makes
- * it another version. Launched without a profile nothing below changes.
+ * it another version, and `without` leaves a tool out of its own list, as a version that has no word for it does. Launched without a profile nothing below changes.
  */
 const REVIEW = process.argv.map((a) => /^default_permissions="(genie-review-.*)"$/.exec(a)).find(Boolean)?.[1] ?? null;
 /** What its launch says of the tools, `name=value` as in Codex's settings: it is told back, never made up. */
@@ -200,6 +201,9 @@ if (REVIEW !== null && process.argv.includes('--version')) {
     try { const s = JSON.parse(readFileSync(join(tmpdir(), 'genie-stub-codex-review'), 'utf8')); process.kill(s.owner, 0); version = s.version; } catch { /* the usual one */ }
     console.log(`codex-cli ${version}`);
     process.exit(0);
+}
+function leftOut(tool) {
+    try { const s = JSON.parse(readFileSync(join(tmpdir(), 'genie-stub-codex-review'), 'utf8')); process.kill(s.owner, 0); return s.without === tool; } catch { return false; }
 }
 /** The `genie` MCP server this provider was given (thread/start or thread/resume): `{ url, headers }`, or null. */
 let genieServer = null;
@@ -476,7 +480,7 @@ function handle(frame) {
 
         case 'experimentalFeature/list':
             if (REVIEW === null) { recordMethod(method, true); note(`unhandled request ${method}`); respond(id, {}); return; }
-            respond(id, { data: TOOLS.filter(([name]) => name.includes('.')).map(([name, enabled]) => ({ name: name.split('.')[1], enabled })), nextCursor: null });
+            respond(id, { data: TOOLS.filter(([name]) => name.includes('.') && !leftOut(name.split('.')[1])).map(([name, enabled]) => ({ name: name.split('.')[1], enabled })), nextCursor: null });
             return;
 
         case 'command/exec':
@@ -595,6 +599,8 @@ function handle(frame) {
             if (planned) {
                 note(`plan: ${planned.steps.length} steps`);
                 void reportPlanToGenie(planned.steps);
+                // `child`: a program of its own beside it, as a helper's command is (Tynn #1771): it ends with the agent, or not.
+                if (planned.child === true) spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', windowsHide: true, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } });
                 let tick = 0;
                 setInterval(() => { tick += 1; delta(`plan tick ${tick}\n`); }, 1000);
                 return;

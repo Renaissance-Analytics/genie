@@ -5,7 +5,7 @@ import { PairApprovals, type PairConfirm } from '../core/pair-confirm.js';
 import type { DriveMode } from '../core/connected-here.js';
 import type { MachineLockView } from '../core/machine-lock.js';
 import { Baton, PairingPins, type PinEnded } from '../core/remote.js';
-import { ACCOUNTS_EVENT, ACTIVITY_LOG_EVENT, COMPLIANCE_EVENT, COUNCILS_EVENT, LOCAL_EVENTS, PINS_EVENT, type CallContext, type RemoteMethod, type ServerTransport } from '../core/remote-protocol.js';
+import { ACCOUNTS_EVENT, ACTIVITY_LOG_EVENT, COMPLIANCE_EVENT, COUNCILS_EVENT, LOCAL_EVENTS, MODEL_SERVERS_EVENT, PINS_EVENT, type CallContext, type RemoteMethod, type ServerTransport } from '../core/remote-protocol.js';
 import type { LocalUploads } from './local-uploads.js';
 import { DeviceStore, type Device } from './remote-devices.js';
 import { GuestMailOff } from './guest-mail-off.js';
@@ -46,6 +46,8 @@ export interface HostRemoteApiPorts {
     readonly workspaceOfTerminal?: (terminalId: string) => string | null;
     /** Each workspace's folder (Tynn #691): how far a guest may browse. Absent = a guest browses nothing. */
     readonly workspacePaths?: () => Readonly<Record<string, string>>;
+    /** A workspace's name: what the question about a guest calls it (Tynn #1117). */
+    readonly workspaceName?: (workspaceId: string) => string | null;
     /**
      * GENIE-HOST'S REGISTRY, FROM THE START (Tynn #1007, 2g-4e; registry-protocol.ts hostRegistryAnswers): what main's own
      * client says registry.read and registry.watch for, and the local-registry event, ahead of the built answers (main's
@@ -81,8 +83,12 @@ export interface HostRemoteApiPorts {
     readonly activityLog?: { onChange(listener: () => void): () => void };
     /** That something of the councils changed (Tynn #867): each client reads them again. */
     readonly councils?: { onChange(listener: () => void): () => void };
+    /** That the contacts of this machine changed (Tynn #1555): its own window reads them again. */
+    readonly contacts?: { onChange(listener: () => void): () => void };
     /** That something was pinned, changed or taken off (Tynn #1611): each client reads the pins again. */
     readonly pins?: { onChange(listener: () => void): () => void };
+    /** That a model server changed, or what is seen of it (Tynn #1610). */
+    readonly modelServers?: { onChange(listener: () => void): () => void };
     /** That the accounts changed (Tynn #1285): a window on another machine reads them again; this machine's windows hear it as an action. */
     readonly accounts?: { onChange(listener: () => void): () => void };
     /** The reviews of this host's workspaces (Tynn #520): that one started, went on or ended, by its workspace, from the start too. */
@@ -131,13 +137,15 @@ export function hostRemoteApi(ports: HostRemoteApiPorts): HostApi {
             let revision = 0;
             const offActivityLog = ports.activityLog?.onChange(() => { revision += 1; listener(ACTIVITY_LOG_EVENT, { revision }); listener(LOCAL_EVENTS.activityLog, { revision }); });
             const offPins = ports.pins?.onChange(() => { revision += 1; listener(PINS_EVENT, { revision }); listener(LOCAL_EVENTS.pins, { revision }); });
+            const offServers = ports.modelServers?.onChange(() => { revision += 1; listener(MODEL_SERVERS_EVENT, { revision }); listener(LOCAL_EVENTS.modelServers, { revision }); });
             const offCouncils = ports.councils?.onChange(() => { revision += 1; listener(COUNCILS_EVENT, { revision }); listener(LOCAL_EVENTS.councils, { revision }); });
+            const offContacts = ports.contacts?.onChange(() => { revision += 1; listener(LOCAL_EVENTS.contacts, { revision }); });
             // The accounts (Tynn #1285): to other machines' windows only, a counter of its own and nothing else.
             let accountsRevision = 0;
             const offAccounts = ports.accounts?.onChange(() => { accountsRevision += 1; listener(ACCOUNTS_EVENT, { revision: accountsRevision }); });
             // A review of a workspace (Tynn #520): which workspace, and nothing of what it found.
             const offCompliance = ports.complianceRuns?.onChange((workspaceId) => { listener(COMPLIANCE_EVENT, { workspaceId }); listener(LOCAL_EVENTS.compliance, { workspaceId }); });
-            return () => { offPins?.(); offCouncils?.(); offAccounts?.(); offReady?.(); offCompliance?.(); offAlone?.(); offRegistry?.(); offFrontDoor?.(); offSettings?.(); offSummary?.(); offRemote?.(); offActivityLog?.(); };
+            return () => { offServers?.(); offPins?.(); offCouncils?.(); offContacts?.(); offAccounts?.(); offReady?.(); offCompliance?.(); offAlone?.(); offRegistry?.(); offFrontDoor?.(); offSettings?.(); offSummary?.(); offRemote?.(); offActivityLog?.(); };
         },
         workspaceOfAgent: (agentId) => ports.workspaceOfAgent?.(agentId) ?? null,
         ...(ports.registry ? { registryRead: (method: string) => ports.registry!.read(method as import('./registry-protocol.js').RegistryRead), registryWatch: () => ports.registry!.watch.now() } : {}),
@@ -147,6 +155,7 @@ export function hostRemoteApi(ports: HostRemoteApiPorts): HostApi {
         ...(ports.remote ? { remoteWatch: () => ports.remote!.now() } : {}),
         ...(ports.workspaceOfTerminal ? { workspaceOfTerminal: ports.workspaceOfTerminal } : {}),
         ...(ports.workspacePaths ? { workspacePaths: ports.workspacePaths } : {}),
+        ...(ports.workspaceName ? { workspaceName: ports.workspaceName } : {}),
         ...(ports.takeOverEnded ? { takeOverEnded: ports.takeOverEnded } : {}),
     };
     // Read when RemoteHost asks, so a port genie-host builds after this API (at boot) is the one it gets; absent until then.
@@ -253,7 +262,7 @@ export class RemoteAccessHost {
 
     status(): RemoteAccessStatus {
         const r = this.remote;
-        return { host: r.hostName, url: r.url(), unavailable: r.unavailable(), locked: r.locked(), ...(r.neverLocks() ? { neverLocks: true } : {}), ...(r.alwaysOn() ? { alwaysOn: true } : {}), ...(r.machineLock() ? { machineLock: r.machineLock()! } : {}), ...(r.asksLock() ? { asksLock: true } : {}), pin: r.activePin(), pinEnded: r.pinEnded(), devices: r.devices(), connections: r.connections(), pairRequests: this.pairing.requests() };
+        return { host: r.hostName, url: r.url(), unavailable: r.unavailable(), locked: r.locked(), ...(r.neverLocks() ? { neverLocks: true } : {}), ...(r.alwaysOn() ? { alwaysOn: true } : {}), ...(r.machineLock() ? { machineLock: r.machineLock()! } : {}), ...(r.asksLock() ? { asksLock: true } : {}), pin: r.activePin(), pinEnded: r.pinEnded(), devices: r.devices(), connections: r.connections(), pairRequests: [...this.pairing.requests()] };
     }
 
     issuePin(options: { replaces?: string } = {}): { code: string; expiresAt: number } {

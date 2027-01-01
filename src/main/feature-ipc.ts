@@ -147,6 +147,8 @@ export interface FeaturePorts {
         probe(): Promise<ToolStatus[]>;
         /** Tynn #714: ONE tool's version and newest version, for the one-at-a-time "Check for updates". Absent = that check is not wired. */
         probeTool?(tool: string): Promise<ToolStatus>;
+        /** Tynn #1769: the same for a check of many: asked anew, and `null` after a few seconds. Its row then comes by itself. Absent = `probeTool` is waited for. */
+        checkTool?(tool: string): Promise<ToolStatus | null>;
         /** Tynn #714: push the run as it moves (each row's state); `null` when it is over. */
         checking?(run: NonNullable<ToolchainSection['checkRun']> | null): void;
         /** `version`: the version the button named (genie#1306); `progress`: the row's step while it runs. */
@@ -283,7 +285,7 @@ export interface FeaturePorts {
     /** Genie's browser, for a site row's Open — the pane `browser.navigate` shows, and the agents' `sites open` uses. */
     readonly openInBrowser?: OpenInBrowser;
     /** The main process's record of errors it caught and survived (core/main-errors.ts): the Deck's Dismiss on one. */
-    readonly mainErrors?: { deckItems?(): readonly DeckItem[] | Promise<readonly DeckItem[]>; dismiss(id: string): boolean | Promise<boolean>; retryHostCopy?(id: string): Promise<{ ok: true } | { ok: false; reason: string }>; openLog?(id?: string): Promise<string | null>; report?(id: string): Promise<string | null>; openUpdates?(id: string): Promise<string | null> };
+    readonly mainErrors?: { deckItems?(): readonly DeckItem[] | Promise<readonly DeckItem[]>; dismiss(id: string): boolean | Promise<boolean>; retryHostCopy?(id: string): Promise<{ ok: true } | { ok: false; reason: string }>; openLog?(id?: string): Promise<string | null>; report?(id: string): Promise<string | null>; openUpdates?(id: string): Promise<string | null>; showKeptMail?(name: string): Promise<string | null> };
     /** What's New for the running version, once (Tynn #762): `null` when seen or there are no notes for it. */
     readonly whatsNew?: (shown: boolean) => { version: string; notes: string } | null;
     /** The running version (Tynn #763: the header shows it). */

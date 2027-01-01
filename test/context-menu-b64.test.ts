@@ -110,6 +110,6 @@ describe('the wiring', () => {
 
     it('control: the URL bar and the sign-in code stay unchecked', () => {
         expect(readFileSync('src/renderer/components/GenieBrowserChrome.tsx', 'utf8')).toContain('spellCheck={false}');
-        expect(readFileSync('src/renderer/components/FeatureSurfaces.tsx', 'utf8')).toMatch(/<Input name="code"[^>]*spellCheck=\{false\}/);
+        expect(readFileSync('src/renderer/components/TynnSignInByHand.tsx', 'utf8')).toMatch(/<Input name="code"[^>]*spellCheck=\{false\}/);
     });
 });

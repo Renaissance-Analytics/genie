@@ -10,8 +10,9 @@ use std::time::Duration;
 /// How long a new host's start may stand still before it has written host.json and answered a hello (the spec's rollback
 /// bound, 60 s). Until Tynn #1153 it was the whole of its start.
 pub const HOST_READY: Duration = Duration::from_secs(60);
-/// How long a host has to go after `engine.shutdown` (INSTALL_WAIT_MS's order).
-pub const HOST_GONE: Duration = Duration::from_secs(120);
+/// How long a host has to go after `engine.shutdown`: above the longest its stop waits for agents, a tool, the copy of the mail and the
+/// saves, 160 s together when a busy disk holds the copy back (Tynn #1684). Ending the processes and the hosting is not in those 160 s.
+pub const HOST_GONE: Duration = Duration::from_secs(180);
 
 /// `<data root>/runtime/host.json`, as genie-host writes it (`src/core/engine-protocol.ts` `HostRecord`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -506,6 +507,15 @@ pub const STOP_PROGRESS_FILE: &str = "host-stopping.json";
 fn read_progress(file: &std::path::Path) -> Option<(u32, String, u64)> {
     let v: Value = serde_json::from_str(&std::fs::read_to_string(file).ok()?).ok()?;
     Some((u32::try_from(v["pid"].as_u64()?).ok()?, v["step"].as_str()?.to_string(), v["remaining"].as_u64().unwrap_or(0)))
+}
+
+/// What the host `pid` says it is at while it stops, for the person who waits (Tynn #1684); `None` when it says nothing.
+pub fn stopping_said(roots: &Roots, pid: u32) -> Option<String> {
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(roots.runtime_dir().join(STOP_PROGRESS_FILE)).ok()?).ok()?;
+    if v["pid"].as_u64() != Some(u64::from(pid)) {
+        return None;
+    }
+    v["said"].as_str().map(str::to_string)
 }
 
 /// WHERE EACH OF `names` IS NOW, BY THE HOST'S OWN WORD (Tynn #1153): `[{name, state}]`, state `back`, `starting`,

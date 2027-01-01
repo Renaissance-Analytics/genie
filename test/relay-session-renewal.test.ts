@@ -34,7 +34,7 @@ const thumbprint = (jwk: { crv: string; kty: string; x: string }) =>
 function signGrant(claims: Record<string, unknown>): string {
     const b64 = (v: unknown) => Buffer.from(JSON.stringify(v)).toString('base64url');
     const head = b64({ alg: 'EdDSA', typ: 'wsgrant+jwt', kid: 'tynn-1' });
-    const body = b64({ aud: WS_ID, exp: Math.floor(Date.now() / 1000) + GRANT_TTL_S, sub: 'guest_1', name: 'Sam', aud_role: 'pilot', src: 'share', share_origin: 'link', cap: 'control', scope: ['workspace:tynn'], ...claims });
+    const body = b64({ aud: WS_ID, exp: Math.floor(Date.now() / 1000) + GRANT_TTL_S, sub: 'guest_1', name: 'Sam', src: 'share', share_origin: 'link', cap: 'control', scope: ['workspace:tynn'], ...claims });
     return `${head}.${body}.${sign(null, Buffer.from(`${head}.${body}`), tynnKey.privateKey).toString('base64url')}`;
 }
 
@@ -93,10 +93,12 @@ let relay: ReturnType<typeof fakeRelay>;
 let link: ReturnType<typeof relayHostLink>;
 let tynn: ReturnType<typeof fakeTynn>;
 let connections: ServerConnection[];
-/** Tynn's last word on this machine: it lets only its owner's machines and share links in (Tynn #1293). */
-let narrow = false;
+/** How often Tynn was asked whether a grant still holds. */
+let asked = 0;
 /** The contacts of this machine: relationship, and the workstation it is with (Tynn #1556). */
 let contacts: Array<[string, string]> = [];
+/** Tynn gives no answer to whether a grant still holds (Tynn #1587). */
+let silent = false;
 const ended: string[] = [];
 
 /** Let queued frames land (microtasks), without moving the clock. */
@@ -107,8 +109,9 @@ beforeEach(async () => {
     relay = fakeRelay(verifyHost);
     tynn = fakeTynn();
     connections = [];
-    narrow = false;
+    asked = 0;
     contacts = [];
+    silent = false;
     ended.length = 0;
     link = relayHostLink({
         socket: relay.socket,
@@ -117,11 +120,13 @@ beforeEach(async () => {
         hello: async () => buildTicketHostHello({ ticket: 'ticket-1', workstationId: WS_ID, fingerprint: hostFingerprint, sign: (d) => sign(null, d, hostKey.privateKey) }),
         fingerprint: hostFingerprint, sign: (d) => sign(null, d, hostKey.privateKey),
         signedInHere: () => 'user_1',
-        restrictedNow: () => narrow,
+       
         knowsContact: (relationship, station) => contacts.some(([r, w]) => r === relationship && w === station),
         validateGrant: async (token) => {
             const check = verifyMemberGrant(token, { keys: [tynnJwk], workstationId: WS_ID });
             if (!check.ok) return check;
+            asked += 1;
+            if (silent) return { ok: false, reason: 'Tynn did not answer', unanswered: true };
             return tynn.introspect(token) ? check : { ok: false, reason: 'grant is no longer active' };
         },
         revalidateMs: 30_000,
@@ -221,33 +226,61 @@ describe('a share-link session past its first grant (genie#1401)', () => {
     });
 });
 
-describe('a machine that now lets fewer people in (Tynn #1293)', () => {
-    const from = (over: Record<string, unknown>) => tynn.signs((pop) => ({ cnf: { jkt: thumbprint(pop) }, ...over }));
-    it.each<[string, Record<string, unknown>]>([
-        ['somebody whose access did not come by a share link', { share_origin: 'member' }],
-        ['somebody invited by email', { share_origin: 'invite' }],
-        ['the owner on a device that is not one of their machines', { sub: 'user_1', src: 'owner', share_origin: undefined, scope: ['host:all'] }],
-    ])('%s is cut off when it is looked at again, though Tynn still calls the grant active', async (_name, claims) => {
-        from(claims);
+describe('a grant that is renewed for the owner (Tynn #1117)', () => {
+    const owners = (src_ws?: string) => tynn.signs((pop) => ({ cnf: { jkt: thumbprint(pop) }, sub: 'user_1', src: 'owner', share_origin: undefined, scope: ['host:all'], ...(src_ws === undefined ? {} : { src_ws }) }));
+    const past = async () => { await vi.advanceTimersByTimeAsync(20 * 60_000); await settle(); };
+    it.each<[string, string | undefined, string | undefined, boolean]>([
+        ['one of their registered computers, still that one', 'ws_laptop', 'ws_laptop', true],
+        ['one of them that is no longer registered', 'ws_laptop', undefined, false],
+        ['one of them that is now another one', 'ws_laptop', 'ws_other', false],
+        ['a device that was let in by hand', undefined, undefined, true],
+        ['a device that was let in by hand and is registered since', undefined, 'ws_laptop', true],
+    ])('%s', async (_name, before, after, stays) => {
+        owners(before);
         const { transport } = await guest();
-        await link.revalidate(); await settle();
-        expect(transport.closedBecause()).toBeNull();
-        narrow = true;
-        await link.revalidate(); await settle();
-        expect(transport.closedBecause()).toMatch(/share link/);
+        expect(connections.at(-1)!.preAuth?.station).toBe(before);
+        owners(after);
+        await past();
+        if (stays) { expect(transport.closedBecause()).toBeNull(); expect(await stillConnected(transport)).toBe(true); }
+        else expect(transport.closedBecause()).toBe('grant renewal refused: it changes what this session may reach');
     });
-    it.each<[string, Record<string, unknown>]>([['a share link', {}], ['one of the owner’s machines', { sub: 'user_1', src: 'owner', src_ws: 'ws_laptop', share_origin: undefined, scope: ['host:all'] }]])('%s stays', async (_name, claims) => {
-        from(claims);
-        const { transport } = await guest();
-        narrow = true;
-        await link.revalidate(); await settle();
-        expect(transport.closedBecause()).toBeNull();
+});
+
+describe('what the host is told of a connection, for when it is lost for a moment (Tynn #1117)', () => {
+    const owner = (over: Record<string, unknown> = {}) => tynn.signs((pop) => ({ cnf: { jkt: thumbprint(pop) }, sub: 'user_1', src: 'owner', share_origin: undefined, scope: ['host:all'], ...over }));
+
+    it('the key an own device proved, of nobody else', async () => {
+        owner();
+        const { pop } = await guest();
+        expect(connections.at(-1)!.preAuth).toMatchObject({ isOwner: true, key: thumbprint(pop.publicJwk) });
+        owner({ src_ws: 'ws_laptop' });
+        await guest();
+        expect(connections.at(-1)!.preAuth).toMatchObject({ isOwner: true, station: 'ws_laptop' });
+        expect(connections.at(-1)!.preAuth).not.toHaveProperty('key');
+        tynn.signs((pop) => ({ cnf: { jkt: thumbprint(pop) } }));
+        await guest();
+        expect(connections.at(-1)!.preAuth).toMatchObject({ isOwner: false });
+        expect(connections.at(-1)!.preAuth).not.toHaveProperty('key');
     });
-    it('a grant signed just before is judged by what holds now', async () => {
-        from({ share_origin: 'member' });
-        narrow = true;
-        await expect(guest()).rejects.toThrow(/share link/);
-        expect(connections).toHaveLength(0);
+
+    it('lost when the device went, or Tynn gave no answer for too long; ended when its access was taken back', async () => {
+        const ends: Array<true | undefined> = [];
+        const comes = async () => { owner(); const g = await guest(); connections.at(-1)!.onClose((e) => { ends.push(e); }); return g; };
+        (await comes()).transport.close();
+        await settle();
+        expect(ends).toEqual([undefined]);
+        await comes();
+        silent = true;
+        await vi.advanceTimersByTimeAsync(15 * 60_000);
+        await settle();
+        expect(ends).toEqual([undefined, undefined]);
+        silent = false;
+        // The stand-in's one visit is over by then.
+        tynn = fakeTynn();
+        await comes();
+        tynn.revokeLink();
+        await link.revalidate();
+        expect(ends).toEqual([undefined, undefined, true]);
     });
 });
 
@@ -287,6 +320,28 @@ describe('the mail session of a contact, when nothing changed', () => {
         contacts = [];
         await link.revalidate(); await settle();
         expect(transport.closedBecause()).toMatch(/no such contact/);
+    });
+    it('goes on while Tynn gives no answer, and a cut ends it at once then too', async () => {
+        const transport = await contact();
+        silent = true;
+        expect(await connections.at(-1)!.recheck!()).toBe('Tynn did not answer');
+        await vi.advanceTimersByTimeAsync(31_000); await settle();
+        expect(asked).toBeGreaterThan(1);
+        expect(transport.closedBecause()).toBeNull();
+        contacts = [];
+        link.judge(); await settle();
+        expect(transport.closedBecause()).toMatch(/no such contact/);
+    });
+    it('a cut ends it at once and asks Tynn about nobody, so while it does not answer no other session ends with it', async () => {
+        const { transport: other } = await guest();
+        const transport = await contact();
+        contacts = [];
+        asked = 0;
+        link.judge(); await settle();
+        expect(transport.closedBecause()).toMatch(/no such contact/);
+        expect([other.closedBecause(), asked]).toEqual([null, 0]);
+        await link.revalidate(); await settle();
+        expect([other.closedBecause(), asked]).toEqual([null, 1]);
     });
 });
 

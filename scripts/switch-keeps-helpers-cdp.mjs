@@ -161,7 +161,8 @@ CLAUDE_CODE_OAUTH_TOKEN="stand-in-$who" ANTHROPIC_BASE_URL="${relay.url}/$who" A
     await shot('01-panel');
     await popover(false);
     check((await text(HEADER)) === 'Switching to Main when its 2 helpers and its command are done', '1b. the header too', await text(HEADER));
-    check((await text(ROW) ?? '').includes('Move now'), '1c. and the chat, with "Move now"', await text(ROW));
+    const said = await text('[data-chat-account]'), way = await inPage((row) => [...document.querySelectorAll(`${row} button`)].map((b) => b.dataset.action).join(), ROW);
+    check(/switching to Main when its 2 helpers and its command are done/.test(said ?? '') && /^(move-held|chat-more)$/.test(way), '1c. and the chat, in its status line, with "Move now" there or in its menu', `${said}; ${way}`);
     await shot('02-header-and-chat');
 
     step('2', 'they work on');

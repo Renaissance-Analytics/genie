@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { accountRoom, activeOutWords, whenActiveOut, ActiveOutService, ACTIVE_OUT_SETTING, type AccountRoom, type ActiveOut } from '../src/core/active-out.js';
+import { accountRoom, activeOutWords, whenActiveOut, ActiveOutService, ACTIVE_OUT_SETTING, type AccountRoom, type ActiveOut, type ActiveOutInput } from '../src/core/active-out.js';
 import { shortDateTime } from '../src/core/clock-words.js';
 import type { Headroom } from '../src/core/headroom.js';
 import { SETTINGS } from '../src/core/settings.js';
@@ -69,7 +69,7 @@ describe('whenActiveOut: what happens when the active account runs out', () => {
 
     it('no other account with room: says so, whatever the setting', () => {
         const none = { acct_b: { state: 'spent' as const, resetsAtMs: NOW + DAY }, acct_c: { state: 'unknown' as const } };
-        expect(whenActiveOut(input('switch', none))).toEqual({ kind: 'no-room', active: { id: 'acct_a', label: 'Account 1' }, resetsAtMs: RESET });
+        expect(whenActiveOut(input('switch', none))).toEqual({ kind: 'no-room', active: { id: 'acct_a', label: 'Account 1' }, resetsAtMs: RESET, first: { id: 'acct_b', label: 'Account 2', resetsAtMs: NOW + DAY } });
     });
 
     it('CONTROL: an active account with room is not out', () => {
@@ -81,7 +81,20 @@ describe('whenActiveOut: what happens when the active account runs out', () => {
         expect(activeOutWords(whenActiveOut(input('ask')))).toBe(`Account 1 is out until ${at} · Account 3 has room.`);
         expect(activeOutWords(whenActiveOut(input('switch')))).toBe(`Account 1 is out until ${at}, so Genie switched to Account 3, which has room (your setting: When the active account runs out).`);
         const none = { acct_b: { state: 'spent' as const, resetsAtMs: NOW + DAY }, acct_c: { state: 'unknown' as const } };
-        expect(activeOutWords(whenActiveOut(input('ask', none)))).toBe(`No Claude account has room: Account 1 is out until ${at}. What you send waits and goes then.`);
+        expect(activeOutWords(whenActiveOut(input('ask', none)))).toBe(`No Claude account has room: Account 1 is out until ${at}. What you send waits and goes then. Account 2’s limit resets first, ${shortDateTime(NOW + DAY)}.`);
+    });
+
+    it('whose limit resets first is said only where it is known, is another one\'s, and is sooner (Tynn #1643)', () => {
+        const at = shortDateTime(RESET), plain = `No Claude account has room: Account 1 is out until ${at}. What you send waits and goes then.`;
+        const words = (over: Partial<Record<string, AccountRoom>>, who = known as ActiveOutInput['known']) => activeOutWords(whenActiveOut({ ...input('ask', over), known: who }));
+        const spent = (resetsAtMs: number | null): AccountRoom => ({ state: 'spent', resetsAtMs });
+        expect(words({ acct_b: spent(NOW + 2 * DAY), acct_c: spent(NOW + DAY) })).toBe(`${plain} Account 3’s limit resets first, ${shortDateTime(NOW + DAY)}.`);
+        for (const none of [spent(null), spent(RESET), spent(RESET - 60_000), spent(RESET + DAY), { state: 'unknown' } as const]) expect(words({ acct_b: none, acct_c: none }), JSON.stringify(none)).toBe(plain);
+        // One signed out, and one paid per use, would not be switched to then.
+        expect(words({ acct_b: spent(NOW + DAY), acct_c: spent(null) }, known.map((a) => (a.id === 'acct_b' ? { ...a, signedIn: false } : a)))).toBe(plain);
+        expect(words({ acct_b: spent(NOW + DAY), acct_c: spent(null) }, known.map((a) => (a.id === 'acct_b' ? { ...a, payment: 'perUse' as const } : a)))).not.toContain('resets first');
+        // Not known when the active one resets: the other is still said.
+        expect(words({ acct_a: spent(null), acct_b: spent(NOW + DAY), acct_c: spent(null) })).toContain('Account 2’s limit resets first');
     });
 });
 
@@ -121,6 +134,31 @@ describe('ActiveOutService: the setting, acted on while an agent is held on the 
         await w.s.check();
         expect(w.switched).toEqual(['acct_c']);
         expect(w.told[0]).toMatchObject({ kind: 'switch', other: { id: 'acct_c' } });
+    });
+
+    it('that it switched is there to read for ten minutes, though nobody is held any more, while that account is the active one (Tynn #1643)', async () => {
+        const made = (then?: string) => {
+            let active = 'acct_a', now = NOW;
+            const s = new ActiveOutService({
+                providers: () => ['claude'], known: () => known, activeId: () => active, room: (id) => rooms[id] ?? { state: 'unknown' }, choice: () => 'switch',
+                heldOnActive: () => active === 'acct_a', switchTo: async (id) => { active = id; return { ok: true }; }, tell: () => {}, readUsage: () => {}, now: () => now,
+            });
+            return { s, later: (ms: number) => { now += ms; }, choose: () => { active = then!; } };
+        };
+        const w = made();
+        expect(w.s.switched('claude')).toBeNull();
+        await w.s.check();
+        await w.s.check();
+        expect(w.s.switched('claude')).toEqual({ words: expect.stringContaining('so Genie switched to Account 3'), calm: true });
+        expect(w.s.switched('codex')).toBeNull();
+        w.later(9 * 60_000);
+        expect(w.s.switched('claude')).not.toBeNull();
+        w.later(60_000);
+        expect(w.s.switched('claude')).toBeNull();
+        const other = made('acct_b');
+        await other.s.check();
+        other.choose();
+        expect(other.s.switched('claude')).toBeNull();
     });
 
     it('CONTROL: no agent held on it, nothing is said or switched (a spent account nobody waits on is left alone)', async () => {

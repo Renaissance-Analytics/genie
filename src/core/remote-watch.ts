@@ -27,8 +27,8 @@ function requestOf(raw: unknown): PairRequest | null {
     if (!rec(raw) || !str(raw.id) || !str(raw.label) || !str(raw.from) || !str(raw.host) || !num(raw.raisedAt) || !num(raw.expiresAt)) return null;
     const replaces = rec(raw.replaces) && str(raw.replaces.id) && str(raw.replaces.label) ? { id: raw.replaces.id, label: raw.replaces.label } : null;
     const guest = rec(raw.guest) && (raw.guest.workspace === null || str(raw.guest.workspace)) && typeof raw.guest.readonly === 'boolean'
-        ? { workspace: raw.guest.workspace as string | null, readonly: raw.guest.readonly } : undefined;
-    return { id: raw.id, label: raw.label, from: raw.from, host: raw.host, replaces, raisedAt: raw.raisedAt, expiresAt: raw.expiresAt, ...(guest ? { guest } : {}) };
+        ? { workspace: raw.guest.workspace as string | null, readonly: raw.guest.readonly, ...(raw.guest.given === true ? { given: true as const } : {}) } : undefined;
+    return { id: raw.id, label: raw.label, from: raw.from, host: raw.host, replaces, raisedAt: raw.raisedAt, expiresAt: raw.expiresAt, ...(guest ? { guest } : {}), ...(raw.own === true ? { own: true as const } : {}) };
 }
 
 /** What came over the wire, as a view; anything that does not read is nobody (fail closed), and a row that does not read is dropped. */

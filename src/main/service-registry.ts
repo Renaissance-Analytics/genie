@@ -167,6 +167,8 @@ export class ServiceRegistry {
     readonly #stopMarks = new StopMarks();
     readonly #newestStart = new Map<string, symbol>();
     readonly #startedListeners = new Set<(id: string) => void>();
+    readonly #changingListeners = new Set<() => void>();
+    readonly #changes = new Map<string, { n: number; going: number }>();
     /** Slices are made one at a time: two at once for one workspace would race two passwords onto one role. */
     #slicing: Promise<unknown> = Promise.resolve();
 
@@ -500,8 +502,7 @@ export class ServiceRegistry {
         if ((await this.#files.readText(path)) === text) return;
         await this.#files.writeText(path, text);
         if (!options.restart || (await this.#driver.status(name)).state !== 'running') return;
-        await this.#driver.stop(name);
-        await this.#driver.start(name);
+        await this.#restart(i.id, name);
     }
 
     /**
@@ -646,9 +647,12 @@ export class ServiceRegistry {
         if (!shared || shared.mailAuth === true || !authDir) return false;
         const name = this.#nameOf(shared.id);
         const running = (await this.#driver.status(name)).state === 'running';
-        await this.#driver.remove(name, { deleteData: false, volume: dataVolumeOf(shared) });
-        await this.#createMail({ ...shared, mailAuth: true }, 'wiring it to the inbox book failed');
-        if (running) await this.#driver.start(name);
+        const over = this.#changing(shared.id);
+        try {
+            await this.#driver.remove(name, { deleteData: false, volume: dataVolumeOf(shared) });
+            await this.#createMail({ ...shared, mailAuth: true }, 'wiring it to the inbox book failed');
+            if (running) await this.#driver.start(name);
+        } finally { over(); }
         this.#data = { ...this.#data, instances: this.#data.instances.map((i) => (i.id === shared.id ? { ...i, mailAuth: true } : i)) };
         await this.#flush();
         return true;
@@ -671,8 +675,15 @@ export class ServiceRegistry {
         if (!shared) return;
         const name = this.#nameOf(shared.id);
         if ((await this.#driver.status(name)).state !== 'running') return;
-        await this.#driver.stop(name);
-        await this.#driver.start(name);
+        await this.#restart(shared.id, name);
+    }
+
+    async #restart(id: string, name: string): Promise<void> {
+        const over = this.#changing(id);
+        try {
+            await this.#driver.stop(name);
+            await this.#driver.start(name);
+        } finally { over(); }
     }
 
     /** Tell the env's readers that a workspace's env changed (Genie Mail G5: a default inbox's credentials). */
@@ -767,10 +778,13 @@ export class ServiceRegistry {
         // A WebSocket engine's config first, so it starts on the registry's apps (written only if it differs; no restart).
         if (sliceIsDroppable(this.#find(id).engine)) await this.#applyApps(this.#find(id), { restart: false });
         if (stopped()) throw late();
-        await this.#driver.start(this.#nameOf(id));
-        // Docker had nothing to stop yet when the Stop came (Tynn #1285): it is stopped now that it runs, unless it was started again since.
+        const over = this.#changing(id);
+        try {
+            await this.#driver.start(this.#nameOf(id));
+            // Docker had nothing to stop yet when the Stop came (Tynn #1285): it is stopped now that it runs, unless it was started again since.
+            if (stopped() && this.#newestStart.get(id) === mine) await this.#driver.stop(this.#nameOf(id));
+        } finally { over(); }
         if (stopped()) {
-            if (this.#newestStart.get(id) === mine) await this.#driver.stop(this.#nameOf(id));
             this.#changed();
             throw late();
         }
@@ -781,15 +795,18 @@ export class ServiceRegistry {
 
     async stop(id: string): Promise<void> {
         this.#stopMarks.stopped(id);
-        await this.#driver.stop(this.#nameOf(id));
+        const name = this.#nameOf(id), over = this.#changing(id);
+        try { await this.#driver.stop(name); } finally { over(); }
         this.#changed();
     }
 
     /** Update the recorded engine in place. Its registry identity, env and the person's stopped state stay intact. */
     async update(id: string, options: { consent: boolean; beforeStop?: () => void }) {
         const i = this.#find(id);
+        // Its state changes from the moment it is stopped: not during the download before that, which can take minutes.
+        let over: (() => void) | null = null;
         try {
-            const result = await this.#driver.update(this.#nameOf(id), { ...options, afterStart: () => this.restoreSlices(id) });
+            const result = await this.#driver.update(this.#nameOf(id), { ...options, beforeStop: () => { options.beforeStop?.(); over = this.#changing(id); }, afterStart: () => this.restoreSlices(id) });
             if (result.kind === 'updated') this.#changed();
             return result;
         } catch (error) {
@@ -797,7 +814,37 @@ export class ServiceRegistry {
             const secrets = [i.credentials.password, i.admin?.password, ...Object.values(i.slices ?? {}).map((s) => s.password), ...Object.values(i.env ?? {})]
                 .filter((s): s is string => typeof s === 'string' && s.length >= 4).sort((a, b) => b.length - a.length);
             throw new Error(secrets.reduce((text, secret) => text.split(secret).join('********'), (error as Error).message));
-        }
+        } finally { (over as (() => void) | null)?.(); }
+    }
+
+    /**
+     * WHAT WAS ASKED BEFORE A CHANGE OF GENIE'S OWN SAYS NOTHING AFTER IT (Tynn #1629): a number that rises whenever Genie
+     * starts, stops or remakes this engine, `null` while it is doing so. A look counts for the engine as it is now only
+     * when the mark taken before it is still the same.
+     */
+    changeMark(id: string): number | null {
+        const c = this.#changes.get(id);
+        return c === undefined ? 0 : c.going > 0 ? null : c.n;
+    }
+
+    /** Genie begins to change this engine's state; the answer says that it is through, however it ended. */
+    #changing(id: string): () => void {
+        const c = this.#changes.get(id) ?? { n: 0, going: 0 };
+        this.#changes.set(id, c);
+        c.n += 1;
+        c.going += 1;
+        this.#tellChanging();
+        return () => { c.going -= 1; this.#tellChanging(); };
+    }
+
+    #tellChanging(): void {
+        for (const l of this.#changingListeners) l();
+    }
+
+    /** Fires when Genie begins to change an engine's state and when that is through, also when it failed: what shows a state asks again. */
+    onChanging(listener: () => void): () => void {
+        this.#changingListeners.add(listener);
+        return () => { this.#changingListeners.delete(listener); };
     }
 
     /** Fires with an engine's id each time it is started — added, or started again (Tynn #766 C2b: its sound). */
@@ -827,11 +874,15 @@ export class ServiceRegistry {
             const verdict = deleteDataVerdict(i, options.workspaceId);
             if (!verdict.allowed) throw new Error(verdict.reason);
         }
-        const name = this.#nameOf(id);
-        await this.#driver.remove(name, { deleteData: options.deleteData, volume: dataVolumeOf(i) });
-        // The apps' secrets go with the engine: nothing is left on disk that could sign for an app no engine serves.
-        if (SERVICE_CATALOG.find((e) => e.engine === i.engine)?.config) await this.#files.remove(this.#configPath(name));
-        this.#data.instances = this.#data.instances.filter((x) => x.id !== id);
+        const name = this.#nameOf(id), over = this.#changing(id);
+        try {
+            await this.#driver.remove(name, { deleteData: options.deleteData, volume: dataVolumeOf(i) });
+            // The apps' secrets go with the engine: nothing is left on disk that could sign for an app no engine serves.
+            if (SERVICE_CATALOG.find((e) => e.engine === i.engine)?.config) await this.#files.remove(this.#configPath(name));
+            // Off the list before its change is over: no picture shows it as absent in between.
+            this.#data.instances = this.#data.instances.filter((x) => x.id !== id);
+        } finally { over(); }
+        this.#changes.delete(id);
         // Its ports, kept under its container name: added again by that name, it gets them back (an adopted one is Genie 1's
         // container, never re-added under its name, so nothing is kept for it).
         if (!i.adopted) {

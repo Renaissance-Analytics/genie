@@ -3,8 +3,9 @@
  * WHAT AN AGENT'S HELPERS ARE DOING, ABOVE THE MESSAGE BOX (Tynn #1426), in the real app and on its phone page. TEST MACHINE only
  * (Linux, under scripts/with-test-keyring.sh); the agents are scripts/helpers-stub-claude.mjs, whose every frame this script writes.
  *
- *   node scripts/helpers-cdp.mjs <out-dir>
+ *   node scripts/helpers-cdp.mjs <out-dir> [number]        (`number`: only 0, a minute)
  *
+ *   0. "N in the background" (Tynn #1624): one helper that is in a command is 1, in the agent's bar, the chat, the Dashboard and the Shells tab.
  *   1. No helper: nothing is drawn. 2. Five at work. 3. One waits for a command it started. 4. A click opens one's own steps.
  *   5. Folded: it stays so when the page is changed and when a helper is added; another agent's is its own.
  *   6. Twelve, one of them failed, in a low window: the list scrolls, the box and some of the chat stay in view.
@@ -14,7 +15,7 @@
  */
 import { callFunction } from './cdp-call.mjs';
 import { mainWindow } from './cdp-main-window.mjs';
-import { appVersion, closeWhatsNew, WHATS_NEW_SEEN } from './cdp-whats-new.mjs';
+import { closeWhatsNew, seedSettings } from './cdp-whats-new.mjs';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { appendFileSync, chmodSync, copyFileSync, mkdirSync, mkdtempSync, openSync, readFileSync, writeFileSync } from 'node:fs';
@@ -25,7 +26,7 @@ import { fileURLToPath } from 'node:url';
 
 if (process.env.CI !== 'true' && process.env.GENIE_TEST_MACHINE !== '1') { console.error('refused: this launches Electron; a test machine only'); process.exit(2); }
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..'), OUT = resolve(process.argv[2] ?? join(ROOT, 'ci-out', 'helpers')), PORT = 9531;
-const AGENTS = { builder: `agent_${'a'.repeat(32)}`, planner: `agent_${'b'.repeat(32)}` };
+const AGENTS = { builder: `agent_${'a'.repeat(32)}`, planner: `agent_${'b'.repeat(32)}`, sorter: `agent_${'c'.repeat(32)}` };
 const require = createRequire(import.meta.url), sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const say = (text) => console.log(`[${new Date().toISOString().slice(11, 19)}] ${text}`);
 mkdirSync(OUT, { recursive: true });
@@ -35,7 +36,7 @@ for (const folder of [runtime, workspace, bin, temp]) mkdirSync(folder, { recurs
 writeFileSync(join(workspace, 'project.json'), JSON.stringify({ name: 'sample-project' }));
 writeFileSync(join(runtime, 'workspaces.json'), JSON.stringify([{ id: 'sample', path: workspace }]));
 writeFileSync(join(runtime, 'agents.json'), JSON.stringify(Object.entries(AGENTS).map(([name, id]) => ({ id, workspaceId: 'sample', provider: 'claude', name, instructions: null, threadId: null, createdAt: new Date().toISOString(), lastUsedAt: null, mode: 'auto', accessScope: 'none' }))));
-writeFileSync(join(runtime, 'settings.json'), JSON.stringify({ theme: 'dark', default_agent: 'claude', [WHATS_NEW_SEEN]: appVersion(ROOT) }));
+seedSettings(join(home, '.genie'), { theme: 'dark', default_agent: 'claude' });
 const stub = join(root, 'helpers-stub-claude.mjs');
 copyFileSync(join(ROOT, 'scripts', 'helpers-stub-claude.mjs'), stub); chmodSync(stub, 0o755);
 writeFileSync(join(bin, 'tailscale'), `#!/bin/sh
@@ -168,7 +169,7 @@ function message(content, parent = null) {
 const words = (text) => message([{ type: 'text', text }]);
 const call = (id, tool, input, parent = null) => message([{ type: 'tool_use', id, name: tool, input }], parent);
 const result = (id, content, parent = null) => ({ type: 'user', parent_tool_use_id: parent, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content }] } });
-const live = { builder: new Map(), planner: new Map() };
+const live = { builder: new Map(), planner: new Map(), sorter: new Map() };
 const list = (who) => ({ type: 'system', subtype: 'background_tasks_changed', tasks: [...live[who]].map(([task_id, t]) => ({ task_id, ...t })) });
 function begin(who, id, on) {
     live[who].set(id, { task_type: 'local_agent', description: on });
@@ -219,9 +220,29 @@ try {
 
     for (const [name, id] of Object.entries(AGENTS)) {
         const r = await ev((a) => window.genieTest.agents.restart(a, 'graceful').then((x) => JSON.stringify(x)), id);
-        const went = await until(60_000, () => ev((a, t) => window.genieTest.prompt(a, t).then((x) => x?.ok === true), id, name === 'builder' ? 'Get the next version ready: faster start-up, the broken links, new screenshots, and sort last week’s reports. (builder-work)' : 'Go through all the pages. (planner-work)'));
+        const went = await until(60_000, () => ev((a, t) => window.genieTest.prompt(a, t).then((x) => x?.ok === true), id, name === 'builder' ? 'Get the next version ready: faster start-up, the broken links, new screenshots, and sort last week’s reports. (builder-work)' : `Go through all the pages. (${name}-work)`));
         check(`${name} is at work`, went, r);
     }
+    say('0. the number');
+    write('sorter', words('One helper sorts the reports.'));
+    begin('sorter', 's1', 'Sort the reports of last week');
+    // It waits for this one: not in the live set, which is the background's.
+    write('sorter', call('toolu_s1_own', 'Bash', { command: 'npm run sort', description: 'Sort them by date' }, 'toolu_s1'), { type: 'system', subtype: 'task_started', task_id: 's1-own', tool_use_id: 'toolu_s1_own', parent_task_id: 's1', task_type: 'local_bash', description: 'Sort them by date', is_backgrounded: false },
+        { type: 'result', subtype: 'success', is_error: false, stop_reason: 'end_turn', num_turns: 1, result: 'One helper sorts the reports.', usage });
+    await goTo(`genie://agent/${AGENTS.sorter}?tab=stream`);
+    const said = (selector) => ev((sel) => [...(document.querySelector(sel)?.textContent ?? '').matchAll(/([0-9]+) in the background/g)].map((m) => m[1]), selector);
+    const BAR = '[data-surface="agent"] [data-pill]', one = async (selector) => (await until(20_000, async () => (await said(selector)).length > 0)) && (await said(selector)).every((x) => x === '1');
+    check('0a. the agent’s bar says 1', await one(BAR), await textOf(BAR));
+    check('0b. and so does the chat', await one(CHAT), await said(CHAT));
+    await windowShots('0-one-in-the-background');
+    await goTo(`genie://agent/${AGENTS.sorter}?tab=shells`);
+    check('0c. the Shells tab lists both, and marks the one it waits for', await there('[data-shell="s1-own"] [data-shell-waited-for]') && await there('[data-agent-shells="1"] [data-shell="s1"]') && await ev(() => document.querySelector('[data-shells-count]')?.dataset.shellsCount === '1'), await textOf('[data-agent-shells]'));
+    await windowShots('0-shells');
+    await goTo('genie://dashboard');
+    check('0d. the Dashboard says 1', await there('[data-surface="dashboard"]') && await one('[data-surface="dashboard"]'), await said('[data-surface="dashboard"]'));
+    await windowShots('0-dashboard');
+    if (process.argv[3] === 'number') await finish(proof.checks.every((c) => c.ok) ? 0 : 1);
+
     say('1. none');
     write('builder', words('I look at what there is to do first.'));
     await goTo(`genie://agent/${AGENTS.builder}?tab=stream`);
@@ -263,8 +284,12 @@ try {
     check('5b. one more is counted, and it stays folded', await says('[data-helpers-count]', '6 helpers') && await ev(() => document.querySelector('[data-helpers-list]') === null), await textOf('[data-helpers-count]'));
     await goTo('genie://dashboard');
     await there('[data-surface="dashboard"]');
+    // The chat stays open beside every page: only another agent's takes its place, and then the fold is read again.
+    await goTo(`genie://agent/${AGENTS.planner}?tab=changes`);
+    await there(`[data-chat-subject="${AGENTS.planner}"]`);
     await goTo(`genie://agent/${AGENTS.builder}?tab=changes`);
-    check('5c. and after another page', await says('[data-helpers-count]', '6 helpers') && await ev(() => document.querySelector('[data-helpers-list]') === null));
+    await there(`[data-chat-subject="${AGENTS.builder}"]`);
+    check('5c. and after another page and another agent', await says('[data-helpers-count]', '6 helpers') && await ev(() => document.querySelector('[data-helpers-list]') === null));
 
     say('6. twelve');
     write('planner', words('Each part of the pages has a helper.'));

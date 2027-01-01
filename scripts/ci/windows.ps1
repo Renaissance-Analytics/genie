@@ -53,11 +53,12 @@ $Out = Join-Path $Repo 'ci-out'
 $Setup = Join-Path $Out 'setup'
 
 $Rows = @(
-    'deps', 'electron-binary',
+    'deps', 'electron-binary', 'file-questions',
     'unit-build', 'unit',
     'build', 'seed', 'no-pty', 'smoke', 'layout', 'app-stopped',
-    'local-door-break', 'local-door', 'host-late-ready', 'files-watch', 'chat-drafts', 'gapp-open', 'artboard', 'ui-lag', 'plan-popover', 'dashboard-table', 'dashboard-still', 'pinned', 'deck-card', 'toolchain-remove', 'toolchain-cli-found', 'toolchain-offers', 'dashboard-notices', 'compliance-journey', 'chat-long-lines', 'chat-end', 'chat-activity', 'ftq-survives-restart',
-    'trust-step', 'site-open-in-your-browser', 'accounts-popover', 'claude-accounts', 'codex-accounts', 'signed-out-says-so', 'account-cards-stay', 'usage-on-switch', 'limit-hold', 'account-switch-truth', 'sound-picker', 'sound-cues', 'esc-unsend', 'question-maximize', 'question-window-fills', 'file-at-line', 'kept-files', 'question-note-images', 'question-draft-kept', 'spawn-host', 'safe-mode', 'hang', 'renderer-crash', 'rebuilt-machine', 'cli-drain', 'move-workspace',
+    'local-door-break', 'local-door', 'host-late-ready', 'files-watch', 'chat-drafts', 'gapp-open', 'artboard', 'ui-lag', 'plan-popover', 'dashboard-table', 'dashboard-still', 'pinned', 'deck-card', 'toolchain-remove', 'toolchain-cli-found', 'toolchain-offers', 'dashboard-notices', 'compliance-journey', 'compliance-page', 'chat-long-lines', 'chat-end', 'chat-mail', 'chat-activity', 'ftq-survives-restart',
+    'trust-step', 'site-open-in-your-browser', 'accounts-popover', 'claude-accounts', 'codex-accounts', 'signed-out-says-so', 'account-cards-stay', 'usage-on-switch', 'limit-hold', 'account-switch-truth', 'title-bar-calm', 'panel-notices', 'sound-picker', 'sound-cues', 'esc-unsend', 'question-maximize', 'question-window-fills', 'file-at-line', 'kept-files', 'repo-files-foot', 'app-mcp', 'lived-in-pages', 'question-note-images', 'question-draft-kept', 'spawn-host', 'safe-mode', 'hang', 'renderer-crash', 'rebuilt-machine', 'cli-drain', 'move-workspace',
+    'finished-call', 'agent-narrow', 'narrow-window', 'narrow-words', 'notices-narrow', 'notices-letters', 'approval-buttons', 'approval-request', 'dashboard-badge', 'own-errors', 'claude-tools', 'council-change', 'take-over-tynn', 'computer-load',
     'package', 'sign-plan', 'packed-tree', 'update-metadata', 'package-fuse', 'packaged-launcher',
     'package-tracks', 'sign-plan-client', 'sign-plan-browser', 'sign-plan-host', 'sign-plan-launcher',
     'packed-tree-client', 'packed-tree-browser', 'packed-tree-host', 'track-manifest', 'launcher-install', 'client-no-host', 'quit-keeps-host', 'stop-remembers',
@@ -66,8 +67,8 @@ $Rows = @(
     'installer-over-faults',
     'logon',
     'launcher-unit',
-    'full-control', 'shared-listed', 'link-end-date', 'who-has-access', 'only-look', 'title-bar-menus', 'guest-sites', 'guest-mail', 'browser-workstation', 'browser-windows', 'remote-long-chat', 'inbox-answers', 'account-key',
-    'actions-show', 'actions-everywhere', 'feature-actions', 'long-install', 'machine-pages', 'dashboard-buttons', 'workspace-buttons', 'add-workspace', 'inbox-buttons', 'browser-buttons', 'files-buttons', 'agent-key-renew-guest', 'agent-keys-again', 'alerts-awake', 'mail-closed', 'machine-lock', 'lock-this-machine', 'cloud-never-locks',
+    'full-control', 'shared-listed', 'link-end-date', 'who-has-access', 'who-gets-in', 'contacts', 'only-look', 'title-bar-menus', 'guest-sites', 'guest-mail', 'browser-workstation', 'browser-windows', 'remote-long-chat', 'inbox-answers', 'account-key',
+    'actions-show', 'actions-everywhere', 'feature-actions', 'long-install', 'machine-pages', 'dashboard-buttons', 'workspace-buttons', 'add-workspace', 'inbox-buttons', 'git-address', 'inbox-narrow', 'browser-buttons', 'site-inside', 'files-buttons', 'agent-key-renew-guest', 'agent-keys-again', 'alerts-awake', 'mail-closed', 'machine-lock', 'lock-this-machine', 'cloud-never-locks',
     'client-only-update',
     'host-update',
     'host-update-rollback',
@@ -264,6 +265,21 @@ function Need-TestMachine {
 $script:App = $null
 $script:AppHome = ''
 $script:AppState = ''
+# WHAT THAT APP AND THE ROWS THAT DRIVE IT ARE TOLD, for one command and taken back after it, as linux.sh tells it. Left set, it
+# reached every later row: feature-actions looks for Codex on PATH, and was red after smoke with nothing of it in its log.
+$script:AppTold = @{}
+function With-AppTold([scriptblock]$cmd) {
+    $was = @{}
+    foreach ($k in $script:AppTold.Keys) { $was[$k] = [Environment]::GetEnvironmentVariable($k) }
+    try {
+        foreach ($k in $script:AppTold.Keys) { Set-Item -Path "env:$k" -Value $script:AppTold[$k] }
+        & $cmd
+    } finally {
+        foreach ($k in $was.Keys) {
+            if ($null -eq $was[$k]) { Remove-Item "env:$k" -ErrorAction SilentlyContinue } else { Set-Item -Path "env:$k" -Value $was[$k] }
+        }
+    }
+}
 function Need-App {
     if ($script:AppState -eq 'ok') { return }
     if ($script:AppState) { Block $script:AppState }
@@ -275,8 +291,9 @@ function Need-App {
     try { Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 'http://127.0.0.1:9222/json/version' | Out-Null; Block $script:AppState } catch { if ($script:Blocked) { throw } }
     $script:AppHome = Join-Path ([System.IO.Path]::GetTempPath()) ("genie-ci-app-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
     # The person's own programs, empty: the smoke puts one there while the app runs (its check 40).
-    $env:SMOKE_PROGRAMS = "$($script:AppHome)\programs"
-    foreach ($d in @("$($script:AppHome)\AppData\Roaming", "$($script:AppHome)\AppData\Local", $env:SMOKE_PROGRAMS)) { New-Item -ItemType Directory -Force $d | Out-Null }
+    $programs = "$($script:AppHome)\programs"
+    $script:AppTold = @{ GENIE2_CODEX_BINARY = "$Repo\scripts\stub-codex.mjs"; GENIE_PAGE_PROBE = '1'; SMOKE_PROGRAMS = $programs }
+    foreach ($d in @("$($script:AppHome)\AppData\Roaming", "$($script:AppHome)\AppData\Local", $programs)) { New-Item -ItemType Directory -Force $d | Out-Null }
     Write-Output "--- the app's own home: $($script:AppHome)"
     $saved = @{ PATH = $env:PATH; USERPROFILE = $env:USERPROFILE; HOME = $env:HOME; APPDATA = $env:APPDATA; LOCALAPPDATA = $env:LOCALAPPDATA }
     try {
@@ -285,13 +302,13 @@ function Need-App {
         $script:AppState = 'the seed could not be written'
         node scripts/smoke-seed.mjs *> (Join-Path $Setup 'seed.out')
         if ($LASTEXITCODE -ne 0) { Get-Content (Join-Path $Setup 'seed.out') -Tail 20; Block $script:AppState }
-        $env:GENIE2_CODEX_BINARY = "$Repo\scripts\stub-codex.mjs"
-        $env:GENIE_PAGE_PROBE = '1'
-        $env:PATH = "$($env:SMOKE_PROGRAMS);$($env:PATH)"
+        $env:PATH = "$programs;$($env:PATH)"
         # Electron by its own path, not through npx: npm would look for its cache and config under the moved APPDATA.
         # node itself is C:\tools\node on the machine PATH and reads nothing from APPDATA to run the seed.
-        $script:App = Start-Process -FilePath $script:ElectronExe -ArgumentList '.', '--remote-debugging-port=9222' -PassThru -WindowStyle Hidden `
-            -RedirectStandardOutput (Join-Path $Out 'electron-out.log') -RedirectStandardError (Join-Path $Out 'electron-err.log')
+        With-AppTold {
+            $script:App = Start-Process -FilePath $script:ElectronExe -ArgumentList '.', '--remote-debugging-port=9222' -PassThru -WindowStyle Hidden `
+                -RedirectStandardOutput (Join-Path $Out 'electron-out.log') -RedirectStandardError (Join-Path $Out 'electron-err.log')
+        }
     } finally {
         foreach ($k in $saved.Keys) { Set-Item -Path "env:$k" -Value $saved[$k] }
     }
@@ -405,9 +422,9 @@ function Row-unit {
 
 function Row-build { Need-Build }
 function Row-seed { Need-App }
-function Row-no-pty { Need-App; Run 'agents-hold-no-pty-cdp' { node scripts/agents-hold-no-pty-cdp.mjs } }
-function Row-smoke { Need-App; Run 'smoke-cdp' { node scripts/smoke-cdp.mjs } }
-function Row-layout { Need-App; Run 'layout-sweep' { node scripts/layout-sweep.mjs } }
+function Row-no-pty { Need-App; With-AppTold { Run 'agents-hold-no-pty-cdp' { node scripts/agents-hold-no-pty-cdp.mjs } } }
+function Row-smoke { Need-App; With-AppTold { Run 'smoke-cdp' { node scripts/smoke-cdp.mjs } } }
+function Row-layout { Need-App; With-AppTold { Run 'layout-sweep' { node scripts/layout-sweep.mjs } } }
 function Row-app-stopped {
     if (-not $script:App) { Block 'the app was not opened in this run (no row before this one opened it)' }
     Stop-App
@@ -450,16 +467,19 @@ function Row-deck-card { Need-Build; Need-TestMachine; Run 'deck-card-cdp' { nod
 function Row-toolchain-remove { Need-Build; Need-TestMachine; Run 'toolchain-remove-cdp' { node scripts/toolchain-remove-cdp.mjs } }
 # Tynn #1239, #1241: nothing older than the version in use is offered, and Update only with a newer version.
 function Row-toolchain-cli-found { Need-Build; Need-TestMachine; Run 'toolchain-cli-found-cdp' { node scripts/toolchain-cli-found-cdp.mjs } }
-function Row-toolchain-offers { Need-Build; Need-TestMachine; Run 'toolchain-offers-cdp' { node scripts/toolchain-offers-cdp.mjs } }
+function Row-toolchain-offers { Need-Build; Need-TestMachine; Run 'toolchain-offers-cdp' { node scripts/toolchain-offers-cdp.mjs }; Run 'toolchain-offers-cdp --still' { node scripts/toolchain-offers-cdp.mjs --still } }
 # Tynn issue #770: the Genie row above the table, open; a notice leaves at its window's reset; Dismiss clears it.
 # Its Reach ACTION toast needs Genie's front door: the pinned Caddy fetched first (build\runtime), placed by the script (Tynn #1068).
 function Row-dashboard-notices { Need-Build; Need-TestMachine; Run 'fetch-caddy' { npx tsx scripts/fetch-caddy.ts }; Run 'dashboard-notices-cdp' { node scripts/dashboard-notices-cdp.mjs } }
 # Tynn #521: a person runs all four Compliance Flows, an agent starts one over MCP, and the warning holds the report of a
 # repo nobody can say is private until the person answers; a stand-in provider; screenshots.
 function Row-compliance-journey { Need-Build; Need-TestMachine; Run 'compliance-journey-cdp' { node scripts/compliance-journey-cdp.mjs } }
+# Tynn #1200: a workspace's Compliance tab, opened and answered as a person does.
+function Row-compliance-page { Need-Build; Need-TestMachine; Run 'compliance-page-cdp' { node scripts/compliance-page-cdp.mjs (Join-Path $Out 'compliance-page') } }
 # Tynn issue #784: a long message (a person's and an agent's) is never drawn outside the chat pane; code scrolls inside.
 function Row-chat-long-lines { Need-Build; Need-TestMachine; Run 'chat-long-lines-cdp' { node scripts/chat-long-lines-cdp.mjs } }
 function Row-chat-end { Need-Build; Need-TestMachine; Run 'chat-end-cdp' { node scripts/chat-end-cdp.mjs } }
+function Row-chat-mail { Need-Build; Need-TestMachine; Run 'chat-mail-cdp' { node scripts/chat-mail-cdp.mjs } }
 function Row-chat-activity { Need-Build; Need-TestMachine; Run 'chat-activity-cdp' { node scripts/chat-activity-cdp.mjs } }
 function Row-php-live-shots { Need-Build; Need-TestMachine; Run 'php-live-shots-cdp' { node scripts/php-live-shots-cdp.mjs } }
 function Row-toolchain-patch { Need-Build; Need-TestMachine; Run 'fetch-caddy' { npx tsx scripts/fetch-caddy.ts }; Run 'toolchain-patch-cdp' { node scripts/toolchain-patch-cdp.mjs } }
@@ -518,6 +538,10 @@ function Row-question-maximize { Need-Build; Need-TestMachine; Run 'question-max
 function Row-question-window-fills { Need-Build; Need-TestMachine; Run 'question-window-fills-cdp' { node scripts/question-window-fills-cdp.mjs } }
 function Row-file-at-line { Need-Build; Need-TestMachine; Run 'file-at-line-cdp' { node scripts/file-at-line-cdp.mjs } }
 function Row-kept-files { Need-Build; Need-TestMachine; Run 'kept-files-cdp' { node scripts/kept-files-cdp.mjs } }
+# The MCP servers of a workspace's apps, given to one agent and seen from its side (Tynn #1033).
+function Row-app-mcp { Need-Build; Need-TestMachine; Run 'app-mcp-cdp' { node scripts/app-mcp-cdp.mjs (Join-Path $Out 'app-mcp') } }
+function Row-repo-files-foot { Need-Build; Need-TestMachine; Run 'repo-files-foot-cdp' { node scripts/repo-files-foot-cdp.mjs } }
+function Row-lived-in-pages { Need-Build; Need-TestMachine; Run 'lived-in-pages' { node scripts/ci/counted-row.mjs lived-in-pages node scripts/lived-in-pages-cdp.mjs (Join-Path $Out 'lived-in-pages') } }
 # Tynn #1105: an image pasted or dropped into a question's note reaches the asking agent's mail as an attachment.
 function Row-question-note-images { Need-Build; Need-TestMachine; Run 'question-note-images-cdp' { node scripts/question-note-images-cdp.mjs } }
 # Tynn #1250: an agent updates or withdraws its question while the person types in it, in its window and on the Dashboard.
@@ -527,6 +551,10 @@ function Row-esc-unsend { Need-Build; Need-TestMachine; Run 'esc-unsend-cdp' { n
 function Row-usage-on-switch { Need-Build; Need-TestMachine; Run 'usage-on-switch-cdp' { node scripts/usage-on-switch-cdp.mjs } }
 function Row-limit-hold { Need-Build; Need-TestMachine; Run 'limit-hold-cdp' { node scripts/limit-hold-cdp.mjs } }
 function Row-account-switch-truth { Need-Build; Need-TestMachine; Run 'account-switch-truth-cdp' { node scripts/account-switch-truth-cdp.mjs } }
+# Tynn #1643: what only informs of an account is not in the title bar; the Accounts panel says it, with its button.
+function Row-title-bar-calm { Need-Build; Need-TestMachine; Run 'title-bar-calm-cdp' { node scripts/title-bar-calm-cdp.mjs } }
+# A notice in the accounts panel gets longer by itself, in a wide and a narrow window (Tynn #1591, #1643)
+function Row-panel-notices { Need-Build; Need-TestMachine; Run 'panel-notices-cdp 1440' { node scripts/panel-notices-cdp.mjs 1440 }; Run 'panel-notices-cdp 480' { node scripts/panel-notices-cdp.mjs 480 } }
 # The app opened for no-pty..layout wrote this log: the spawn host started, and never fell back.
 function Row-spawn-host {
     if (-not $script:AppHome) { Block 'the app was not opened in this run (the seed row opens it)' }
@@ -543,6 +571,22 @@ function Row-renderer-crash { Need-Build; Need-TestMachine; Run 'renderer-crash-
 # Update with an agent running drains it around the update and starts it again (scripts/cli-drain-real-cdp.mjs).
 function Row-cli-drain { Need-Build; Need-TestMachine; $env:CLI_DRAIN_CDP_PORT = '9471'; $env:CLI_DRAIN_INSPECT = '9472'; Run 'cli-drain-real-cdp' { node scripts/cli-drain-real-cdp.mjs } }
 # Move workspace with an agent running: it resumes its conversation in the new folder; a junction's target outside is untouched (Tynn #1133).
+# THE APP CHECKS THAT RAN ONLY ONCE (Tynn #1530, #1523), as scripts/ci/linux.sh says: each counted, red when no check ran.
+# Linux only, with their reasons there: agent-key-renew, agent-sync, tynn-tab, helpers.
+function Row-finished-call { Need-Build; Need-TestMachine; Run 'finished-call' { node scripts/ci/counted-row.mjs 'finished-call' node scripts/finished-call-cdp.mjs (Join-Path $Out 'finished-call') } }
+function Row-agent-narrow { Need-Build; Need-TestMachine; Run 'agent-narrow' { node scripts/ci/counted-row.mjs 'agent-narrow' node scripts/agent-narrow-cdp.mjs (Join-Path $Out 'agent-narrow') } }
+function Row-narrow-window { Need-Build; Need-TestMachine; Run 'narrow-window' { node scripts/ci/counted-row.mjs 'narrow-window' node scripts/narrow-window-cdp.mjs (Join-Path $Out 'narrow-window') } }
+function Row-narrow-words { Need-Build; Need-TestMachine; Run 'narrow-words' { node scripts/ci/counted-row.mjs 'narrow-words' node scripts/ci/each-way.mjs 'queued,first-run,tabs,notice' scripts/narrow-words-cdp.mjs '{}' (Join-Path $Out 'narrow-words/{}') } }
+function Row-notices-narrow { Need-Build; Need-TestMachine; Run 'notices-narrow' { node scripts/ci/counted-row.mjs 'notices-narrow' node scripts/notices-narrow-cdp.mjs (Join-Path $Out 'notices-narrow') } }
+function Row-notices-letters { Need-Build; Need-TestMachine; Run 'notices-letters' { node scripts/ci/counted-row.mjs 'notices-letters' node scripts/notices-letters-cdp.mjs (Join-Path $Out 'notices-letters') } }
+function Row-approval-buttons { Need-Build; Need-TestMachine; Run 'approval-buttons' { node scripts/ci/counted-row.mjs 'approval-buttons' node scripts/approval-buttons-cdp.mjs (Join-Path $Out 'approval-buttons') } }
+function Row-approval-request { Need-Build; Need-TestMachine; Run 'approval-request' { node scripts/ci/counted-row.mjs 'approval-request' node scripts/approval-request-cdp.mjs (Join-Path $Out 'approval-request') } }
+function Row-dashboard-badge { Need-Build; Need-TestMachine; Run 'dashboard-badge' { node scripts/ci/counted-row.mjs 'dashboard-badge' node scripts/ci/each-way.mjs 'one,long,many' scripts/dashboard-badge-cdp.mjs (Join-Path $Out 'dashboard-badge/{}') '{}' } }
+function Row-own-errors { Need-Build; Need-TestMachine; Run 'own-errors' { node scripts/ci/counted-row.mjs 'own-errors' node scripts/own-errors-cdp.mjs (Join-Path $Out 'own-errors') } }
+function Row-claude-tools { Need-Build; Need-TestMachine; Run 'claude-tools' { node scripts/ci/counted-row.mjs 'claude-tools' node scripts/claude-tools-newest.mjs } }
+function Row-council-change { Need-Build; Need-TestMachine; Run 'council-change' { node scripts/ci/counted-row.mjs 'council-change' node scripts/council-change-cdp.mjs (Join-Path $Out 'council-change') } }
+function Row-take-over-tynn { Need-Build; Need-TestMachine; Run 'take-over-tynn' { node scripts/ci/counted-row.mjs 'take-over-tynn' node scripts/take-over-tynn-cdp.mjs (Join-Path $Out 'take-over-tynn') } }
+function Row-computer-load { Need-Build; Need-TestMachine; Run 'computer-load' { node scripts/ci/counted-row.mjs 'computer-load' node scripts/computer-load-cdp.mjs (Join-Path $Out 'computer-load') } }
 # TWO REAL GENIES JOINED OVER THE RELAY (Tynn #1283), as scripts/ci/linux.sh says: each counted, red when no check ran. AFTER THE ROWS
 # THAT PACK THIS FOLDER: one Windows user has one Credential Manager, so two-genies-relay.mjs marks the keyring package in this
 # folder's node_modules, for a machine that is thrown away.
@@ -551,6 +595,8 @@ function Row-full-control { Two-Genies 'full-control' 'scripts/full-control-cdp.
 function Row-shared-listed { Two-Genies 'shared-listed' 'scripts/shared-listed-cdp.mjs' }
 function Row-link-end-date { Two-Genies 'link-end-date' 'scripts/link-end-date-cdp.mjs' }
 function Row-who-has-access { Two-Genies 'who-has-access' 'scripts/who-has-access-cdp.mjs' }
+function Row-who-gets-in { Two-Genies 'who-gets-in' 'scripts/who-gets-in-cdp.mjs' }
+function Row-contacts { Two-Genies 'contacts' 'scripts/contacts-cdp.mjs' }
 function Row-only-look { Two-Genies 'only-look' 'scripts/only-look-cdp.mjs' }
 function Row-title-bar-menus { Two-Genies 'title-bar-menus' 'scripts/title-bar-menus-cdp.mjs' }
 function Row-guest-sites { Two-Genies 'guest-sites' 'scripts/guest-sites-cdp.mjs' }
@@ -569,8 +615,11 @@ function Row-dashboard-buttons { Two-Genies 'dashboard-buttons' 'scripts/dashboa
 function Row-workspace-buttons { Two-Genies 'workspace-buttons' 'scripts/workspace-buttons-cdp.mjs' }
 function Row-add-workspace { Two-Genies 'add-workspace' 'scripts/add-workspace-cdp.mjs' }
 function Row-inbox-buttons { Two-Genies 'inbox-buttons' 'scripts/inbox-buttons-cdp.mjs' }
+function Row-inbox-narrow { Two-Genies 'inbox-narrow' 'scripts/inbox-narrow-cdp.mjs' }
+function Row-git-address { Two-Genies 'git-address' 'scripts/git-address-cdp.mjs' }
 function Row-browser-buttons { Two-Genies 'browser-buttons' 'scripts/browser-buttons-cdp.mjs' }
 function Row-files-buttons { Two-Genies 'files-buttons' 'scripts/files-buttons-cdp.mjs' }
+function Row-site-inside { Two-Genies 'site-inside' 'scripts/site-inside-cdp.mjs' }
 function Row-agent-key-renew-guest { Two-Genies 'agent-key-renew-guest' 'scripts/agent-key-renew-guest-cdp.mjs' }
 function Row-agent-keys-again { Two-Genies 'agent-keys-again' 'scripts/agent-keys-again-cdp.mjs' }
 function Row-alerts-awake { Two-Genies 'alerts-awake' 'scripts/alerts-awake-cdp.mjs' }
@@ -877,18 +926,26 @@ function Ceiling([string]$name) {
         'accounts-popover' { return 540 }
         { $_ -in 'plan-popover', 'ftq-survives-restart', 'question-window-fills', 'file-at-line', 'question-note-images', 'question-draft-kept', 'site-open-in-your-browser' } { return 480 }
         'kept-files' { return 600 }
+        'lived-in-pages' { return 1680 }
+        'repo-files-foot' { return 660 }
+        'app-mcp' { return 780 }
         'dashboard-table' { return 720 }
         'dashboard-still' { return 720 }
         'pinned' { return 840 }
+        { $_ -in 'finished-call', 'agent-narrow', 'approval-buttons', 'approval-request', 'own-errors', 'claude-tools' } { return 600 }
+        { $_ -in 'narrow-window', 'notices-narrow', 'notices-letters', 'dashboard-badge', 'computer-load' } { return 900 }
+        { $_ -in 'narrow-words', 'council-change', 'take-over-tynn' } { return 1200 }
         'deck-card' { return 480 }
         'toolchain-remove' { return 1500 }
         'toolchain-cli-found' { return 1200 }
-        'toolchain-offers' { return 720 }
+        'toolchain-offers' { return 1560 }
         { $_ -in 'dashboard-notices', 'mail-html' } { return 600 }
         'chat-long-lines' { return 480 }
         'chat-end' { return 480 }
+        'chat-mail' { return 540 }
         'chat-activity' { return 900 }
         'compliance-journey' { return 540 }
+        'compliance-page' { return 540 }
         'php-live-shots' { return 1200 }
         { $_ -in 'toolchain-patch', 'composer-page' } { return 1800 }
         'php-card-shots' { return 3000 }
@@ -903,6 +960,8 @@ function Ceiling([string]$name) {
         'usage-on-switch' { return 540 }
         'limit-hold' { return 540 }
         'account-switch-truth' { return 540 }
+        'title-bar-calm' { return 660 }
+        'panel-notices' { return 660 }
         'files-watch' { return 240 }
         { $_ -in 'chat-drafts', 'artboard' } { return 420 }
         { $_ -in 'ui-lag', 'renderer-crash' } { return 480 }
@@ -923,11 +982,11 @@ function Ceiling([string]$name) {
         'version-skew' { return 2100 }
         { $_ -in 'link-end-date', 'title-bar-menus', 'agent-key-renew-guest' } { return 720 }
         { $_ -in 'shared-listed', 'actions-show', 'agent-keys-again' } { return 840 }
-        { $_ -in 'who-has-access', 'browser-workstation', 'browser-windows', 'mail-closed', 'feature-actions', 'machine-pages', 'dashboard-buttons', 'alerts-awake' } { return 960 }
-        { $_ -in 'remote-long-chat', 'inbox-answers', 'actions-everywhere', 'inbox-buttons', 'files-buttons' } { return 1020 }
+        { $_ -in 'who-has-access', 'contacts', 'browser-workstation', 'browser-windows', 'mail-closed', 'feature-actions', 'machine-pages', 'dashboard-buttons', 'alerts-awake' } { return 960 }
+        { $_ -in 'remote-long-chat', 'inbox-answers', 'actions-everywhere', 'inbox-buttons', 'git-address', 'inbox-narrow', 'files-buttons' } { return 1020 }
         { $_ -in 'guest-sites', 'guest-mail', 'lock-this-machine', 'cloud-never-locks', 'account-key', 'workspace-buttons' } { return 1080 }
-        { $_ -in 'full-control', 'only-look', 'long-install', 'add-workspace', 'browser-buttons' } { return 1200 }
-        { $_ -in 'machine-lock' } { return 1320 }
+        { $_ -in 'full-control', 'only-look', 'long-install', 'add-workspace', 'browser-buttons', 'site-inside' } { return 1200 }
+        { $_ -in 'machine-lock', 'who-gets-in' } { return 1320 }
         'links' { return 1800 }
         'installer-over' { return 3300 }
         'installer-over-faults' { return 3300 }
@@ -957,6 +1016,54 @@ function Find-GenieLeftovers {
 function Stop-GenieLeftovers($procs) {
     foreach ($p in @($procs)) { taskkill /PID $p.Id /T /F *> $null }
     Start-Sleep -Seconds 1
+}
+
+# A FILE HANDED TO WINDOWS IS A FAULT OF THE ROW THAT DID IT (Tynn #1730). Asked to start a script by its name, Windows asks "Select an
+# app to open this file", over every window, until somebody answers; a .js it gives to its own script host instead, which waits behind a
+# box of its own. Genie starts programs, never files, and no row does. One such question came over a later row's Save window, and
+# that row was red for it. So after every row it is looked for, a picture is taken (Windows does not say which file it asks about),
+# the row fails, and it is closed.
+function Find-FileQuestions {
+    @(Get-CimInstance Win32_Process -Filter "Name='OpenWith.exe' OR Name='wscript.exe' OR Name='cscript.exe'" -ErrorAction SilentlyContinue)
+}
+function Stop-FileQuestions($asked) {
+    foreach ($p in @($asked)) { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }
+    Start-Sleep -Seconds 1
+}
+function Save-Screen([string]$file) {
+    try {
+        Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+        $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
+        $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+        $g = [System.Drawing.Graphics]::FromImage($bmp)
+        $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+        $bmp.Save($file)
+        $g.Dispose(); $bmp.Dispose()
+    } catch { Write-Output "no picture of the screen: $($_.Exception.Message)" }
+}
+# THE CONTROL: that search finds a question when there is one, of both kinds, and nothing once it is closed. Without this row "no
+# question was left" could mean that nobody can see one.
+function Row-file-questions {
+    $dir = Join-Path ([System.IO.Path]::GetTempPath()) ("genie-file-question-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
+    New-Item -ItemType Directory -Force $dir | Out-Null
+    try {
+        if (@(Find-FileQuestions).Count -ne 0) { throw 'something was open before the control' }
+        foreach ($kind in 'mjs', 'js') {
+            $file = Join-Path $dir "stand-in.$kind"
+            Set-Content -LiteralPath $file -Value 'process.exit(0);'
+            $cmd = Start-Process cmd.exe -ArgumentList "/d /s /c `"`"$file`" login`"" -PassThru -WindowStyle Hidden
+            $seen = @()
+            for ($i = 0; $i -lt 60 -and $seen.Count -eq 0; $i += 1) { Start-Sleep -Milliseconds 500; $seen = @(Find-FileQuestions) }
+            "a .$kind given to cmd: $($seen.Count) seen ($((@($seen | ForEach-Object { $_.Name })) -join ', '))"
+            Save-Screen (Join-Path $Out "file-questions-$kind.png")
+            Stop-FileQuestions $seen
+            if (-not $cmd.HasExited) { taskkill /PID $cmd.Id /T /F *> $null }
+            $after = @(Find-FileQuestions).Count
+            "after it was closed: $after"
+            if ($seen.Count -eq 0) { throw "a .$kind given to cmd left no question that this script can see" }
+            if ($after -ne 0) { throw "a question about a .$kind stayed open" }
+        }
+    } finally { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
 }
 
 # --- run them ---------------------------------------------------------------------------------------------------------
@@ -1056,6 +1163,16 @@ function Invoke-Row([string]$name) {
             $ok = $false
         }
     }
+    # Every row, one of the shared app and the unit row too: such a question is nobody's to leave.
+    $asking = ''
+    $asked = @(Find-FileQuestions)
+    if ($asked.Count -gt 0) {
+        $asking = (@($asked | ForEach-Object { "$($_.Name) $($_.ProcessId)" })) -join ', '
+        foreach ($p in $asked) { Add-Content -Path $log -Value "A FILE WAS HANDED TO WINDOWS: $($p.Name) $($p.ProcessId): $($p.CommandLine)" }
+        Save-Screen (Join-Path $Out "$name-file-question.png")
+        Stop-FileQuestions $asked
+        $ok = $false
+    }
     # A ROW THAT ENDS BEFORE ITS CEILING CANNOT READ AS TIMED OUT: the mark must exist as a file, hold this row's token,
     # and the ceiling's time must have passed. A scalar test each, never Test-Path of a list (an array of results reads
     # as true however they came out).
@@ -1085,11 +1202,16 @@ function Invoke-Row([string]$name) {
             Write-Output "--- the end of smoke-out\$($_.Name)"
             Get-Content $_.FullName -Tail 40
         }
-        $script:RowLine = if ($leftover) { "ROW $name FAIL $secs (left Genie running: $leftover)" } else { "ROW $name FAIL $secs" }
+        $script:RowLine = if ($leftover) { "ROW $name FAIL $secs (left Genie running: $leftover)" } elseif ($asking) { "ROW $name FAIL $secs (handed a file to Windows, which asks or runs it: $asking)" } else { "ROW $name FAIL $secs" }
     }
 }
 
 function Invoke-Rows {
+    $stood = @(Find-FileQuestions)
+    if ($stood.Count -gt 0) {
+        Write-Output "--- before any row a file had been handed to Windows: $((@($stood | ForEach-Object { "$($_.Name) $($_.ProcessId)" })) -join ', ')"
+        Stop-FileQuestions $stood
+    }
     foreach ($name in $selected) {
         Write-Output "=== $name"
         $rowFrom = Now-Ms

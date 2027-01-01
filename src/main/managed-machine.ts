@@ -1,7 +1,10 @@
 import { createPrivateKey } from 'node:crypto';
-import { open } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { open, type FileHandle } from 'node:fs/promises';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { withTynnVersion } from '../core/tynn-api-version.js';
 import { tynnTooOld } from '../core/tynn-too-old.js';
+import type { SuddenEnds } from '../core/safe-mode.js';
 import { isOwnerOnlyFile } from './private-credentials.js';
 import type { IdentityStore, StoredIdentity } from './workstation-identity.js';
 
@@ -11,7 +14,8 @@ import type { IdentityStore, StoredIdentity } from './workstation-identity.js';
  * (`GENIE_MACHINE_KEY_FILE`). So it registers nothing, keeps no key of its own, and signs in to Tynn by itself with that key
  * (Tynn #1563), with the rights Tynn gives a machine and no more. No sign-in code is taken there.
  *
- * The key is in a file and never in a variable: what a host is started with is easily read, and is handed on.
+ * The key is in a file and never in a variable: what a host is started with is easily read, and is handed on. The file may be a
+ * pipe. A pipe gives its key once: every start of Genie needs one of its own.
  */
 export type ManagedMachine = StoredIdentity;
 export type ManagedMachineRead = { readonly kind: 'none' } | { readonly kind: 'machine'; readonly machine: ManagedMachine } | { readonly kind: 'refused'; readonly reason: string };
@@ -20,15 +24,43 @@ export const MACHINE_ENV = ['GENIE_MACHINE_ID', 'GENIE_MACHINE_KEY_FILE'] as con
 /** The rights Tynn gives a machine that signs in by itself. Its account takes these and no others. */
 export const MACHINE_SCOPE = 'genie:cloud-machine';
 const KEY_FILE_MAX = 16_384;
+const PIPE_WAIT_MS = 10_000;
+const PIPE_LOOK_MS = 25;
+
+/**
+ * What a pipe gives until whoever writes into it closes it; null when that is not so in time. It never waits for ever: opened
+ * without waiting, a pipe nobody writes into reads as ended (0 bytes), and one that is held open says EAGAIN.
+ */
+async function readPipe(handle: FileHandle, waitMs: number): Promise<string | null> {
+    // As much as a key file may have, and no more is ever read.
+    const part = Buffer.alloc(KEY_FILE_MAX);
+    let size = 0;
+    for (const end = Date.now() + waitMs; Date.now() < end; await sleep(PIPE_LOOK_MS)) {
+        try {
+            for (;;) {
+                const { bytesRead } = await handle.read(part, size, part.length - size, null);
+                size += bytesRead;
+                if (bytesRead === 0 && size > 0) return part.toString('utf8', 0, size);
+                if (bytesRead === 0) break;
+            }
+        } catch (error) {
+            if (errorCode(error) !== 'EAGAIN') throw error;
+        }
+    }
+    return null;
+}
 
 const errorCode = (error: unknown): string => (error as NodeJS.ErrnoException | null)?.code ?? 'an error';
 const said = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 /** Who this machine was given to be. Anything half given, or that cannot be read, is refused: it is never taken for an ordinary computer, which would register itself anew. */
-export async function managedMachineFrom(env: Readonly<Record<string, string | undefined>>, seams: { readonly platform?: NodeJS.Platform; /** Whether others on this machine can read the key. A test seam. */ readonly tooOpen?: (file: string, mode: number) => Promise<boolean> } = {}): Promise<ManagedMachineRead> {
+export async function managedMachineFrom(env: Readonly<Record<string, string | undefined>>, seams: { readonly platform?: NodeJS.Platform; /** Whether others on this machine can read the key. A test seam. */ readonly tooOpen?: (file: string, mode: number) => Promise<boolean>; /** How long a pipe may take. A test seam. */ readonly pipeWaitMs?: number } = {}): Promise<ManagedMachineRead> {
     const id = env.GENIE_MACHINE_ID?.trim() ?? '', file = env.GENIE_MACHINE_KEY_FILE?.trim() ?? '';
     const refused = (why: string): ManagedMachineRead => ({ kind: 'refused', reason: `Genie will not start as the workstation it was given to be: ${why}` });
-    if (id === '' && file === '') return { kind: 'none' };
+    // Only names that are not there at all make an ordinary computer. A compose file whose values are not set gives them empty.
+    const named = MACHINE_ENV.filter((name) => env[name] !== undefined);
+    if (named.length === 0) return { kind: 'none' };
+    if (id === '' && file === '') return refused(`${named.join(' and ')} ${named.length === 1 ? 'is' : 'are'} there and empty.`);
     if (id === '') return refused('GENIE_MACHINE_KEY_FILE is set and GENIE_MACHINE_ID is not set.');
     if (file === '') return refused('GENIE_MACHINE_ID is set and GENIE_MACHINE_KEY_FILE is not set.');
     if (!/^[0-9a-z]{26}$/i.test(id)) return refused('GENIE_MACHINE_ID is not a workstation id.');
@@ -37,12 +69,15 @@ export async function managedMachineFrom(env: Readonly<Record<string, string | u
         : async (_path: string, mode: number) => (mode & 0o077) !== 0);
     let pem: string;
     try {
-        const handle = await open(file, 'r');
+        const handle = await open(file, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
         try {
             const entry = await handle.stat();
-            if (!entry.isFile() || entry.size > KEY_FILE_MAX) return refused(`${file} (GENIE_MACHINE_KEY_FILE) is not a key file.`);
+            if (!(entry.isFile() || entry.isFIFO()) || entry.size > KEY_FILE_MAX) return refused(`${file} (GENIE_MACHINE_KEY_FILE) is not a key file.`);
             if (await tooOpen(file, entry.mode)) return refused(`${file} (GENIE_MACHINE_KEY_FILE) is a private key that others on this machine can read. Make it readable by the user Genie runs as only.`);
-            pem = await handle.readFile('utf8');
+            const waitMs = seams.pipeWaitMs ?? PIPE_WAIT_MS;
+            const text = entry.isFIFO() ? await readPipe(handle, waitMs) : await handle.readFile('utf8');
+            if (text === null) return refused(`${file} (GENIE_MACHINE_KEY_FILE) is a pipe that gave no whole key within ${Math.round(waitMs / 1000)} seconds. A pipe gives its key once, so each start of Genie needs a new one.`);
+            pem = text;
         } finally { await handle.close(); }
     } catch (error) {
         return refused(`${file} (GENIE_MACHINE_KEY_FILE) could not be read (${errorCode(error)}).`);
@@ -93,6 +128,15 @@ export function machineTynnCalls(input: { tynnHost: string; workstationId: strin
             try {
                 const res = await input.fetch(url('remote-access'), { method: 'PUT', headers: { ...await headers(), 'content-type': 'application/json' }, body: JSON.stringify({ on }) });
                 return res.ok || not(`HTTP ${res.status}`);
+            } catch (error) { return not(said(error)); }
+        },
+        /** When this machine was cut off, and whether it is in safe mode, for its owner (Tynn #1650); `took` = Tynn has it. `false`: not taken. A Tynn that does not answer to it (404: one from before it, or this machine was removed) is asked again at the next start or change, not before. */
+        async suddenEnds(ends: SuddenEnds, took: () => void = () => {}): Promise<boolean> {
+            const not = (why: string): false => { input.log?.(`Tynn was not told of this machine’s sudden ends: ${why}; it is told again`); return false; };
+            try {
+                const res = await input.fetch(url('sudden-ends'), { method: 'PUT', headers: { ...await headers(), 'content-type': 'application/json' }, body: JSON.stringify({ order: ends.order, safe_mode: ends.safeMode, ends: ends.ends }) });
+                if (res.ok) took();
+                return res.ok || res.status === 404 || not(`HTTP ${res.status}`);
             } catch (error) { return not(said(error)); }
         },
     };
@@ -175,9 +219,11 @@ export class MachineSignIn {
 
 const REPORT_RETRY_MS = [15_000, 60_000, 300_000, 3_600_000] as const;
 
-/** Tynn is told whether remote access is on here, once and at each change (Tynn #1574): every machine with a key, a person's too. What was not taken is said again later; a change meanwhile does not wait for that. */
-export class RemoteAccessReport {
-    readonly #p: { readonly workstationId: () => string | null; readonly on: () => boolean; readonly say: (workstationId: string, on: boolean) => Promise<boolean>; readonly schedule: Schedule };
+interface ReportPorts<T> { readonly workstationId: () => string | null; readonly what: () => T; readonly say: (workstationId: string, what: T) => Promise<boolean>; readonly schedule: Schedule }
+
+/** What Tynn is told of a machine, once and at each change. What was not taken is said again later; a change meanwhile does not wait for that. */
+export class MachineReport<T> {
+    readonly #p: ReportPorts<T>;
     #said: string | null = null;
     /** What Tynn did not take, while it waits to be said again. */
     #refused: string | null = null;
@@ -185,20 +231,20 @@ export class RemoteAccessReport {
     #busy = false;
     #cancel: (() => void) | null = null;
     #stopped = false;
-    constructor(ports: { readonly workstationId: () => string | null; readonly on: () => boolean; readonly say: (workstationId: string, on: boolean) => Promise<boolean>; readonly schedule: Schedule }) { this.#p = ports; }
+    constructor(ports: ReportPorts<T>) { this.#p = ports; }
 
     stop(): void { this.#stopped = true; this.#cancel?.(); this.#cancel = null; }
     check(): void {
         const id = this.#p.workstationId();
         if (this.#stopped || this.#busy || id === null) return;
-        const on = this.#p.on(), what = `${id} ${on}`;
+        const now = this.#p.what(), what = `${id} ${JSON.stringify(now)}`;
         if (this.#cancel) {
             if (what === this.#refused) return;
             this.#cancel(); this.#cancel = null; this.#tries = 0;
         }
         if (what === this.#said) return;
         this.#busy = true;
-        void this.#p.say(id, on).catch(() => false).then((taken) => {
+        void this.#p.say(id, now).catch(() => false).then((taken) => {
             this.#busy = false;
             if (this.#stopped) return;
             if (taken) { this.#said = what; this.#tries = 0; this.check(); return; }
@@ -210,4 +256,9 @@ export class RemoteAccessReport {
             this.check();
         });
     }
+}
+
+/** Whether remote access is on here (Tynn #1574): every machine with a key, a person's too. */
+export class RemoteAccessReport extends MachineReport<boolean> {
+    constructor({ on, ...ports }: Omit<ReportPorts<boolean>, 'what'> & { readonly on: () => boolean }) { super({ ...ports, what: on }); }
 }

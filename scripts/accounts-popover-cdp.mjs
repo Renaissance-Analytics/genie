@@ -20,6 +20,7 @@ import { mainWindow } from './cdp-main-window.mjs';
 import { closeWhatsNew, seedWhatsNewSeen } from './cdp-whats-new.mjs';
 import { spawn } from 'node:child_process';
 import { endOwnRun } from './end-own-tree.mjs';
+import { clearSuspended } from './suspended-stand-in.mjs';
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -127,6 +128,8 @@ async function stop(app) {
         // app nor a tree kill of the host's pid), ended, waited for and said by one helper (end-own-tree.mjs).
         const ended = await endOwnRun({ app, hostPid: host, since: RUN_BEGAN });
         check(ended.ok, 'nothing of this run is left running by its own cleanup', ended.ok ? '' : `LEFT RUNNING by this row's own cleanup: ${ended.words}`);
+        // The host has ended: a stand-in it was just starting may sleep for good (suspended-stand-in.mjs says when this line goes).
+        await clearSuspended(join(root, 'claude-1070.mjs'));
     } else {
         try { process.kill(-app.pid, 'SIGTERM'); } catch { /* it has gone */ }
     }

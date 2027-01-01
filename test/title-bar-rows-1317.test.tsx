@@ -1,36 +1,41 @@
 // @vitest-environment happy-dom
+import { readFileSync } from 'node:fs';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { accountsView } from '../src/core/accounts-view.js';
 import { TITLE_BAR_HEIGHT } from '../src/core/window.js';
 import { previewFullClass } from '../src/core/preview-full.js';
+import { LESS } from '../src/renderer/components/title-less.js';
 import { TitleBar, type TitleBarProps } from '../src/renderer/components/TitleBar.js';
 
 /**
  * THE TITLE BAR ON ONE ROW OR TWO (Tynn #1317), drawn. Here every part says how wide it is; how it is drawn in a real window, and
- * that a window moves by both rows, is scripts/title-bar-cdp.mjs. Names are fixtures.
+ * that a window moves by both rows, is scripts/title-bar-cdp.mjs. How many rows is the window's width alone, and none ever breaks
+ * (Tynn #1643). Names are fixtures.
  */
-let host: HTMLDivElement; let root: Root; let window_: number; let words: Record<string, number>;
+let host: HTMLDivElement; let root: Root; let window_: number; /** How wide the right end is with each of its steps. */ let ends: (tight: string) => number; let words: Record<string, number>;
 const NO_DRAG = '[-webkit-app-region:no-drag]';
 const widthOf = (el: Element): number => {
     if (el.hasAttribute('data-title-bar')) return window_;
     const mine = Object.entries(words).find(([name]) => el.hasAttribute(name));
     return mine ? mine[1] : 0;
 };
-const kept = { rect: HTMLElement.prototype.getBoundingClientRect, scroll: Object.getOwnPropertyDescriptor(Element.prototype, 'scrollWidth') };
+const kept = { rect: HTMLElement.prototype.getBoundingClientRect, scroll: Object.getOwnPropertyDescriptor(Element.prototype, 'scrollWidth'), client: Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth') };
 beforeEach(() => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-    window_ = 1440;
-    words = { 'data-title-mark': 18, 'data-title-word': 37, 'data-running-version': 82, 'data-title-icons': 232, 'data-title-workspace': 80, 'data-flow-pills': 0, 'data-route': 200, 'data-title-end': 180 };
+    window_ = 1440; ends = () => 180;
+    words = { 'data-title-mark': 18, 'data-title-word': 37, 'data-running-version': 82, 'data-title-icons': 232, 'data-title-workspace': 80, 'data-flow-pills': 0, 'data-route': 200, 'data-title-spacer': 100, 'data-title-end': 180 };
     HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) { const width = widthOf(this); return { x: 0, y: 0, top: 0, left: 0, right: width, bottom: 36, width, height: this.hasAttribute('data-title-bar') ? (this.hasAttribute('data-title-second') ? 67 : 36) : 20, toJSON: () => ({}) } as DOMRect; };
-    Object.defineProperty(Element.prototype, 'scrollWidth', { configurable: true, get(this: Element) { return widthOf(this); } });
+    Object.defineProperty(Element.prototype, 'scrollWidth', { configurable: true, get(this: Element) { return this.hasAttribute('data-title-end') ? ends(this.getAttribute('data-tight') ?? '') : widthOf(this); } });
+    Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get(this: HTMLElement) { return widthOf(this); } });
     host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host);
 });
 afterEach(() => {
     act(() => root.unmount()); host.remove();
     HTMLElement.prototype.getBoundingClientRect = kept.rect;
     if (kept.scroll) Object.defineProperty(Element.prototype, 'scrollWidth', kept.scroll); else delete (Element.prototype as { scrollWidth?: number }).scrollWidth;
+    if (kept.client) Object.defineProperty(HTMLElement.prototype, 'clientWidth', kept.client); else delete (HTMLElement.prototype as unknown as { clientWidth?: number }).clientWidth;
 });
 const draw = (over: Partial<TitleBarProps> = {}): void => act(() => root.render(
     <TitleBar route="genie://settings" version="2.0.0-beta.70" workstation={{ name: 'station', healthy: true }} workspace={{ name: 'shop.example', color: '#3b82f6' }} controlsInset={138} platform="generic"
@@ -43,7 +48,7 @@ const away = (s: string): boolean => /\binvisible\b/.test(q(s).className) && /\b
 const height = () => document.documentElement.style.getPropertyValue('--title-bar-height');
 
 describe('one row or two', () => {
-    it('one while it fits: the room for the window’s own buttons is kept at its end', () => {
+    it('one in a wide window: the room for the window’s own buttons is kept at its end', () => {
         draw();
         expect(bar().hasAttribute('data-title-second')).toBe(false);
         expect(bar().style.paddingRight).toBe('calc(138px + 10px)');
@@ -51,7 +56,7 @@ describe('one row or two', () => {
         expect([away('[data-running-version]'), away('[data-route]'), away('[data-title-word]')]).toEqual([false, false, false]);
     });
 
-    it('two when the right end does not fit: it begins the second row, which has the whole width', () => {
+    it('two in a narrow one: the right end begins the second row, which has the whole width', () => {
         window_ = 700; draw();
         expect(bar().getAttribute('data-title-second')).toBe('end');
         expect(bar().style.paddingRight).toBe('10px');
@@ -71,17 +76,47 @@ describe('one row or two', () => {
         expect(q('[data-workstation-health]').textContent).toBe('station');
     });
 
-    it('the room inside the mark’s own button counts too: a row that does not fit by those pixels is two', () => {
+    it('the room inside the mark’s own button counts too: where the names do not fit beside the icons by those pixels, they go down', () => {
         const css = document.head.appendChild(document.createElement('style'));
         css.textContent = '[data-nav="genie://dashboard"] { padding-left: 8px; padding-right: 8px }';
         try {
-            // As drawn in a real window: 10 + (8 + 18 + 8) + 12 + 51 + 232 + 12 + 80 + 12 + 1100 + 10, and one for each rounding.
-            Object.assign(words, { 'data-title-word': 36, 'data-title-workspace': 79, 'data-title-end': 1100 });
-            window_ = 1562; draw({ controlsInset: 0 });
-            expect(bar().hasAttribute('data-title-second')).toBe(false);
-            window_ = 1550; draw({ controlsInset: 0, route: 'genie://settings/2' });
+            // As drawn in a real window: 10 + (8 + 18 + 8) + 12 + 51 + 232 + 12 + 130 + 10, and one for the rounding.
+            words['data-title-word'] = 36;
+            window_ = 492; draw({ controlsInset: 0 });
             expect(bar().getAttribute('data-title-second')).toBe('end');
+            window_ = 480; draw({ controlsInset: 0, route: 'genie://settings/2' });
+            expect(bar().getAttribute('data-title-second')).toBe('place');
         } finally { css.remove(); }
+    });
+
+    it('nothing that comes, goes or grows in it makes another row, and none of its rows breaks', () => {
+        for (const width of [1440, 1100, 700, 480]) {
+            window_ = width; words['data-title-end'] = 180; draw();
+            const second = bar().getAttribute('data-title-second');
+            for (const [end, workspace] of [[180, 900], [900, 80], [1_400, 900]] as const) {
+                Object.assign(words, { 'data-title-end': end, 'data-title-workspace': workspace }); draw({ route: `genie://settings/${width}/${end}/${workspace}` });
+                expect([bar().getAttribute('data-title-second'), away('[data-title-word]')], `${width}: ${end}, ${workspace}`).toEqual([second, false]);
+            }
+            for (const at of ['[data-title-place]', '[data-title-end]', '[data-remote-badge]', '[data-title-account-pills]', '[data-rate-limits]', '[data-accounts-chip-wrap]']) expect(host.querySelector(at)?.className.split(' ') ?? [], at).not.toContain('flex-wrap');
+            expect(bar().className.split(' ').includes('flex-wrap'), 'only to begin its second row').toBe(second !== null);
+        }
+    });
+
+    it('the right end has fewer words only while it has no room for all, one step after the other', () => {
+        const tight = () => q('[data-title-end]').getAttribute('data-tight');
+        draw(); expect(tight()).toBe('');
+        ends = (t) => (t.includes('words') ? 180 : 400); draw({ route: 'genie://settings/2' });
+        expect(tight()).toBe('names words');
+        expect(q('[data-remote-says]').className).toContain('[[data-tight~=words]_&]:hidden');
+        ends = () => 400; draw({ route: 'genie://settings/3' });
+        expect(tight()).toBe('names words small');
+        ends = () => 180; draw({ route: 'genie://settings/4' });
+        expect(tight()).toBe('');
+    });
+
+    it('what is left of the offer is its button, which does not shrink: the account’s name beside it is cut, not taken away', () => {
+        expect(readFileSync('src/renderer/components/AccountsChip.tsx', 'utf8')).toMatch(/data-accounts-active-out=""[^>]*[$][{]LESS[.]kept[}]/);
+        expect(LESS.kept).toBe('[[data-tight~=words]_&]:shrink-0');
     });
 
     it.each([[700, 'end'], [480, 'place']])('at %i the second row begins under the window’s own buttons: the first is as tall as they are', (width, second) => {
@@ -92,9 +127,9 @@ describe('one row or two', () => {
     });
 
     it('what gives way is out of sight and out of the way: the version, the address, the word', () => {
-        window_ = 700; words['data-title-end'] = 0; words['data-route'] = 500; draw();
+        window_ = 1100; words['data-route'] = 500; draw();
         expect([away('[data-running-version]'), away('[data-route]')]).toEqual([true, false]);
-        window_ = 570; draw({ route: 'genie://settings/2' });
+        window_ = 480; Object.assign(words, { 'data-route': 30, 'data-title-spacer': 0 }); draw({ route: 'genie://settings/2' });
         expect([away('[data-running-version]'), away('[data-route]'), away('[data-title-word]')]).toEqual([true, true, false]);
         window_ = 440; draw({ route: 'genie://settings/3' });
         expect(away('[data-title-word]')).toBe(true);
@@ -109,7 +144,7 @@ describe('one row or two', () => {
 });
 
 describe('the names and the badge', () => {
-    it('a name longer than its row is cut with all of it on hover; the badge breaks between its parts, never cut', () => {
+    it('a name longer than its room is cut with all of it on hover, the visited machine’s as well; no button of the badge is', () => {
         window_ = 480; draw();
         for (const [at, name] of [['[data-title-workspace]', 'shop.example'], ['[data-workstation-health]', 'station']] as const) {
             expect(q(at).getAttribute('title')).toBe(name);
@@ -117,9 +152,9 @@ describe('the names and the badge', () => {
             expect(q(at).className.split(' ')).not.toContain('shrink-0');
             expect(q(at).querySelector('.truncate')?.textContent).toBe(name);
         }
-        for (const at of ['[data-title-end]', '[data-remote-badge]']) {
-            expect(q(at).className.split(' '), at).toEqual(expect.arrayContaining(['flex-wrap', 'max-w-full']));
-        }
+        const name = q('[data-remote-badge] .truncate');
+        expect([name.textContent, name.title]).toEqual(['● REMOTE — studio', '● REMOTE — studio']);
+        for (const b of q('[data-remote-badge]').querySelectorAll('button')) expect(b.className.split(' '), b.outerHTML.slice(0, 90)).toContain('shrink-0');
     });
 });
 
@@ -132,14 +167,13 @@ describe('what the active account says beside its pill', () => {
         accounts: { providers: [{ ...accountsView(known, [], { claude: A }, {})[0]!, activeOut: { words, switchTo: { id: B, label: 'Account 2' } } }], offers: [] },
     };
 
-    it('its sentence gives way and its button never does: the pill is no wider than the window, and breaks between its parts', () => {
+    it('its sentence gives way and its button never does: the pill is no wider than the window', () => {
         window_ = 480; draw({ accountPills });
         expect(q('[data-accounts-active-out]').textContent).toContain(words);
         for (const at of ['[data-title-account-pills]', '[data-rate-limits]', '[data-accounts-chip-wrap]']) {
-            expect(q(at).className.split(' '), at).toEqual(expect.arrayContaining(['min-w-0', 'max-w-full']));
+            expect(q(at).className.split(' '), at).toContain('min-w-0');
             expect(q(at).className.split(' '), at).not.toContain('shrink-0');
         }
-        for (const at of ['[data-rate-limits]', '[data-accounts-chip-wrap]']) expect(q(at).className.split(' '), at).toContain('flex-wrap');
         const sentence = q('[data-accounts-active-out] > .truncate');
         expect([sentence.textContent, sentence.getAttribute('title')]).toEqual([words, words]);
         let el: HTMLElement = q('[data-accounts-active-out] [data-action="switch-account"]');

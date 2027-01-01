@@ -79,9 +79,10 @@ describe('the host', () => {
 
 describe('the layer', () => {
     const fakeDoc = () => {
-        const views: Array<{ removed?: boolean; attrs: Record<string, string> }> = [];
+        interface Page { removed: boolean; attrs: Record<string, string>; frame: Page | null }
+        const views: Page[] = [];
         const make = (tag: string) => {
-            const el = { tag, attrs: {} as Record<string, string>, style: {}, removed: false, setAttribute(n: string, v: string) { el.attrs[n] = v; }, appendChild() {}, remove() { el.removed = true; } };
+            const el = { tag, attrs: {} as Record<string, string>, style: {}, removed: false, frame: null as Page | null, setAttribute(n: string, v: string) { el.attrs[n] = v; }, appendChild(child: Page) { child.frame = el; }, remove() { el.removed = true; } };
             if (tag === 'webview') views.push(el);
             return el;
         };
@@ -96,7 +97,8 @@ describe('the layer', () => {
         layer.onPopped('ws:t:0', (out) => heard.push(out));
         await layer.show('ws:t:0', 'moic.gen', BOX);
         layer.setPopped('ws:t:0', true);
-        expect(views[0]!.removed).toBe(true);
+        // The page goes with the frame it lies in (Tynn #1648).
+        expect(views[0]!.frame!.removed).toBe(true);
         await layer.show('ws:t:0', 'moic.gen', BOX);
         expect(views).toHaveLength(1);
         expect(layer.isPopped('ws:t:0')).toBe(true);

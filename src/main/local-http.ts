@@ -20,23 +20,28 @@ export function openLocal(url: string, { method = 'GET', headers = {}, roots = r
 export type LocalAnswer =
     | { readonly kind: 'answer'; readonly status: number; readonly body: Buffer }
     /** `absent`: nobody listens there. `silent`: no whole answer in time. `untrusted`: its certificate. `broken`: anything else, and an answer without an end. */
-    | { readonly kind: 'absent' | 'silent' | 'untrusted' | 'broken' };
+    /** `how`: the port is shut on a computer that is there, no computer has that name, or there is no way to it. */
+    | { readonly kind: 'absent'; readonly how: 'refused' | 'name' | 'way' }
+    /** `connected`: somebody took the connection. */
+    | { readonly kind: 'silent'; readonly connected: boolean }
+    | { readonly kind: 'untrusted' | 'broken' };
 
 const NOBODY = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH', 'EHOSTDOWN', 'ETIMEDOUT', 'EADDRNOTAVAIL']);
 /** Node gives a certificate's fault as OpenSSL's own word for it. */
 const CERTIFICATE = /^(?:CERT_|SELF_SIGNED_|DEPTH_ZERO_|UNABLE_TO_|ERR_TLS_CERT)/;
-function why(error: unknown): 'absent' | 'untrusted' | 'broken' {
+function why(error: unknown): LocalAnswer {
     // "localhost" is tried on each of its addresses: one error for all, with the others in it.
     const code = String((error as NodeJS.ErrnoException | null)?.code ?? (error as AggregateError | null)?.errors?.[0]?.code ?? '');
-    return NOBODY.has(code) ? 'absent' : CERTIFICATE.test(code) ? 'untrusted' : 'broken';
+    if (NOBODY.has(code)) return { kind: 'absent', how: code === 'ECONNREFUSED' ? 'refused' : code === 'ENOTFOUND' || code === 'EAI_AGAIN' ? 'name' : 'way' };
+    return { kind: CERTIFICATE.test(code) ? 'untrusted' : 'broken' };
 }
 
 /** Asks and reads the whole answer, bounded in time and size. Never throws. */
 export function askLocal(url: string, { body, timeoutMs, maxBytes = 8 * 1_048_576, signal, ...request }: LocalRequest & { readonly body?: string; readonly timeoutMs: number; readonly maxBytes?: number; /** Called off: no answer. */ readonly signal?: AbortSignal }): Promise<LocalAnswer> {
     return new Promise((done) => {
-        let asked: ClientRequest | null = null;
-        const off = (): void => { end({ kind: 'silent' }); }, end = (said: LocalAnswer): void => { clearTimeout(limit); signal?.removeEventListener('abort', off); done(said); asked?.destroy(); };
-        const limit = setTimeout(() => { end({ kind: 'silent' }); }, timeoutMs);
+        let asked: ClientRequest | null = null, connected = false;
+        const off = (): void => { end({ kind: 'silent', connected }); }, end = (said: LocalAnswer): void => { clearTimeout(limit); signal?.removeEventListener('abort', off); done(said); asked?.destroy(); };
+        const limit = setTimeout(off, timeoutMs);
         if (signal?.aborted) { off(); return; }
         signal?.addEventListener('abort', off);
         try {
@@ -47,8 +52,9 @@ export function askLocal(url: string, { body, timeoutMs, maxBytes = 8 * 1_048_57
                 answer.on('end', () => { end(answer.complete ? { kind: 'answer', status: answer.statusCode ?? 0, body: Buffer.concat(parts) } : { kind: 'broken' }); });
                 answer.on('error', () => { end({ kind: 'broken' }); });
             });
-            asked.on('error', (error) => { end({ kind: why(error) }); });
+            asked.on('socket', (socket) => { socket.once('connect', () => { connected = true; }); });
+            asked.on('error', (error) => { end(why(error)); });
             asked.end(body);
-        } catch (error) { end({ kind: why(error) }); }
+        } catch (error) { end(why(error)); }
     });
 }

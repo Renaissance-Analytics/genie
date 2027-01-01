@@ -11,6 +11,7 @@ import type { InboxStore } from './inbox-store.js';
 import type { ComplianceFiles } from './compliance-files.js';
 import type { TynnApprovals } from './tynn-approvals.js';
 import type { CouncilNotices } from './council-notices.js';
+import type { DeployDeck } from './deploy-deck.js';
 import { TYNN_APPROVE } from '../core/tynn-approvals.js';
 import { runReachSetup } from './site-reach-open.js';
 
@@ -39,6 +40,8 @@ export interface DeckAnswerPorts {
     readonly guest?: boolean;
     /** What a council asks its owner (Tynn #866). Absent or undefined = this caller may not decide one. */
     readonly councilNotices?: (Pick<CouncilNotices, 'answer'> & Partial<Pick<CouncilNotices, 'changed'>>) | undefined;
+    /** The deployment plans that wait (Tynn #874). Absent or undefined = this caller may not decide one. */
+    readonly deployments?: Pick<DeployDeck, 'answer'> | undefined;
     readonly inbox: Pick<InboxStore, 'unread' | 'receive'>;
     readonly deliverToAgent?: ((agentId: string, text: string) => boolean | Promise<boolean>) | undefined;
     readonly trustCertificate?: () => Promise<{ ok: true } | { ok: false; reason: string }>;
@@ -65,6 +68,8 @@ export interface DeckAnswerPorts {
     readonly securityNotices?: { dismiss(id: string): boolean };
     /** What this host could not restore (Tynn #419; attach-host.ts): the item's action or Dismiss; a refusal is thrown in words. */
     readonly attach?: { answer(id: string, optionId: string): Promise<void> };
+    /** The notice of a damaged mail database (Tynn #1684): the name of the old file while it is there, and putting the notice away. */
+    readonly mailLost?: { kept(): string | null; dismiss(): Promise<boolean> };
     /** Open the agents' mail now, or an empty one in place of a damaged file (Tynn #1257); a refusal is thrown in words. */
     readonly openMail?: (empty: boolean) => Promise<{ readonly ok: true } | { readonly ok: false; readonly reason: string }>;
     /** The person's word on what somebody else let an agent do (Tynn #1277); a refusal is thrown in words. Absent or undefined = this caller may not say it. */
@@ -76,7 +81,7 @@ export interface DeckAnswerPorts {
     /** What genie-host survived (Tynn #1362), as this caller is shown it; absent or undefined = this caller has none and may dismiss none. */
     readonly hostErrors?: { items(): readonly DeckItem[]; dismiss(id: string): boolean } | undefined;
     /** `deckItems`: the window's own record of them, the items an answer to one is resolved against (Tynn #861). */
-    readonly mainErrors?: { deckItems?(): readonly DeckItem[] | Promise<readonly DeckItem[]>; dismiss(id: string): boolean | Promise<boolean>; retryHostCopy?(id: string): Promise<{ ok: true } | { ok: false; reason: string }>; openLog?(id?: string): Promise<string | null>; report?(id: string): Promise<string | null>; openUpdates?(id: string): Promise<string | null> };
+    readonly mainErrors?: { deckItems?(): readonly DeckItem[] | Promise<readonly DeckItem[]>; dismiss(id: string): boolean | Promise<boolean>; retryHostCopy?(id: string): Promise<{ ok: true } | { ok: false; reason: string }>; openLog?(id?: string): Promise<string | null>; report?(id: string): Promise<string | null>; openUpdates?(id: string): Promise<string | null>; showKeptMail?(name: string): Promise<string | null> };
 }
 
 const NEEDS_WINDOW = (what: string): string => `${what} needs Genie’s window on this machine: open Genie there`;
@@ -106,6 +111,12 @@ function asRead(item: DeckItem, action: DeckAnswerAction, ports: DeckAnswerPorts
     return questions ? { ...item, answer: { kind: 'form', fields: questions.length, questions } } : item;
 }
 
+/** Under which question each image was sent. Whether it is one is checked before anything is answered (`questionImagesOf`). */
+const imagesSaid = (raw: unknown): Array<{ question: number }> => (Array.isArray(raw) ? raw : []).flatMap((x: unknown) => {
+    const question = (x as { question?: unknown } | null | undefined)?.question;
+    return typeof question === 'number' ? [{ question }] : [];
+});
+
 export async function answerDeck(action: DeckAnswerAction, ports: DeckAnswerPorts): Promise<void> {
     // THE ANSWER ONLY (Tynn #861): the id, the option or the picks, the notes. A note over the cap is refused, never cut.
     const refusal = deckNoteRefusal(deckAnswerNotes(action));
@@ -117,7 +128,7 @@ export async function answerDeck(action: DeckAnswerAction, ports: DeckAnswerPort
     const item = asRead(held, action, ports);
     const command = action.kind === 'deck.answer'
         ? resolveDeckAnswer(item, String(action.optionId), typeof action.note === 'string' ? action.note : '')
-        : resolveDeckForm(item, Array.isArray(action.selections) ? action.selections : [], Array.isArray(action.notes) ? action.notes : [], typeof action.note === 'string' ? action.note : '');
+        : resolveDeckForm(item, Array.isArray(action.selections) ? action.selections : [], Array.isArray(action.notes) ? action.notes : [], typeof action.note === 'string' ? action.note : '', imagesSaid((action as { images?: unknown }).images));
     // Images go only with an agent's question (Tynn #1105): on anything else they would be dropped without a word.
     const sent = (action as { images?: unknown }).images;
     if (command.kind !== 'answer-question' && command.kind !== 'refused' && sent !== undefined && sent !== null && (!Array.isArray(sent) || sent.length > 0)) {
@@ -179,6 +190,13 @@ export async function answerDeck(action: DeckAnswerAction, ports: DeckAnswerPort
             if (!ports.councilNotices) throw new Error('only someone with full control of this Genie can answer this');
             await ports.councilNotices.answer(command.id, command.optionId, command.note);
             break;
+        // THE PERSON APPROVES A DEPLOYMENT PLAN (Tynn #874), and this is the only way one is approved from the Deck.
+        case 'answer-deploy': {
+            if (!ports.deployments) throw new Error('only someone with full control of this Genie can answer this');
+            const { typed } = action.item as { typed?: unknown };
+            await ports.deployments.answer(command.id, command.optionId, Array.isArray(typed) ? typed.filter((name): name is string => typeof name === 'string') : []);
+            break;
+        }
         // An approval nobody answered in time (Tynn #1006): its notice goes; there is no verdict to give any more.
         case 'dismiss-expired-approval': {
             if (!ports.approvals.dismissExpired || !(await ports.approvals.dismissExpired(command.approvalId))) throw new Error(DECK_ITEM_GONE);
@@ -290,6 +308,18 @@ export async function answerDeck(action: DeckAnswerAction, ports: DeckAnswerPort
             if (!opened.ok) throw new Error(opened.reason);
             break;
         }
+        case 'show-kept-mail': {
+            if (!ports.mailLost || !ports.mainErrors?.showKeptMail) throw new Error('The old file is on the computer Genie runs on. Open Genie there to see it.');
+            const kept = ports.mailLost.kept();
+            if (kept === null) throw new Error(DECK_ITEM_GONE);
+            const failed = await ports.mainErrors.showKeptMail(kept);
+            if (failed !== null) throw new Error(failed);
+            break;
+        }
+        case 'dismiss-mail-lost':
+            if (!ports.mailLost) throw new Error(NEEDS_WINDOW('putting this away'));
+            if (!(await ports.mailLost.dismiss())) throw new Error(DECK_ITEM_GONE);
+            break;
         case 'stalled-turn':
             // A turn Genie ended as stalled (Tynn #855): the agent is stopped or restarted on its conversation here, on its host.
             if (!ports.stalledTurns) throw new Error('this Genie does not keep stalled turns; nothing was done');

@@ -136,13 +136,16 @@ export type DockNotice =
     /** Of a workspace's file panel, or of an agent's Start. */
     | { kind: 'refused'; reason: string; workspaceId: string | null; agentId?: string }
     /** A Start that waits and goes ahead by itself (core/start-refused.ts): progress, gone once that agent runs. */
-    | { kind: 'held'; reason: string; agentId: string };
+    | { kind: 'held'; reason: string; agentId: string }
+    /** An answer to an agent the person stopped (Tynn #1771): it waits for their Start, which is beside it. */
+    | { kind: 'kept'; name: string | null; agentId: string };
 
-/** What was refused is for the person to act on, a file panel and a Start alike: it stays until it is put away or over. */
-export const noticeStays = (notice: DockNotice): boolean => notice.kind === 'refused';
+/** What was refused is for the person to act on, a file panel and a Start alike, and so is an answer that waits: it stays until it is put away or over. */
+export const noticeStays = (notice: DockNotice): boolean => notice.kind === 'refused' || notice.kind === 'kept';
 /** What was said about that workspace's file panel: over once the panel was moved. */
 export const ofPanel = (notice: DockNotice, workspaceId: string): boolean => notice.kind === 'refused' && notice.workspaceId === workspaceId;
-const sameSubject = (a: DockNotice, b: DockNotice): boolean => a.kind === 'refused' && b.kind === 'refused' && a.workspaceId === b.workspaceId && a.agentId === b.agentId;
+const sameSubject = (a: DockNotice, b: DockNotice): boolean =>
+    (a.kind === 'refused' && b.kind === 'refused' && a.workspaceId === b.workspaceId && a.agentId === b.agentId) || (a.kind === 'kept' && b.kind === 'kept' && a.agentId === b.agentId);
 /** There is one place for them and the last is shown. What only passes is in front for its time, and nothing that stays is lost by it. */
 export const withNotice = (all: readonly DockNotice[], next: DockNotice): readonly DockNotice[] =>
     [...all.filter((n) => (noticeStays(n) || noticeStays(next)) && !sameSubject(n, next)), next];

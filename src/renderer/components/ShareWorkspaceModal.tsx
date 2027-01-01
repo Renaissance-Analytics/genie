@@ -2,7 +2,8 @@ import { Button, Icon, Modal, Select } from '@particle-academy/react-fancy';
 import { useEffect, useState } from 'react';
 import type { ConnectProgress } from '../../core/connect-machine.js';
 import type { ShareLink } from '../../main/tynn-share-links.js';
-import { dayWords, linkTitle, reachWords, type NewLinkAnswer, type NewLinkInput } from '../../core/who-has-access.js';
+import { linkTitle, reachWords, type NewLinkAnswer, type NewLinkInput } from '../../core/who-has-access.js';
+import { momentDay } from '../day.js';
 import { CopyAnnounce, copyWords, useCopyText } from './CopyText.js';
 import { useShownComputer } from '../shown-computer.js';
 import { HostButton, hostSays } from './HostButton.js';
@@ -40,7 +41,7 @@ export interface ShareWorkspaceModalProps {
 
 function linkWords(l: ShareLink): string {
     const reach = l.whole ? 'the whole workstation' : 'this workspace';
-    const until = l.expiresAt ? ` until ${dayWords(l.expiresAt, Date.now())}` : '';
+    const until = l.expiresAt ? ` until ${momentDay(l.expiresAt)}` : '';
     return `${l.capability === 'readonly' ? 'Read-only' : l.whole ? 'Full control' : 'Control'} · ${reach}${until}`;
 }
 
@@ -144,7 +145,7 @@ export function useLinksSaid(links: readonly { readonly id: string }[] | null, o
 function MadeLink({ url, opens, machineName, onlyLooks, endsAt }: { url: string; opens: string | null; machineName?: string | undefined; onlyLooks: boolean; endsAt: string | null }) {
     // Copied through main's clipboard, and it says whether it landed (CopyText).
     const linkCopy = useCopyText();
-    const machine = machineName ?? 'this machine', day = dayWords(endsAt, Date.now());
+    const machine = machineName ?? 'this machine', day = momentDay(endsAt);
     return (
         <div data-share-minted="" className="flex flex-col gap-2.5 text-[13px]">
             <div className="flex items-center gap-2.5">
@@ -152,7 +153,7 @@ function MadeLink({ url, opens, machineName, onlyLooks, endsAt }: { url: string;
                 <Button size="sm" color="blue" icon="copy" type="button" data-action="copy-share-link" data-copy-state={linkCopy.state} onClick={() => { void linkCopy.copy(url); }}>{copyWords(linkCopy.state, 'Copy')}</Button>
                 <CopyAnnounce state={linkCopy.state} />
             </div>
-            <p>Opens {opens === null ? `everything on ${machine}` : <><strong className="font-semibold">{opens}</strong> on {machine}</>}, {onlyLooks ? 'only to look' : opens === null ? 'with full control of it' : 'with control'}.{day === null ? '' : ` It ends on ${day}.`}</p>
+            <p>Opens {opens === null ? `everything on ${machine}` : <><strong className="font-semibold">{opens}</strong> on {machine}</>}, {onlyLooks ? 'only to look' : opens === null ? 'with full control of it' : 'with control'}.{day === '' ? '' : ` It ends on ${day}.`}</p>
             <p className="text-xs text-[var(--fg-3)]">Copy it now: it is shown this once.</p>
         </div>
     );

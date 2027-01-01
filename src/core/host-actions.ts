@@ -22,6 +22,9 @@ const progress: HostAction = { shows: 'progress', again: false };
 const opening: HostAction = { shows: 'progress', again: true };
 
 export const HOST_ACTIONS = {
+    // Asked again it says that it is there already, or gone: safe (Tynn #1033).
+    'agent.app-mcp': check,
+    'agent.look-mcp': check,
     'agent.choose-program': check,
     'agent.delete': answer,
     // Its login window is brought up when it is open already.
@@ -51,6 +54,8 @@ export const HOST_ACTIONS = {
     'agent.take-over': opening,
     // Cleared again it is off the list already: safe (Tynn #1481).
     'activity.clear': check,
+    // Its program is brought up again when it is open already.
+    'file.open-external': check,
     'access.read': check,
     // How much is kept beside the agents' chats (Tynn #1526): set again to the same, it is the same.
     'kept.limit': check,
@@ -60,9 +65,18 @@ export const HOST_ACTIONS = {
     'access.take-away': check,
     // Each asked again finds it done, and says so: a locked machine stays locked, a removed one is not added twice (Tynn #1293).
     'access.lockMachine': check,
-    'access.let-in': check,
     'access.remove': check,
     'access.add-again': check,
+    // The contacts (Tynn #1555). Made twice it is two invitations; accepted twice the second is refused by Tynn, and it is there all the same.
+    'contacts.read': check,
+    'contacts.invite': answer,
+    'contacts.open': check,
+    'contacts.accept': check,
+    'contacts.decline': check,
+    // Taken back, set or cut again it is so already: safe.
+    'contacts.withdraw': check,
+    'contacts.setting': check,
+    'contacts.cut': check,
     // It may wait 45 s for a handoff.
     'agent.unmount': answer,
     'browser.open': check,
@@ -88,6 +102,8 @@ export const HOST_ACTIONS = {
     // Asked again it puts the same key where the first one did: safe.
     'accounts.replace-key': check,
     'accounts.check-key': check,
+    // An account that is let go already stays so: safe (Tynn #1643).
+    'accounts.resume-limit': check,
     'accounts.open-sign-in': check,
     // Under way until the program is there; pressed again meanwhile it is the same install.
     'accounts.install-program': opening,

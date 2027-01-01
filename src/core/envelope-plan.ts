@@ -28,6 +28,8 @@ export interface RepoCandidate {
     readonly originUrl: string | null;
     /** The branch it is on (`git rev-parse --abbrev-ref HEAD`). */
     readonly headRef: string | null;
+    /** The git setting Genie does not know, because of which it ran no git there: its remote and branch are not known (Tynn #1686). */
+    readonly unread?: string;
 }
 
 /** A member of a monorepo: a submodule its `.gitmodules` declares, or a git repo nested at its top level. */
@@ -39,6 +41,8 @@ export interface SubmoduleEntry {
     readonly url: string;
     /** The checkout on disk, when it is a git repository there (a checked-out submodule, a nested clone); else `null`. */
     readonly localPath: string | null;
+    /** As a repo's (Tynn #1686). */
+    readonly unread?: string;
 }
 
 /** A knowledge-shaped entry of a folder that is not itself a repo (a collection or a plain folder). */
@@ -216,6 +220,7 @@ export interface RepoRow {
     /** Its `repos/<name>`. */
     readonly name: string;
     readonly source: RepoSource;
+    readonly unread?: string;
 }
 
 export type Disposition = 'codebase' | 'knowledge' | 'root' | 'ignore';
@@ -269,7 +274,7 @@ export function startDraft(analysis: SourceAnalysis, at: { parent: string; stage
 
 /** Genie 1's buildWrapRows: a row per repo found; from its remote when it has one, else the folder on disk. */
 function wrapRows(candidates: readonly RepoCandidate[]): RepoRow[] {
-    return candidates.map((c): RepoRow => ({ key: c.relPath, relPath: c.relPath, localPath: c.absPath, originUrl: c.originUrl, headRef: c.headRef, included: true, name: c.defaultName, source: c.originUrl ? 'origin' : 'local' }));
+    return candidates.map((c): RepoRow => ({ key: c.relPath, relPath: c.relPath, localPath: c.absPath, originUrl: c.originUrl, headRef: c.headRef, included: true, name: c.defaultName, source: c.originUrl ? 'origin' : 'local', ...(c.unread ? { unread: c.unread } : {}) }));
 }
 
 const samePath = (a: string, b: string) => a.replace(/\\/g, '/').replace(/\/+$/, '') === b.replace(/\\/g, '/').replace(/\/+$/, '');
@@ -282,7 +287,7 @@ function explodeRows(subs: readonly SubmoduleEntry[]): RepoRow[] {
     return subs.map((s): RepoRow => {
         const leaf = s.path.replace(/[\\/]+$/, '').split(/[\\/]/).pop() ?? s.name;
         const originUrl = s.localPath !== null && samePath(s.url, s.localPath) ? null : s.url;
-        return { key: s.path, relPath: s.path, localPath: s.localPath, originUrl, headRef: null, included: true, name: sanitiseRepoName(leaf), source: originUrl ? 'origin' : 'local' };
+        return { key: s.path, relPath: s.path, localPath: s.localPath, originUrl, headRef: null, included: true, name: sanitiseRepoName(leaf), source: originUrl ? 'origin' : 'local', ...(s.unread && !originUrl ? { unread: s.unread } : {}) };
     });
 }
 
@@ -361,6 +366,8 @@ export interface PlanRepo {
     readonly local: boolean;
     /** Fork this GitHub repository into the plan's `forkInto` first; the fork's clone URL becomes `url` (item 12). */
     readonly fork?: { readonly owner: string; readonly repo: string };
+    /** Why it has no remote here: the git setting Genie does not know. */
+    readonly unread?: string;
 }
 
 export interface PlanKnowledge {
@@ -399,7 +406,7 @@ export function repoSourceUrl(row: RepoRow): PlanRepo {
     // Fork: GitHub's repository named by the remote; the URL is replaced with the fork's when it is made (main).
     const upstream = row.source === 'fork' ? githubRepoOf(row.originUrl) : null;
     if (upstream && row.originUrl) return { name, url: row.originUrl, local: false, fork: upstream };
-    return { name, url: row.localPath ?? row.originUrl ?? '', local: true };
+    return { name, url: row.localPath ?? row.originUrl ?? '', local: true, ...(row.unread ? { unread: row.unread } : {}) };
 }
 
 /** The draft as the plan the main process builds (Genie 1's ConvertPlanOpts, :658-713). */
@@ -434,7 +441,8 @@ export function parseEnvelopePlan(raw: unknown): EnvelopePlan | null {
     for (const r of p.repos as unknown[]) {
         const o = (typeof r === 'object' && r !== null ? r : {}) as Record<string, unknown>;
         if (!str(o.name) || !str(o.url) || typeof o.local !== 'boolean') return null;
-        if (o.fork === undefined) { repos.push({ name: o.name, url: o.url, local: o.local }); continue; }
+        if (o.unread !== undefined && !str(o.unread)) return null;
+        if (o.fork === undefined) { repos.push({ name: o.name, url: o.url, local: o.local, ...(o.unread ? { unread: o.unread } : {}) }); continue; }
         // A fork names a GitHub repository by GitHub's own rules — never a path or an option in disguise.
         const f = (typeof o.fork === 'object' && o.fork !== null ? o.fork : {}) as Record<string, unknown>;
         if (!str(f.owner) || !str(f.repo) || !GITHUB_LOGIN.test(f.owner) || !GITHUB_REPO_NAME.test(f.repo)) return null;
@@ -452,6 +460,12 @@ export function parseEnvelopePlan(raw: unknown): EnvelopePlan | null {
     const tynnProjectId = str(p.tynnProjectId) && p.tynnProjectId !== '' ? p.tynnProjectId : null;
     return { name: p.name, parent: p.parent, source: p.source, staged: p.staged, repos, knowledge, primary: (p.primary as string | null), forkInto: typeof p.forkInto === 'string' ? p.forkInto : null, ...(tynnProjectId ? { tynnProjectId } : {}) };
 }
+
+/** Said where a repository's remote would be, when Genie ran no git there (Tynn #1686). */
+export const remoteUnread = (setting: string): string => `Genie did not read the remote: its git config has ${setting}, a setting Genie does not know.`;
+
+/** What to do about it, for a repository Genie cloned itself: said beside it and at the last step. */
+export const cloneItYourself = (name: string): string => `Clone ${name.trim() || 'it'} yourself, and add its folder instead.`;
 
 /** What makes a folder an envelope; a Root item may not replace it. */
 const ENVELOPE_OWNED: ReadonlySet<string> = new Set(['project.json', '.gitmodules', '.gitignore', '.git', 'repos', '.ai', 'sandbox', '.trash']);
@@ -479,6 +493,7 @@ export function planProblem(plan: EnvelopePlan): string | null {
         if (seen.has(r.name)) return `Duplicate repository name "${r.name}".`;
         seen.add(r.name);
         if (r.url.trim() === '') return `${r.name} has nowhere to be added from.`;
+        if (plan.staged && r.local && r.unread) return `${remoteUnread(r.unread)} ${cloneItYourself(r.name)}`;
         if (plan.staged && r.local) return `${r.name} has no remote to add it from. Genie removes the clone it made for this import once the workspace is built, so a repository in it can only come from its remote.`;
         if (r.fork && !(plan.forkInto && GITHUB_LOGIN.test(plan.forkInto))) return `Choose the GitHub account or organisation to fork ${r.fork.owner}/${r.fork.repo} into.`;
     }

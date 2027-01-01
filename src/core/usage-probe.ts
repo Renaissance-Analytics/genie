@@ -95,6 +95,9 @@ export class UsageProbes {
     readonly #soon = new Map<string, Promise<UsageProbeOutcome>>();
     readonly #waits = new Set<string>();
 
+    /** When the last read that worked was asked for. */
+    readonly #readAt = new Map<string, number>();
+
     constructor(ports: UsageProbePorts) { this.#p = ports; }
 
     request(account: AccountRecord, options: UsageProbeAsk = {}): Promise<UsageProbeOutcome> {
@@ -166,7 +169,7 @@ export class UsageProbes {
     }
 
     async #read(account: AccountRecord, manual: boolean): Promise<UsageProbeOutcome> {
-        let sent = false;
+        let sent = false, askedAt = 0;
         const since = this.#p.begins?.() ?? 0;
         const failed = async (code: string, reason: string): Promise<void> => {
             if (signedOutBy(code) === 'refused' && await this.#onceMore(account)) return;
@@ -185,6 +188,7 @@ export class UsageProbes {
                 if (refused !== null) return { refused };
                 reading?.signal.throwIfAborted();
                 sent = true;
+                askedAt = this.#p.now();
                 return { room: await this.#p.read(account, reading) };
             };
             const turn = () => (this.#p.turn ? this.#p.turn(account, once, !manual) : once());
@@ -200,6 +204,7 @@ export class UsageProbes {
             this.#stopWaiting(account.id);
             this.#failed.delete(account.id);
             this.#p.offer(account, room);
+            this.#readAt.set(account.id, askedAt);
             return 'read';
         } catch (error) {
             if (error instanceof GaveWay) { this.#stopWaiting(account.id); return 'skipped'; }
@@ -252,6 +257,9 @@ export class UsageProbes {
         this.#failed.delete(accountId); this.#askedAt.delete(accountId);
     }
 
+    /** When the account's last read that worked was ASKED for (Tynn #1643): what it says is not older than that. `null`: none since Genie started. */
+    readAt(accountId: string): number | null { return this.#readAt.get(accountId) ?? null; }
+
     /** A forgotten account leaves (Tynn #484). */
-    forget(accountId: string): void { this.#stopWaiting(accountId); this.#askedAt.delete(accountId); this.#failed.delete(accountId); }
+    forget(accountId: string): void { this.#readAt.delete(accountId); this.#stopWaiting(accountId); this.#askedAt.delete(accountId); this.#failed.delete(accountId); }
 }

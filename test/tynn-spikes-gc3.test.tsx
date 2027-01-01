@@ -74,7 +74,7 @@ const spike = (n: number, title: string, state: string, label: string, over: Rec
 const OPEN = {
     spike_group: {
         id: 'g7', number: 7, question: 'Which sync engine keeps up with 10k files?', success_boundary: 'Under 2 s for a full rescan of 10k files',
-        baseline: 'Today: 9 s', representative_data: null, timebox_ends_at: '2026-12-20T00:00:00+00:00', overdue: false, state: 'open', revision: 4,
+        baseline: 'Today: 9 s', representative_data: null, timebox_ends_at: new Date(2026, 11, 20, 23, 59).toISOString(), overdue: false, state: 'open', revision: 4,
         repository: { id: 'r1', name: 'sample-app' }, created_at: '2026-12-08T00:00:00+00:00',
         spikes: [
             spike(61, 'Watcher on inotify', 'awaiting_review', 'Awaiting review', { results: [{ id: 'e1', note: 'Rescan 1.4 s on 10k files', url: 'https://ci.example.test/runs/61', at: '2026-12-14T00:00:00+00:00' }] }),
@@ -290,7 +290,7 @@ describe('the Spikes panel', () => {
         expect(g.querySelector('[data-spike-question]')?.textContent).toContain('Which sync engine');
         expect(g.querySelector('[data-spike-boundary]')?.textContent).toContain('Under 2 s');
         expect(g.querySelector('[data-spike-baseline]')?.textContent).toContain('Today: 9 s');
-        expect(g.querySelector('[data-spike-timebox]')?.textContent).toContain(new Date('2026-12-20T00:00:00Z').toLocaleDateString(undefined, { month: 'short', day: 'numeric' }));
+        expect(g.querySelector('[data-spike-timebox]')?.textContent).toMatch(/\bDec 20\b/);
         const spikes = [...g.querySelectorAll('[data-spike]')];
         expect(spikes.map((s) => [s.getAttribute('data-spike'), s.getAttribute('data-spike-state')])).toEqual([['61', 'awaiting_review'], ['62', 'awaiting_review']]);
         expect(spikes[0]!.querySelector('[data-spike-result]')?.textContent).toContain('Rescan 1.4 s on 10k files');

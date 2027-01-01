@@ -19,6 +19,7 @@ import { KeptPlace, KeptTabs } from '../src/renderer/kept-tabs.js';
 import { complianceBridge } from './support/compliance-bridge.js';
 import { GAP, TWO } from './support/review-flows.js';
 import { findings, reviews, TODAY, type Reviews, type ReviewsOver } from './support/reviews.js';
+import { reads } from './helpers/painted-contrast.js';
 
 /*
  * TYNN #520, ON THE PAGE: run a review, watch it, stop it, read what it found and what changed, and the guides one click down.
@@ -200,6 +201,8 @@ describe('four tabs, and the first is this workspace', () => {
         g.reply('wren', one);
         await until('the warning', () => at('[data-compliance-waiting]') !== null);
         await until('the run says so', () => at(`${card()} [data-review-ended="waits"]`) !== null);
+        // Its words are read without effort on the card, in both themes (WCAG 1.4.3).
+        for (const theme of ['light', 'dark'] as const) expect(reads(at(`${card()} [data-review-ended="waits"]`)!, theme, 'var(--surface)', []), theme).toBeGreaterThanOrEqual(4.5);
         await click('[data-waiting-option="write"]');
         await until('the report is there', () => at(`${card()} [data-action="open-report"]`) !== null);
         expect(at('[data-compliance-waiting]')).toBeNull();
@@ -347,7 +350,7 @@ describe('a review, from Run to its report', () => {
     });
 
     it.each([
-        [{ found: 1, asked: 26, waits: true as const }, 'The repo shows the answer to one question. Not saved yet: that waits for a person. Genie asks you the other 26.', 'text-[var(--warning)]'],
+        [{ found: 1, asked: 26, waits: true as const }, 'The repo shows the answer to one question. Not saved yet: that waits for a person. Genie asks you the other 26.', 'text-[var(--warning-text)]'],
         [{ found: 3, asked: 1, not_saved: 'A person chose not to save that.' }, 'The repo showed the answers to 3 questions. A person chose not to save that. Genie asks you the other one.', 'text-[var(--fg-2)]'],
     ] as const)('a review whose answers are not saved never says that the repo answered: %j', async (how, words, colour) => {
         const g = await genie();

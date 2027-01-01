@@ -56,8 +56,8 @@ export type IssueWatchSound = IssueWatchSoundKind;
 /** What the service says: the state changed (whole), or a sound to play now (never kept for later). */
 export type IssueWatchHostEvent =
     | { readonly kind: 'dump'; readonly dump: IssueWatchDump }
-    /** `alerts`: a `ghsecurity` sound's NEW security alerts (Tynn #1118): its notice and what its chip shows. */
-    | { readonly kind: 'sound'; readonly sound: IssueWatchSound; readonly alerts?: readonly SecurityAlert[] };
+    /** `alerts`: a `ghsecurity` sound's NEW security alerts (Tynn #1118): its notice and what its chip shows. `workspaceId`: the workspace here of the project it is about (Tynn #1693). */
+    | { readonly kind: 'sound'; readonly sound: IssueWatchSound; readonly alerts?: readonly SecurityAlert[]; readonly workspaceId?: string };
 
 /** Where the security alerts are kept (main/security-alerts-host.ts), told what is heard and who was handed it (Tynn #1195). */
 export interface IssueWatchSecurity {
@@ -176,7 +176,8 @@ export class IssueWatchService {
         // The person's GitHub sound rows (core/alerts.ts): one per kind per batch, for a window open NOW to play.
         // A security sound carries the alerts it is for (Tynn #1118), so they are a notice to act on, not only a sound.
         const alerts = issueWatchSecurityAlerts(events).map((item) => securityAlertOf(item, this.#now()));
-        for (const sound of issueWatchSoundKinds(events)) this.#emit(sound === 'ghsecurity' && alerts.length > 0 ? { kind: 'sound', sound, alerts } : { kind: 'sound', sound });
+        const workspaceId = this.#ports.delivery.workspaceFor(projectId)?.id, where = workspaceId === undefined ? {} : { workspaceId };
+        for (const sound of issueWatchSoundKinds(events)) this.#emit({ kind: 'sound', sound, ...(sound === 'ghsecurity' && alerts.length > 0 ? { alerts } : {}), ...where });
     }
 
     /** The delivery queue the host's push reads (host-mail-wake.ts). */

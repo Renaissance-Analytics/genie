@@ -17,12 +17,12 @@ import { skewSentence } from './host-version.js';
 export type RelayStep = 'tynn' | 'relay' | 'host';
 export type RelayConnect =
     /** `asking` (Tynn #731): at `host`, the machine's person is being asked to let this guest in. */
-    | { readonly kind: 'working'; readonly step: RelayStep; readonly asking?: true }
+    | { readonly kind: 'working'; readonly step: RelayStep; readonly asking?: true; /** Nobody who could answer is connected to it now (a cloud workstation). */ readonly nobodyThere?: true }
     /**
      * `skew` (Tynn #651): the host runs a Genie older than this client needs: its build (`null`: it did not say) and this
      * client's, to update it to. Said in place of the reason, which is the host's protocol words.
      */
-    | { readonly kind: 'failed'; readonly step: RelayStep; readonly reason: string; readonly offline?: boolean; /** The way in is gone for good (a share link cancelled or ended): trying again cannot help. */ readonly over?: boolean; readonly skew?: { readonly host: string | null; readonly client: string | null } }
+    | { readonly kind: 'failed'; readonly step: RelayStep; readonly reason: string; readonly offline?: boolean; /** The way in is gone for good (a share link cancelled or ended): trying again cannot help. */ readonly over?: boolean; /** What is missing is the sign-in of the Genie on THIS computer: set where that is known, never read from `reason` (Tynn #1654). */ readonly signIn?: true; readonly skew?: { readonly host: string | null; readonly client: string | null } }
     /** The host went away after it was up (an upgrade's restart, a quit): the window dials again by itself (Tynn #651). */
     | { readonly kind: 'reconnecting' }
     /** Tynn took the access back, and is asked once for a new one (Tynn #1587). */
@@ -41,12 +41,16 @@ const ORDER: readonly RelayStep[] = ['tynn', 'relay', 'host'];
 
 /** The machine's refusal of somebody it does not let in any more, in words for that person; `null` for any other reason. */
 export function notLetIn(reason: string): string | null {
-    // As relay-grant.ts `principalOf` says it, on this Genie and on older ones.
+    // As a machine with an older Genie says it.
     if (/^this workstation admits a guest only through a share link/.test(reason)) return 'This machine does not let you in any more. Ask its owner for a share link.';
     return /^this workstation accepts only its owner/.test(reason) ? 'This machine lets you in only from your own machines in Tynn, and this is not one of them.' : null;
 }
 
-/** What the person reads when Tynn ended their connection: the device it was made on was removed there, or any other clear no (Tynn #1587). */
+/**
+ * What the person reads when Tynn ended their connection: the device it was made on was removed there, or any other clear no (Tynn #1587).
+ * The other machine sends DEVICE_REMOVED as it stands here, and `connectEnded` knows it by the whole sentence (Tynn #1654). With other
+ * words, a Genie of before the change still says why at either end, but its page has no Sign in button any more: only Retry.
+ */
 export const DEVICE_REMOVED = 'This device was removed in Tynn, so the connection ended. Sign in again to use it.';
 export const NOT_ALLOWED = 'Tynn no longer allows this connection.';
 
@@ -54,6 +58,12 @@ export const NOT_ALLOWED = 'Tynn no longer allows this connection.';
 export const overForGood = (reason: string): boolean => reason === NOT_ALLOWED || notLetIn(reason) !== null || /^This device was removed\b/.test(reason)
     // The Genie here has to be updated first (main/relay-e2e.ts, main/relay-host.ts).
     || /^The Genie on the machine you are connecting from is too old\b|^this grant is not bound to a key\b/.test(reason);
+
+/** Whether the page offers the sign-in of the Genie on this computer (Tynn #1654). A reason may ask for one on the other machine. */
+export const asksSignIn = (state: RelayConnect): boolean => state.kind === 'failed' && state.signIn === true && state.skew === undefined && state.offline !== true;
+
+/** A connection the machine or the relay ended for `reason`. The device that was removed is this one: that whole sentence, and no other, is about the sign-in here. */
+export const connectEnded = (reason: string): RelayConnect => ({ kind: 'failed', step: 'host', reason, ...(reason === DEVICE_REMOVED ? { signIn: true as const } : {}) });
 
 /** Why a session ended that Tynn did not confirm in time, as the machine says it (main/relay-host.ts). */
 export const TYNN_SILENT = 'Tynn did not answer for 2 minutes whether this access still holds, so the connection was ended. Connect again once Tynn answers.';
@@ -69,7 +79,7 @@ export const noAnswer = (o: { readonly reason: string; readonly unanswered?: boo
     o.unanswered === true || o.reason === GRANT_UNANSWERED || o.reason === TYNN_SILENT || o.reason.startsWith('Tynn could not be reached');
 
 /** What ended the connection to `who`, in words; the machine's own reason where there are no better ones. */
-function endedSentence(who: string, reason: string): string {
+export function endedSentence(who: string, reason: string): string {
     if (reason === TYNN_SILENT) return `Tynn did not answer for 2 minutes, so the connection to ${who} ended.`;
     if (reason === GRANT_UNANSWERED) return `Tynn did not say whether you may still use ${who}, so the connection ended.`;
     if (reason === 'grant expired') return `Your access to ${who} ran out before it was renewed, so the connection ended.`;
@@ -113,9 +123,9 @@ export function offlineSentence(name: string | null): string {
 }
 
 /** The connect view while the host's person is asked to let this guest in (Tynn #731): only at the host step. */
-export function withAsking(connect: RelayConnect, pairing: { readonly guest?: true } | null | undefined): RelayConnect {
+export function withAsking(connect: RelayConnect, pairing: { readonly guest?: true; readonly nobodyThere?: true } | null | undefined): RelayConnect {
     if (connect.kind !== 'working' || connect.step !== 'host' || pairing?.guest !== true) return connect;
-    return { ...connect, asking: true };
+    return { ...connect, asking: true, ...(pairing.nobodyThere === true ? { nobodyThere: true as const } : {}) };
 }
 
 export function relayConnectView(name: string | null, state: RelayConnect): RelayConnectView {
@@ -145,6 +155,6 @@ export function relayConnectView(name: string | null, state: RelayConnect): Rela
             status: i < at ? 'done' : i > at ? 'waiting' : state.kind === 'failed' ? 'failed' : 'working',
         })),
         problem: state.kind !== 'failed' ? null : state.skew ? skewSentence(name, state.skew) : state.offline ? offlineSentence(name) : notLetIn(state.reason) ?? state.reason,
-        notice: state.kind === 'working' && state.asking === true ? `Waiting for ${who} to let you in…` : null,
+        notice: state.kind === 'working' && state.asking === true ? (state.nobodyThere === true ? `No owner of ${who} is connected now. Waiting for one to let you in…` : `Waiting for ${who} to let you in…`) : null,
     };
 }
