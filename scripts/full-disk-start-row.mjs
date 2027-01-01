@@ -86,7 +86,7 @@ function fillDisk() {
 const makeRoom = () => { rmSync(FILL, { recursive: true, force: true }); };
 const hostPid = () => { const p = readJson(join(RUNTIME, 'host.json'))?.pid; return Number.isInteger(p) && alive(p) ? p : null; };
 
-const PORT = await freePort(Number(process.env.CDP_PORT ?? 9441), 'debugger', '0.2');
+const PORT = await freePort(Number(process.env.CDP_PORT ?? 9450), 'debugger', '0.2');
 /** Genie's own window while no host runs: the hosts window. */
 async function hostsWindow(label) {
     const log = openSync(join(OUT, `hosts-${label}.log`), 'a');
@@ -111,12 +111,18 @@ async function picture(cdp, name) {
     const shot = await cdp.send('Page.captureScreenshot', { format: 'png' });
     if (shot.result?.data) { writeFileSync(join(OUT, `${name}-${OS}.png`), Buffer.from(shot.result.data, 'base64')); console.log(`SCREENSHOT ${name}-${OS}.png`); }
 }
+/** Its log is on the full disk, so what genie-host says there is lost: started once more by hand, as the launcher does, with its words kept here. */
+function saidByHand() {
+    const at = join(CODE_ROOT, 'host', BUILD), r = spawnSync(join(at, WIN ? 'genie-host.exe' : 'genie-host'), [join(at, 'app', 'dist', 'main', 'host.js')], { cwd: at, encoding: 'utf8', timeout: 60_000, windowsHide: true,
+        env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', GENIE_HOST_BUILD: BUILD, GENIE_LAUNCHER_EXE: LAUNCHER_TREE, GENIE_RESOURCES: join(at, 'resources') } });
+    console.log(`  genie-host by hand ended with ${r.status ?? r.signal ?? r.error}:\n${`${r.stdout}${r.stderr}`.trim().split('\n').slice(-25).map((l) => `    | ${l.slice(0, 300)}`).join('\n')}`);
+}
 /** Start pressed in the hosts window with the disk full: what it says. */
 async function refusedStart(id, cdp, name) {
     check(await pressStart(cdp), `${id}a. the hosts window offers Start`);
     await sleep(500);
     const said = await until(async () => { const r = await row(cdp); return r?.kind === 'failed' && !r.text.includes('Starting') ? r : null; }, 120_000) ?? await row(cdp);
-    check(said?.text.includes(`The disk ${NAMED} is full.`) === true, `${id}b. its row says which disk is full`, JSON.stringify(said));
+    if (!check(said?.text.includes(`The disk ${NAMED} is full.`) === true, `${id}b. its row says which disk is full`, JSON.stringify(said))) saidByHand();
     check(said?.notice?.includes(`The disk ${NAMED} is full, so Genie could not start.`) === true && said.notice.includes('it comes up as usual, with the agents that ran') && !/E[A-Z]{4,}|exit|log/.test(said.notice), `${id}c. in full: the disk, what helps, and that Genie then comes up as usual; no code`, said?.notice ?? 'nothing');
     check(said?.action === 'start' && said.wide <= 0, `${id}d. Start is still there, and nothing runs out of the window`, JSON.stringify(said));
     check(hostPid() === null, `${id}e. no host runs`);

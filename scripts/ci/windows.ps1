@@ -716,7 +716,7 @@ function Row-logon { Need-Tracks; Need-TestMachine; Run 'vm-logon-launcher' { po
 function Row-full-disk-start {
     Need-Build; Need-Tracks; Need-TestMachine
     if (-not (Test-Path -LiteralPath 'S:/')) { Block 'there is no small disk S: on this machine' }
-    $env:SMALL_DISK = 'S:/'; $env:LAUNCHER_ROW_OUT = (Join-Path $Out 'full-disk-start'); $env:CDP_PORT = '9441'
+    $env:SMALL_DISK = 'S:/'; $env:LAUNCHER_ROW_OUT = (Join-Path $Out 'full-disk-start'); $env:CDP_PORT = '9450'
     try { Run 'full-disk-start' { node scripts/full-disk-start-row.mjs } }
     finally { foreach ($k in 'SMALL_DISK', 'LAUNCHER_ROW_OUT', 'CDP_PORT') { [Environment]::SetEnvironmentVariable($k, $null, 'Process') } }
 }

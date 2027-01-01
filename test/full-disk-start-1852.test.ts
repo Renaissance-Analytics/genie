@@ -107,6 +107,12 @@ describe('a crash is still a crash', () => {
         // As `next` found it: a start of this build that was killed.
         expect(boot(dir, T0 + 180_000, 4).active()).toBe(true);
     });
+    it('killed while it started, and then no room: the build before it still finds its own clean end', () => {
+        const dir = ran(true);
+        boot(dir, T0 + 60_000, 2);
+        noRoomAt(dir, T0 + 90_000, 3);
+        expect(boot(dir, T0 + 120_000, 4, { build: BEFORE }).active()).toBe(false);
+    });
     it('another build, started after one that found no room, reads the clean end as it always did', () => {
         const dir = ran(true);
         noRoomAt(dir, T0 + 60_000, 2);

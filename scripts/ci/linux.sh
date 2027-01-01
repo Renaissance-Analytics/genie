@@ -1022,7 +1022,7 @@ row_full-disk-start() {
     if command -v mkfs.btrfs >/dev/null 2>&1; then kind=btrfs; mkfs.btrfs -q "$img"; else mkfs.ext4 -qF "$img"; fi || { block "the small disk could not be made ($kind)"; return 1; }
     sudo mkdir -p "$at" && sudo mount -o loop "$img" "$at" && sudo chown "$(id -u):$(id -g)" "$at" || { block "the small disk could not be mounted ($kind)"; return 1; }
     echo "--- a small disk: $(df -h --output=source,fstype,size,target "$at" | tail -1)"
-    on_display timeout 960 env SMALL_DISK="$at" LAUNCHER_ROW_OUT="$OUT/full-disk-start" CDP_PORT=9441 node scripts/full-disk-start-row.mjs || code=$?
+    on_display timeout 960 env SMALL_DISK="$at" LAUNCHER_ROW_OUT="$OUT/full-disk-start" CDP_PORT=9450 node scripts/full-disk-start-row.mjs || code=$?
     for _ in 1 2 3 4 5; do sudo umount "$at" && break; sleep 2; done
     rm -f "$img"
     return "$code"

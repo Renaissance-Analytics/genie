@@ -88,7 +88,6 @@ export class SafeMode {
         // REMOVED AT BOOT: from here on, only this run's own clean end can write it again. genie-host removes it once it SERVES
         // (`untilServed`, its build; Tynn #1153): until then it is signed, so that a launcher that ends this host and starts
         // the build before it finds that build's clean end still there.
-        for (const name of [CLEAN_EXIT_FILE, SAFE_MODE_FILE]) rmSync(asideOf(runtimeDir, name), { force: true });
         mode.#starting = options.untilServed !== undefined;
         if (cleanExit !== null && options.untilServed !== undefined) {
             mode.#holdsMarker = true;
