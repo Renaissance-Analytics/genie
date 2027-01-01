@@ -1,17 +1,16 @@
 import { randomUUID } from 'node:crypto';
-import { TYNN_ROLE_RESTRICTED, effectiveRoleOf, type TynnRole } from '../core/tynn-role.js';
 import type { TynnWorkstationState } from '../renderer/features.js';
 import type { RelayHostHandle, RelayHostStatus } from './tynn-network.js';
 import { TynnUnreached } from './tynn-unreached.js';
 import type { LegacyIdentity } from './workstation-identity.js';
-import type { readWorkstationRole } from './workstation-role-reader.js';
+import type { OwnWorkstation, readOwnWorkstation } from './own-workstation-reader.js';
 import type { WorkstationPort } from './workstation-service.js';
 
-type TynnRequest = Parameters<typeof readWorkstationRole>[0];
+type TynnRequest = Parameters<typeof readOwnWorkstation>[0];
 
 /**
  * THIS MACHINE ON THE TYNN RELAY, AS A HOST (Tynn #410, host split P5d.3; the host side of `genie.relay-host`). Its
- * registration with Tynn, the role Tynn gives it, and the relay link run in genie-host, so a client reaches this machine with
+ * registration with Tynn and the relay link run in genie-host, so a client reaches this machine with
  * every window closed. A window reads them through its replica and hands over Genie 1's record, which only it can open.
  */
 export interface RelayHostServicePorts {
@@ -22,8 +21,8 @@ export interface RelayHostServicePorts {
     readonly managed?: boolean;
     /** The `remote_access` setting. */
     readonly enabled: () => boolean;
-    /** Tynn's role for this sign-in. `unbound`: Tynn answered, and this sign-in is not bound to a workstation (its own null). */
-    readonly readRole: (request: TynnRequest) => Promise<TynnRole | null | { readonly role: TynnRole | null; readonly unbound?: boolean; /** Whether this is a cloud machine; absent = Tynn did not say. */ readonly cloud?: boolean | undefined; /** Tynn's answer says the machine of this sign-in is removed; its id when it names one. */ readonly removed?: { readonly workstationId: string | null } | undefined }>;
+    /** What Tynn says of this sign-in's workstation (own-workstation-reader.ts). */
+    readonly readOwn: (request: TynnRequest) => Promise<OwnWorkstation>;
     /** Settles once this machine can let people in (Tynn #1732): Tynn may answer before, and the link waits for it. Absent = it can. */
     readonly ready?: Promise<void>;
     /** Start the link on this identity (`startRelayHost`, wired in genie-host). */
@@ -31,20 +30,15 @@ export interface RelayHostServicePorts {
     readonly onChange: () => void;
     /** Tynn's word on whether this is a cloud machine is another than before (Tynn #1323). Not in the view, so no window is told by it. */
     readonly onCloud?: (cloud: boolean) => void;
-    /** A timer, for reading the role again when Tynn did not answer. Absent = only the callers' own reads. */
+    /** A timer, for asking Tynn again when Tynn did not answer. Absent = only the callers' own reads. */
     readonly schedule?: (ms: number, fn: () => void) => () => void;
 }
 
-/** How long before the role is read again after no answer: 5 s, 15 s, 1 min, then every 5 min until Tynn answers. */
-const ROLE_RETRY_MS = [5_000, 15_000, 60_000, 300_000] as const;
+/** How long before Tynn is asked again after no answer: 5 s, 15 s, 1 min, then every 5 min until Tynn answers. */
+const RETRY_MS = [5_000, 15_000, 60_000, 300_000] as const;
 
 export interface RelayHostView {
     readonly workstation: TynnWorkstationState | null;
-    readonly role: TynnRole | null;
-    /** What Tynn answered, `null` = no answer yet: what a window shows, and what tells a host from "not known". */
-    readonly said?: TynnRole | null;
-    /** Why the role is not known, in words a person can act on, when genie-host knows; `null` = a read that got no answer. */
-    readonly unknownWhy?: string | null;
     readonly relay: RelayHostStatus;
     /**
      * WHICH VIEW THIS IS (Tynn #656): this genie-host's run, and how many changes it had told when the view was taken. A
@@ -59,15 +53,10 @@ export interface RelayHostView {
 export class RelayHostService {
     readonly #ports: RelayHostServicePorts;
     #workstation: TynnWorkstationState | null = null;
-    /** Restricted until Tynn's first answer (fail closed): what connecting out is gated on. */
-    #role: TynnRole | null = TYNN_ROLE_RESTRICTED;
-    /**
-     * What Tynn SAID, and nothing else: what a window shows (beta.61.1). A primary machine whose read had not answered, or had failed,
-     * was shown as restricted and lost its host picker; showing is not the boundary (Tynn refuses a restricted one, and connecting out
-     * still reads `#role`).
-     */
-    #said: TynnRole | null = null;
-    #unbound = false;
+    /** Tynn's last answer about this sign-in's workstation: it has one, it has none, or there was no answer. */
+    #own: 'bound' | 'unbound' | null = null;
+    /** How many people on this machine's list are not let in yet, and which machine that was read of (Tynn #1117). */
+    #notLetIn: { readonly workstationId: string; readonly count: number } | null = null;
     #cloud: boolean | null = null;
     #retries = 0;
     #registerRetries = 0;
@@ -93,7 +82,19 @@ export class RelayHostService {
         void ports.ready?.then(() => { this.#ready = true; return this.apply(); });
     }
 
-    status(): RelayHostView { return { workstation: this.#workstation, role: this.#role, said: this.#said, unknownWhy: this.unknownWhy(), relay: this.#relay, epoch: this.#epoch, rev: this.#rev }; }
+    status(): RelayHostView { return { workstation: this.#shown(), relay: this.#relay, epoch: this.#epoch, rev: this.#rev }; }
+
+    #shown(): TynnWorkstationState | null {
+        const w = this.#workstation, held = this.#notLetIn;
+        return w?.registered && held !== null && held.count > 0 && held.workstationId === w.workstationId ? { ...w, notLetIn: held.count } : w;
+    }
+
+    /** The list of who has access was read, of this machine. */
+    notLetIn(workstationId: string, count: number): void {
+        if (this.#notLetIn?.workstationId === workstationId && this.#notLetIn.count === count) return;
+        this.#notLetIn = { workstationId, count };
+        this.#changed();
+    }
 
     /** Every change is numbered before the windows are told, so the view they are sent is newer than any taken before it. */
     #changed(): void {
@@ -101,15 +102,8 @@ export class RelayHostService {
         this.#ports.onChange();
     }
 
-    /** Why connecting out cannot be decided, when it is not "Tynn did not answer" (beta.61.1): true words, with what to do. */
-    unknownWhy(): string | null {
-        if (this.#said !== null || this.#role === null) return null;
-        if (this.#workstation && !this.#workstation.registered) return `This machine is not registered with Tynn, so it did not connect: ${this.#workstation.reason}`;
-        if (this.#unbound) return 'Tynn says this sign-in is not attached to this workstation yet, so Genie did not connect. Genie is attaching it again; try again in a moment. If this stays, sign out of Tynn in Genie and sign in again.';
-        return null;
-    }
-    said(): TynnRole | null { return this.#said; }
-    role(): TynnRole | null { return this.#role; }
+    /** Whether Tynn answered when it was last asked about this sign-in: then it stands. */
+    answered(): boolean { return this.#own !== null; }
     /** Whether this is a cloud machine, by Tynn's last word on it (Tynn #1323); `null` = it never said. No answer and no sign-in change nothing: it is the same machine. */
     cloud(): boolean | null { return this.#cloud; }
 
@@ -129,7 +123,7 @@ export class RelayHostService {
         const now = account.status();
         if (!now.signedIn && !this.#ports.managed) {
             // Too old for Tynn (Tynn #1106) is said as that: signing in again would not help.
-            this.#workstation = { registered: false, reason: now.tooOld?.reason ?? 'sign in to Tynn to register this machine', role: null };
+            this.#workstation = { registered: false, reason: now.tooOld?.reason ?? 'sign in to Tynn to register this machine' };
         } else {
             // Kept until a registration WITH it succeeds (the security review of #2120): one that fails tries it again.
             const legacy = this.#legacy;
@@ -140,9 +134,9 @@ export class RelayHostService {
             // One that was removed is not (Tynn #1293): only a person adds it again.
             const removed = !result.ok && 'removed' in result && result.removed === true;
             if (removed) this.#registerRetries = 0; else if (!result.ok) this.#registerLater(); else { this.#registerRetries = 0; if (this.#legacy === legacy) this.#legacy = null; }
-            this.#workstation = result.ok ? { registered: true, host, workstationId: result.workstationId, role: this.#said } : { registered: false, reason: result.reason, ...(removed ? { removed: true as const } : {}), ...('unreached' in result && result.unreached ? { unreached: result.unreached } : {}), role: this.#said };
+            this.#workstation = result.ok ? { registered: true, host, workstationId: result.workstationId } : { registered: false, reason: result.reason, ...(removed ? { removed: true as const } : {}), ...('unreached' in result && result.unreached ? { unreached: result.unreached } : {}) };
         }
-        await this.readRole();
+        await this.readOwn();
         await this.apply();
         this.#changed();
     }
@@ -170,58 +164,42 @@ export class RelayHostService {
         await this.register();
     }
 
-    /** Tynn has just made this machine one that lets fewer in (Tynn #1293): known without asking, so no failed read keeps anybody in. */
-    nowRestricted(): void {
-        this.#role = TYNN_ROLE_RESTRICTED;
-        this.#said = TYNN_ROLE_RESTRICTED;
-        this.#unbound = false;
-        if (this.#workstation) this.#workstation = { ...this.#workstation, role: TYNN_ROLE_RESTRICTED };
-        this.#changed();
-    }
-
-    /** What Tynn says this machine is: Tynn's answer only; signed in, no answer is restricted. */
-    async readRole(): Promise<void> {
+    /** Ask Tynn what this sign-in's workstation is: whether it has one, whether it runs in the cloud, whether it was removed. */
+    async readOwn(): Promise<void> {
         const account = this.#ports.account();
         const signedIn = account?.status().signedIn === true;
-        // A read that fails is no answer: connecting out fails closed, and nothing is said in the window's name.
-        const answer = signedIn && account ? await this.#ports.readRole((path, init) => account.request(path, init)).catch(() => null) : null;
-        const role = answer !== null && typeof answer === 'object' ? answer.role : answer;
-        const unbound = answer !== null && typeof answer === 'object' && answer.unbound === true && role === null;
-        const cloud = answer !== null && typeof answer === 'object' ? answer.cloud : undefined;
-        if (cloud !== undefined && cloud !== this.#cloud) { this.#cloud = cloud; this.#ports.onCloud?.(cloud); }
-        const next = signedIn ? effectiveRoleOf({ signedIn: true, role }) : effectiveRoleOf({ signedIn: false });
-        // Signed in and unanswered: read again by itself, backing off, so a slow or failed first read is not the session's.
-        if (signedIn && role === null) this.#readRoleLater();
+        const answer = signedIn && account ? await this.#ports.readOwn((path, init) => account.request(path, init)).catch(() => null) : null;
+        const own = answer?.answered !== true ? null : answer.unbound ? 'unbound' : 'bound';
+        if (answer?.cloud !== undefined && answer.cloud !== this.#cloud) { this.#cloud = answer.cloud; this.#ports.onCloud?.(answer.cloud); }
+        // Signed in and unanswered: asked again by itself, backing off, so a slow or failed first read is not the session's.
+        if (signedIn && own !== 'bound') this.#readOwnLater();
         else { this.#retries = 0; this.#cancelRetry(); this.#cancelRetry = () => {}; this.#retryWaiting = false; }
-        const gone = answer !== null && typeof answer === 'object' ? answer.removed : undefined, here = this.#workstation?.registered ? this.#workstation.workstationId : null;
-        // Not waited for: a registration that is under way reads the role itself.
+        const gone = answer?.removed, here = this.#workstation?.registered ? this.#workstation.workstationId : null;
+        // Not waited for: a registration that is under way asks it itself.
         if (gone && here !== null && (gone.workstationId === null || gone.workstationId === here)) void this.removed(here).catch(() => {});
-        if (next === this.#role && role === this.#said && unbound === this.#unbound) return;
-        this.#role = next;
-        this.#said = role;
-        this.#unbound = unbound;
-        if (this.#workstation) this.#workstation = { ...this.#workstation, role };
+        if (own === this.#own) return;
+        this.#own = own;
         this.#changed();
     }
 
     #registerLater(): void {
         if (!this.#ports.schedule || this.#registerWaiting) return;
         this.#registerWaiting = true;
-        const wait = ROLE_RETRY_MS[Math.min(this.#registerRetries, ROLE_RETRY_MS.length - 1)]!;
+        const wait = RETRY_MS[Math.min(this.#registerRetries, RETRY_MS.length - 1)]!;
         this.#registerRetries += 1;
         this.#ports.schedule(wait, () => { this.#registerWaiting = false; void this.register().catch(() => {}); });
     }
 
-    #readRoleLater(): void {
+    #readOwnLater(): void {
         if (!this.#ports.schedule || this.#retryWaiting) return;
         this.#retryWaiting = true;
-        const wait = ROLE_RETRY_MS[Math.min(this.#retries, ROLE_RETRY_MS.length - 1)]!;
+        const wait = RETRY_MS[Math.min(this.#retries, RETRY_MS.length - 1)]!;
         this.#retries += 1;
-        // With a workstation on record, no role may mean this sign-in is not bound to it: register again (its proof attaches
-        // it), which reads the role again. With none, only the read.
+        // With a workstation on record, no answer may mean this sign-in is not bound to it: register again (its proof attaches
+        // it), which asks Tynn again. With none, only the question.
         this.#cancelRetry = this.#ports.schedule(wait, () => {
             this.#retryWaiting = false;
-            if (this.#workstation?.registered) void this.register().catch(() => {}); else void this.readRole();
+            if (this.#workstation?.registered) void this.register().catch(() => {}); else void this.readOwn();
         });
     }
 
@@ -244,8 +222,9 @@ export class RelayHostService {
         const identity = await this.#ports.workstation.identity(host).catch((error: unknown) => { why = ` (${error instanceof Error ? error.message : String(error)})`; return null; });
         if (this.#start !== start) return;
         if (!identity) {
-            this.#relay = { state: 'unavailable', reason: `Genie could not read this machine’s key${why}. It tries again by itself.` };
-            this.#cancelBegin = this.#ports.schedule?.(ROLE_RETRY_MS[Math.min(tries, ROLE_RETRY_MS.length - 1)]!, () => { if (this.#start === start) void this.#begin(host, start, tries + 1); }) ?? (() => {});
+            // None there at all: reading again finds one only after this machine was registered again, which a start of Genie does.
+            this.#relay = { state: 'unavailable', reason: why ? `Genie could not read this machine’s key${why}. It tries again by itself.` : 'Genie has no key for this machine any more. Restart Genie, and it registers this machine again.' };
+            this.#cancelBegin = this.#ports.schedule?.(RETRY_MS[Math.min(tries, RETRY_MS.length - 1)]!, () => { if (this.#start === start) void this.#begin(host, start, tries + 1); }) ?? (() => {});
             this.#changed();
             return;
         }
@@ -281,11 +260,10 @@ export class RelayHostService {
         switch (method) {
             case 'status': return this.status();
             case 'register': await this.register((args[0] ?? null) as LegacyIdentity | null); return this.status();
-            case 'readRole': await this.readRole(); return this.#role;
             case 'revalidate': await this.#handle?.revalidate(); return true;
             case 'start': await this.apply(); return this.status();
             case 'stop': this.stop(); return this.status();
-            case 'health': return { registered: this.#workstation?.registered === true, role: this.#role, relay: this.#relay.state };
+            case 'health': return { registered: this.#workstation?.registered === true, relay: this.#relay.state };
             default: throw new Error(`The relay host has no ${method}.`);
         }
     }

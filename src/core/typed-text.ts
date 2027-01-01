@@ -73,6 +73,6 @@ export const TYPED_TEXT: Readonly<Record<string, Readonly<Record<string, TypedTe
     'components/TynnSignInByHand.tsx': { 'code': 'secret' },
     'components/TynnSlicePanel.tsx': { 'Why it is rejected': 'kept', 'Title': 'kept', 'Description': 'kept', 'Acceptance criteria': 'kept', 'Task title': 'kept' },
     'components/TynnSpikesPanel.tsx': { 'data-spike-decision': 'kept', '`Spike #${s.number} metric`': 'kept', '`Spike #${s.number} value`': 'kept', '`Spike #${s.number} conditions`': 'kept', 'data-spike-follow-title': 'kept', 'data-spike-follow-description': 'kept', 'data-spike-no-follow-reason': 'kept' },
-    'components/WhoHasAccess.tsx': { 'Code from your authenticator app': 'secret', '`Type ${name} to remove it`': 'confirm' },
+    'components/WhoHasAccess.tsx': { '`Type ${name} to remove it`': 'confirm' },
     'components/Workspace.tsx': { 'name': 'open', 'path': 'open', 'input': 'open' },
 };

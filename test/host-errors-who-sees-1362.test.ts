@@ -77,7 +77,7 @@ describe('who is shown it', () => {
             everything: () => JSON.stringify(frames),
         };
     }
-    const away: PreAuth = { label: 'laptop', isOwner: true, workspaceId: null, readonly: false };
+    const away: PreAuth = { label: 'laptop', isOwner: true, station: 'ws_laptop', workspaceId: null, readonly: false };
     const here: PreAuth = { kind: 'local', label: 'this window', isOwner: true, workspaceId: null, readonly: false, window: 'main' };
     const say = async () => { push('snapshot', snapshot()); push(LOCAL_EVENTS.snapshot, snapshot()); await settle(); };
     const only = (items: readonly DeckItem[] | undefined) => (items ?? []).filter((i) => i.id.startsWith(HOST_ERROR_DECK_PREFIX));

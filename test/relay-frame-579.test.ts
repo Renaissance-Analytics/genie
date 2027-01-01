@@ -28,7 +28,7 @@ const thumbprint = (jwk: { crv: string; kty: string; x: string }) =>
 function signGrant(claims: Record<string, unknown>): string {
     const b64 = (v: unknown) => Buffer.from(JSON.stringify(v)).toString('base64url');
     const head = b64({ alg: 'EdDSA', typ: 'wsgrant+jwt', kid: 'tynn-1' });
-    const body = b64({ aud: WS_ID, exp: Math.floor(Date.now() / 1000) + 900, sub: 'guest_1', name: 'Sam', aud_role: 'pilot', src: 'share', share_origin: 'link', cap: 'control', scope: ['workspace:tynn'], ...claims });
+    const body = b64({ aud: WS_ID, exp: Math.floor(Date.now() / 1000) + 900, sub: 'guest_1', name: 'Sam', src: 'share', share_origin: 'link', cap: 'control', scope: ['workspace:tynn'], ...claims });
     return `${head}.${body}.${sign(null, Buffer.from(`${head}.${body}`), tynnKey.privateKey).toString('base64url')}`;
 }
 const verifyHost = (hello: Record<string, unknown>): string | null => {

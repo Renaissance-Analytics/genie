@@ -19,7 +19,7 @@ import { RemoteHost, type HostApi } from '../src/main/remote-host.js';
 const STATION = '01m88dzykbnbx4kwj2ptpje92z';
 const key = generateKeyPairSync('ed25519');
 const jwk = { ...(key.publicKey.export({ format: 'jwk' }) as { kty: string; crv: string; x: string }), kid: 't1' } as TynnJwk;
-const MAIL = { cap: 'mail', scope: ['mail'], behalf: 'owner', src: 'owner', src_ws: STATION, sites: {}, cnf: { jkt: 'thumb' }, aud_role: 'pilot' };
+const MAIL = { cap: 'mail', scope: ['mail'], behalf: 'owner', src: 'owner', src_ws: STATION, sites: {}, cnf: { jkt: 'thumb' } };
 
 function check(claims: Record<string, unknown>) {
     const b64 = (v: unknown) => Buffer.from(JSON.stringify(v)).toString('base64url');
@@ -53,7 +53,7 @@ describe('the mail grant, as this host reads it', () => {
     });
 
     it('is taken by a restricted workstation too', () => {
-        expect(principalOf(grant({ ...MAIL, aud_role: 'drone' }), 'u1')).toMatchObject({ ok: true, principal: { mail: true } });
+        expect(principalOf(grant({ ...MAIL }), 'u1')).toMatchObject({ ok: true, principal: { mail: true } });
     });
 
     it.each([
