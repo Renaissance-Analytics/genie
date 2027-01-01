@@ -50,7 +50,7 @@ export function useReadDown(card: RefObject<HTMLElement | null>, up: boolean): C
         if (!column) { setThrough(true); return undefined; }
         let seen = 0, byHand = false, pointed = -Infinity, put: number | null = null, lines: number | null = null;
         /** `from`: how far the card's top stood under the upper edge. The column hangs at the page's foot, so its edge moves as the window does. */
-        let last: { readonly from: number; readonly high: number; readonly room: number } | null = null;
+        let last: { readonly from: number; readonly high: number; readonly room: number; readonly fits: boolean } | null = null;
         /** What the mouse or a finger is down on, and where: a field that is left by that press may say something above it, and it stays under them. */
         let down: { readonly el: Element; readonly top: number } | null = null;
         const answers = (): HTMLElement | null => box.querySelector<HTMLElement>(FOOT);
@@ -80,10 +80,11 @@ export function useReadDown(card: RefObject<HTMLElement | null>, up: boolean): C
                 lines ??= Math.max(0, Math.min(column.scrollHeight - now.at.height - now.over, LINES_SEEN * LINE, now.c.bottom - now.edge - now.high - Math.max(now.high + now.reads + now.urgent > room ? 0 : now.reads, TEXT_BESIDE_LINES)));
                 const moved = down?.el.isConnected && box.contains(down.el) ? down.el.getBoundingClientRect().top - down.top : null;
                 // Drawn higher, or in a lower column: what the person reads stays where it is, at its top until they moved it.
-                const to = byHand ? now.edge + Math.min(last?.from ?? 0, 0) : now.edge + lines;
+                // One that fitted before is shown from its top.
+                const to = byHand ? now.edge + (last === null ? 0 : last.fits ? Math.min(last.from, 0) : last.from) : now.edge + lines;
                 if (moved !== null) { if (Math.abs(moved) > 0.5) { column.scrollTop += moved; put = column.scrollTop; now = read(); } } else if (byHand ? Math.abs(now.at.top - to) > 0.5 : now.at.top < to) { column.scrollTop += now.at.top - to; put = column.scrollTop; now = read(); }
             }
-            last = { from: now.at.top - now.edge, high: now.at.height, room: now.c.height };
+            last = { from: now.at.top - now.edge, high: now.at.height, room: now.c.height, fits: now.at.height <= now.c.bottom - now.edge };
             box.toggleAttribute('data-more-below', !flows && now.footTop + now.high < now.at.bottom - 2);
             // It fits: all of it is there to be seen.
             if (now.at.height <= now.c.bottom - now.edge) { seen = Math.max(seen, now.at.height); setThrough(true); return; }
