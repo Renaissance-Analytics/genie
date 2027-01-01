@@ -165,7 +165,7 @@ describe('deleting a proposed Slice (delete-proposed)', () => {
         expect(del.getAttribute('aria-label')).toBe('Delete this proposed Slice');
         click(del);
         expect(onAction).not.toHaveBeenCalled();
-        expect($('[data-tynn-delete-confirm]')?.textContent).toMatch(/cannot be undone/i);
+        expect($('[data-tynn-delete-confirm]')?.textContent).toMatch(/can be restored/i);
         click($('[data-tynn-delete-confirm] [data-tynn-delete-yes]'));
         expect(onAction).toHaveBeenCalledWith({ action: 'slice.delete', ids: { sliceId: 's1' } });
     });
