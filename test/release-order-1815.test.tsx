@@ -135,7 +135,7 @@ describe('Proposed stays as the person had it', () => {
     const columns = () => [...document.querySelectorAll('[data-tynn-lanes] > [data-tynn-column]')].map((c) => c.getAttribute('data-tynn-column'));
     const isOpen = () => columns().includes('proposed');
     const press = async (sel: string) => { act(() => $(sel)!.click()); await settle(); };
-    const start = async () => { window.localStorage.setItem('genie.tynn.board:ws1', JSON.stringify({ shipped: true })); act(() => root.render(<TynnBoardTab workspaceId="ws1" host={shop} />)); await settle(); };
+    const start = async (kept: object = {}) => { window.localStorage.setItem('genie.tynn.board:ws1', JSON.stringify({ shipped: true, ...kept })); act(() => root.render(<TynnBoardTab workspaceId="ws1" host={shop} />)); await settle(); };
     const pick = async (words: string) => {
         await enter();
         const option = [...document.querySelectorAll<HTMLElement>('[role="listbox"] [role="option"]')].find((o) => o.textContent === words)!;
@@ -170,6 +170,12 @@ describe('Proposed stays as the person had it', () => {
         await press('[data-tynn-repo-pick="repo1"]'); await press('[data-tynn-proposed-toggle]'); expect(isOpen()).toBe(true);
         await press('[data-tynn-repo-pick="repo2"]'); expect(isOpen()).toBe(false);
         await press('[data-tynn-repo-pick="repo1"]'); expect(isOpen()).toBe(true);
+    });
+
+    it('a board that is first seen with an old release chosen is not taken for one with nothing in its flow', async () => {
+        await start({ release: OLD.id });
+        expect([scopes.at(-1)?.release, document.querySelectorAll('[data-tynn-card]').length, isOpen()]).toEqual([OLD.id, 0, false]);
+        await pick('All releases'); expect(isOpen()).toBe(false);
     });
 
     it('a board that cannot be read for once does not undo it', () => {
