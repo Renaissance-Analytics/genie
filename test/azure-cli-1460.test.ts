@@ -28,7 +28,7 @@ const reasonOf = (r: unknown) => (r as { reason: string }).reason;
 
 /** A machine: its files by path, what is served to it, and what was started on it. */
 function machine(over: Partial<CloudProgramPorts> = {}, libc = 'glibc 2.39') {
-    const files = new Map<string, string>(), calls: string[] = [], fetched: string[] = [], written: string[] = [], served = new Map<string, Uint8Array | string>();
+    const files = new Map<string, string>(), calls: string[] = [], checks: string[] = [], fetched: string[] = [], written: string[] = [], served = new Map<string, Uint8Array | string>();
     const says = { azure: '', python: '3.14', answers: null as string | null };
     const under = (p: string) => [...files.keys()].filter((f) => f === clean(p) || f.startsWith(`${clean(p)}/`));
     const get = (url: string) => { fetched.push(url); return served.get(url) ?? null; };
@@ -41,7 +41,8 @@ function machine(over: Partial<CloudProgramPorts> = {}, libc = 'glibc 2.39') {
             rename: (a, b) => { for (const f of under(a)) { files.set(clean(b) + f.slice(clean(a).length), files.get(f)!); files.delete(f); } },
             removeTree: (p) => { for (const f of under(p)) files.delete(f); }, readText: (p) => files.get(clean(p)) ?? null,
         },
-        run: async (binary, args) => {
+        run: async (binary, args, options) => {
+            if (args.includes('version')) checks.push(clean(options?.env?.['AZURE_CONFIG_DIR'] ?? 'the person’s own'));
             const line = [clean(binary), ...args.map(clean)].join(' ');
             calls.push(line);
             if (binary === 'getconf') { if (libc === '') throw new Error('getconf: Unrecognized variable'); return { stdout: `${libc}\n`, exitCode: 0 }; }
@@ -79,9 +80,22 @@ function machine(over: Partial<CloudProgramPorts> = {}, libc = 'glibc 2.39') {
         served.set(`${PYTHONS}/latest/download/SHA256SUMS`, names.map((n) => `${sha(n)}  ${n}`).join('\n'));
         for (const n of names) served.set(`${PYTHONS}/download/${tag}/${n.replaceAll('+', '%2B')}`, Buffer.from(n));
     };
-    return { ports, programs: new CloudPrograms(ports), calls, fetched, written, served, files, says, under, release, pythons, downloads: () => fetched.filter((u) => /[.](zip|gz|msi)$/.test(u)).map((u) => u.split('/').at(-1)) };
+    return { ports, programs: new CloudPrograms(ports), calls, checks, fetched, written, served, files, says, under, release, pythons, downloads: () => fetched.filter((u) => /[.](zip|gz|msi)$/.test(u)).map((u) => u.split('/').at(-1)) };
 }
 const windows = { platform: 'win32' as const, root: 'C:/g/cloud' };
+
+describe('asking it for its version (Tynn #888)', () => {
+    it.each([['Windows', windows, 'C:/g/cloud'], ['Linux', {}, '/g/cloud']])('%s: has a folder of its own in Genie’s, so the person’s settings of the same program are left alone', async (_name, over, root) => {
+        const m = machine(over); m.release('2.94.1'); m.pythons(['3.14.11']);
+        await m.programs.install('azure-cli', true);
+        await m.programs.status('azure-cli');
+        await m.programs.update('azure-cli');
+        expect(m.checks.length).toBeGreaterThanOrEqual(3);
+        expect([...new Set(m.checks)]).toEqual([`${root}/.check-azure-cli`]);
+        m.programs.sweep();
+        expect(m.programs.own('az')).not.toBeNull();
+    });
+});
 
 describe('on Windows (Tynn #1460)', () => {
     it('it is Microsoft’s ZIP, checked and unpacked for this person: no installer, no administrator, no batch file', async () => {

@@ -336,7 +336,7 @@ export function QuestionForm({ item, answering, onSubmit, onCancel, cancelLabel 
                             value={notes[i] ?? ''}
                             onChange={(e) => write(i, e.currentTarget.value)}
                             onPaste={(e) => onPaste(i, e)}
-                            placeholder="Add a note (optional if you picked an option)"
+                            placeholder="Add a note (optional if you picked an option or added an image)"
                             className="rounded-md border border-[var(--border-1)] bg-transparent px-2 py-1 font-sans text-[13px]"
                         />
                         {images.some((x) => x.question === i) ? (

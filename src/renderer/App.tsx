@@ -1723,7 +1723,8 @@ function DesktopApp({ bridge }: AppProps) {
     // This machine is locked on Tynn, and the person is back, maybe from unlocking it (Tynn #1355).
     useAskLockOnFocus(mayAskLock(remote.state?.connected === true, features.remote), () => featureAct({ kind: 'remote.askLock' }));
     // Asked for from the menu, where there is no button to say it at.
-    useHostRequests(resolvedBridge, features.settings.values, () => { void featureAct({ kind: 'whatsNew.show' }).then((r) => { if (!r.ok) showAlert({ title: 'What’s new did not open', body: r.reason }); }); });
+    const showWhatsNew = (): void => { void featureAct({ kind: 'whatsNew.show' }).then((r) => { if (!r.ok) showAlert({ title: 'What’s new did not open', body: r.reason }); }); };
+    useHostRequests(resolvedBridge, features.settings.values, showWhatsNew);
     // The add-workspace remote choice's GitHub asks (Add workspace parity 10): sign in where Settings does it, GitHub's own
     // install chooser, one installation's page (to approve the permission creating a repository needs), or read the
     // installations again after installing.
@@ -2733,6 +2734,8 @@ function DesktopApp({ bridge }: AppProps) {
         { id: 'go-hosting', label: 'Open Hosting', run: () => navigate('genie://hosting') },
         { id: 'go-compliance', label: 'Open Compliance', run: () => navigate('genie://compliance') },
         { id: 'go-settings', label: 'Open Settings', run: () => navigate('genie://settings') },
+        // Not on a link that only looks: the host records what was seen, and the title bar has no button for it there either.
+        ...(look === null ? [{ id: 'whats-new', label: 'What’s new in Genie', run: showWhatsNew }] : []),
         // Another window of Genie's browser, on the machine this window shows (Tynn #1078).
         ...(resolvedBridge?.browserWindow ? [{ id: 'new-browser-window', label: 'New browser window', run: () => { void resolvedBridge.browserWindow?.open(undefined, undefined, true); } }] : []),
         ...(look === null ? [{ id: 'add-workspace', label: 'Add a workspace…', run: () => previewAdd() }] : []),
@@ -3183,7 +3186,8 @@ function DesktopApp({ bridge }: AppProps) {
         {features.whatsNew && look === null && windowScope.kind === 'workstation' ? (
             <WhatsNewWindow
                 whatsNew={features.whatsNew}
-                onClose={() => { void featureAct({ kind: 'whatsNew.close', version: features.whatsNew!.version }).then((r) => { if (!r.ok) showAlert({ title: 'What’s new was not recorded as seen', body: r.reason }); }); }}
+                clientBuild={resolvedBridge !== undefined && resolvedBridge === ownBridge ? ownBridge.clientBuild ?? null : null}
+                onClose={(seen) => { void featureAct({ kind: 'whatsNew.close', version: features.whatsNew!.version, ...(seen ? { seen } : {}) }).then((r) => { if (!r.ok) showAlert({ title: 'What’s new was not recorded as seen', body: r.reason }); }); }}
             />
         ) : null}
         {/* ADD A WORKSPACE (Genie 1's modal). Before the picker, so Browse opens on top of it. */}
