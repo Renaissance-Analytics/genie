@@ -520,6 +520,21 @@ describe('a card that is higher than its room', () => {
     });
 });
 
+/**
+ * THE ANSWERS STAND AT ONE PLACE, held at the column's edge or at the card's own end: then nothing of the card may be under them, no line of its
+ * edge either. What the browser makes of it is measured in the rows, to a hundredth of a pixel.
+ */
+describe('nothing of a card is under its answers', () => {
+    const classes = (el: Element) => el.className.split(' ');
+    it('its edge is drawn over it and takes no room', () => {
+        show([approval(1)]); later();
+        const box = q('[data-approval-toast]')!;
+        expect(classes(box).filter((c) => /^border/.test(c))).toEqual([]);
+        expect(classes(box)).toEqual(expect.arrayContaining(['relative', 'after:absolute', 'after:inset-0', 'after:border', 'after:pointer-events-none', 'p-3']));
+        expect(classes(q('[data-card-foot]')!)).toEqual(expect.arrayContaining(['-mb-3', 'pb-3']));
+    });
+});
+
 /** Never two scroll areas in each other (the reviewer, reading #1255): a card has none, whatever kind it is. */
 describe('no card scrolls in the column', () => {
     const LONG = Array.from({ length: 60 }, (_, i) => `line ${i + 1}`).join('\n');

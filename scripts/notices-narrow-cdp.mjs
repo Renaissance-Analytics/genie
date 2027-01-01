@@ -202,15 +202,17 @@ try {
             const free = (el) => { if (!el) return false; const b = el.getBoundingClientRect(), hit = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2); return Boolean(hit) && (hit === el || el.contains(hit)); };
             const options = [...card.querySelectorAll('[data-deck-question] [role="group"] button')];
             const submit = card.querySelector('[data-action="deck-submit"]');
-            return { submit: free(submit), can: !submit.disabled, missing: card.querySelector('[data-question-remaining]')?.innerText ?? null, missingSeen: free(card.querySelector('[data-question-remaining]')), at: Math.round(card.scrollTop), of: card.scrollHeight - card.clientHeight,
+            return { submit: free(submit), can: !submit.disabled, missing: card.querySelector('[data-question-remaining]')?.innerText ?? null, missingSeen: free(card.querySelector('[data-question-remaining]')), ...(() => { const column = card.closest('[data-toast-column]'); return { top: Math.round(c.top - column.getBoundingClientRect().top), toEnd: Math.round(c.bottom - column.getBoundingClientRect().bottom), inner: [...card.querySelectorAll('*')].filter((e) => e.scrollHeight > e.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(e).overflowY)).length }; })(), y: Math.round(submit.getBoundingClientRect().top * 100) / 100,
                 foot: { left: Math.round(foot.left - c.left), right: Math.round(c.right - foot.right), bottom: Math.round(c.bottom - foot.bottom) }, seen: options.map(free), middle: { x: c.left + c.width / 2, y: c.top + c.height / 2 } };
         }, Q);
         let now = await over(), f = await read();
-        check('form-at-its-start', now.cards.length === 1 && now.lines.length === 2 && now.share <= 0.51 && now.belowHeader && f.of > 0 && f.at === 0 && f.submit && !f.can && f.missingSeen && f.seen[0], 'nothing scrolled: Answer, and that two are still to answer, are in view', { ...now, form: f });
+        check('form-at-its-start', now.cards.length === 1 && now.lines.length === 2 && now.share <= 0.51 && now.belowHeader && f.toEnd > 0 && f.top >= 0 && f.inner === 0 && f.submit && !f.can && f.missingSeen && f.seen[0], 'nothing scrolled: Answer, and that two are still to answer, are in view', { ...now, form: f });
         await shot('15-a-form-1024x700');
         await press(`${Q} [data-deck-question="0"] [role="group"] button:nth-of-type(1)`);
+        const began = f.y;
         await wheel(f.middle, 60); f = await read();
-        check('form-at-its-end', f.at >= f.of - 2 && f.submit && !f.can && f.missingSeen, 'at its end: the same buttons, one still to answer', f);
+        check('form-at-its-end-its-buttons-are-where-they-were', f.y === began, 'scrolled to its end, Answer has not moved', { began, now: f.y });
+        check('form-at-its-end', f.toEnd === 0 && f.inner === 0 && f.submit && !f.can && f.missingSeen, 'at its end: the same buttons, one still to answer', f);
         await page.evaluate((sel) => { document.querySelector(sel).scrollIntoView({ block: 'nearest' }); return true; }, `${Q} [data-deck-question="1"] [role="group"] button:nth-of-type(3)`);
         await press(`${Q} [data-deck-question="1"] [role="group"] button:nth-of-type(3)`); await sleep(300);
         f = await read();

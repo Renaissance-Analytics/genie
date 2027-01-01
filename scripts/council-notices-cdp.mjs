@@ -333,7 +333,7 @@ const opened = (id) => ev((want) => {
     const card = [...document.querySelectorAll('[data-approval-toast]')].find((t) => t.getAttribute('data-approval-toast') === want), column = card.closest('[data-toast-column]');
     const free = (el) => { if (!el) return false; const b = el.getBoundingClientRect(), hit = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2); return b.height > 0 && Boolean(hit) && (hit === el || el.contains(hit)); };
     const scrolls = [column, ...column.querySelectorAll('*')].filter((e) => e.scrollHeight > e.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(e).overflowY)), answers = [...card.querySelectorAll('[data-approval-option]')];
-    return { high: Math.round(card.getBoundingClientRect().height), column: Math.round(column.getBoundingClientRect().height), at: Math.round(column.scrollTop), scrolls: scrolls.length, nested: scrolls.filter((e) => scrolls.some((o) => o !== e && o.contains(e))).length, title: free(card.querySelector('[data-approval-toast-agent]')), answers: answers.map(free), held: answers.map((b) => b.disabled), y: answers.map((b) => Math.round(b.getBoundingClientRect().top)), more: free(card.querySelector('[data-action="card-read-on"]')) };
+    return { high: Math.round(card.getBoundingClientRect().height), column: Math.round(column.getBoundingClientRect().height), at: Math.round(column.scrollTop), scrolls: scrolls.length, nested: scrolls.filter((e) => scrolls.some((o) => o !== e && o.contains(e))).length, title: free(card.querySelector('[data-approval-toast-agent]')), answers: answers.map(free), held: answers.map((b) => b.disabled), y: answers.map((b) => Math.round(b.getBoundingClientRect().top * 100) / 100), more: free(card.querySelector('[data-action="card-read-on"]')) };
 }, id);
 const pageWidth = () => ev(() => document.querySelector('[data-toast-region]')?.getBoundingClientRect().width ?? 0);
 const sized = async (width, height) => { await cdp.send('Emulation.setDeviceMetricsOverride', { width: Math.round(width), height, deviceScaleFactor: 1, mobile: false }); await sleep(700); };
@@ -417,10 +417,10 @@ async function cards() {
     check(one.title && one.answers.length > 0 && one.answers.every(Boolean), '2h-its-first-line-and-all-its-answers-are-in-view', JSON.stringify(one));
     check(one.held.every(Boolean) && one.more, '2h-its-answers-are-held-and-it-says-there-is-more-to-read', JSON.stringify(one));
     await shot('2-one-opened-in-the-list');
-    // Read down with "More to read": the answers stay where they are, and can be pressed at the end. The card's own lower border is the 1px.
+    // Read down with "More to read": the answers stay where they are, and can be pressed at the end.
     let read_ = one;
     for (let i = 0; i < 20 && read_.held.some(Boolean); i += 1) { await click(`[data-approval-toast="${last}"] [data-action="card-read-on"]`); await sleep(250); read_ = await opened(last); }
-    check(!read_.held.some(Boolean) && read_.answers.every(Boolean) && read_.y.length === one.y.length && read_.y.every((y, i) => Math.abs(y - one.y[i]) <= 1), '2h-read-to-its-end-they-are-pressed-where-they-were', JSON.stringify(read_));
+    check(!read_.held.some(Boolean) && read_.answers.every(Boolean) && JSON.stringify(read_.y) === JSON.stringify(one.y), '2h-read-to-its-end-they-are-pressed-where-they-were', JSON.stringify(read_));
     await shot('2-one-opened-in-the-list-read');
     await click(`[data-approval-toast="${last}"] [data-approval-show-all="less"]`); await sleep(400);
     const ran = await pressed(folded.id, folded.options.find((o) => o.tone === 'ok')?.id ?? '');

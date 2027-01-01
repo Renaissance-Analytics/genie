@@ -305,6 +305,11 @@ describe('a question with a form, in a card', () => {
         show([form], { formRefused: 'The disk is full.' });
         expect(foot()).not.toBeNull();
         expect(foot()!.className).toMatch(/(^| )sticky( |$)/);
+        // Its box is the card's whole width and ends with it: no edge of its own, and nothing of the card under the answers.
+        const box = q('[data-notice-toast="q_form"] [data-deck-question-max]')!;
+        expect(box.className).toMatch(/(^| )-mb-3( |$)/);
+        expect(box.className).not.toMatch(/(^| )(border|pb-[^ ]+|py-[^ ]+|rounded-lg)( |$)/);
+        expect(q('[data-notice-toast="q_form"]')!.className).not.toMatch(/(^| )border( |$)/);
         expect(foot()!.className).toMatch(/(^| )bottom-0( |$)/);
         // What scrolls under it is not seen through it.
         expect(foot()!.className).toContain('bg-[var(--bg-1)]');
