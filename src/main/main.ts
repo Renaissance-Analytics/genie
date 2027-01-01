@@ -339,9 +339,9 @@ function refreshAlerts(): void {
 }
 
 /** What waits on the host's clock, from genie-host's summary (core/tray-only.ts's rule). With no host, nothing outlives the window. */
-function onTheClockNow(): { armedFlows: number; scheduledTasks: number } {
-    if (agentEngineLink?.live !== true) return { armedFlows: 0, scheduledTasks: 0 };
-    return { armedFlows: hostSummaryNow.armedFlows.length, scheduledTasks: hostSummaryNow.scheduledTasks.length };
+function onTheClockNow(): { armedFlows: number; scheduledTasks: number; moves: readonly string[] } {
+    if (agentEngineLink?.live !== true) return { armedFlows: 0, scheduledTasks: 0, moves: [] };
+    return { armedFlows: hostSummaryNow.armedFlows.length, scheduledTasks: hostSummaryNow.scheduledTasks.length, moves: hostSummaryNow.moves };
 }
 
 /** The person closed the main window (its `close`, which a `destroy()` never emits): what may end the client. */
@@ -2329,7 +2329,7 @@ app.on('before-quit', (event) => {
             // QUIT KEEPS THE HOST (P1b): while genie-host runs them, the agents, terminals and kept processes can outlive this
             // window — the question then has two answers. After an upgrade's drain the host is gone: nothing is kept, as before.
             // The kept processes are counted from genie-host's summary (Tynn #1045, 2g-4d-C).
-            return quitPlan({ runningAgents: running, liveTerminals: hostSummaryNow.terminals.length, host: agentEngineLink?.live === true ? { keptProcesses: hostSummaryNow.processes.length, ...onTheClockNow(), moves: hostSummaryNow.moves } : null });
+            return quitPlan({ runningAgents: running, liveTerminals: hostSummaryNow.terminals.length, host: agentEngineLink?.live === true ? { keptProcesses: hostSummaryNow.processes.length, ...onTheClockNow() } : null });
         },
         ask: (plan) => quitAnswer(plan, dialog.showMessageBoxSync({ type: 'question', title: plan.title, message: plan.message, buttons: [...plan.buttons], defaultId: 0, cancelId: 0 })),
     });

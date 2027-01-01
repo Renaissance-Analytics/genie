@@ -331,7 +331,7 @@ export function cutMoveItem(cut: CutMove, name: string): DeckItem {
             : `${cut.refused === undefined ? '' : `${cut.refused} `}Genie stopped before every file was copied. ${name} runs from ${cut.source}, as before. An unfinished copy is at ${cut.target}${size}. Move again removes it and starts from the beginning. Genie removes it only when ${cut.source} has everything that is in it.`;
     return {
         id: `${CUT_MOVE_DECK_PREFIX}${cut.workspaceId}`, source: 'genie', notice: 'action', agentId: null, agentName: null, workspaceId: cut.workspaceId,
-        title: `Moving ${name} to another folder was cut off`, blocking: false, priority: 'normal', at: cut.at,
+        title: `Workspace move cut off: ${name}`, blocking: false, priority: 'normal', at: cut.at,
         answer: { kind: 'inline', options: cut.doing !== undefined ? [] : [{ id: 'again', label: 'Move again', tone: 'neutral' }, { id: 'remove', label: 'Remove the unfinished copy', tone: 'neutral' }, { id: 'leave', label: 'Leave it there', tone: 'neutral' }] },
         forwardedFrom: null,
         detail,

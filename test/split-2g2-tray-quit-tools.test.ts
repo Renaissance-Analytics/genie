@@ -38,7 +38,8 @@ describe('the host summary: what genie-host runs, as the tray and the quit read 
             terminals: [{ workspaceId: 'ws_a', pid: 101 }, { workspaceId: 'ws_b', pid: 202 }],
             armedFlows: ['nightly'],
             scheduledTasks: ['backup'],
-            // No supervisor or hosting list handed in: no processes, services or sites (Tynn #1045, 2g-4d-C).
+            // No supervisor or hosting list handed in: no processes, services or sites (Tynn #1045, 2g-4d-C); nor a move (Tynn #1778).
+            moves: [],
             processes: [],
             services: [],
             sites: [],

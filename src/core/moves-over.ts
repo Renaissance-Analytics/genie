@@ -6,19 +6,19 @@
  */
 export class MovesOver {
     readonly #names: () => readonly string[];
-    #waiting: { readonly go: () => void; readonly said: () => void } | null = null;
+    #waiting: { readonly go: (goesOn: boolean) => void; readonly said: () => void } | null = null;
     #closed = false;
     #forced = false;
 
     /** `names`: the workspaces being moved now. */
     constructor(names: () => readonly string[]) { this.#names = names; }
 
-    /** Resolves when none is being moved, or the person will not wait. No move begins from here until `release`. */
-    wait(said: () => void = () => {}): Promise<void> {
+    /** Resolves when none is being moved, or the person will not wait; `false`: the update was called off meanwhile. No move begins from here until `release`. */
+    wait(said: () => void = () => {}): Promise<boolean> {
         this.#closed = true;
-        if (this.#forced || this.#names().length === 0) return Promise.resolve();
+        if (this.#forced || this.#names().length === 0) return Promise.resolve(true);
         return new Promise((resolve) => {
-            this.#waiting = { said, go: () => { this.#waiting = null; resolve(); } };
+            this.#waiting = { said, go: (goesOn) => { this.#waiting = null; resolve(goesOn); } };
             said();
         });
     }
@@ -26,14 +26,14 @@ export class MovesOver {
     /** A move began or ended. */
     changed(): void {
         if (!this.#waiting) return;
-        if (this.#names().length === 0) this.#waiting.go(); else this.#waiting.said();
+        if (this.#names().length === 0) this.#waiting.go(true); else this.#waiting.said();
     }
 
     /** "Proceed now"; it may come before the wait has begun. */
-    force(): void { this.#forced = true; this.#waiting?.go(); }
+    force(): void { this.#forced = true; this.#waiting?.go(true); }
 
     /** The update did not come to its end: moves may begin again. */
-    release(): void { this.#waiting?.go(); this.#closed = false; this.#forced = false; }
+    release(): void { this.#waiting?.go(false); this.#closed = false; this.#forced = false; }
 
     /** Whom the update waits for now; none when it does not wait. */
     now(): readonly string[] { return this.#waiting ? this.#names() : []; }

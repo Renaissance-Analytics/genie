@@ -1515,14 +1515,14 @@ async function main(): Promise<void> {
                 agents: () => hostRegistry.listAgents(),
                 probe: probeAtStop,
                 // A workspace on its way to another folder first (Tynn #1778): it can be cancelled in its dialog, and "proceed now" cuts it off.
-                waitForSafe: (reason, progress) => { updateHold.begin(reason); holdWaiting(); return movesOver.wait(() => { progress({ waiting: [], moving: movingNames(), deadline: 0 }); }).then(() => agentShutdown.begin(reason, progress)).then(async (outcome) => {
+                waitForSafe: (reason, progress) => movesOver.wait(() => { progress({ waiting: [], moving: movingNames(), deadline: 0 }); }).then((goesOn) => { if (!goesOn) return { interrupted: [], forced: false, timedOut: false }; updateHold.begin(reason); holdWaiting(); return agentShutdown.begin(reason, progress); }).then(async (outcome) => {
                     await comesBack.written();
                     if (outcome.interrupted.length) {
                         const line = `${reason}: stopping mid-turn: ${outcome.interrupted.map((a) => a.name).join(', ')}${outcome.timedOut ? ' (120-second wait expired)' : outcome.forced ? ' (proceed now chosen)' : ' (early acknowledgement)'}`;
                         say(line); lifecycleLog(line);
                     }
                     return outcome;
-                }); },
+                }),
                 force: () => { movesOver.force(); return agentShutdown.force(); },
                 release: () => { movesOver.release(); agentShutdown.release(); },
                 record: () => recordAtStop(),
@@ -3355,6 +3355,8 @@ async function main(): Promise<void> {
         const agent = hostRegistry.find(agentId);
         return agent ? [notSavedDeckItem({ agentId, agentName: agent.name, workspaceId: agent.workspaceId, state })] : [];
     });
+    // A move that was cut off and left an unfinished copy (Tynn #1778).
+    const cutMoves = () => (movesNow?.cut() ?? []).map((cut) => cutMoveItem(cut, workspaceNamed(cut.workspaceId) ?? 'the workspace'));
     // The agents' mail, while it cannot be opened (Tynn #1257).
     const mailClosed = () => { const closed = own.inbox.closed(); return closed ? [mailClosedDeckItem(closed)] : []; };
     // That it was damaged, until the person closes it (Tynn #1684).
@@ -3369,7 +3371,7 @@ async function main(): Promise<void> {
         // What its hosting asks, and what waits for a window to ask it in (WindowElevation): before the split a window read the
         // latter from the hosting replica's dump; genie-host's own Deck says it now, to deck.watch and every client (2g-4d E2b).
         trust: [...(hostingStack?.trustDeckItems() ?? []), ...hostingElevation.deckItems()],
-        notices: [...attachHost.items(), ...limitNotices.items(Date.now()), ...playwrightInstaller.items(), ...phpPatchNotices.items(), ...notStarted.items(), ...(movesNow?.cut() ?? []).map((cut) => cutMoveItem(cut, workspaceNamed(cut.workspaceId) ?? 'the workspace')), ...stalledTurns.items(), ...chatsNotSaved(), ...mailClosed(), ...mailLost(), ...accountStays.items(), ...agentsWider(), ...diskNotices(), ...securityNotices.items(), ...complianceHeld.items(), ...councilNotices.notices()],
+        notices: [...attachHost.items(), ...limitNotices.items(Date.now()), ...playwrightInstaller.items(), ...phpPatchNotices.items(), ...notStarted.items(), ...cutMoves(), ...stalledTurns.items(), ...chatsNotSaved(), ...mailClosed(), ...mailLost(), ...accountStays.items(), ...agentsWider(), ...diskNotices(), ...securityNotices.items(), ...complianceHeld.items(), ...councilNotices.notices()],
         attention: own.attention,
         inbox: own.inbox,
         agents: phoneAgents(), workspaceColor: path => workspaceColors.colorOf(path),
