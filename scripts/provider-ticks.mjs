@@ -12,8 +12,8 @@ const keyOf = tick => JSON.stringify([tick.pid, tick.generation, tick.bornAt]);
 
 /** The provider that said the newest tick, when its process is there; its `key` is its own even when Windows gives its number to another process. */
 export function liveProvider(ticks, alive) {
-    const pid = [...new Set(new Map(ticks.map((t) => [t.tick, t.pid])).values())].findLast((p) => alive(p));
-    return pid === undefined ? null : { pid, key: String(pid) };
+    const latest = ticks.at(-1);
+    return latest && alive(latest.pid) ? { pid: latest.pid, key: keyOf(latest) } : null;
 }
 
 /** The same process generation must advance after Start; PID reuse and old history cannot decide the result. */
