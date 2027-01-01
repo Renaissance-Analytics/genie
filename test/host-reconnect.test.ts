@@ -4,7 +4,7 @@ import { HOST_MIN_BUILD } from '../src/core/host-version.js';
 import { relayConnectView } from '../src/core/relay-connect.js';
 import { inMemoryPair, type ClientTransport } from '../src/core/remote-protocol.js';
 import { reconnectDelay } from '../src/core/mobile.js';
-import { hostReconnect, HOLDS_MS, type HostHold } from '../src/renderer/host-reconnect.js';
+import { hostReconnect, HOLDS_MS, HOST_GIVE_UP_MS, type HostHold } from '../src/renderer/host-reconnect.js';
 import { connectRemote, type RemoteClient } from '../src/renderer/remote-bridge.js';
 import { redialer } from '../src/renderer/remote-redial.js';
 
@@ -348,7 +348,9 @@ describe('a connection lost soon after its dial said that it connected (Tynn #17
         c.keep.dropped();
         await c.clock.advance(60 * 60_000);
         expect(c.waits().slice(0, 6)).toEqual([1_000, 2_000, 4_000, 8_000, 15_000, 15_000]);
-        expect(c.at.at(-1)!).toBeLessThan(5 * 60_000 + 1_000);
+        // A try is planned only while the five minutes last, and the last one planned is still made: the loss before it came within them, the one after it did not.
+        expect(c.at.at(-2)! + 50).toBeLessThan(HOST_GIVE_UP_MS);
+        expect(c.at.at(-1)! + 50).toBeGreaterThanOrEqual(HOST_GIVE_UP_MS);
         expect([c.holds.at(-1), c.gaveUp(), c.clock.pending()]).toEqual([null, 1, 0]);
     });
     it('one that held: the tries and the five minutes start over', async () => {

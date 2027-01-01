@@ -35,6 +35,8 @@ const messages = new Set<(channel: string, text: string) => void>(), ends = new 
 let root: Root, page: HTMLDivElement;
 /** When each dial was made; the channels that are up; those the window itself closed while they were. */
 let dials: number[], up: Set<string>, cut: string[];
+/** The machine is not there: nothing answers at its address. */
+let away: boolean;
 /** What the machine does with the dial of this number, once the window has said hello with this. */
 let answers: (n: number, m: Machine, auth: { kind: string }) => void;
 /** What it answers a call with. */
@@ -43,7 +45,7 @@ let last: Machine;
 
 beforeEach(() => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
-    g.IS_REACT_ACT_ENVIRONMENT = true; dials = []; up = new Set(); cut = []; replies = {}; messages.clear(); ends.clear(); window.localStorage.clear();
+    g.IS_REACT_ACT_ENVIRONMENT = true; dials = []; up = new Set(); cut = []; replies = {}; away = false; messages.clear(); ends.clear(); window.localStorage.clear();
     page = document.createElement('div'); document.body.appendChild(page); root = createRoot(page);
 });
 afterEach(() => { act(() => root.unmount()); page.remove(); delete (window as unknown as { genie?: unknown }).genie; at('about:blank'); vi.useRealTimers(); });
@@ -62,7 +64,7 @@ const machine = (channel: string): Machine => {
     };
 };
 function genie(): object {
-    const open = async () => { dials.push(Date.now()); return { ok: true, channel: `c${dials.length}` }; };
+    const open = async () => { dials.push(Date.now()); if (away) return { ok: false, reason: 'studio does not answer' }; return { ok: true, channel: `c${dials.length}` }; };
     return {
         // The rest of the bridge is optional to the page.
         deviceLink: { open, hosts: async () => [DESK], forget: async () => true, adopt: async () => true, leave: () => {} },
@@ -208,13 +210,13 @@ describe('a machine reached without Tynn, when the person brings the connection'
         expect([dials.length, shows(), up.size]).toEqual([made, null, 1]);
     });
     it('the machine was away for long, and Reconnect is pressed: that connection is left alone', async () => {
-        let back = false;
-        answers = (n, m) => { if (n === 1 || back) m.welcome(); else m.end(); };
+        answers = (_n, m) => m.welcome();
         await open('without');
+        away = true;
         await lose();
         await after(6 * 60_000, 1_000);
         expect(shows(), 'CONTROL: the form').toBe('form');
-        back = true;
+        away = false;
         await press('[data-action="reconnect"]');
         await after(500);
         expect(shows(), 'CONTROL: connected').toBeNull();

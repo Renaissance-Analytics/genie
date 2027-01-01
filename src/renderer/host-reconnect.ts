@@ -7,7 +7,7 @@ import { reconnectDelay } from '../core/mobile.js';
  *
  * - `dropped()`: the link was up and went away. The hold is `lost` ("The connection to aion was lost. Connecting again…"); the host
  *   is dialled with backoff (`reconnectDelay`: 0.5 s doubling to 15 s), and a dial that connects lifts the hold. Gone past
- *   `giveUpAfterMs` (~5 min), the hold lifts with no connection: the window shows that last dial's failure, with Retry.
+ *   `giveUpAfterMs` (5 min; a try planned before they are over is still made, at most 15 s later), the hold lifts with no connection: the window shows that last dial's failure, with Retry.
  * - `skewed()`: the host answered on a Genie older than this client needs. The hold is `skew` (the update sentence), and
  *   the host is dialled again until it answers on a new enough build: updating it restarts it, and nothing tells this
  *   window when that is done. Never given up on while the window is open, and backed off (`skewDelay`: 20 s, 40 s, 80 s…
