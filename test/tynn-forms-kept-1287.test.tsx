@@ -55,7 +55,7 @@ describe('the board', () => {
             const view = parseBoard(boardJson([card('s1', 'proposed')], scope.focus ? { detail: sliceJson(scope.focus, { state: 'proposed', state_label: 'Proposed' }) } : {}));
             return { ok: true, view };
         },
-        act: async (_ws: string, input: { action: string }) => (input.action === 'releases.list' ? { ok: true, releases: [{ id: 'r1', number: '0.4.0', title: 'Board', status: 'active', kind: 'roadmap' }] } : answers.shift() ?? { ok: true }),
+        act: async (_ws: string, input: { action: string }) => (input.action === 'releases.list' ? { ok: true, releases: [{ id: 'r1', number: '0.4.0', title: 'Board', status: 'active', kind: 'roadmap' }] } : input.action === 'repositories.list' ? { ok: true, repositories: [] } : answers.shift() ?? { ok: true }),
     }) as unknown as TynnBoardHost;
     const TITLE = '[data-tynn-release-form] [aria-label="Title"]', WHY = '[data-tynn-release-form] [aria-label="Why"]';
 

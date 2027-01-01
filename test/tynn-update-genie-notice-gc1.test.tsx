@@ -85,7 +85,7 @@ describe('the Tynn tab draws the notice', () => {
 
     const REASON = 'This Genie needs a matching Tynn. This Tynn is newer than this Genie: it serves Tynn\'s API of 2027-03-01, and this Genie speaks 2026-12-31. Update Genie to use this Tynn.';
     const tab = (kind: 'update-genie' | 'update-tynn', updates?: TynnUpdateControls) => {
-        const tynn = { page: vi.fn(async () => ({ ok: false as const, state: 'mismatch' as const, kind, reason: REASON })) };
+        const no = async () => ({ ok: false as const, state: 'mismatch' as const, kind, reason: REASON }), tynn = { page: vi.fn(no), act: vi.fn(no) };
         return <TynnTab workspaceId="w1" host={tynn as never} {...(updates ? { updates } : {})} />;
     };
     const controls = (state: TynnUpdateSignal | null): TynnUpdateControls & { calls: string[] } => {

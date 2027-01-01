@@ -93,7 +93,7 @@ const AMAZON = 'CN="Amazon Web Services, Inc.", O="Amazon Web Services, Inc.", L
 const clean = (p: string) => p.replaceAll('\\', '/');
 /** A machine: its files by path, what the vendors serve, and what was started. */
 function machine(over: Partial<CloudProgramPorts> = {}) {
-    const files = new Map<string, string>(), calls: string[] = [], fetched: string[] = [], events: string[] = [], served = new Map<string, Uint8Array | string>();
+    const files = new Map<string, string>(), calls: string[] = [], checks: string[] = [], fetched: string[] = [], events: string[] = [], served = new Map<string, Uint8Array | string>();
     const s = signer(), aws = { version: '' }, google = { version: '' };
     const under = (p: string) => [...files.keys()].filter((f) => f === clean(p) || f.startsWith(`${clean(p)}/`));
     const answers = { version: '', signature: { status: 'Valid', subject: AMAZON as string | null }, msi: 0 };
@@ -107,7 +107,8 @@ function machine(over: Partial<CloudProgramPorts> = {}) {
             rename: (a, b) => { for (const f of under(a)) { files.set(clean(b) + f.slice(clean(a).length), files.get(f)!); files.delete(f); } },
             removeTree: (p) => { for (const f of under(p)) files.delete(f); }, readText: (p) => files.get(clean(p)) ?? null,
         },
-        run: async (binary, args) => {
+        run: async (binary, args, options) => {
+            if (args.includes('--version')) checks.push(clean(options?.env?.['CLOUDSDK_CONFIG'] ?? 'the person’s own'));
             calls.push([clean(binary), ...args.map(clean)].join(' '));
             if (args.includes('--version')) {
                 if (under(binary).length === 0) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
@@ -144,7 +145,7 @@ function machine(over: Partial<CloudProgramPorts> = {}) {
         };
         served.set(`${G}/components-2.json`, JSON.stringify({ version, components: [part('core', undefined, ['core-nix', 'core-win', 'python-nix', 'python-win']), part('core-nix', 'LINUX'), part('core-win', 'WINDOWS'), part('python-nix', 'LINUX', ['core']), part('python-win', 'WINDOWS', ['core']), part('kubectl')] }));
     };
-    return { ports, programs: new CloudPrograms(ports), calls, fetched, events, served, answers, serveAws, serveGoogle, under };
+    return { ports, programs: new CloudPrograms(ports), calls, checks, fetched, events, served, answers, serveAws, serveGoogle, under };
 }
 const TOOLS = ['aws-cli', 'gcloud'] as const;
 const windows = { platform: 'win32' as const, root: 'C:/g/cloud' };
@@ -256,6 +257,16 @@ describe('installing one of them (Tynn #752)', () => {
         const both = await Promise.all([m.programs.install('aws-cli', true), m.programs.install('aws-cli', true)]);
         expect(both[0]).toEqual(both[1]);
         expect(m.fetched.filter((u) => u.endsWith('.zip'))).toHaveLength(1);
+    });
+});
+
+describe('asking one for its version (Tynn #888)', () => {
+    it('Google’s has a folder of its own in Genie’s, so the person’s settings of the same program are left alone', async () => {
+        const m = machine(); m.serveGoogle('596.0.2');
+        await m.programs.install('gcloud', true);
+        await m.programs.status('gcloud');
+        expect(m.checks.length).toBeGreaterThanOrEqual(2);
+        expect([...new Set(m.checks)]).toEqual(['/g/cloud/.check-gcloud']);
     });
 });
 
