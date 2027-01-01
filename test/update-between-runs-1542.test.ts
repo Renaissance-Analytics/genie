@@ -7,7 +7,7 @@ import type { AccountRecord } from '../src/core/accounts.js';
 import { AgentShutdownDrain } from '../src/core/agent-shutdown-drain.js';
 import { chatMessages } from '../src/core/chat-view.js';
 import { heldPrompts, promptDeliveries } from '../src/core/prompt-delivery.js';
-import { drainedCliUpdate } from '../src/core/cli-update-drain.js';
+import { drainedCliUpdate, resumeAfterCliUpdate } from '../src/core/cli-update-drain.js';
 import { agentRecord, mintAgentId, type AgentId, type AgentRecord } from '../src/core/identity.js';
 import type { ProcessInfo, ProcessTree } from '../src/core/process-tree.js';
 import { CANCEL_STATE_UNCERTAIN, type DriverEvents, type SessionDriver } from '../src/core/session.js';
@@ -159,7 +159,7 @@ const WAYS: Record<string, { readonly cut: boolean; readonly go: (g: Genie) => u
         cut: true,
         go: (g) => drainedCliUpdate('claude', 'Claude Code', {
             agents: () => [{ id: atlas.id, name: 'atlas', provider: 'claude', running: true, inTurn: true }], waitForSafe: async (ids) => ({ interrupted: ids }),
-            ...stopToStartAgain(g.host, async (id) => { const r = g.host.start(g.find(id)!, dir, { why: 'cli-update' }); if (r.ok) await g.host.deliverOwed(id as AgentId); return r; }), progress: () => undefined, log: () => undefined,
+            ...stopToStartAgain(g.host, async (id, resume) => { const r = g.host.start(g.find(id)!, dir, { why: 'cli-update' }); if (r.ok) await g.host.deliverOwed(id as AgentId, resume ? { text: resumeAfterCliUpdate('Claude Code'), by: 'genie' } : undefined); return r; }), progress: () => undefined, log: () => undefined,
         }, async () => 'done', () => null),
     },
     'an interrupt that was not confirmed': { cut: false, go: (g) => { g.host.cancel(atlas.id, 'you', 'interrupt'); g.first().events.onProtocolError?.(CANCEL_STATE_UNCERTAIN, { recoverable: false }); g.first().events.onTurnEnd?.({ stopReason: null, isError: true, raw: 'error' }); g.first().exit(); } },
