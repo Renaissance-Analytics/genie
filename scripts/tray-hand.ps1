@@ -140,6 +140,8 @@ switch ($Do) {
     if ($null -eq $at.icon) { Done $false $at.said }
     $r = $at.icon.Current.BoundingRectangle
     foreach ($i in 0..5) { [void][TrayHand]::SetCursorPos([int]($r.X + $r.Width / 2 - 5 + $i), [int]($r.Y + $r.Height / 2)); Start-Sleep -Milliseconds 40 }
+    # Moves of the mouse itself: for a pointer that was only put there Windows shows no tip.
+    foreach ($i in 0..5) { [TrayHand]::mouse_event(1, $(if ($i % 2) { -1 } else { 1 }), 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 60 }
     Done $true "$($at.said)on the icon at $([int]$r.X),$([int]$r.Y)"
   }
   'tip' {
