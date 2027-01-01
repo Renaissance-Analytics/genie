@@ -1,6 +1,7 @@
 import type { ApprovalAnswered } from '../core/approval-answering.js';
 import type { ActivityFeed } from '../core/activity-feed.js';
 import type { VisualContentField } from '../core/question-visual-parts.js';
+import { userHome } from './paths.js';
 import type { NativeTerminalPort } from './local-terminal-native.js';
 import { startWhyOf, type StartWhy } from '../core/start-why.js';
 import { isLocalTerminalMethod, decodeTerminalNativeArguments } from '../core/local-terminals.js';
@@ -995,7 +996,7 @@ export function buildHostApi(deps: HostApiDeps): HostApi {
                 return deps.terminals.list().filter((t) => t.workspaceId === workspaceId).map(({ id, pid, shell, cwd, number }) => ({
                     id, pid, shell, number: number ?? 1,
                     // The whole path is for the person whose Genie this is (Tynn #1723).
-                    ...(cwd === undefined ? {} : { folder: context.isOwner ? cwd : folderForOthers(cwd, root, homedir()) }),
+                    ...(cwd === undefined ? {} : { folder: context.isOwner ? cwd : folderForOthers(cwd, root, userHome()) }),
                 }));
             }
             case 'features.snapshot':
