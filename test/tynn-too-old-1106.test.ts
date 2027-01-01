@@ -320,15 +320,19 @@ describe('only Tynn-dependent features stop', () => {
     const READERS = [
         'src/core/tynn-apart.ts',
         'src/core/tynn-too-old.ts',
+        'src/main/contact-book.ts', // says that a refused call of a contact changed nothing (Tynn #1555)
+        'src/main/contacts-page.ts',
         'src/main/genie-host.ts', // hands the latch to the contacts, whose calls are Tynn's (Tynn #1555)
         'src/main/host-contacts.ts',
         'src/main/host-relay-fetch.ts',
+        'src/main/tynn-unreached.ts', // what a person reads when Tynn did not answer (Tynn #1555)
         'src/main/managed-machine.ts',
         'src/main/tynn-account.ts',
         'src/main/tynn-network.ts',
         'src/main/tynn-too-old-latch.ts',
         'src/main/who-has-access.ts',
         'src/renderer/Shell.tsx',
+        'src/renderer/components/Contacts.tsx',
         'src/renderer/components/FeatureSurfaces.tsx',
         'src/renderer/components/TynnKeyStrip.tsx',
         'src/renderer/components/TynnTab.tsx',
@@ -376,7 +380,7 @@ describe('remote access and sign-in read "update Genie", never "unreachable"', (
             workstation: { identity: async () => ({ workstationId: 'ws_me', fingerprint: 'fp' }), ensure: async () => ({ ok: true, workstationId: 'ws_me' }) as never, legacyDone: async () => null },
             enabled: () => true,
             readRole: async () => null,
-            start: () => ({ status: () => ({ state: 'off' }), stop: () => {}, revalidate: async () => {} }),
+            start: () => ({ status: () => ({ state: 'off' }), stop: () => {}, revalidate: async () => {}, judge: () => {} }),
             onChange: () => {},
         };
         const service = new RelayHostService(ports);

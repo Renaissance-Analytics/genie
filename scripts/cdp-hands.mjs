@@ -3,6 +3,12 @@ import { spawnSync } from 'node:child_process';
 import { closeWhatsNew } from './cdp-whats-new.mjs';
 import { until } from './two-genies-relay.mjs';
 
+/** A press with the mouse at a place in the window, whatever is there: for a press BESIDE something. */
+export async function clickAt(p, x, y) {
+    await closeWhatsNew((expression) => p.evaluate(expression));
+    for (const type of ['mousePressed', 'mouseReleased']) await p.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
+}
+
 /** A press with the mouse, where nothing lies over it and it has come to rest. */
 export async function click(p, selector, ms = 20_000) {
     await closeWhatsNew((expression) => p.evaluate(expression));
@@ -69,13 +75,20 @@ foreach ($h in $all) {
   elseif (-not [W.U]::IsIconic($h)) { $null = [W.U]::ShowWindow($h, 6); "window $h of $owner minimised" }
 }
 `;
+/** Whether the page is drawn: it says so, and a frame comes. A window that was covered and then minimised can go on saying "visible" (gate 1231-151042). */
+export const isDrawn = (page) => page.evaluate('new Promise((done) => { if (document.visibilityState !== "visible") return done(false); requestAnimationFrame(() => done(true)); setTimeout(() => done(false), 2000); })');
+/** Whose windows `uncover` left on the screen last; null before its first turn. */
+let front = null;
 /** Windows gives a page that another window covers wholly no presses and no pictures, so only the windows of `side` are left on the screen, and `page` is seen. */
 export async function uncover(side, page = side.page) {
     if (process.platform !== 'win32') return;
-    const visible = () => page.evaluate('document.visibilityState === "visible"');
-    for (let n = 0; n < 4 && !(await visible()); n += 1) {
+    const visible = () => isDrawn(page);
+    // The turn of another side minimised this one's windows, and a minimised window can go on saying that it is drawn (gates 1231-221903,
+    // 1231-233215: no picture of it came). So its windows are brought back whatever the page says.
+    for (let n = 0; n < 4 && ((front !== null && front !== side) || !(await visible())); n += 1) {
         const r = spawnSync('powershell', ['-NoProfile', '-EncodedCommand', Buffer.from(ONLY(side.child.pid, n % 2 === 1), 'utf16le').toString('base64')], { encoding: 'utf8', timeout: 60_000, windowsHide: true });
         console.log(`  ${side.name}'s window: ${(r.stdout || r.stderr || String(r.error)).trim().replace(/\s*\n\s*/g, '; ').slice(0, 300)}`);
+        if (r.status === 0) front = side;
         await until(visible, 8_000);
     }
     if (!(await visible())) throw new Error(`${side.name}: its window is covered, so nothing pressed there would count`);

@@ -22,7 +22,8 @@ use std::path::PathBuf;
 pub enum Profile {
     /// The launcher, the client, the browser and a local host (the default; the owner, 2026-11-25).
     Both,
-    /// The launcher, the client and the browser: no host folder, no host at logon.
+    /// The launcher, the client and the browser: no host folder, no host at logon. Offered by no window (Tynn #1801): a
+    /// computer that has it keeps it, and Genie's own tests ask for it by name.
     Client,
 }
 
@@ -46,6 +47,12 @@ impl Profile {
             Profile::Client => &[Track::Client, Track::Browser],
         }
     }
+}
+
+/// The profile of an install that names none: what this computer has, so that one without a host gets none it did not ask
+/// for (Tynn #1801); a fresh computer gets everything.
+pub fn kept_profile(roots: &Roots) -> Profile {
+    state::read(&roots.state_file()).ok().and_then(|s| s.profile.as_deref().and_then(Profile::parse)).unwrap_or(Profile::Both)
 }
 
 #[derive(Debug, Clone)]

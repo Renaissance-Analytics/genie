@@ -81,6 +81,11 @@ describe('the window during a host update', () => {
         p.draw('draining', all);
         expect(p.rows()).toEqual(all.names);
         expect(p.ready()).toBeNull();
+        expect(p.lead()).toMatch(/^Your [0-9]+ agents keep working until a safe moment/);
+        for (const phase of ['stopping', 'swapping', 'starting', 'rolling-back']) {
+            p.draw(phase, all);
+            expect(p.lead(), `${phase}: they have stopped (Tynn #1777)`).toBe('Your agents pick up right where they left off.');
+        }
     });
 });
 

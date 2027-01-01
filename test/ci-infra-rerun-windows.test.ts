@@ -32,7 +32,7 @@ function samples(stalled: boolean): string {
 
 const ps = (s: string) => `'${s.replace(/'/g, "''")}'`;
 
-function runLoop(samplesText: string | null, selected: readonly string[] = ['ok', 'flaky', 'broken', 'cached', 'needs']): { out: string; count: (row: string) => number; stopped: () => string[] } {
+function runLoop(samplesText: string | null, selected: readonly string[] = ['ok', 'flaky', 'broken', 'cached', 'needs'], asksBefore = false): { out: string; count: (row: string) => number; stopped: () => string[] } {
     const dir = mkdtempSync(join(tmpdir(), 'ci-infra-win-'));
     if (samplesText !== null) writeFileSync(join(dir, 'machine-samples.log'), samplesText);
     const script = `
@@ -50,6 +50,11 @@ function Start-Watchdog([int]$limit, [string]$mark, [string]$token) { [pscustomo
 function Stop-App { }
 function Find-GenieLeftovers { $f = Join-Path $Out 'leave'; if (Test-Path $f) { Remove-Item $f; [pscustomobject]@{ Name = 'electron'; Id = 856 } } }
 function Stop-GenieLeftovers($procs) { foreach ($p in $procs) { Add-Content -Path (Join-Path $Out 'stopped') -Value $p.Id } }
+function Find-FileQuestions { $f = Join-Path $Out 'asks'; if (Test-Path $f) { [pscustomobject]@{ Name = 'OpenWith.exe'; ProcessId = 733; CommandLine = (Get-Content $f) } } }
+function Save-Screen([string]$file) { }
+function Stop-FileQuestions($procs) { foreach ($p in $procs) { Remove-Item (Join-Path $Out 'asks'); Add-Content -Path (Join-Path $Out 'stopped') -Value $p.ProcessId } }
+if (${asksBefore ? '$true' : '$false'}) { Set-Content (Join-Path $Out 'asks') 'OpenWith.exe -Embedding' }
+function Row-asks { Ran asks; Set-Content (Join-Path $Out 'asks') 'OpenWith.exe -Embedding' }
 function Row-leaves { Ran leaves; New-Item -ItemType File (Join-Path $Out 'leave') | Out-Null }
 function Row-unit { Ran unit; New-Item -ItemType File (Join-Path $Out 'leave') | Out-Null }
 function Block([string]$why) { $script:Blocked = $why; Write-Output "--- $why"; throw "NOT RUN: $why" }
@@ -164,6 +169,29 @@ describe.skipIf(process.platform !== 'win32')('windows.ps1: stall-aware rows', (
         it('the unit row is not judged on processes (they are its tests\', and vitest\'s)', () => {
             expect(out).toMatch(/^ROW unit PASS \d+$/m);
         });
+    });
+
+    /*
+     * WINDOWS ASKING WHICH APP OPENS A FILE (Tynn #1730). The question lies over every window until somebody answers it. One came over the
+     * Save window of guest-sites, rows after the one that caused it, and guest-sites was the row that was red.
+     */
+    describe('a row that leaves Windows asking which app opens a file', () => {
+        let out = '';
+        let stopped: () => string[] = () => [];
+        beforeAll(() => { ({ out, stopped } = runLoop(samples(false), ['asks', 'ok'])); }, 120000);
+        it('fails by its own name, and says why', () => {
+            expect(out).toMatch(/^ROW asks FAIL \d+ \(handed a file to Windows, which asks or runs it: OpenWith[.]exe 733\)$/m);
+        });
+        it('the question is closed, and the next row passes', () => {
+            expect(stopped()).toEqual(['733']);
+            expect(out).toMatch(/^ROW ok PASS \d+$/m);
+        });
+        it('one that stood before any row is said and closed, and no row is red for it', () => {
+            const before = runLoop(samples(false), ['ok'], true);
+            expect(before.out).toMatch(/^--- before any row a file had been handed to Windows: OpenWith[.]exe 733$/m);
+            expect(before.stopped()).toEqual(['733']);
+            expect(before.out).toMatch(/^ROW ok PASS \d+$/m);
+        }, 120000);
     });
 
     describe('a row that counts its checks (Tynn #1283)', () => {
