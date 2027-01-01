@@ -379,6 +379,27 @@ describe('a card that is higher than its room', () => {
         show([plan]); later();
         expect([approve(), onward() !== null]).toEqual([true, true]);
     });
+    it('more stands before the first step than there is room for: the answers are in view from the start, and held until that was read', () => {
+        const step = { icon: 'plus', does: 'Make service', name: 'a', detail: null, price: 'No cost', short: 'No cost', destroys: false, also: [] };
+        const lines = ['23 places look like a key:', ...Array.from({ length: 23 }, (_, i) => `line ${i + 1}`)];
+        const deploy = { provider: 'digitalocean', account: 'Main team', service: 'web', environment: null, steps: [step], price: 'Nothing more a month', sources: [], pricesUrls: [], first: [], trial: null, why: 'The rules here.', type: [], keys: { looked: true, found: true, lines } } as unknown as DeployPlanView;
+        Object.assign(room, { card: 1285, step: 900, page: 533 });
+        show([{ ...approval(1), deploy } as DeckItem]); later();
+        const held = () => [card().hasAttribute('data-foot-flows'), foot(), button('appr_1', 'approve').disabled];
+        expect([top(), ...held()]).toEqual([0, false, 329, true]);
+        byPerson(-600);
+        expect(held()).toEqual([false, 329, true]);
+        byPerson(-300);
+        expect(held()).toEqual([false, 329, false]);
+    });
+    it('of two that are more urgent the nearer one stays at the edge, and the keyboard never comes to one that lies under it', () => {
+        room.line = 28;
+        show([approval(1)]); later();
+        show([approval(1), approval(5, { priority: 'urgent' }), approval(6, { priority: 'urgent' })]); later();
+        const lines = [...host.querySelectorAll<HTMLElement>('[data-urgent]')], stays = (line: HTMLElement) => line.closest('[data-toast-fold]')!.classList.contains('sticky');
+        expect(lines.map(stays)).toEqual([true, false]);
+        expect(lines.map((line) => line.classList.contains('scroll-mt-9'))).toEqual([false, true]);
+    });
     it('what comes in or goes above it moves neither the card nor its answers', () => {
         room.card = 1000;
         show([approval(1), approval(2)]); later(); byPerson(-300);
