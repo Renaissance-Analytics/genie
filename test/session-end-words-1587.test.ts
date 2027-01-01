@@ -196,7 +196,8 @@ describe('which of them asks for a sign-in on THIS computer (Tynn #1654)', () =>
         const app = read('../src/renderer/App.tsx');
         expect(app).toMatch(/\(opened\.signIn === true && reason === opened\.reason \? \{ signIn: true \} : \{\}\)/);
         expect(app).toMatch(/useOwnTynnSignIn\(ownWindowBridge\(\), [^\n]*asksSignIn\(remote\.relayConnect\)/);
-        expect(app.match(/setRelayConnect\(connectEnded\(/g)).toHaveLength(2);
+        // The dial that failed, the connection that ended, and the person's own Disconnect (Tynn #1736): each replaces the mark whole.
+        expect(app.match(/setRelayConnect\(connectEnded\(/g)).toHaveLength(3);
     });
 });
 
