@@ -104,11 +104,11 @@ describe('the bar, used', () => {
     let root: Root;
     beforeEach(() => { g.IS_REACT_ACT_ENVIRONMENT = true; host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host); });
     afterEach(() => { act(() => root.unmount()); host.remove(); });
-    function draw(items: readonly DeckItem[] = [OLD], cues = cuesOf(EVENTS)) {
+    function draw(items: readonly DeckItem[] = [OLD], cues = cuesOf(EVENTS), width?: number) {
         const onClear = vi.fn(async () => ({ ok: true as const }));
         act(() => root.render(
             <SoundCuesContext.Provider value={{ cues, osAgentId: null, names: NAMES, onClear }}>
-                <ActivityTab now={NOW} waiting={{ items, onOpenItem: () => {}, onAnswer: () => {} }} />
+                <ActivityTab now={NOW} {...(width === undefined ? {} : { width })} waiting={{ items, onOpenItem: () => {}, onAnswer: () => {} }} />
             </SoundCuesContext.Provider>,
         ));
         return onClear;
@@ -133,6 +133,32 @@ describe('the bar, used', () => {
         expect(one('[data-activity-unseen-only]').textContent!.trim()).toBe('Unseen only');
         const field = one('[data-activity-search] input');
         expect([field.getAttribute('placeholder'), field.getAttribute('aria-label')]).toEqual(['Search activity', 'Search activity']);
+    });
+
+    it('nothing moves while somebody types: each number has its room, and Clear all stays where it is', () => {
+        draw();
+        const rooms = () => [...host.querySelectorAll('[data-activity-filters] [data-activity-number]')].map((e) => [e.textContent, e.className.includes('min-w-[3ch]')]);
+        expect(rooms()).toHaveLength(7); expect(rooms().every(([, room]) => room === true)).toBe(true);
+        const clear = () => one('[data-activity-clear-all]') as HTMLButtonElement;
+        expect(clear().disabled).toBe(false);
+        type('no such thing');
+        expect(rooms().map(([said]) => said)).toEqual(['0', '0', '0', '0', '0', '0', '0']);
+        expect([clear().disabled, clear().title]).toEqual([true, 'Nothing here to clear']);
+    });
+
+    it('what the table has room for is not decided by what the search leaves: its columns stand still too', () => {
+        draw(undefined, undefined, 740);
+        const folded = () => [one('[role="table"]').getAttribute('data-activity-folded'), (one('[role="table"]') as HTMLElement).style.gridTemplateColumns];
+        const before = folded(); expect(before[0]).toBe('workspace');
+        type('atlas'); expect(folded()).toEqual(before); type('no such thing'); expect(folded()).toEqual(before);
+    });
+
+    it('Unseen only looks like something to press, as Needs you first does', () => {
+        draw();
+        const look = (s: string) => one(s).className.split(/ +/).filter((c) => /^(bg-|border|shadow|ring|hover:bg-)/.test(c)).sort();
+        expect(one('[data-activity-unseen-only] svg')).not.toBeNull();
+        expect(look('[data-activity-unseen-only]')).toEqual(look('[data-activity-needs-first]'));
+        click('[data-activity-unseen-only]'); expect(one('[data-activity-unseen-only]').className).toContain('ring-1');
     });
 
     it('Needs you first: one press puts it on and says so, the next takes it off', () => {

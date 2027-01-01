@@ -27,6 +27,14 @@ describe('the room for it', () => {
         expect(fitActivityColumns({ width: 552, actions: true }).folded).toEqual(['workspace', 'context']);
         expect(fitActivityColumns({ width: 542, actions: true }).folded).toEqual(['workspace', 'context', 'agent']);
         expect(activityGridTemplate(['dot', 'when', 'agent', 'what', 'actions']).split(' ')[2]).toBe('minmax(124px,3fr)');
+        // With the chat open at 1440 (702 px) the workspace has folded, and the name shares with the context as its equal.
+        expect(activityGridTemplate(['dot', 'when', 'agent', 'what', 'context', 'actions']).split(' ').slice(2, 5)).toEqual(['minmax(124px,5fr)', 'minmax(150px,4fr)', 'minmax(100px,5fr)']);
+        // With an Answer on the list its column is as wide whether a row that has one is shown or not.
+        expect(activityGridTemplate(['dot', 'when', 'what', 'actions'], true).split(' ')[3]).toBe('minmax(152px,auto)');
+    });
+    it('a row with nothing to press has its context up to its two icons; one with a press keeps to its column', () => {
+        const root = drawn(702), cell = (col: string) => root.querySelector(`[data-activity-row="r0"] [data-activity-col="${col}"]`)!.className;
+        expect(cell('context')).toContain('[grid-column:-3/-1]'); expect(cell('actions')).toContain('[grid-column:-2/-1]');
     });
     it('folded, the name shares its line with nobody, and the workspace and the context stand under it', () => {
         // Without an Answer on the board the agent keeps its column down to 472 px.
