@@ -138,9 +138,6 @@ const VERB_WORDS: Record<string, { running: string; done: string }> = {
     'slice.claim-start': { running: 'Claiming and running…', done: 'Claimed and running' },
     'slice.unclaim': { running: 'Releasing claim…', done: 'Claim released' },
     'slice.assign': { running: 'Assigning…', done: 'Assigned' },
-    'task.claim-start': { running: 'Claiming and starting…', done: 'Claimed and started' },
-    'task.unclaim': { running: 'Releasing claim…', done: 'Claim released' },
-    'task.assign': { running: 'Assigning…', done: 'Assigned' },
     'task.start': { running: 'Starting…', done: 'Started' },
     'task.submit': { running: 'Submitting…', done: 'Submitted' },
     'task.done': { running: 'Finishing…', done: 'Done' },
@@ -640,8 +637,8 @@ function Board({ state, scope, onScope, onAction, onRefresh, onRetry, claimants,
                     </p>
                 ) : null}
                 {detailRefused ? <p data-tynn-detail-refused="" role="alert" className="rounded bg-[var(--warning)]/10 px-2 py-1 text-[12px] text-[var(--warning)]">{detailRefused}</p> : null}
-                {composing ? <ProposeForm release={scope.release} releases={releases} op={proposeOp} onAction={onAction} onClose={() => setComposing(false)} /> : null}
-                {releaseForm !== null ? <ReleaseForm key={releaseForm} editing={releaseForm === 'edit' ? editingRelease : null} op={releaseOp} onAction={onAction} onClose={() => setReleaseForm(null)} /> : null}
+                {composing && !view.readOnly ? <ProposeForm release={scope.release} releases={releases} op={proposeOp} onAction={onAction} onClose={() => setComposing(false)} /> : null}
+                {releaseForm !== null && !view.readOnly ? <ReleaseForm key={releaseForm} editing={releaseForm === 'edit' ? editingRelease : null} op={releaseOp} onAction={onAction} onClose={() => setReleaseForm(null)} /> : null}
                 <div className="flex min-h-0 min-w-0 flex-1 items-start gap-2">
                     {/* Proposed, collapsed, is a rail before the lanes: it is not one of the lanes the row fits and snaps. */}
                     {!proposedOpen ? <ProposedRail count={view.proposed.count} onOpen={() => setProposedOpen(true)} /> : null}
@@ -655,7 +652,7 @@ function Board({ state, scope, onScope, onAction, onRefresh, onRetry, claimants,
                     </div>
                 </div>
             </div>
-            {detail ? <TynnSlicePanel key={detail.id} detail={detail} op={op} releases={releases} onLoadReleases={onLoadReleases} onAction={onAction} onClose={() => onScope(without(scope, 'focus'))} /> : null}
+            {detail ? <TynnSlicePanel key={detail.id} detail={detail} readOnly={view.readOnly} op={op} releases={releases} onLoadReleases={onLoadReleases} onAction={onAction} onClose={() => onScope(without(scope, 'focus'))} /> : null}
         </div>
     );
 }
