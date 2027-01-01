@@ -2068,6 +2068,8 @@ function LanguagePanel({ lang, view, kept, patches, current, busy, check, workin
     // Genie's own copy for whoever wants it, and never one below the version in use (Tynn #1239).
     const addable = view.available.filter((a) => !a.installed && notBelow(lang, current ?? view.system?.version ?? null, a.version));
     const attr = (suffix: string, value: string | number) => ({ [`data-${lang}-${suffix}`]: String(value) });
+    /** The version whose Remove asks first: Genie does not know all that uses it. */
+    const [asking, setAsking] = useState<string | null>(null);
     const stands = listWords(view.list, Date.now());
     return (
         <section {...attr('versions', view.managed.length)} className="flex flex-col gap-1.5 px-5 py-3.5">
@@ -2102,11 +2104,18 @@ function LanguagePanel({ lang, view, kept, patches, current, busy, check, workin
                                 </ActButton>
                             ) : null}
                             <RemoveVersion name={copy.name} version={m.version} working={working} what={`${lang}:${m.version}`}
-                                held={pinned ? { short: `Move ${usedBy!.length === 1 ? 'it' : 'them'} to another version first`, full: `Used by ${usedBy!.join(', ')}: move ${usedBy!.length === 1 ? 'it' : 'them'} to another version first` } : isDefault ? { short: 'Default', more: ': choose another first', full: `${copy.name} ${m.version} is the default: make another version the default first` } : null}
-                                busy={busy} onRemove={() => onAction({ kind: REMOVE_KIND[lang], version: m.version } as FeatureAction)} />
+                                held={pinned ? { short: `Move ${usedBy!.length === 1 ? 'it' : 'them'} to another version first`, full: `Used by ${usedBy!.join(', ')}: move ${usedBy!.length === 1 ? 'it' : 'them'} to another version first` } : isDefault ? { short: 'Default', more: ': choose another first', full: `${copy.name} ${m.version} is the default: make another version the default first` } : older && older.uses !== null && !older.unsure ? { short: 'In use', full: older.uses } : null}
+                                busy={busy} {...(older?.unsure ? { onAsk: () => { setAsking(m.version); } } : {})} onRemove={() => onAction({ kind: REMOVE_KIND[lang], version: m.version } as FeatureAction)} />
                             </RowEnd>
                             {advisory ? <span {...attr('advisory', m.version)} className="basis-full text-xs text-[var(--danger)]">{advisory}</span> : null}
                             {stillHere !== undefined ? <span data-patch-kept={`${lang}:${m.version}`} className="basis-full text-xs text-[var(--fg-3)] [overflow-wrap:anywhere]">{`Still here: ${stillHere}.`}</span> : null}
+                            {asking === m.version && older?.unsure ? (
+                                <span data-remove-anyway={`${lang}:${m.version}`} role="alertdialog" aria-label={`Remove ${copy.name} ${m.version} all the same?`} className="flex basis-full flex-wrap items-center gap-2 text-xs">
+                                    <b className="font-medium">{`Remove ${copy.name} ${m.version} all the same?`}</b>
+                                    <Button size="xs" type="button" color="red" data-action="remove-anyway-yes" disabled={busy} onClick={() => { setAsking(null); working.start(removalOf(`${lang}:${m.version}`), () => onAction({ kind: REMOVE_KIND[lang], version: m.version, anyway: true } as FeatureAction)); }}>Remove it</Button>
+                                    <Button size="xs" type="button" variant="ghost" data-action="remove-anyway-no" onClick={() => { setAsking(null); }}>Keep it</Button>
+                                </span>
+                            ) : null}
                             {held?.use !== undefined && isDefault ? <ActButton size="xs" type="button" data-patch-use={`${lang}:${held.use}`} disabled={busy} title={`Make ${copy.name} ${held.use} the default; ${m.version} stays`} ask={{ kind: 'toolchain.setDefault', lang, version: held.use! }} onAction={onAction}>{`Use ${held.use}`}</ActButton> : null}
                         </li>
                     );
@@ -2215,15 +2224,15 @@ function VersionRefusals({ tc, working, busy, onAction, putAway, onPutAway }: { 
  * REMOVE ONE VERSION (Tynn #1238; the owner: "I clicked remove but nothing happened visibly until it was done"). "Removing…" with
  * a spinner from the click until the host has answered, pressed once. Then the row is gone; or why it is not, or that no answer came at
  * all, is said over the page ({@link VersionRefusals}). One that cannot be removed (`held`) says why beside its button,
- * `more` only where the row has room for it: it becomes the default while it is looked at, and pushes no row down then.
+ * `more` only where the row has room for it: it becomes the default while it is looked at, and pushes no row down then. `onAsk`: it asks first.
  */
-function RemoveVersion({ name, version, what, working, held, busy, onRemove }: { name: string; version: string; what: string; working: Working; held: { readonly short: string; readonly more?: string; readonly full: string } | null; busy: boolean; onRemove: () => unknown }) {
+function RemoveVersion({ name, version, what, working, held, busy, onAsk, onRemove }: { name: string; version: string; what: string; working: Working; held: { readonly short: string; readonly more?: string; readonly full: string } | null; busy: boolean; onAsk?: () => void; onRemove: () => unknown }) {
     const key = removalOf(what);
     const on = working.on(key);
     return (
         <>
             {held !== null && !on ? <span data-remove-held="" title={held.full} className="ml-auto text-xs text-[var(--fg-3)]">{held.short}{held.more ? <span className="hidden @min-[500px]:inline">{held.more}</span> : null}</span> : null}
-            <Button size="xs" type="button" variant="ghost" aria-label={`${on ? 'Removing' : 'Remove'} ${name} ${version}`} aria-busy={on} data-removing={on ? version : undefined} labelClassName="contents" className="gap-1" disabled={on || busy || held !== null} title={held?.full ?? `Remove ${name} ${version}`} onClick={() => { working.start(key, onRemove); }}>
+            <Button size="xs" type="button" variant="ghost" aria-label={`${on ? 'Removing' : 'Remove'} ${name} ${version}`} aria-busy={on} data-removing={on ? version : undefined} labelClassName="contents" className="gap-1" disabled={on || busy || held !== null} title={held?.full ?? `Remove ${name} ${version}`} onClick={() => { if (onAsk) onAsk(); else working.start(key, onRemove); }}>
                 {on ? <><Icon name="loader-circle" size="xs" className="shrink-0 animate-spin" />Removing…</> : <><Icon name="trash-2" size="xs" />Remove</>}
             </Button>
         </>

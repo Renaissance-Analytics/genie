@@ -86,6 +86,9 @@ const exactly = (hosts: readonly string[]): string => `${names(hosts)} ${hosts.l
 const installedIn = (added: readonly string[], newest: string): string => `${upToThree(added)} ${added.length === 1 ? 'is' : 'are'} installed in it, and not in ${newest} beside it`;
 const words = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
+/** What keeps a version, in words. `unsure`: none of it is known to use it (Genie could not look, or the person's packages are in it). */
+interface Uses { readonly why: string; readonly unsure: boolean }
+
 /** An update from `replaces` to `installed`, just installed. */
 export interface PatchUpdate { readonly installed: string; readonly replaces: string; readonly unattended?: true }
 
@@ -130,8 +133,8 @@ export class PatchReplacer {
     async look(lang: DefaultLang): Promise<PatchesView> {
         const have = this.#ports.managed(lang).map((m) => m.version), marks = this.#ports.marks.read();
         const older = await Promise.all((REMOVED_TOGETHER.has(lang) ? this.#olderOf(lang) : []).map(async ({ version, dir, newest }): Promise<OlderVersion> => {
-            const [uses, bytes] = await Promise.all([this.#usesOf(lang, version, dir, newest).catch(words), this.#ports.size?.(dir).catch(() => null) ?? null]);
-            return { version, dir, bytes, uses, ...(uses !== null ? {} : { note: marks.replaced.includes(`${lang}:${version}`) ? 'an update left it, and Genie takes it away at a later check' : this.#theirs(lang, version).why }) };
+            const [found, bytes] = await Promise.all([this.#usesOf(lang, version, dir, newest).catch((error: unknown): Uses => ({ why: words(error), unsure: true })), this.#ports.size?.(dir).catch(() => null) ?? null]);
+            return { version, dir, bytes, uses: found?.why ?? null, ...(found !== null ? (found.unsure ? { unsure: true as const } : {}) : { note: marks.replaced.includes(`${lang}:${version}`) ? 'an update left it, and Genie takes it away at a later check' : this.#theirs(lang, version).why }) };
         }));
         const failed = Object.entries(this.#ports.failures.read()).flatMap(([key, reason]): FailedPatch[] => {
             if (!key.startsWith(`${lang}:`)) return [];
@@ -160,12 +163,23 @@ export class PatchReplacer {
         return run;
     }
 
+    /**
+     * Why the Remove of this one version waits, looked at right before it goes; `null`: it may go. `anyway`: the person was told that Genie
+     * does not know all that uses it, or what is installed in it, and said yes. What is known to use it holds it all the same.
+     */
+    async holds(lang: DefaultLang, version: string, anyway: boolean): Promise<string | null> {
+        const one = REMOVED_TOGETHER.has(lang) ? this.#olderOf(lang).find((o) => o.version === version) : undefined;
+        if (one === undefined) return null;
+        const found = await this.#usesOf(lang, version, one.dir, one.newest).catch((error: unknown): Uses => ({ why: words(error), unsure: true }));
+        return found === null || (anyway && found.unsure) ? null : found.why;
+    }
+
     async #removeOne(lang: DefaultLang, version: string): Promise<string | null> {
         if (!REMOVED_TOGETHER.has(lang)) return 'Genie removes older versions together only for PHP, Node and Python';
         const one = this.#olderOf(lang).find((o) => o.version === version);
         if (one === undefined) return 'it is not an older version of its line any more';
         const uses = await this.#usesOf(lang, version, one.dir, one.newest);
-        if (uses !== null) return uses;
+        if (uses !== null) return uses.why;
         const gone = await this.#ports.remove(lang, version);
         if (gone.kind === 'refused') return gone.reason;
         this.#mark(lang, version, null);
@@ -179,37 +193,42 @@ export class PatchReplacer {
     }
 
     /** Everything that uses it, in words; also when Genie could not look. `null`: nothing does. */
-    async #usesOf(lang: DefaultLang, version: string, dir: string, newest: string): Promise<string | null> {
-        const p = this.#ports, found: string[] = [];
-        if (p.ours?.(dir) === false) return 'it leads to a folder that is not Genie’s, so Genie leaves it to you';
+    async #usesOf(lang: DefaultLang, version: string, dir: string, newest: string): Promise<Uses | null> {
+        const p = this.#ports, found: string[] = [], open: string[] = [];
+        if (p.ours?.(dir) === false) return { why: 'it leads to a folder that is not Genie’s, so Genie leaves it to you', unsure: false };
         const sites = lang === 'php' ? p.sites() : [];
-        if (sites === null) found.push('Genie does not know yet which sites use it');
-        found.push(...(await this.#setOn(lang, sites))(version, dir));
+        if (sites === null) open.push('Genie does not know yet which sites use it');
+        const set = (await this.#setOn(lang, sites))(version, dir);
+        found.push(...set.uses); open.push(...set.unread);
         if (p.defaultVersion(lang) === version) found.push('it is the default');
         else if (p.runs?.(lang) === version) found.push('it is the one in use now');
         const added = p.added(lang, version, newest);
-        if (added.length > 0) found.push(installedIn(added, newest));
+        if (added.length > 0) open.push(installedIn(added, newest));
         if (lang === 'python' && p.environments) {
             const { made, unread } = await p.environments(dir);
             if (made.length > 0) found.push(`${names(made)} ${made.length === 1 ? 'is an environment' : 'are environments'} made from it`);
-            if (unread.length > 0) found.push(`Genie could not look through ${upToThree(unread)} for environments made from it`);
+            if (unread.length > 0) open.push(`Genie could not look through ${upToThree(unread)} for environments made from it`);
         }
         const users = await p.inUse(dir);
-        if (users === null) found.push(NOT_SEEN); else if (users.length > 0) found.push(runFrom(users));
-        return found.length > 0 ? found.join('; ') : null;
+        if (users === null) open.push(NOT_SEEN); else if (users.length > 0) found.push(runFrom(users));
+        const all = [...found, ...open];
+        return all.length > 0 ? { why: all.join('; '), unsure: found.length === 0 } : null;
     }
 
-    /** What is set to use one of them, in words, whether it runs or not; also that Genie could not read all of it. Read once for all of them. */
-    async #setOn(lang: DefaultLang, sites: readonly PatchSite[] | null): Promise<(version: string, dir: string) => string[]> {
+    /** What is set to use one of them, in words, whether it runs or not; and, apart, that Genie could not read all of it. Read once for all of them. */
+    async #setOn(lang: DefaultLang, sites: readonly PatchSite[] | null): Promise<(version: string, dir: string) => { readonly uses: string[]; readonly unread: string[] }> {
         let set: SetToUse = { sites: [], commands: [], unread: [] };
-        try { set = await this.#ports.set?.() ?? set; } catch (error) { const why = words(error); return () => [why]; }
+        try { set = await this.#ports.set?.() ?? set; } catch (error) { const why = words(error); return () => ({ uses: [], unread: [why] }); }
         return (version, dir) => {
-            const exact = lang === 'php' ? [...new Set([...(sites ?? []), ...set.sites].filter((s) => s.pin === exactPin(version)).map((s) => s.host))] : [], named = namedUnder(dir, set.commands);
-            return [
+            const on = (s: { readonly pin: string | null }) => lang === 'php' && s.pin === exactPin(version);
+            const awake = (sites ?? []).filter(on).map((s) => s.host), others = set.sites.filter((s) => on(s) && !awake.includes(s.host));
+            const exact = [...awake, ...others.map((s) => `${s.host} in ${s.workspace}`)], named = namedUnder(dir, set.commands);
+            return { uses: [
                 ...(exact.length > 0 ? [exactly(exact)] : []),
                 ...(named.length > 0 ? [`${names(named)} ${named.length === 1 ? 'is' : 'are'} set to use it`] : []),
+            ], unread: [
                 ...(set.unread.length > 0 ? [`Genie could not read ${upToThree(set.unread)}, so it does not know what is set to use it`] : []),
-            ];
+            ] };
         };
     }
 
@@ -251,9 +270,9 @@ export class PatchReplacer {
         if (sites === null && !fresh) return { ...nothing, kept: [] };
         const held = new Map<string, KeptPatch>(), setOn = await this.#setOn(lang, sites);
         for (const version of older) {
-            const added = p.added(lang, version, newest), set = setOn(version, dirOf(version)!);
-            if (set.length > 0) held.set(version, { why: set.join('; ') });
-            else if (added.length > 0) held.set(version, { why: installedIn(added, newest), use: newest });
+            const added = p.added(lang, version, newest), set = setOn(version, dirOf(version)!), why = [...set.uses, ...set.unread, ...(added.length > 0 ? [installedIn(added, newest)] : [])];
+            // `use` whatever else holds it: that is what keeps it the default below.
+            if (why.length > 0) held.set(version, { why: why.join('; '), ...(added.length > 0 ? { use: newest } : {}) });
         }
         const notTouched = older.filter((v) => !targets.includes(v)).map((version) => ({ version, ...(held.get(version) ?? this.#theirs(lang, version)), quiet: true as const }));
         if (targets.length === 0) return { ...nothing, kept: notTouched };
@@ -442,11 +461,14 @@ export function usersUnder(dir: string, processes: readonly RunningProcess[], ke
     }))];
 }
 
-/** What is set to start a program of `dir`, by name: its command says the folder. */
+/**
+ * What is set to start a program of `dir`, by name. Its command says the folder in full or in short (`~/…`, `%USERPROFILE%/…`), or ends a word of
+ * its PATH with it: so the last two parts count (`node-versions/26.14.0`), whatever stands before them, and nothing that makes it a longer version.
+ */
 export function namedUnder(dir: string, commands: ReadonlyArray<{ readonly name: string; readonly command: string }>, platform: NodeJS.Platform = process.platform): string[] {
     const norm = (text: string) => { const t = text.replace(/[\\/]+/g, '/'); return platform === 'win32' ? t.toLowerCase() : t; };
-    const roots = [...new Set([norm(dir), norm(real(dir))])].map((r) => `${r.replace(/[/]$/, '')}/`);
-    return [...new Set(commands.filter((c) => roots.some((r) => norm(c.command).includes(r))).map((c) => c.name))];
+    const ends = [...new Set([dir, real(dir)].map((d) => norm(d).split('/').filter(Boolean).slice(-2).join('/')))].map((end) => new RegExp(`${end.replace(/[^0-9A-Za-z/_-]/g, '[$&]')}(?![0-9A-Za-z_+-]|[.][0-9A-Za-z])`));
+    return [...new Set(commands.filter((c) => ends.some((end) => end.test(norm(c.command)))).map((c) => c.name))];
 }
 
 /** Whether `dir`, wherever it leads, is inside `root`. */

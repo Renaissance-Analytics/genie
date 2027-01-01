@@ -7,11 +7,11 @@ import { readEnvelopeSites } from '../core/envelope-sites.js';
  * workspace's sites are in no list, and a scheduled task runs only at its time. So every workspace is read from its own files, and every
  * process and flow that is kept is asked, hidden or not. What could not be read is in `unread`: then nobody knows, and no version goes.
  *
- * Seen is a command that names the folder. A program that finds the version in another way (a script of its own) is not.
+ * Seen is a command that names the folder, in full or from the home folder. A program that finds the version in another way (a script of its own) is not.
  */
 export interface SetToUse {
-    /** The PHP a site is set to. */
-    readonly sites: ReadonlyArray<{ readonly host: string; readonly pin: string }>;
+    /** The PHP a site is set to, and the name of its workspace: a sleeping one is in no list. */
+    readonly sites: ReadonlyArray<{ readonly host: string; readonly pin: string; readonly workspace: string }>;
     /** What can start a program, by name, with all it says. */
     readonly commands: ReadonlyArray<{ readonly name: string; readonly command: string }>;
     readonly unread: readonly string[];
@@ -64,7 +64,7 @@ export async function setToUse(ports: SetToUsePorts): Promise<SetToUse> {
             for (const site of readEnvelopeSites(manifest)) {
                 const entry = entries[site.key], host = site.ok ? `${site.name}.gen` : site.host, serve = isRecord(entry) && isRecord(entry.hostServe) ? entry.hostServe : {};
                 // As it is written: also of a site that Genie cannot serve now.
-                if (serve.mode === 'php' && typeof serve.version === 'string') sites.push({ host, pin: serve.version });
+                if (serve.mode === 'php' && typeof serve.version === 'string') sites.push({ host, pin: serve.version, workspace: name });
                 commands.push({ name: `${host} in ${name}`, command: JSON.stringify(entry) });
             }
         } catch { unread.push(`project.json in ${name}`); }

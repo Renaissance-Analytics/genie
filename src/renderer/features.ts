@@ -684,17 +684,17 @@ export type FeatureAction =
     | { kind: 'toolchain.installPhp'; version: string; consent: boolean; replaces?: string }
     /** Tynn #1066: install the Visual C++ runtime PHP `version`'s build needs (asks for administrator), then that PHP. */
     | { kind: 'toolchain.installVcRuntime'; version: string; replaces?: string }
-    /** Remove a managed PHP version — refused while a site is pinned to it. */
-    | { kind: 'toolchain.removePhp'; version: string }
+    /** Remove a managed PHP version — refused while a site is pinned to it. Of PHP, Node and Python: `anyway` = the person said yes to what Genie does not know of it (Tynn #1780). */
+    | { kind: 'toolchain.removePhp'; version: string; anyway?: true }
     /** Install one Genie-managed Node version (nodejs.org, checksum-verified). `consent` is the person's click. */
     | { kind: 'toolchain.installNode'; version: string; consent: boolean; replaces?: string }
-    | { kind: 'toolchain.removeNode'; version: string }
+    | { kind: 'toolchain.removeNode'; version: string; anyway?: true }
     /** Install one Genie-managed Go version (go.dev, checksum-verified). `consent` is the person's click. */
     | { kind: 'toolchain.installGo'; version: string; consent: boolean; replaces?: string }
     | { kind: 'toolchain.removeGo'; version: string }
     /** Install one Genie-managed Python version (python.org, checksum-verified). `consent` is the person's click. */
     | { kind: 'toolchain.installPython'; version: string; consent: boolean; replaces?: string }
-    | { kind: 'toolchain.removePython'; version: string }
+    | { kind: 'toolchain.removePython'; version: string; anyway?: true }
     /** Install one Genie-managed .NET SDK (Microsoft, sha512-verified). `consent` is the person's click. */
     | { kind: 'toolchain.installDotnet'; version: string; consent: boolean; replaces?: string }
     | { kind: 'toolchain.removeDotnet'; version: string }

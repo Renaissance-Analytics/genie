@@ -158,6 +158,15 @@ async function lookAtPatches(next: FeatureState, tc: ToolchainPort, langs: reado
     next.toolchainPatches = { ...next.toolchainPatches, ...Object.fromEntries(read.flat()) };
 }
 
+/** The Remove of one version asks what the button for the older ones asks, right before (Tynn #1780). Held: the reason is said and its row read again. */
+async function heldBack(next: FeatureState, tc: ToolchainPort, lang: DefaultLang, { version, anyway }: { readonly version: string; readonly anyway?: true }): Promise<boolean> {
+    const why = await tc.older?.holds?.(lang, version, anyway === true) ?? null;
+    if (why === null) return false;
+    refuse(next, lang, why, version);
+    await lookAtPatches(next, tc, [lang]);
+    return true;
+}
+
 /** The languages an outcome changed something of, or has a reason to show for. */
 export const langsOf = (outcomes: readonly PatchOutcome[]): DefaultLang[] => DEFAULT_LANGS.filter((lang) => outcomes.some((o) => o.lang === lang));
 
@@ -763,6 +772,7 @@ export async function applyToolchainCoreFeatureAction(services: ToolchainFeature
                 refuse(next, 'node', 'no Node version manager is wired into this Genie; nothing was removed', action.version);
                 break;
             }
+            if (await heldBack(next, tc, 'node', action)) break;
             const outcome = await tc.node.remove(action.version);
             if (outcome.kind === 'refused') refuse(next, 'node', outcome.reason, action.version);
             else next.toolchainResult = `Node ${outcome.version} was removed.`;
@@ -882,6 +892,7 @@ export async function applyToolchainCoreFeatureAction(services: ToolchainFeature
                 refuse(next, 'php', 'no PHP version manager is wired into this Genie; nothing was removed', action.version);
                 break;
             }
+            if (await heldBack(next, tc, 'php', action)) break;
             const outcome = await tc.php.remove(action.version, () => sitePins(services));
             if (outcome.kind === 'refused') {
                 refuse(next, 'php', outcome.reason, action.version);
@@ -931,6 +942,7 @@ export async function applyToolchainCoreFeatureAction(services: ToolchainFeature
                 refuse(next, 'python', 'no Python version manager is wired into this Genie; nothing was removed', action.version);
                 break;
             }
+            if (await heldBack(next, tc, 'python', action)) break;
             const outcome = await tc.python.remove(action.version);
             if (outcome.kind === 'refused') refuse(next, 'python', outcome.reason, action.version);
             else next.toolchainResult = `Python ${outcome.version} was removed.`;

@@ -625,6 +625,7 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
                 left: (lang, version) => older.left(lang, version),
                 look: (lang) => older.look(lang),
                 removeOlder: (lang, versions) => older.removeOlder(lang, versions),
+                holds: (lang, version, anyway) => older.holds(lang, version, anyway),
                 runs: runsNow,
                 tidy: () => eachLanguage<PatchOutcome>(lanes, (lang) => older.replace(lang)),
                 kept: () => Object.fromEntries(DEFAULT_LANGS.flatMap((lang) => managedOf(lang).flatMap((m) => { const why = older.why(lang, m.version); return why === undefined ? [] : [[`${lang}:${m.version}`, why]]; }))),

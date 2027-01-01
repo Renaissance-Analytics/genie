@@ -270,6 +270,8 @@ export interface FeaturePorts {
             /** Tynn #1780: the older patches with what uses each, and the new ones that did not serve; and the person's removal of those nothing uses. */
             look?(lang: DefaultLang): Promise<PatchesView>;
             removeOlder?(lang: DefaultLang, versions: readonly string[]): Promise<OlderRemoval>;
+            /** Why the Remove of one version waits, looked at right before it goes. `anyway`: the person said yes to what Genie does not know. */
+            holds?(lang: DefaultLang, version: string, anyway: boolean): Promise<string | null>;
         };
         /** Genie's own Composer (main/composer-tool.ts, Tynn #1396): what is here, and an old alias's line taken out of a startup file. */
         composer?: {

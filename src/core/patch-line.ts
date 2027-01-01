@@ -77,6 +77,8 @@ export interface OlderVersion {
     readonly bytes: number | null;
     /** What uses it, in words: then it is not offered for removal. `null`: nothing does. */
     readonly uses: string | null;
+    /** Nothing is known to use it: Genie could not look everywhere, or it holds the person's packages. They may still say yes to that one. */
+    readonly unsure?: true;
     /** Why it is here although nothing uses it. */
     readonly note?: string;
 }
