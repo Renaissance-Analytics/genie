@@ -34,6 +34,8 @@ const approval = (n: number, over: Partial<DeckItem> = {}): DeckItem => ({
     answer: { kind: 'inline', options: [{ id: 'allow', label: 'Allow', tone: 'ok' }, { id: 'deny', label: 'Deny', tone: 'bad' }] }, forwardedFrom: null, ...over,
 });
 const THREE = [notice(1), notice(2), notice(3)];
+/** One that waits and two that only tell: of those that wait one is open in a wide page too (Tynn #1744). */
+const TELLS = [notice(1), notice(2, { notice: 'info' }), notice(3, { notice: 'info' })];
 
 const g = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
 let host: HTMLDivElement, root: Root;
@@ -112,17 +114,17 @@ describe('in a narrow page', () => {
         expect(document.activeElement!.closest('[data-toast-fold]')!.getAttribute('data-toast-id')).toBe('genie:ask:3');
     });
 
-    it('CONTROL: in a wide page all three are cards, and there is no line', () => {
+    it('CONTROL: in a wide page what only tells is a card beside the one that waits, and there is no line', () => {
         Object.assign(page, { width: 712, height: 864 });
-        show(THREE);
+        show(TELLS);
         expect(open()).toEqual(['genie:ask:1', 'genie:ask:2', 'genie:ask:3']);
         expect(lines()).toEqual([]);
-        expect(q('[data-toast-column]')!.className).not.toContain('max-h-[50%]');
+        expect(q('[data-toast-column]')!.className).not.toContain('max-h-[round(down,50%,var(--toast-px,1px))]');
     });
 
     it('it follows the window: made smaller, one card; made larger, all of them again', () => {
         Object.assign(page, { width: 712, height: 864 });
-        show(THREE);
+        show(TELLS);
         resize(512, 864);
         expect(open()).toEqual(['genie:ask:1']);
         resize(712, 864);
@@ -165,10 +167,10 @@ describe('in a narrow page', () => {
     it('the column takes half the page at most, on every page; a wide page keeps it below the row of numbers', () => {
         for (const route of ['genie://dashboard', 'genie://settings']) {
             show(THREE, { route });
-            expect(q('[data-toast-column]')!.className, route).toContain('max-h-[50%]');
+            expect(q('[data-toast-column]')!.className, route).toContain('max-h-[round(down,50%,var(--toast-px,1px))]');
         }
         resize(712, 864);
-        expect(q('[data-toast-column]')!.className).toContain('max-h-[calc(100%-9rem)]');
+        expect(q('[data-toast-column]')!.className).toContain('max-h-[round(down,calc(100%-9rem),var(--toast-px,1px))]');
     });
 });
 
@@ -216,6 +218,7 @@ describe('the card a person is in', () => {
         Object.assign(page, { width: 900, height: 900 });
         show([notice(1), approval(1), approval(2)]);
         act(() => { q('[data-toast-more]')!.click(); });
+        openLine('appr_2');
         const second = q('[data-approval-toast="appr_2"]')!;
         act(() => { second.querySelector<HTMLElement>('[data-approval-note-open]')!.click(); });
         act(() => { second.querySelector<HTMLInputElement>('input')!.focus(); });
@@ -264,30 +267,31 @@ describe('a press is for what the person saw', () => {
 
 describe('an opened card has its buttons in view', () => {
     const LONG = Array.from({ length: 60 }, (_, i) => `line ${i + 1}`).join('\n');
-    /** Whether `e` lies in something of its card that scrolls. */
+    /** Whether `e` lies in something of its card that scrolls: the column alone does (Tynn #1744). */
     const scrolls = (e: Element, card: Element): boolean => { for (let at = e.parentElement; at && at !== card; at = at.parentElement) if (/overflow-y-auto/.test(at.className)) return true; return false; };
 
-    it('an approval, all of it shown: what is asked scrolls, the answers do not, and the card has a height', () => {
+    it('an approval, all of it shown: what is asked scrolls with the column, and the answers stay at its lower edge', () => {
         show([approval(1, { title: LONG })]);
         act(() => { q('[data-approval-show-all]')!.click(); });
         const card = q('[data-approval-toast]')!;
-        expect(card.className).toMatch(/max-h-\[/);
-        expect(scrolls(q('[data-approval-question]')!, card)).toBe(true);
-        expect(scrolls(q('[data-approval-option="allow"]')!, card)).toBe(false);
-        expect(q('[data-approval-body]')!.className).toContain('min-h-0');
+        expect(card.className).not.toMatch(/max-h-|overflow/);
+        expect(scrolls(q('[data-approval-question]')!, card)).toBe(false);
+        const foot = q('[data-approval-option="allow"]')!.closest('.sticky')!;
+        expect([foot.classList.contains('bottom-0'), foot.contains(q('[data-approval-question]'))]).toEqual([true, false]);
     });
 
-    it('a notice of Genie’s, opened: why, its lines and its detail scroll; its buttons come after them and do not', () => {
+    it('a notice of Genie’s, opened: why, its lines and its detail scroll with the column; its buttons come after them and stay', () => {
         show([notice(1, { why: 'Because.', detail: LONG, lines: [{ label: 'One', text: 'thing' }] })]);
         act(() => { q('[data-action="deck-expand"]')!.click(); });
         const card = q('[data-notice-toast]')!, button = q('[data-notice-toast] [data-approval-option="yes"]')!;
-        expect(card.className).toMatch(/max-h-\[/);
+        const foot = button.closest('.sticky')!;
+        expect(card.className).not.toMatch(/max-h-|overflow/);
         for (const part of ['[data-deck-why]', '[data-deck-line]', '[data-deck-detail]']) {
             const at = q(part)!;
-            expect(scrolls(at, card), part).toBe(true);
+            expect([scrolls(at, card), foot.contains(at)], part).toEqual([false, false]);
             expect(at.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING, part).toBeTruthy();
         }
-        expect(scrolls(button, card)).toBe(false);
+        expect(foot.classList.contains('bottom-0')).toBe(true);
     });
 });
 
@@ -301,13 +305,18 @@ describe('a question with a form, in a card', () => {
         show([form], { formRefused: 'The disk is full.' });
         expect(foot()).not.toBeNull();
         expect(foot()!.className).toMatch(/(^| )sticky( |$)/);
+        // Its box is the card's whole width and ends with it: no edge of its own, and nothing of the card under the answers.
+        const box = q('[data-notice-toast="q_form"] [data-deck-question-max]')!;
+        expect(box.className).toMatch(/(^| )-mb-3( |$)/);
+        expect(box.className).not.toMatch(/(^| )(border|pb-[^ ]+|py-[^ ]+|rounded-lg)( |$)/);
+        expect(q('[data-notice-toast="q_form"]')!.className).not.toMatch(/(^| )border( |$)/);
         expect(foot()!.className).toMatch(/(^| )bottom-0( |$)/);
         // What scrolls under it is not seen through it.
         expect(foot()!.className).toContain('bg-[var(--bg-1)]');
         for (const part of ['[data-action="deck-submit"]', '[data-question-remaining="2"]', '[data-question-refusal]']) expect(foot()!.querySelector(part), part).not.toBeNull();
         expect(foot()!.querySelector('[data-deck-question]')).toBeNull();
         // A field reached with the keyboard is not left under it.
-        expect(q('[data-notice-toast="q_form"]')!.className).toContain('scroll-pb-');
+        expect(q('[data-toast-column]')!.style.scrollPaddingBottom).toMatch(/px$/);
     });
 
     it('CONTROL: where a form has the page to itself its buttons follow the questions', () => {

@@ -343,6 +343,9 @@ export function plainLabel(text: string): string {
         .trim();
 }
 
+/** Below 0: `a` is more urgent than `b`. Blocking first, then priority; how long they wait is not said here. */
+export const urgency = (a: DeckItem, b: DeckItem): number => (a.blocking !== b.blocking ? (a.blocking ? -1 : 1) : PRIORITIES.indexOf(a.priority) - PRIORITIES.indexOf(b.priority));
+
 /**
  * The **Needs you** band, ranked.
  *
@@ -351,8 +354,6 @@ export function plainLabel(text: string): string {
  * every minute of that is wasted work. Then priority, then **oldest**.
  */
 export function deckBand(items: readonly DeckItem[]): readonly DeckItem[] {
-    const rank = (p: Priority): number => PRIORITIES.indexOf(p);
-
     return items
         .map((item) =>
             // A forwarded question must be answered on the host that raised it. Answering the
@@ -366,12 +367,7 @@ export function deckBand(items: readonly DeckItem[]): readonly DeckItem[] {
                 : { ...item, answer: { kind: 'elsewhere' as const, host: item.forwardedFrom } },
         )
         .slice()
-        .sort((a, b) => {
-            if (a.blocking !== b.blocking) return a.blocking ? -1 : 1;
-            const byPriority = rank(a.priority) - rank(b.priority);
-            if (byPriority !== 0) return byPriority;
-            return a.at - b.at;
-        });
+        .sort((a, b) => urgency(a, b) || a.at - b.at);
 }
 
 /**

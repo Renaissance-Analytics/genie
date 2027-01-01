@@ -56,17 +56,19 @@ describe('approvals and alerts share one column', () => {
     it('they never overlap: the column is the only placed element; each stack and every toast in it is in flow', () => {
         const html = render(2, 2);
         const opening = (attr: string): string => html.match(new RegExp(`<div[^>]*${attr}=""[^>]*>`))![0];
-        // The column is placed (absolute, bottom-left); the stacks inside it are not, and it stacks them in one flex column.
+        // The column is placed (absolute, bottom-left); the stacks inside it are not. They have no box of their own (Tynn #1744): every card of
+        // every stack is in the flow of the one column, which is what lets the open one lie in the corner whichever stack it is of.
         expect(opening('data-toast-column')).toMatch(/\babsolute\b[^"]*\bbottom-4\b[^"]*\bleft-4\b|\bleft-4\b[^"]*\bbottom-4\b/);
         expect(opening('data-toast-column')).toMatch(/\bflex\b[^"]*\bflex-col-reverse\b[^"]*\bgap-2\b/);
         for (const attr of ['data-approval-toasts', 'data-alert-toasts']) {
             expect(opening(attr), attr).not.toMatch(/\b(fixed|absolute|left-|right-|top-|bottom-)/);
-            expect(opening(attr), attr).toMatch(/\bflex-col-reverse\b/);
+            expect(opening(attr), attr).toMatch(/class="contents"/);
         }
-        // COUNTED: every toast card is a plain block in the flow of its stack.
+        // COUNTED: every toast card is a plain block in the flow of the column.
         const cards = html.match(/<div[^>]*data-(approval-toast|alert-toast)="[^"]+"[^>]*>/g) ?? [];
         expect(cards).toHaveLength(3); // one approval, two alerts
-        for (const card of cards) expect(card).not.toMatch(/\b(fixed|absolute)\b/);
+        // By its own classes: the line of its edge is drawn by `after:`, over the card, and places nothing (CARD_EDGE, Tynn #1744).
+        for (const card of cards) { const own = /class="([^"]*)"/.exec(card)![1]!.split(' '); expect([own.length > 3, own.filter((c) => /^(fixed|absolute|sticky)$/.test(c))]).toEqual([true, []]); }
     });
 
     it('never reach the composer: the column is inside the page column, before the chat dock, and nothing of either kind is in the dock', () => {

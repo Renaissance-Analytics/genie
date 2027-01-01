@@ -1,13 +1,15 @@
 import { Button, Icon, Input, Switch } from '@particle-academy/react-fancy';
-import { useState, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import type { DeckItem } from '../../core/deck.js';
 import { CLOUD_NAMES, DEPLOY_APPROVE, DEPLOY_APPROVE_MANAGE, DEPLOY_REJECT, type DeployPlanView, type DeployStepView } from '../../core/deploy-view.js';
 import { toldParts } from '../../core/deploy-words.js';
 import { personLine } from '../../core/person-text.js';
 import { heldAs } from '../../core/sent-answers.js';
 import { useApprovalHold } from '../approval-hold.js';
-import { useCardLeast } from '../card-least.js';
+import { useKeptWords } from '../kept-words.js';
 import { useOnlyLook } from '../only-look.js';
+import { useStepsBelow } from '../steps-below.js';
+import { CardFoot } from './CardFoot.js';
 import { CloudMark } from './CloudMark.js';
 
 /**
@@ -24,7 +26,7 @@ export interface DeployPlanCardProps {
     refusal?: string | null | undefined;
     /** The answer that is on its way, where the card stays until it has ended. On the Deck it leaves when it is pressed. */
     answering?: string | null | undefined;
-    /** In a card of a set height: all of the plan scrolls as one; the sum, what is lost and the answers stay. */
+    /** In a card of the column: all of the plan scrolls with it; the sum, what is lost and the answers stay at its lower edge. */
     bounded?: boolean | undefined;
     touch?: boolean | undefined;
 }
@@ -37,9 +39,15 @@ const TOUCH = '[&_button]:min-h-11 [&_a]:min-h-11 [&_input]:min-h-11 [&_input]:t
 const Given = ({ children }: { children: string }) => <span data-deploy-given="" className="font-mono text-[0.95em] [overflow-wrap:anywhere]">{quote(children)}</span>;
 const Told = ({ text }: { text: string }) => <>{toldParts(text).map((part, i) => (part.given ? <Given key={i}>{part.text}</Given> : part.text))}</>;
 
-function Step({ step }: { step: DeployStepView }) {
+/** The number of a line stays with its word. */
+const Place = ({ text }: { text: string }) => { const at = text.lastIndexOf(', line '); return at < 0 ? <Told text={text} /> : <><Told text={text.slice(0, at)} />, <span className="whitespace-nowrap">{text.slice(at + 2)}</span></>; };
+
+/** A line of its own each, also where a long path takes two; only how many there are is in the colour of the mark. */
+const KEY_LOOK = { count: 'font-medium text-[var(--danger)]', place: 'py-px pl-3 -indent-3 text-[var(--fg-1)]', note: 'text-[var(--warning)]' } as const;
+
+function Step({ step, first }: { step: DeployStepView; /** Nobody approves what they saw nothing of (read-down.ts). */ first: boolean }) {
     return (
-        <li data-deploy-step="" data-destroys={step.destroys ? 'true' : undefined} className={`relative flex flex-wrap items-start gap-x-3 gap-y-0.5 px-3 py-2 text-[13px] ${step.destroys ? 'text-[var(--danger)]' : ''}`}>
+        <li data-deploy-step="" {...(first ? { 'data-read-end': '' } : {})} data-destroys={step.destroys ? 'true' : undefined} className={`relative flex flex-wrap items-start gap-x-3 gap-y-0.5 px-3 py-2 text-[13px] ${step.destroys ? 'text-[var(--danger)]' : ''}`}>
             <Icon name={step.icon} size="sm" className="mt-0.5 shrink-0" />
             <span className="flex min-w-32 flex-1 flex-col [overflow-wrap:anywhere]">
                 <span className="font-medium">{step.does} <Given>{step.name}</Given></span>
@@ -52,10 +60,13 @@ function Step({ step }: { step: DeployStepView }) {
     );
 }
 
-const Whole = ({ children }: { children: ReactNode }) => <div className="flex flex-col gap-3">{children}</div>;
-/** What scrolls in a notice: never lower than its title and one whole step, so that nobody approves what they see nothing of. */
-function Scrolls({ children }: { children: ReactNode }) {
-    return <div ref={useCardLeast('[data-deploy-step]')} data-deploy-scrolls="" className="flex flex-col gap-3 overflow-y-auto">{children}</div>;
+const Beside = ({ children }: { children: ReactNode }) => <div data-deploy-answer="" className="flex flex-col gap-3">{children}</div>;
+const Foot = ({ children }: { children: ReactNode }) => <CardFoot><Beside>{children}</Beside></CardFoot>;
+
+/** In a card of the column, whose list may go on under what stays: how many steps there are, and how many stand below. One line, however it is scrolled. */
+function Steps({ of }: { of: number }) {
+    const { ref, below } = useStepsBelow();
+    return <p ref={ref} data-deploy-count="" className={MUTED}>{of} steps{below > 0 ? `, ${below} more below` : ''}</p>;
 }
 
 /** The field of this name, in view with its words, and the cursor in it. */
@@ -65,9 +76,11 @@ function toTheName(from: Element, name: string | undefined): void {
     field?.closest('label')?.scrollIntoView?.({ block: 'nearest' });
 }
 
+const NOTHING_TYPED: Readonly<Record<string, string>> = {};
+
 export function DeployPlanCard(props: DeployPlanCardProps) {
-    const [typed, setTyped] = useState<Readonly<Record<string, string>>>({});
-    const [manage, setManage] = useState(false);
+    const [typed, setTyped] = useKeptWords<Readonly<Record<string, string>>>('typed', NOTHING_TYPED);
+    const [manage, setManage] = useKeptWords<boolean>('manage', false);
     const { off, pressed } = useApprovalHold(heldAs(props.item));
     return <DeployPlanCardView {...props} typed={typed} manage={manage} onManage={setManage} onType={(name, text) => setTyped((was) => ({ ...was, [name]: text }))} off={off} looking={useOnlyLook() !== null}
         onAnswer={(item, optionId) => { pressed(); props.onAnswer(item, optionId); }} />;
@@ -86,8 +99,8 @@ export function DeployPlanCardView({ item, plan, onAnswer, refusal = null, answe
         <div data-deploy-keys={found ? 'found' : plan.keys.looked ? 'not-all' : 'not-looked'} className={`flex items-start gap-2 text-[13px] [overflow-wrap:anywhere] ${found ? 'text-[var(--danger)]' : 'text-[var(--warning)]'}`}>
             <Icon name="key-round" size="sm" className="mt-0.5 shrink-0" />
             <div className="flex min-w-0 flex-1 flex-col">
-                {/* One yes lets all of them pass, so all are here; in a notice the part around them scrolls already. */}
-                <div data-deploy-key-list="" {...(!bounded && plan.keys.lines.length > 6 ? { tabIndex: 0, role: 'group', 'aria-label': found ? 'What looks like a key' : 'What was not looked through', className: 'flex max-h-40 flex-col overflow-y-auto' } : { className: 'flex flex-col' })}>{plan.keys.lines.map((line, i) => <span key={i}><Told text={line} /></span>)}</div>
+                {/* One yes lets all of them pass, so all are here; what is around them scrolls, in a notice and on the Deck. */}
+                <div data-deploy-key-list="" className="flex flex-col">{(plan.keys.said ?? plan.keys.lines.map((text) => ({ as: 'note', text, kind: null }) as const)).map(({ as, text, kind }, i) => <p key={i} data-deploy-key={as} className={KEY_LOOK[as]}>{as === 'place' ? <Place text={text} /> : <Told text={text} />}{kind === null ? null : <span className="text-[var(--fg-3)]">: {kind}</span>}</p>)}</div>
                 {found ? <span className="text-[var(--fg-3)]">Approve only if none of these is in use.</span> : null}
             </div>
         </div>
@@ -110,10 +123,10 @@ export function DeployPlanCardView({ item, plan, onAnswer, refusal = null, answe
     const first = plan.first.map(({ what, pageUrl }) => (
         <p key={what} data-deploy-first="" className="flex flex-wrap items-center gap-2 text-[13px]"><Icon name="circle-alert" size="sm" className="shrink-0" /><span className="min-w-32 flex-1">First: <Told text={what} /></span>{pageUrl === null ? null : <Button size="xs" href={pageUrl} target="_blank" rel="noreferrer" iconTrailing="external-link">Open</Button>}</p>
     ));
-    const Part = bounded ? Scrolls : Whole;
+    const Answers = bounded ? Foot : Beside;
     return (
-        <div data-deploy-plan={item.id} className={`flex flex-col gap-3 ${bounded ? 'min-h-0' : 'mt-1 max-w-3xl'} ${touch ? TOUCH : ''}`}>
-            <Part>
+        <div data-deploy-plan={item.id} className={`flex flex-col gap-3 ${bounded ? '' : 'mt-1 max-w-3xl'} ${touch ? TOUCH : ''}`}>
+            <div className="flex flex-col gap-3">
                 <div className="flex items-center gap-3">
                     <CloudMark of={plan.provider} />
                     <div className="min-w-0"><p className="text-sm font-medium [overflow-wrap:anywhere]"><Told text={personLine(item.title)} /></p><p className={MUTED}>{CLOUD_NAMES[plan.provider]}, {plan.account}{plan.environment === null ? null : <>, <Given>{plan.environment}</Given></>}</p>{plan.from ? <p data-deploy-from={plan.fromDoubt ? 'doubt' : ''} className={`${plan.fromDoubt ? 'text-xs text-[var(--warning)]' : MUTED} [overflow-wrap:anywhere]`}><Told text={plan.from} /></p> : null}</div>
@@ -121,17 +134,18 @@ export function DeployPlanCardView({ item, plan, onAnswer, refusal = null, answe
                 {item.why ? <p data-deploy-said="" className="text-[13px] text-[var(--warning)]"><Told text={item.why} /></p> : null}
                 {/* As many lines as there are keys: in a notice they scroll too, and stand first. */}
                 {bounded ? keys : null}
-                <ul className="divide-y divide-[var(--border-1)] rounded-md border border-[var(--border-1)]">{plan.steps.map((step, i) => <Step key={i} step={step} />)}</ul>
+                <ul className="divide-y divide-[var(--border-1)] rounded-md border border-[var(--border-1)]">{plan.steps.map((step, i) => <Step key={i} step={step} first={i === 0} />)}</ul>
                 {plan.trial ? <blockquote className={`m-0 whitespace-pre-line border-l-2 border-[var(--border-2)] pl-2 [overflow-wrap:anywhere] ${MUTED}`}>{plan.trial}</blockquote> : null}
                 <p className={MUTED}>{plan.why}</p>
                 {bounded ? <>{doubt ? null : sources}{manages}{names}</> : null}
-            </Part>
-            <div data-deploy-answer="" className="flex shrink-0 flex-col gap-3">
+            </div>
+            <Answers>
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                     <span data-deploy-price="" className="text-[15px] font-semibold tabular-nums">{plan.price}</span>
                     {bounded && !doubt ? null : sources}
                     {plan.pricesUrls.map((url) => <Button key={url} size="xs" href={url} target="_blank" rel="noreferrer" iconTrailing="external-link">See its prices</Button>)}
                 </div>
+                {bounded && plan.steps.length > 1 ? <Steps of={plan.steps.length} /> : null}
                 {destroyed.length > 0 ? <p data-deploy-destroys="" className="flex items-start gap-2 text-[13px] font-medium text-[var(--danger)] [overflow-wrap:anywhere]"><Icon name="triangle-alert" size="sm" className="mt-0.5 shrink-0" /><span className="min-w-0">Destroys {destroyed.map((step, i) => <span key={i}>{i > 0 ? ', ' : ''}<Given>{step.name}</Given></span>)}</span></p> : null}
                 {bounded ? null : <>{keys}{manages}{names}</>}
                 {first}
@@ -146,7 +160,7 @@ export function DeployPlanCardView({ item, plan, onAnswer, refusal = null, answe
                         {said === '' ? null : <span className={`min-w-32 flex-1 ${MUTED}`}><Told text={said} /></span>}
                     </div>
                 </>}
-            </div>
+            </Answers>
         </div>
     );
 }

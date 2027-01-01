@@ -9,9 +9,11 @@
  * Two notices that need the person and one that only tells, then a long command an agent asks for, with the chat open:
  *   1024x768, 1050x720  one card, the others a line each, in half the page at most and never over the page's header; every
  *                       button of the page can be pressed; a line opens on a click
- *   the long command    all of it shown: it scrolls in its card, and Allow and Deny are in view
+ *   the long command    all of it shown: it scrolls with the column, and Allow and Deny are in view
  *   the councils page and Settings under the same cards
- *   1440x900            whole cards as before (the control); 1440x560, a low window, one card again
+ *   1440x900            one card that waits, the other a line, and what only tells a whole card (Tynn #1744); 1440x560, a low window
+ *   a press at 1440     a request arrives while the mouse is on another card's Dismiss: in no frame does that move; the open card is answered
+ *                       elsewhere: the next one's Dismiss comes up under the mouse and takes no press at first, and then it does
  *   nothing that waits goes by itself, and the number beside Dashboard counts all of it; Allow answers it, and the next opens
  * --form, a run of its own: a question with a form of two questions, whose agent is gone, beside the two notices at 1024x700.
  *   Its Answer and what is still missing are in view before anything is scrolled; the wheel reaches its last answer.
@@ -200,20 +202,30 @@ try {
             const free = (el) => { if (!el) return false; const b = el.getBoundingClientRect(), hit = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2); return Boolean(hit) && (hit === el || el.contains(hit)); };
             const options = [...card.querySelectorAll('[data-deck-question] [role="group"] button')];
             const submit = card.querySelector('[data-action="deck-submit"]');
-            return { submit: free(submit), can: !submit.disabled, missing: card.querySelector('[data-question-remaining]')?.innerText ?? null, missingSeen: free(card.querySelector('[data-question-remaining]')), at: Math.round(card.scrollTop), of: card.scrollHeight - card.clientHeight,
-                foot: { left: Math.round(foot.left - c.left), right: Math.round(c.right - foot.right), bottom: Math.round(c.bottom - foot.bottom) }, seen: options.map(free), middle: { x: c.left + c.width / 2, y: c.top + c.height / 2 } };
+            return { submit: free(submit), can: !submit.disabled, missing: card.querySelector('[data-question-remaining]')?.innerText ?? null, missingSeen: free(card.querySelector('[data-question-remaining]')), ...(() => { const column = card.closest('[data-toast-column]'); return { top: Math.round(c.top - column.getBoundingClientRect().top), toEnd: Math.round(c.bottom - column.getBoundingClientRect().bottom), inner: [...card.querySelectorAll('*')].filter((e) => e.scrollHeight > e.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(e).overflowY)).length }; })(), y: Math.round(submit.getBoundingClientRect().top * 100) / 100,
+                foot: { left: Math.round(foot.left - c.left), right: Math.round(c.right - foot.right), bottom: Math.round(c.bottom - foot.bottom) }, seen: options.map(free), middle: { x: c.left + c.width / 2, y: (Math.max(c.top, card.closest('[data-toast-column]').getBoundingClientRect().top) + foot.top) / 2 } };
         }, Q);
         let now = await over(), f = await read();
-        check('form-at-its-start', now.cards.length === 1 && now.lines.length === 2 && now.share <= 0.51 && now.belowHeader && f.of > 0 && f.at === 0 && f.submit && !f.can && f.missingSeen && f.seen[0], 'nothing scrolled: Answer, and that two are still to answer, are in view', { ...now, form: f });
+        check('form-at-its-start', now.cards.length === 1 && now.lines.length === 2 && now.share <= 0.51 && now.belowHeader && f.toEnd > 0 && f.top >= 0 && f.inner === 0 && f.submit && !f.can && f.missingSeen && f.seen[0], 'nothing scrolled: Answer, and that two are still to answer, are in view', { ...now, form: f });
         await shot('15-a-form-1024x700');
         await press(`${Q} [data-deck-question="0"] [role="group"] button:nth-of-type(1)`);
+        const began = f.y;
         await wheel(f.middle, 60); f = await read();
-        check('form-at-its-end', f.at >= f.of - 2 && f.submit && !f.can && f.missingSeen, 'at its end: the same buttons, one still to answer', f);
+        check('form-at-its-end-its-buttons-are-where-they-were', f.toEnd === 0 && f.y === began, 'scrolled to its end, Answer has not moved', { began, now: f.y, toEnd: f.toEnd });
+        check('form-at-its-end', f.toEnd === 0 && f.inner === 0 && f.submit && !f.can && f.missingSeen, 'at its end: the same buttons, one still to answer', f);
         await page.evaluate((sel) => { document.querySelector(sel).scrollIntoView({ block: 'nearest' }); return true; }, `${Q} [data-deck-question="1"] [role="group"] button:nth-of-type(3)`);
         await press(`${Q} [data-deck-question="1"] [role="group"] button:nth-of-type(3)`); await sleep(300);
         f = await read();
         check('form-answered', f.submit && f.can && f.missing === null, 'its last answer can be pressed, and then Answer', f);
         await shot('16-the-form-filled-1024x700');
+        // Half of a window of an odd height is no whole pixel, nor is a card: its start and its end stand alike at each.
+        for (const high of [701, 702, 703, 733]) {
+            await size(1024, high);
+            await wheel((await read()).middle, -100); const from = await read();
+            await wheel(from.middle, 100); const to = await read();
+            check(`form-at-its-end-in-a-window-${high}-high`, from.toEnd > 0 && to.toEnd === 0 && to.y === from.y, 'its end is its edge, and Answer has not moved', { from: from.y, to: to.y, toEnd: [from.toEnd, to.toEnd] });
+        }
+        await size(1024, 700);
     };
 
     /** THE LAST BUTTONS OF AN AGENT'S SETTINGS at 480, nothing made longer: the wheel brings them out, and a press does what they say. */
@@ -461,7 +473,7 @@ try {
         check('three-at-1050', one(now) && now.lines.length === 2 && now.lines.every((l) => l.inView), 'the same at 1050x720', now);
         await shot('2-three-notices-1050');
         await size(1440, 900); now = await over();
-        check('CONTROL-three-at-1440', now.lines.length === 0 && now.cards.length === 3 && now.belowHeader && now.cards.every((c) => c.whole), 'at 1440 three whole cards, no line, the header free', now);
+        check('three-at-1440', now.lines.length === 1 && now.cards.length === 2 && now.belowHeader && now.cards.every((c) => c.whole), 'at 1440 the open one of the two that wait and the one that only tells are whole, the other is a line, the header free', now);
         await shot('3-three-notices-1440');
         await size(1024, 768); await sleep(13_000);
         now = await over();
@@ -493,21 +505,22 @@ try {
         if (second !== ASK) await press(`[data-toast-line="${ASK}"]`);
         await press('[data-approval-toast] [data-approval-show-all]'); await sleep(400);
         now = await over();
-        const scrolls = () => page.evaluate(() => { const b = document.querySelector('[data-approval-toast] [data-approval-body]'); return { high: b.clientHeight, of: b.scrollHeight }; });
+        /** The column is what scrolls, and nothing in it does (Tynn #1744). */
+        const scrolls = () => page.evaluate(() => { const c = document.querySelector('[data-toast-column]'), own = document.querySelector('[data-toast-corner]').getBoundingClientRect(); return { high: c.clientHeight, of: c.scrollHeight, inner: [...c.querySelectorAll('*')].filter((e) => e.scrollHeight > e.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(e).overflowY)).length, fromTop: Math.round(own.top - c.getBoundingClientRect().top) }; });
         let body = await scrolls();
-        check('a-long-command-1024', one(now) && now.cards[0].id === ASK && now.lines.length === 2 && body.of > body.high && body.high >= 60, 'all of it scrolls in the card; its answers are in view', { ...now, body });
+        check('a-long-command-1024', one(now) && now.cards[0].id === ASK && now.lines.length === 2 && body.of > body.high && body.high >= 60 && body.inner === 0 && body.fromTop >= 0, 'all of it scrolls with the column and it stands at its top; its answers are in view', { ...now, body });
         await shot('5-a-long-command-1024');
         await size(1024, 700); now = await over(); body = await scrolls();
-        check('a-long-command-1024x700', one(now) && now.cards[0].id === ASK && body.of > body.high && body.high >= 60, 'the same at 1024x700, Allow and Deny in view', { ...now, body });
+        check('a-long-command-1024x700', one(now) && now.cards[0].id === ASK && body.of > body.high && body.high >= 60 && body.inner === 0 && body.fromTop >= 0, 'the same at 1024x700, Allow and Deny in view', { ...now, body });
         await shot('13-a-long-command-1024x700');
         await size(1050, 720); now = await over(); body = await scrolls();
-        check('a-long-command-1050', one(now) && body.high >= 60, 'the same at 1050x720', { ...now, body });
+        check('a-long-command-1050', one(now) && body.high >= 60 && body.inner === 0 && body.fromTop >= 0, 'the same at 1050x720', { ...now, body });
         await shot('6-a-long-command-1050');
         await size(1440, 560); now = await over();
         check('a-low-window', one(now), 'a low window: one card too', now);
         await shot('7-a-low-window');
-        await size(1440, 900); now = await over();
-        check('a-long-command-1440', now.lines.length === 0 && now.cards.some((c) => c.id === ASK && c.answers.every((a) => a.inView)), 'at 1440: whole cards, and its answers in view', now);
+        await size(1440, 900); now = await over(); body = await scrolls();
+        check('a-long-command-1440', body.inner === 0 && body.fromTop >= 0 && now.lines.length === 2 && now.cards.length === 1 && now.cards[0].id === ASK && now.cards[0].answers.every((a) => a.inView), 'at 1440: it is the open one, with its answers in view, and the other two are lines', now);
         await shot('8-a-long-command-1440');
 
         // THE CHAT BESIDE IT, and the page scrolled to its end with the wheel: its last row is not under the cards.
@@ -536,12 +549,71 @@ try {
         }
         await go('genie://dashboard', 'dashboard');
 
-        // ANSWERED: by a real press.
+        // ANSWERED: by a real press, once it was read down to its end: before that its answers are held (Tynn #1744).
         await sleep(1_500);
+        const held = () => page.evaluate(() => ({ ok: document.querySelector('[data-approval-toast] [data-approval-option][data-tone="ok"]')?.disabled ?? null, more: Boolean(document.querySelector('[data-approval-toast] [data-action="card-read-on"]')) }));
+        const unread = await held(); let presses = 0;
+        for (; presses < 40 && (await held()).ok; presses += 1) { await press('[data-approval-toast] [data-action="card-read-on"]'); await sleep(200); }
+        const readDown = await held();
+        check('held-until-read', unread.ok === true && unread.more && presses > 1 && readDown.ok === false, 'the answers are held until the long command was read down to its end', { unread, readDown, presses });
         await press('[data-approval-toast] [data-approval-option][data-tone="ok"]');
         now = await until('the answer', async () => { const o = await over(); return [...o.cards, ...o.lines].every((x) => x.id !== ASK) ? o : null; }, 20_000).catch(over);
         check('answered', one(now) && now.lines.length === 1 && waiting.every((id) => [...now.cards, ...now.lines].some((x) => x.id === id)), 'the approval is gone, the next card is open, and the two still wait', now);
         await shot('11-answered-1024');
+
+        // A PRESS WHILE SOMETHING HAPPENS TO THE CARDS (Tynn #1744), in a large window.
+        await size(1440, 900); now = await over();
+        const first = now.cards[0]?.id, other = now.lines[0]?.id, dismiss = (id) => `[data-notice-toast="${id}"] [data-approval-option="dismiss"]`;
+        check('two-at-1440', now.cards.length === 1 && now.lines.length === 1 && waiting.includes(first) && waiting.includes(other), 'two that wait: one card and one line', now);
+        const middleOf = (selector) => until(selector, () => page.evaluate((sel) => { const el = document.querySelector(sel); if (!el || el.disabled) return null; const b = el.getBoundingClientRect(); return b.width > 0 ? { x: b.left + b.width / 2, y: b.top + b.height / 2 } : null; }, selector));
+        const mouse = (type, at) => page.send('Input.dispatchMouseEvent', { type, ...at, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: type === 'mouseMoved' ? 0 : 1 });
+        // The turn whose command was allowed goes on; a new one asks again.
+        await page.evaluate((id) => window.genieTest.agents.restart(id, 'graceful').then((r) => JSON.stringify(r)), wren.id);
+        await until('the agent to run again', () => page.evaluate((id) => window.genieTest.agentDetail(id).then((d) => d?.session?.running === true && !d.session.pendingApproval), wren.id), 60_000);
+        const askNow = async (what) => {
+            writeFileSync(join(tmpdir(), 'genie-stub-codex-command'), JSON.stringify({ owner: process.pid, command: what }));
+            await page.evaluate((id) => window.genieTest.prompt(id, 'go on').then((r) => JSON.stringify(r)), wren.id);
+        };
+        const ids = (o) => [...o.cards, ...o.lines].map((x) => x.id);
+        const aim = await middleOf(dismiss(first));
+        await mouse('mouseMoved', aim);
+        // In every frame: what of the cards lies under the mouse, and where it is.
+        await page.evaluate((at) => {
+            const seen = window.seen1744 = { frames: 0, under: {}, stop: false };
+            const look = () => { const el = document.elementFromPoint(at.x, at.y)?.closest('button'), b = el?.getBoundingClientRect(); const key = el ? `${el.closest('[data-toast-id]')?.getAttribute('data-toast-id')} ${el.getAttribute('data-approval-option')} ${Math.round(b.left)},${Math.round(b.top)}` : 'nothing'; seen.under[key] = (seen.under[key] ?? 0) + 1; seen.frames += 1; if (!seen.stop) requestAnimationFrame(look); };
+            requestAnimationFrame(look); return true;
+        }, aim);
+        await askNow('node scripts/clean-build.mjs --all');
+        now = await until('the request', async () => { const o = await over(); return ids(o).includes(ASK) ? o : null; }, 60_000).catch(over);
+        await sleep(600); now = await over();
+        const frames = await page.evaluate(() => { window.seen1744.stop = true; return { frames: window.seen1744.frames, under: window.seen1744.under }; });
+        const lineOf = await page.evaluate((id) => { const el = document.querySelector(`[data-toast-line="${id}"]`), all = [...document.querySelectorAll('[data-toast-line]')]; return el ? { urgent: el.hasAttribute('data-urgent'), lowest: all.every((l) => l.getBoundingClientRect().bottom <= el.getBoundingClientRect().bottom), says: el.textContent } : null; }, ASK);
+        check('an-arrival-moves-nothing-under-the-mouse', now.cards[0]?.id === first && frames.frames > 20 && Object.keys(frames.under).length === 1 && Object.keys(frames.under)[0].startsWith(`${first} dismiss `), 'a more urgent request arrives while the mouse is on Dismiss of the open card: in every frame that same button is under it', { ...now, frames });
+        check('what-is-urgent-is-the-first-line', lineOf?.urgent === true && lineOf.lowest && lineOf.says.startsWith('Urgent: '), 'the request is the line right above the open card, and looks and says urgent', lineOf);
+        await shot('25-urgent-behind-the-open-card-1440');
+        await mouse('mousePressed', aim); await mouse('mouseReleased', aim);
+        now = await until('the first to go', async () => { const o = await over(); return ids(o).includes(first) ? null : o; }, 15_000).catch(over);
+        check('the-press-answers-the-card-it-was-for', !ids(now).includes(first) && ids(now).includes(ASK) && ids(now).includes(other), 'the press took that card away, and no other', now);
+
+        // THE OPEN CARD IS ANSWERED ELSEWHERE. Where the next one's Dismiss will stand is read first.
+        if (now.lines.some((l) => l.id === other)) await press(`[data-toast-line="${other}"]`);
+        const there = await middleOf(dismiss(other));
+        await press(`[data-toast-line="${ASK}"]`); await sleep(1_800);
+        await mouse('mouseMoved', there);
+        const wait = page.evaluate((sel, at) => new Promise((done) => {
+            const end = performance.now() + 20_000, look = () => { const el = document.querySelector(sel), hit = document.elementFromPoint(at.x, at.y); if (el && hit && (hit === el || el.contains(hit))) done({ under: true, rests: el.disabled }); else if (performance.now() > end) done({ under: false }); else requestAnimationFrame(look); };
+            requestAnimationFrame(look);
+        }), dismiss(other), there);
+        const took = await page.evaluate((id) => window.genieTest.agentDetail(id).then((d) => { const a = d.session.pendingApproval; return window.genieTest.answerApproval(id, a.options[0].id, '', a.request ?? null); }).then((r) => JSON.stringify(r)), wren.id);
+        const cameUp = await wait;
+        await mouse('mousePressed', there); await mouse('mouseReleased', there);
+        const stillRests = await page.evaluate((sel) => document.querySelector(sel)?.disabled ?? null, dismiss(other));
+        await sleep(200); await shot('26-the-next-card-rests-1440');
+        await sleep(2_500); now = await over();
+        check('a-press-on-the-next-card-that-came-up-answers-nothing', cameUp.under && cameUp.rests === true && stillRests === true && now.cards[0]?.id === other, 'its Dismiss came up right under the mouse, looked off, and the press at once did nothing: the card still waits', { took, cameUp, stillRests, ...now });
+        await mouse('mousePressed', there); await mouse('mouseReleased', there);
+        now = await until('it to go', async () => { const o = await over(); return ids(o).includes(other) ? null : o; }, 15_000).catch(over);
+        check('CONTROL-the-same-press-later-answers-it', !ids(now).includes(other), 'the same press on the same place a moment later takes it away', now);
     };
     await (FORM ? form() : COST ? cost() : LOW ? low() : PAGES ? pages() : notices());
     code = checks.every((c) => c.ok) ? 0 : 1;

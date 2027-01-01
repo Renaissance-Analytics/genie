@@ -1,4 +1,4 @@
-import { keyLines, type KeysRead } from './deploy-keys.js';
+import { keyLines, keysSaid, type KeyLine, type KeysRead } from './deploy-keys.js';
 import { CLOUD_NAMES, type CloudName } from './deploy-account.js';
 import { quote, quoted, seen } from './deploy-words.js';
 import { planPriceWords, estimateOf, sourceWords, stepPriceShort, stepPriceWords, type StepPrice } from './deploy-estimate.js';
@@ -55,7 +55,7 @@ export interface DeployPlanView {
     /** Why it waits. */
     readonly why: string;
     /** What looks like a key in it: file, line and kind; and what was not looked through. `found`: whether there is one at all. */
-    readonly keys: { readonly looked: boolean; readonly found?: boolean; readonly lines: readonly string[] } | null;
+    readonly keys: { readonly looked: boolean; readonly found?: boolean; readonly lines: readonly string[]; /** The same, each with what it is. An older host sends none. */ readonly said?: readonly KeyLine[] } | null;
     /** A service that was there already and that Genie does not manage: what is done now, and what the person may let go on from now. */
     readonly manage: { readonly now: string; readonly on: string; readonly means: string } | null;
     /** The names to type before it can be approved: data that would be lost. */
@@ -131,7 +131,7 @@ export function deployPlanView({ target, steps, first, trial, why, type, keys, c
             price: stepPriceWords(price), short: stepPriceShort(price), destroys: kind === 'destroy', also: [...(loses === undefined ? [] : [loses]), ...(alsoMeans ?? [])],
             sets: shows.map((one) => shownWords(one, kind === 'set-env' && shows.length === 1 ? resource.name : null)),
         })),
-        price: planPriceWords(prices), sources: estimate.sources.map(sourceWords), pricesUrls: estimate.pricesUrls, first, trial: trial === null ? null : seen(trial, true), why, type, keys: keys === undefined || lines.length === 0 ? null : { looked: keys.looked, found: keys.looked && keys.found.some((k) => !k.own), lines },
+        price: planPriceWords(prices), sources: estimate.sources.map(sourceWords), pricesUrls: estimate.pricesUrls, first, trial: trial === null ? null : seen(trial, true), why, type, keys: keys === undefined || lines.length === 0 ? null : { looked: keys.looked, found: keys.looked && keys.found.some((k) => !k.own), lines, said: keysSaid(keys) },
         manage: unmanaged === undefined ? null : { now: deployTitle({ target, steps }, null, false), on: `From now on Genie manages ${quote(target.service)}`, means: unmanaged.means },
     };
 }

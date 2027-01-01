@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { useKeptWords } from './kept-words.js';
 import type { CouncilAnswer } from '../core/council-page.js';
 import { whole } from '../core/council-settings.js';
 import type { RequestWeight } from '../core/deck.js';
@@ -41,9 +42,11 @@ interface Sent { readonly to: number; readonly over: number }
 type By<T> = Readonly<Record<string, T>>;
 const without = <T,>(all: By<T>, id: string): By<T> => { const { [id]: _gone, ...left } = all; return left; };
 
+const NONE_TYPED: By<Typed> = {};
+
 export function useWeightFields(card: CardWeights | undefined): WeightFields | null {
     const weigh = useContext(WeighContext);
-    const [typed, setTyped] = useState<By<Typed>>({}), [sent, setSent] = useState<By<Sent>>({}), [saved, setSaved] = useState<By<number>>({}), [refused, setRefused] = useState<By<string>>({});
+    const [typed, setTyped] = useKeptWords<By<Typed>>('weights', NONE_TYPED), [sent, setSent] = useState<By<Sent>>({}), [saved, setSaved] = useState<By<number>>({}), [refused, setRefused] = useState<By<string>>({});
     const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
     useEffect(() => { const all = timers.current; return () => { for (const t of all.values()) clearTimeout(t); }; }, []);
     // The card says it: it is saved, and what was typed for it is over.

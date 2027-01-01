@@ -76,9 +76,16 @@ describe('two agents wait, and one has the notice', () => {
             expect(seen).toEqual(['approval:a2']);
         } finally { if (real) Object.defineProperty(Element.prototype, 'scrollIntoView', real); else delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView; }
     });
-    it('and folded away again, they are not offered any more', () => {
+    // The one that is open stays where it is when the list is folded (Tynn #1744); before, "Show fewer" put the first one in its place.
+    it('the list folded away leaves it open, and the letters with it; with the other one opened they are not offered any more', () => {
         chatOn(SECOND);
         act(() => { behind()!.click(); });
+        act(() => { host.querySelector<HTMLElement>('[data-toast-fewer]')!.click(); });
+        expect(drawn()).toEqual(['approval:a2']);
+        expect([offered(), behind()]).toEqual([true, null]);
+        act(() => { host.querySelector<HTMLElement>('[data-toast-more]')!.click(); });
+        act(() => { host.querySelector<HTMLElement>('[data-toast-line="approval:a1"]')!.click(); });
+        expect(offered()).toBe(false);
         act(() => { host.querySelector<HTMLElement>('[data-toast-fewer]')!.click(); });
         expect(drawn()).toEqual(['approval:a1']);
         expect(offered()).toBe(false);

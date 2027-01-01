@@ -309,9 +309,9 @@ describe('the page can be scrolled clear of the cards', () => {
         await show([]);
         expect(host.querySelector('[data-councils-scroll]')!.className).toMatch(/(^| )overflow-y-auto( |$)/);
         const column = (route: string, items = [START]) => window_(route, items).match(/<div[^>]*data-toast-column=""[^>]*>/)![0];
-        expect(column('genie://councils/ui-kit')).toContain('max-h-[50%]');
+        expect(column('genie://councils/ui-kit')).toContain('max-h-[round(down,50%,var(--toast-px,1px))]');
         // On any page while an approval waits (Tynn #1255); a notice alone keeps the column's own height, which ends below the Dashboard's row of numbers (Tynn #1435).
-        expect(column('genie://dashboard')).toContain('max-h-[50%]');
-        expect(column('genie://dashboard', [FILES])).toContain('max-h-[calc(100%-9rem)]');
+        expect(column('genie://dashboard')).toContain('max-h-[round(down,50%,var(--toast-px,1px))]');
+        expect(column('genie://dashboard', [FILES])).toContain('max-h-[round(down,calc(100%-9rem),var(--toast-px,1px))]');
     });
 });

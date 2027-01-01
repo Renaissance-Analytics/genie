@@ -6,10 +6,12 @@ import { isCouncilRoute } from '../../core/council-page.js';
 import { heldAs, refusedOn, whyBesides, type RefusedAnswer } from '../../core/sent-answers.js';
 import { answeringFor, deckApproval, type ApprovalAnswering } from '../../core/approval-answering.js';
 import type { DeckItem } from '../../core/deck.js';
-import { CARD_HEIGHT, EMPTY_TOASTS, toastReducer, toastView, type ToastStackView } from '../../core/approval-toasts.js';
+import { EMPTY_TOASTS, toastReducer, toastView, type ToastStackView } from '../../core/approval-toasts.js';
 import { workspaceLabel } from '../../core/workspace-label.js';
+import { KeptWordsContext, type KeptWords } from '../kept-words.js';
 import { ToastFold } from '../toast-fold.js';
 import { WorkspaceSwatch } from '../workspace-colors.js';
+import { CARD_EDGE } from './CardFoot.js';
 import { ApprovalCard } from './ApprovalCard.js';
 import { DeployPlanCard } from './DeployPlanCard.js';
 
@@ -53,7 +55,12 @@ export interface ApprovalToastStackProps {
     workspaces?: readonly { id: string; path: string; name?: string | undefined; color?: string | undefined }[] | null | undefined;
     /** The agents this window knows, for an item that carries its agent but no workspace. */
     agents?: readonly { id: string; workspaceId: string }[] | null | undefined;
+    /** What is written in the cards, kept by the window. Absent = only while a card is drawn. */
+    kept?: KeptWords | undefined;
 }
+
+/** What is written belongs to this request of this card. */
+export const cardWords = (item: DeckItem): string => `${firstCouncilDeckId(item.id)} ${item.request ?? ''}`;
 
 type Where = { name: string; color: string | undefined };
 
@@ -72,7 +79,7 @@ function ToastCard({ item, refusedAnswer: refused, answering, onAnswer, onOpenAg
     const where = workspaceOf(item, { workspaces, agents });
     const options = item.answer.kind === 'inline' ? item.answer.options : [];
     return (
-        <div data-approval-toast={item.id} className={`flex ${CARD_HEIGHT} flex-col overflow-y-auto rounded-lg border border-[var(--warning)]/40 bg-[var(--bg-1)] p-3 text-[13px] shadow-lg`}>
+        <div data-approval-toast={item.id} className={`flex flex-col ${CARD_EDGE} bg-[var(--bg-1)] p-3 text-[13px] shadow-lg after:border-[var(--warning)]/40`}>
             <div className="mb-2 flex shrink-0 items-center gap-2 text-[11px] text-[var(--fg-3)]">
                 <span data-approval-toast-agent="" className="font-semibold text-[var(--fg-1)]">{item.agentName ?? 'An agent'}</span>
                 <span aria-hidden="true">·</span>
@@ -108,7 +115,7 @@ function ToastCard({ item, refusedAnswer: refused, answering, onAnswer, onOpenAg
 }
 
 /** The stack itself: a pure function of its view — no state, so a test can render it and read its handlers. */
-export function ApprovalToastStack({ view, refusedAnswer, answering, onAnswer, onExpand, onOpenAgent, onTrustWorkspace, workspaces, agents }: ApprovalToastStackProps) {
+export function ApprovalToastStack({ view, refusedAnswer, answering, onAnswer, onExpand, onOpenAgent, onTrustWorkspace, workspaces, agents, kept }: ApprovalToastStackProps) {
     if (view.total === 0) return null;
     return (
         <div
@@ -118,21 +125,21 @@ export function ApprovalToastStack({ view, refusedAnswer, answering, onAnswer, o
             role="region"
             aria-label={`Approvals waiting: ${view.total}`}
             // The first toast is the one most worth answering: it sits in the corner, the rest stack above it, "+N more" on top.
-            // In the toast column (ToastColumn): the column is placed, this stack only stacks.
-            className="pointer-events-none flex shrink-0 flex-col-reverse gap-2 has-[[data-toast-fold=card]]:-order-1"
+            // No box of its own: its cards stand in the one order of the column (ToastColumn), where the open one of all stacks is in the corner.
+            className="contents"
         >
             {view.shown.map((item) => (
                 // A council's request says something else after a vote weight was changed on it, and is still the same notice (Tynn #1288).
-                <ToastFold key={firstCouncilDeckId(item.id)} id={item.id} needs title={personLine(item.title)}>
-                    <ToastCard item={item} refusedAnswer={refusedAnswer} answering={answering} onAnswer={onAnswer} onOpenAgent={onOpenAgent} onTrustWorkspace={onTrustWorkspace} workspaces={workspaces} agents={agents} />
+                <ToastFold key={firstCouncilDeckId(item.id)} id={item.id} needs who={item.agentName} title={personLine(item.title)}>
+                    <KeptWordsContext.Provider value={kept ? { all: kept, card: cardWords(item) } : null}><ToastCard item={item} refusedAnswer={refusedAnswer} answering={answering} onAnswer={onAnswer} onOpenAgent={onOpenAgent} onTrustWorkspace={onTrustWorkspace} workspaces={workspaces} agents={agents} /></KeptWordsContext.Provider>
                 </ToastFold>
             ))}
             {view.more > 0 ? (
-                <Button type="button" size="xs" data-toast-more={view.more} className="pointer-events-auto self-start rounded-full border border-[var(--warning)]/40 bg-[var(--bg-1)] px-3 shadow-lg" onClick={() => onExpand(true)}>
+                <Button type="button" size="xs" data-toast-more={view.more} className="pointer-events-auto shrink-0 self-start rounded-full border border-[var(--warning)]/40 bg-[var(--bg-1)] px-3 shadow-lg" onClick={() => onExpand(true)}>
                     {`+${view.more} more waiting for approval`}
                 </Button>
             ) : view.expanded ? (
-                <Button type="button" size="xs" data-toast-fewer="" className="pointer-events-auto self-start rounded-full border border-[var(--border-1)] bg-[var(--bg-1)] px-3 shadow-lg" onClick={() => onExpand(false)}>
+                <Button type="button" size="xs" data-toast-fewer="" className="pointer-events-auto shrink-0 self-start rounded-full border border-[var(--border-1)] bg-[var(--bg-1)] px-3 shadow-lg" onClick={() => onExpand(false)}>
                     Show fewer
                 </Button>
             ) : null}
@@ -145,13 +152,13 @@ export function ApprovalToastStack({ view, refusedAnswer, answering, onAnswer, o
  * (not by the stack), because the agent's page and its chat need to know which approvals a toast carries — they show a
  * marker for those and no second set of buttons (agent-view.ts `approvalPlacement`).
  */
-export function useApprovalToasts(items: readonly DeckItem[], dnd: boolean): { view: ToastStackView; expand: (on: boolean) => void } {
+export function useApprovalToasts(items: readonly DeckItem[], dnd: boolean, always?: (item: DeckItem) => boolean): { view: ToastStackView; expand: (on: boolean) => void } {
     // The first render already knows what arrived under DND, so nothing flashes on boot.
     const [state, dispatch] = useReducer(toastReducer, null, () => toastReducer(EMPTY_TOASTS, { kind: 'items', items, dnd }));
     useEffect(() => { dispatch({ kind: 'items', items, dnd }); }, [items, dnd]);
     return {
         // Of these items already: what came under Do Not Disturb is no notice for the one draw before the effect says so (Tynn #1332).
-        view: toastView(toastReducer(state, { kind: 'items', items, dnd }), items),
+        view: toastView(toastReducer(state, { kind: 'items', items, dnd }), items, always),
         expand: (on) => dispatch({ kind: 'expand', on }),
     };
 }

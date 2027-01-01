@@ -8,7 +8,6 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { JsonObject } from '@particle-academy/prism-mcp';
 import { activityNeeds, activityTabCounts, activityView } from '../src/core/activity.js';
 import { alertsBetween } from '../src/core/alert-diff.js';
-import { CARD_HEIGHT } from '../src/core/approval-toasts.js';
 import { needsYouCount, noticeClass, type DeckItem } from '../src/core/deck.js';
 import { isNoticeToast } from '../src/core/genie-notices.js';
 import { agentRecord, mintAgentId } from '../src/core/identity.js';
@@ -286,14 +285,12 @@ describe('several asking are one notice with a list', () => {
         expect(said(() => { book.add([alertOf(3, 'secret-scanning'), alertOf(4, 'secret-scanning')]); })).toEqual([SECURITY_GROUP_DECK_ID]);
     });
 
-    it('its list breaks a word wider than the card, and scrolls with the card’s other words where the card’s height ends, above its buttons (Tynn #1435)', () => {
+    it('its list breaks a word wider than the card, and scrolls with the card’s other words in the column, above its buttons (Tynn #1435, #1744)', () => {
         const box = new DOMParser().parseFromString(drawNoticeToasts(three().book.items(), T0), 'text/html');
         const list = box.querySelector('[data-deck-lines]')!, words = list.closest('[data-deck-words]')!, card = list.closest('[data-notice-toast]')!;
         expect([...list.classList]).toContain('[overflow-wrap:anywhere]');
-        expect([...words.classList]).toEqual(expect.arrayContaining(['min-h-0', 'overflow-y-auto']));
-        expect([...card.classList]).toEqual(expect.arrayContaining(['flex', 'flex-col', CARD_HEIGHT]));
+        for (const part of [card, words, list]) expect(part.className).not.toMatch(/overflow-(y-)?(auto|scroll)|max-h-/);
         // One place to scroll, and the buttons are not in it.
-        expect([...list.classList]).not.toContain('overflow-y-auto');
         expect(words.querySelector('[data-approval-option]')).toBeNull();
         expect(card.querySelector('[data-approval-option]')).not.toBeNull();
     });

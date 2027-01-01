@@ -1,14 +1,16 @@
 import { Badge, Button, Icon } from '@particle-academy/react-fancy';
 import type { QuestionImageDraft } from '../../core/question-images.js';
-import { useEffect, useState, type ReactNode, type RefObject } from 'react';
+import { useContext, useEffect, useState, type ReactNode, type RefObject } from 'react';
 import { pressOfFeature } from '../../core/feature-press.js';
 import { HostButton, useAtWork, useHostWork } from './HostButton.js';
 import { QuestionForm } from './QuestionForm.js';
 import { draftHeld, questionRead } from '../../core/question-drafts.js';
 import { keepAnswer, letAnswerGo, useKeptAnswer } from '../kept-answers.js';
+import { CardFoot } from './CardFoot.js';
 import { DeckPress } from './DeckPress.js';
 import { ProviderLogo } from './ProviderLogo.js';
 import { useOnlyLook } from '../only-look.js';
+import { RestsContext } from '../approval-hold.js';
 import { useArrived } from '../arrived.js';
 import { personText } from '../../core/person-text.js';
 import { answeringFor, deckApproval, type ApprovalAnswering } from '../../core/approval-answering.js';
@@ -96,6 +98,7 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, o
     const questions = read.answer.kind === 'form' ? (read.answer.questions ?? null) : null;
     // One that may only look reads the row (Tynn #1265): no answer, no Dismiss, no form. What it had written is kept (kept-answers.ts).
     const looking = useOnlyLook() !== null;
+    const rests = useContext(RestsContext);
     const dismissable = !looking && onDismiss !== undefined && isDismissable(item);
     const focused = item.id === focusId;
     const opens = Boolean(item.agentId) && item.source !== 'genie';
@@ -129,6 +132,10 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, o
             ))}
         </ul>
     ) : null;
+    /** Its buttons stand in the card's foot. */
+    const inFoot = stacked && item.answer.kind === 'inline' && item.source !== 'agent-question' && item.answer.options.length > 0 && !looking;
+    /* A refused action on this row is said here (Tynn #600); an open form says it beside its own buttons. */
+    const refusal = formRefusal?.itemId === item.id && !showForm ? <p data-deck-refusal={item.id} role="alert" className={`text-xs text-[var(--danger)] ${inFoot ? 'mb-2' : 'mt-2'}`}>{formRefusal.reason}</p> : null;
     /* The whole text, opened (its line breaks kept): instructions read step by step, not as one run-on line. */
     const whole = expanded && !questions && !onCard ? <DeckItemBody item={item} /> : null;
     return (
@@ -139,7 +146,7 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, o
             {...(stale ? { 'data-deck-item-stale': stale } : {})}
             data-blocking={item.blocking && !stale ? 'true' : 'false'}
             data-priority={item.priority}
-            className={`${stacked ? 'flex min-h-0 flex-col px-3 pb-3 pt-1' : 'border-b border-[var(--border-1)] px-7 py-3'} ${focused ? 'bg-[var(--bg-1)] shadow-[inset_2px_0_0_var(--accent)]' : ''}`}
+            className={`${stacked ? 'flex flex-col px-3 pb-3 pt-1' : 'border-b border-[var(--border-1)] px-7 py-3'} ${focused ? 'bg-[var(--bg-1)] shadow-[inset_2px_0_0_var(--accent)]' : ''}`}
         >
             {/* What has no room beside the title goes on in the next line (Tynn #1536): never cut off, and the title is never squeezed away. */}
             <div data-deck-head="" className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1.5 text-[13px]">
@@ -208,17 +215,18 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, o
                 ) : null}
                 {/* A stale question goes in one click (its form is folded; once opened, its own Dismiss carries the notes). */}
                 {stale && dismissable && !showForm ? (
-                    <HostButton {...dismissing} size="xs" type="button" data-action="question-dismiss" data-deck-dismiss={item.id} disabled={formGoing} run={() => onDismiss?.(item, [])} title="Put this question aside; the agent is told" className={HEAD_BUTTON}>
+                    <HostButton {...dismissing} size="xs" type="button" data-action="question-dismiss" data-deck-dismiss={item.id} disabled={formGoing || rests} run={() => onDismiss?.(item, [])} title="Put this question aside; the agent is told" className={HEAD_BUTTON}>
                         Dismiss
                     </HostButton>
                 ) : null}
             </div>
 
-            {/* In a pop-up all of its words come before its buttons, and scroll where its height ends (Tynn #1435). */}
-            {stacked ? <div data-deck-words="" className="min-h-0 overflow-y-auto">{why}{listed}{whole}</div> : <>{why}{listed}</>}
+            {/* In a pop-up all of its words come before its buttons, which stay at the lower edge while the column scrolls (Tynn #1744). */}
+            {stacked ? <div data-deck-words="">{why}{listed}{whole}</div> : <>{why}{listed}</>}
             {/* A toast card's buttons: their own row, under what they answer (`stacked`). */}
-            {stacked && item.answer.kind === 'inline' && item.source !== 'agent-question' ? (
-                <InlineOptions item={item} options={item.answer.options} answering={answeringHere} onAnswer={(optionId) => onAnswer(item, optionId)} />
+            {inFoot && item.answer.kind === 'inline' ? (
+                // What was refused stands over them: the foot ends at the card's edge, so none of them moves.
+                <CardFoot>{refusal}<InlineOptions item={item} options={item.answer.options} answering={answeringHere} onAnswer={(optionId) => onAnswer(item, optionId)} inFoot /></CardFoot>
             ) : null}
 
             {stacked ? null : whole}
@@ -243,14 +251,11 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, o
              * note, Answer and Dismiss (which carries the notes too). Keyed by the question, never its revision: one its
              * agent updated keeps the form and what is typed in it (Tynn #1250). A stale one is folded behind "Answer anyway".
              */}
-            {/* A refused action on this row is said here (Tynn #600); an open form says it beside its own buttons. */}
-            {formRefusal?.itemId === item.id && !showForm ? (
-                <p data-deck-refusal={item.id} role="alert" className="mt-2 text-xs text-[var(--danger)]">{formRefusal.reason}</p>
-            ) : null}
+            {inFoot ? null : refusal}
             {showForm && questions ? (
                 // The same element maximized or not — only its class changes — so the form in it keeps what is typed.
                 <div data-deck-question-max={item.id} data-maximized={max.full ? 'on' : 'off'}
-                    className={max.full ? `${previewFullClass('main')} overflow-y-auto px-8 py-5` : 'relative mt-2 rounded-lg border border-[var(--border-1)] bg-[var(--bg-1)] px-4 py-3 pr-10'}>
+                    className={max.full ? `${previewFullClass('main')} overflow-y-auto px-8 py-5` : stacked ? 'relative -mx-3 -mb-3 mt-2 border-t border-[var(--border-1)] px-3 pr-10 pt-3' : 'relative mt-2 rounded-lg border border-[var(--border-1)] bg-[var(--bg-1)] px-4 py-3 pr-10'}>
                     <div className={max.full ? 'sticky top-0 z-10 -mx-8 -mt-5 mb-3 flex items-center gap-2 border-b border-[var(--border-1)] bg-[var(--bg-1)] px-8 py-2' : 'absolute right-2 top-2'}>
                         {max.full ? <span className="min-w-0 flex-1 truncate text-[14px] font-semibold">{item.agentName ? `${item.agentName}: ` : ''}{title}</span> : null}
                         <MaximizeButton maximized={max.full} onToggle={max.toggle} action="deck-question-maximize" className="shrink-0" />
@@ -287,7 +292,7 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, o
                         {item.answer.fields === 1 ? 'Answer 1 question' : `Answer ${item.answer.fields} questions`}
                     </Button>
                     {dismissable && !stale ? (
-                        <HostButton {...dismissing} size="xs" type="button" data-action="question-dismiss" data-deck-dismiss={item.id} disabled={formGoing} run={() => onDismiss?.(item, [])} className="rounded-md border border-[var(--border-1)] px-2 py-1 text-xs text-[var(--fg-2)] hover:bg-[var(--bg-2)]">Dismiss</HostButton>
+                        <HostButton {...dismissing} size="xs" type="button" data-action="question-dismiss" data-deck-dismiss={item.id} disabled={formGoing || rests} run={() => onDismiss?.(item, [])} className="rounded-md border border-[var(--border-1)] px-2 py-1 text-xs text-[var(--fg-2)] hover:bg-[var(--bg-2)]">Dismiss</HostButton>
                     ) : null}
                 </div>
             ) : null}
@@ -342,13 +347,13 @@ function linked(text: string): ReactNode[] {
 }
 
 /** Its buttons, one at a time: the pressed one works, and all of them where another window pressed one. Why not is said on the row. */
-function InlineOptions({ item, options, answering, onAnswer, inRow = false }: { item: DeckItem; options: readonly { id: string; label: string }[]; answering: string | null; onAnswer: (optionId: string) => unknown; inRow?: boolean }) {
-    const looking = useOnlyLook() !== null, at = pressOfFeature({ kind: 'deck.answer', item, optionId: '' }), work = useHostWork(at.action, at.of);
+function InlineOptions({ item, options, answering, onAnswer, inRow = false, inFoot = false }: { item: DeckItem; options: readonly { id: string; label: string }[]; answering: string | null; onAnswer: (optionId: string) => unknown; inRow?: boolean; inFoot?: boolean }) {
+    const looking = useOnlyLook() !== null, at = pressOfFeature({ kind: 'deck.answer', item, optionId: '' }), work = useHostWork(at.action, at.of), rests = useContext(RestsContext);
     const busy = work.theirs || (work.on && !work.late), [pressed, setPressed] = useState<string | null>(null);
     useEffect(() => { if (!busy) setPressed(null); }, [busy]);
     if (looking || options.length === 0) return null;
     return (
-        <div {...(busy ? { 'data-deck-busy': pressed ?? '' } : {})} className={inRow ? 'flex max-w-full shrink-0 flex-wrap items-center gap-1' : 'mt-2 flex flex-wrap items-center gap-2'}>
+        <div {...(busy ? { 'data-deck-busy': pressed ?? '' } : {})} className={inRow ? 'flex max-w-full shrink-0 flex-wrap items-center gap-1' : `${inFoot ? '' : 'mt-2 '}flex flex-wrap items-center gap-2`}>
             <DeckPress item={item} onAnswer={(_, optionId) => onAnswer(optionId)} />
             {options.filter((option) => option.id !== item.press?.option).map((option) => (
                 <Button size="xs"
@@ -356,7 +361,7 @@ function InlineOptions({ item, options, answering, onAnswer, inRow = false }: { 
                     type="button"
                     data-approval-option={option.id}
                     loading={busy && (pressed === null || pressed === option.id)}
-                    disabled={answering !== null || busy}
+                    disabled={answering !== null || busy || rests}
                     onClick={() => { setPressed(option.id); work.start(() => onAnswer(option.id)); }}
                     className="rounded-md border border-[var(--border-2)] px-2.5 py-1 text-xs text-[var(--fg-2)] hover:bg-[var(--bg-2)] disabled:opacity-50"
                 >

@@ -38,17 +38,18 @@ import { chatScope, followChat } from '../core/chat-scope.js';
 import { composerMeter } from '../core/composer.js';
 import { updateChip } from '../core/update-chip.js';
 import { useControlsInset, useOverlayColors } from './window-chrome.js';
-import { ApprovalToastStack, useApprovalToasts } from './components/ApprovalToasts.js';
+import { ApprovalToastStack, cardWords, useApprovalToasts } from './components/ApprovalToasts.js';
+import { keepOnly, type KeptWords } from './kept-words.js';
 import { AlertToasts, type AlertToast } from './components/AlertToasts.js';
 import { PageFootContext } from './components/PageRefusal.js';
 import { ToastColumn } from './components/ToastColumn.js';
-import { useToastRoom } from './toast-fold.js';
+import { useOpenCard, useToastRoom } from './toast-fold.js';
 import { NoticeToastStack, useNoticeToasts } from './components/NoticeToasts.js';
 import type { OutsideExchange } from '../core/outside-comms.js';
-import { type SignalAction, earlierRuns, needsYouCount, type DeckItem } from '../core/deck.js';
-import { dismissedByTime } from '../core/genie-notices.js';
+import { type SignalAction, earlierRuns, needsYouCount, noticeClass, type DeckItem } from '../core/deck.js';
+import { dismissedByTime, isNoticeToast } from '../core/genie-notices.js';
 import { refusedOn, type RefusedAnswer } from '../core/sent-answers.js';
-import { TOAST_LIMIT } from '../core/approval-toasts.js';
+import { isApprovalToast } from '../core/approval-toasts.js';
 import type { LiveSession } from '../core/roster.js';
 import { turnNamed, turnStopOffered } from '../core/agent-view.js';
 import { railSurfacesFor, railWorkspaces, type Surface } from '../core/rail-view.js';
@@ -777,7 +778,13 @@ function ShellBody({
     const pageSession = useMemo(() => { const own = agentDetail?.session ?? null; return own && !own.pendingApproval && chatAsks ? { ...own, pendingApproval: chatAsks } : own; }, [agentDetail?.session, chatAsks]);
     // THE APPROVAL TOASTS' STATE (Tynn #730), held here because the agent's page and the chat need to know which approvals a
     // toast carries: the toast is where those are answered, and they show a marker instead of a second set of buttons.
-    const toasts = useApprovalToasts(cardItems, features.settings.values?.do_not_disturb === true);
+    // An answer that came back, or a link to a notice, opens its card; and the open one is drawn, whatever arrives (toast-fold.tsx).
+    const linked = parsed.surface === 'dashboard' ? parsed.item ?? null : null;
+    const wanted = cardItems.find((i) => isApprovalToast(i) && refusedOn(refusedAnswer, i).refusal !== undefined) ?? cardItems.find((i) => i.id === linked && (isApprovalToast(i) || isNoticeToast(i, onBoard)));
+    const { card: openCard, urgent, always } = useOpenCard(cardItems, scoped ? null : wanted?.id ?? null);
+    const keptWords = useRef<KeptWords>(new Map());
+    useEffect(() => { if (snapshot.deckItems) keepOnly(keptWords.current, new Set(snapshot.deckItems.map(cardWords))); }, [snapshot.deckItems]);
+    const toasts = useApprovalToasts(cardItems, features.settings.values?.do_not_disturb === true, always);
     const toastIds = useMemo(() => new Set(toasts.view.ids), [toasts.view.ids]);
     // Those with no card drawn: where the chat and the page say it is answered, they say it is behind "+N more" (Tynn #1342).
     const drawnIds = new Set(toasts.view.shown.map((i) => i.id));
@@ -788,16 +795,13 @@ function ShellBody({
     const cardAlerts = alertToasts?.filter((t) => t.deckId === undefined || !(onPage.has(t.deckId) || t.deckId === chatHas || (!scoped && toastIds.has(t.deckId))));
     const notices = useNoticeToasts(cardItems, onBoard, features.settings.values?.do_not_disturb === true, (item) => {
         if (!readOnly && dismissedByTime(item)) onAnswerDeckItem(item, 'dismiss');
-    });
-    // IN A SMALL PAGE ONE CARD IS OPEN (Tynn #1435): of all of them, in the column's own order. An answer that came back, or a link to a
-    // notice, opens its card.
-    const itemIds = scoped ? [] : [...toasts.view.shown, ...notices.view.shown].map((i) => i.id), told = cardAlerts?.length ?? 0;
+    }, always);
+    // OF THOSE THAT WAIT ONE CARD IS OPEN (Tynn #1744), in a small page of all of them (Tynn #1435), in the column's own order.
+    const itemIds = scoped ? [] : [...toasts.view.shown, ...notices.view.shown].map((i) => i.id);
     const cardIds = [...itemIds, ...(cardAlerts ?? []).map((t) => t.id).reverse()];
-    // "+N more" and "Show fewer" are lines as well.
-    const counted = scoped ? 0 : [toasts.view, notices.view].filter((v) => v.more > 0 || v.expanded).length, toastLines = itemIds.length + Math.min(told, TOAST_LIMIT + 1) + counted - 1;
-    const linked = parsed.surface === 'dashboard' ? parsed.item ?? null : null;
+    const waiting = scoped ? [] : [...toasts.view.shown, ...notices.view.shown.filter((i) => noticeClass(i) === 'action')], waits = waiting.map((i) => i.id);
     const [foot, setFoot] = useState<HTMLElement | null>(null);
-    const { room: toastRoom, page: toastPage } = useToastRoom(cardIds, toasts.view.shown.find((i) => refusedOn(refusedAnswer, i).refusal !== undefined)?.id ?? cardIds.find((id) => id === linked) ?? null);
+    const { room: toastRoom, page: toastPage } = useToastRoom(cardIds, waits, openCard, waiting.filter(urgent).map((i) => i.id));
     showCard.current = toastRoom.onOpen;
     const inToast = (agentId: string): boolean => !scoped && toastIds.has(`approval:${agentId}`);
     // The open workspace's agents' activity feeds, kept live by the host's pushes — its Dashboard's lanes.
@@ -1622,9 +1626,10 @@ function ShellBody({
                 </KeptTabs>
                 </OnPageContext.Provider>
                 </PageFootContext.Provider>
-                <ToastColumn leaveRoom={parsed.surface === 'councils' || parsed.surface === 'mail' || toasts.view.total > 0} room={toastRoom} others={toastLines} counted={counted}>
+                <ToastColumn leaveRoom={parsed.surface === 'councils' || parsed.surface === 'mail' || toasts.view.total > 0} room={toastRoom}>
                 {scoped ? null : <ErrorBoundary surface="Approvals">
                 <ApprovalToastStack
+                    kept={keptWords.current}
                     view={toasts.view}
                     onAnswer={(item, optionId, note) => onAnswerDeckItem(item, optionId, note)}
                     refusedAnswer={refusedAnswer}
