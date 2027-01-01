@@ -14,6 +14,7 @@
  * Exit: 0 every check passed; 1 a check failed; 2 cannot run here.
  */
 import { OwnPids, WIN, OS, Cdp, alive, check, freePort, openClient, ownHome, refuse, run, since, sleep, step, testMachineOrRefuse, ticksOf, until, wireCall, readOr, readJson } from './launcher-row-lib.mjs';
+import { callFunction } from './cdp-call.mjs';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { chmodSync, closeSync, copyFileSync, cpSync, existsSync, mkdirSync, openSync, readdirSync, rmSync, statfsSync, writeFileSync, writeSync } from 'node:fs';
@@ -100,6 +101,13 @@ async function hostsWindow(label) {
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
     return { app, cdp };
 }
+/** A fixed function run in the page, its values as arguments. */
+const inPage = async (cdp, fn, ...args) => {
+    const f = await callFunction((method, params) => cdp.send(method, params), fn, args);
+    const wrong = f.error?.message ?? f.result?.exceptionDetails?.exception?.description ?? f.result?.exceptionDetails?.text;
+    if (wrong) throw new Error(`the page: ${wrong}`);
+    return f.result.result.value;
+};
 const row = (cdp) => cdp.evaluate(`(() => { const r = document.querySelector('[data-host-row="local"]'), n = document.querySelector('[data-host-directory-notice]');
     return r && { state: r.getAttribute('data-host-state'), text: r.innerText, action: r.querySelector('button[data-action]')?.getAttribute('data-action') ?? null, notice: n?.textContent?.trim() ?? null, kind: n?.getAttribute('data-host-directory-notice') ?? null, wide: document.documentElement.scrollWidth - innerWidth }; })()`);
 const pressStart = async (cdp) => {
@@ -156,12 +164,12 @@ try {
     await waitForPageProbe(s.cdp);
     const workspaceId = (await s.cdp.evaluate('window.genieTest.snapshot()')).workspaces[0].id, agents = [], seen = new Set();
     for (const name of ['storefront-checkout', 'release-notes']) {
-        const added = await s.cdp.evaluate(`(window.genieTest ?? window.genie).addAgent(${JSON.stringify(workspaceId)}, { name: ${JSON.stringify(name)}, purpose: 'Works on the shop.', provider: 'codex' })`);
+        const added = await inPage(s.cdp, (workspace, called) => (window.genieTest ?? window.genie).addAgent(workspace, { name: called, purpose: 'Works on the shop.', provider: 'codex' }), workspaceId, name);
         if (!added?.ok) throw new Error(`${name}: ${added?.reason}`);
         agents.push({ id: added.id, name });
-        await s.cdp.evaluate(`void window.genieTest.agents.restart(${JSON.stringify(added.id)}, 'graceful').catch(() => {}); true`);
-        await until(() => s.cdp.evaluate(`window.genieTest.agentDetail(${JSON.stringify(added.id)}).then((d) => d?.session?.running === true)`), 40_000);
-        await s.cdp.evaluate(`(window.genieTest ?? window.genie).prompt(${JSON.stringify(added.id)}, 'Stream ticks until stopped.')`);
+        await inPage(s.cdp, (id) => { void window.genieTest.agents.restart(id, 'graceful').catch(() => {}); return true; }, added.id);
+        await until(() => inPage(s.cdp, (id) => window.genieTest.agentDetail(id).then((d) => d?.session?.running === true), added.id), 40_000);
+        await inPage(s.cdp, (id) => (window.genieTest ?? window.genie).prompt(id, 'Stream ticks until stopped.'), added.id);
     }
     const note = (t) => { for (const p of t?.pids ?? []) { seen.add(p); pids.add(p); } return t !== null; };
     for (const a of agents) check(note(await streams(s, a, seen.size ? new Set(seen) : new Set())), `1. ${a.name} streams`);
