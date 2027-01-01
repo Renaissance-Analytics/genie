@@ -17,7 +17,8 @@ const BY_HAND = ['wheel', 'pointerdown', 'pointerup', 'touchstart', 'keydown'] a
 const POINTED_MS = 400;
 /** The part of the page over the column that no card takes (9rem), and what of a long text stands over the answers at the least, in px. */
 const KEPT_FREE = 144, TEXT_AT_LEAST = 96;
-/** A line over the open card with the gap under it, in px; so many of them stay in view when a card opens that is higher than its room. */
+/** A line over the open card with the gap under it, in px; so many of them stay in view when a card opens that is higher than its room. The last:
+ *  so much of a card stands over its answers, its title with it. */
 const LINE = 36, LINES_SEEN = 3, TEXT_BESIDE_LINES = 200;
 
 /** What a card says of itself in the page: its answers, and the last thing that has to be in view before one of them is pressed. */
@@ -31,7 +32,8 @@ const READ_END = '[data-read-end]';
  * down to what is marked `data-read-end`: of a deployment plan the first step (the part that stays counts the others and names what is
  * lost), of a form its first question (it counts what is still to answer).
  *
- * WHERE THE ANSWERS WOULD LEAVE NO ROOM for what has to be read, in a very low window, they stand after the text and are not held at the edge.
+ * WHERE THE ANSWERS WOULD LEAVE NO ROOM for a part of it with the title, in a very low window, they stand after the text and are not held at
+ * the edge. What is longer than the room, like a list of many keys, is no reason for that: the person reads on, with the answers in view.
  *
  * IT LOCKS NOBODY OUT. The keyboard and a screen reader come from the title to "More to read", right before the answers, in one step: all above
  * where the focus goes counts as seen. A card that fits in its room is never held.
@@ -53,13 +55,13 @@ export function useReadDown(card: RefObject<HTMLElement | null>, up: boolean): C
             const at = box.getBoundingClientRect(), foot = answers(), footed = foot?.getBoundingClientRect(), high = footed?.height ?? 0;
             const end = box.querySelector(READ_END), need = end ? end.getBoundingClientRect().bottom - at.top : at.height - high;
             const c = column.getBoundingClientRect(), urgent = Math.max(0, ...[...column.querySelectorAll('[data-urgent]')].map((line) => line.getBoundingClientRect().height));
-            return { at, foot, footTop: footed?.top ?? at.bottom, high, need, c, edge: c.top + urgent, urgent, least: high + (end ? need : Math.min(need, TEXT_AT_LEAST)) };
+            return { at, foot, footTop: footed?.top ?? at.bottom, high, need, c, edge: c.top + urgent, urgent, reads: end ? need : Math.min(need, TEXT_AT_LEAST) };
         };
         const look = (): void => {
             let now = read();
             // The column may be as high as that takes, and the answers stay at its edge where there is so much room (ToastColumn.tsx).
             const page = column.parentElement?.getBoundingClientRect().height ?? 0, room = page > 0 ? Math.max(page - KEPT_FREE, page / 2) : Infinity;
-            const least = `${Math.ceil(now.least + now.urgent)}px`, flows = now.foot !== null && now.least + now.urgent > room;
+            const least = `${Math.ceil(now.high + now.reads + now.urgent)}px`, flows = now.foot !== null && now.high + Math.min(now.reads, TEXT_BESIDE_LINES) + now.urgent > room;
             if (column.style.getPropertyValue('--toast-least') !== least) column.style.setProperty('--toast-least', least);
             box.toggleAttribute('data-foot-flows', flows);
             const pad = flows ? '' : `${Math.ceil(now.high)}px`;
@@ -68,7 +70,7 @@ export function useReadDown(card: RefObject<HTMLElement | null>, up: boolean): C
             now = read();
             const rises = last === null || Math.abs(last.high - now.at.height) > 0.5 || Math.abs(last.room - now.c.height) > 0.5;
             if (rises && now.at.height > now.c.bottom - now.edge) {
-                lines ??= Math.max(0, Math.min(column.scrollHeight - now.at.height - now.urgent, LINES_SEEN * LINE, now.c.bottom - now.edge - now.high - Math.max(now.least - now.high, TEXT_BESIDE_LINES)));
+                lines ??= Math.max(0, Math.min(column.scrollHeight - now.at.height - now.urgent, LINES_SEEN * LINE, now.c.bottom - now.edge - now.high - Math.max(now.high + now.reads + now.urgent > room ? 0 : now.reads, TEXT_BESIDE_LINES)));
                 // Drawn higher, or in a lower column: what the person reads stays where it is, at its top until they moved it.
                 const to = byHand ? now.edge + Math.min(last?.from ?? 0, 0) : now.edge + lines;
                 if (byHand ? Math.abs(now.at.top - to) > 0.5 : now.at.top < to) { column.scrollTop += now.at.top - to; put = column.scrollTop; now = read(); }
