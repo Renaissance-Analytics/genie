@@ -103,7 +103,9 @@ const picker = (p) => p.evaluate(async (cells) => {
     const apart = (a, b) => { const [x, y] = [light(a), light(b)].sort((m, n) => n - m); return Math.round(((x + 0.05) / (y + 0.05)) * 100) / 100; };
     for (const dark of [false, true]) {
         root.classList.toggle('dark', dark); root.setAttribute('data-theme', dark ? 'dark' : 'light');
-        await new Promise((done) => setTimeout(done, 400));
+        // The colours change over a moment, and one read halfway is neither: until every such change is through.
+        await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+        for (let going; (going = document.getAnimations().filter((x) => x instanceof CSSTransition && x.playState !== 'finished')).length > 0;) await Promise.allSettled(going.map((x) => x.finished));
         const look = dark ? 'dark' : 'light', drawings = new Set(), chosen = [], others = [];
         for (const b of document.querySelectorAll('[data-layout-option]')) {
             const id = b.getAttribute('data-layout-option'), box = b.getBoundingClientRect();
