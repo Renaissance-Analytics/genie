@@ -30,9 +30,9 @@ html,body{height:100%;overflow:hidden;user-select:none}
 .urow{flex:none}
 .urow .grow{min-width:0}
 .urow .why{color:#ff9aae;font-size:12.5px;overflow-wrap:anywhere}
-.urow .why.bounded{max-height:4.2em;overflow-y:auto}
+.urow .why.bounded{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
 .urow .used{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}
-.urow .used .link{font-size:12px;cursor:pointer}
+.urow .used .link,.urow .why+.link{font-size:12px;cursor:pointer}
 .urow .affected{max-height:132px;overflow-y:auto;margin-top:4px;padding:4px 8px;border-radius:8px;background:rgba(0,0,0,.18);font-size:12px;line-height:1.5;color:var(--muted)}
 .urow .affected div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .urow .earlier{font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -116,7 +116,7 @@ html,body{height:100%;overflow:hidden;user-select:none}
 
     <!-- 5b: back on the version that worked -->
     <div class="body" id="s-back" hidden>
-      <div class="hero warn" style="--p:100"><div class="glow"></div><div class="smoke"><i></i><i></i><i></i></div><div class="ico-xl"><svg><use href="#i-undo"/></svg></div></div>
+      <div class="hero warn hero-sm-c" style="--p:100"><div class="glow"></div><div class="smoke"><i></i><i></i><i></i></div><div class="ico-xl"><svg><use href="#i-undo"/></svg></div></div>
       <h1 class="center">Back on the version that worked</h1>
       <p class="muted center" id="back-said"></p>
       <ul class="agents compact" id="back-agents"></ul>
@@ -168,8 +168,19 @@ html,body{height:100%;overflow:hidden;user-select:none}
     }
     return '';
   }
-  // A reason has three lines of the row; a longer one scrolls there, by keyboard too (Tynn #1777).
-  function reason(t) { var e = el('div', 'why bounded', t); if (t && t.length > 110) e.setAttribute('tabindex', '0'); return e; }
+  // A reason has three lines of the row; a longer one is opened in full by its button, and the list scrolls (Tynn #1833).
+  // Whether it is longer is seen once it is drawn: `fits` has those that are whole in three lines, and they get no button.
+  var fits = {};
+  function reason(t) {
+    var out = el('div', ''), key = 'why:' + t, long = !!t && t.length > 80 && fits[key] !== true, open = long && opened[key] === true;
+    out.appendChild(el('div', open ? 'why' : 'why bounded', t));
+    if (!long) return out;
+    var more = el('button', 'link', open ? 'Hide' : 'Show the whole reason');
+    more.setAttribute('data-act-reason', '');
+    more.onclick = function (e) { if (e && e.stopPropagation) e.stopPropagation(); if (opened[key]) delete opened[key]; else opened[key] = true; redraw(); };
+    out.appendChild(more);
+    return out;
+  }
   function agentNames(h) { var a = h && h.agents; if (a && Array.isArray(a.names)) return a.names; return []; }
   function initial(n) { return (n || '?').trim().charAt(0).toUpperCase(); }
   function setText(e, t) { t = t == null ? '' : String(t); if (e.textContent !== t) e.textContent = t; }
@@ -337,7 +348,17 @@ html,body{height:100%;overflow:hidden;user-select:none}
   }
   var drawnRows = {};
   function keyOf(r) { return r.getAttribute('data-key') || (r.getAttribute('data-track') ? 'track:' + r.getAttribute('data-track') : r.getAttribute('data-tool') ? 'tool:' + r.getAttribute('data-tool') : ''); }
-  function renderList(d) {
+  // True when a reason turned out other than it was drawn.
+  function seeWhatFits(list) {
+    var other = false;
+    Array.prototype.forEach.call(list.querySelectorAll('.why.bounded'), function (w) {
+      if (!w.clientHeight) return;
+      var key = 'why:' + w.textContent, whole = w.scrollHeight <= w.clientHeight + 1;
+      if (whole !== (fits[key] === true)) { other = true; if (whole) fits[key] = true; else delete fits[key]; }
+    });
+    return other;
+  }
+  function renderList(d, again) {
     var list = $('ulist');
     var tracks = d.tracks || [];
     var byTrack = {}; tracks.forEach(function (t) { byTrack[t.track] = t; });
@@ -368,6 +389,7 @@ html,body{height:100%;overflow:hidden;user-select:none}
     });
     while (list.childNodes.length > fresh.length) list.removeChild(list.lastChild);
     drawnRows = now;
+    if (!again && seeWhatFits(list)) renderList(d, true);
     var ready = tracks.filter(function (t) { return t.state === 'ready'; }).length;
     // Nothing to update: no update button (the owner: "I should not see update buttons if there is no update available").
     // "Up to date" is said only when every item is known to be.

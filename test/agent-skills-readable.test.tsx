@@ -114,6 +114,18 @@ describe('the page', () => {
         expect(row(draw(), 'compact')).toMatch(/data-command-kind="command"/);
     });
 
+    it('without a description: its name and its kind once and nothing between, its switch where it has one; the search finds it (Tynn #1844)', () => {
+        const extensions: ProviderExtensions = { ...EXT, commands: [cmd('agents', 'command', ''), cmd('bare', 'skill', ''), cmd('housekeeping', 'skill')] };
+        const words = (html: string, name: string) => [...row(html, name).matchAll(/>([^<]+)/g)].map((m) => m[1]!.trim()).filter((t) => t !== '');
+        const html = draw({ extensions, onSetSkill: async () => ({ ok: true as const }) });
+        expect(words(html, 'agents')).toEqual(['/agents', 'command']);
+        expect(words(html, 'bare')).toEqual(['/bare', 'skill']);
+        expect(row(html, 'bare')).toContain('data-skill-switch="bare"');
+        expect(row(html, 'agents')).not.toMatch(/data-command-about|data-skill-switch|No description/);
+        expect(words(html, 'housekeeping'), 'CONTROL: one with a description is as before').toEqual(['/housekeeping', 'What housekeeping does.', 'skill']);
+        expect(draw({ extensions, initialQuery: 'agents' })).toContain('1 of 3');
+    });
+
     it('each group has its name and its count; the heading has the total', () => {
         const html = draw();
         expect(html).toMatch(/data-command-group="plugin:fancy-ui"[^>]*data-command-group-count="2"/);

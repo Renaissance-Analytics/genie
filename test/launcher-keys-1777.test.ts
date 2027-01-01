@@ -44,7 +44,7 @@ const PANEL = {
 };
 const PAD = { sub: 'Everything is running.', host: { title: 'This computer’s host', pill: 'Running', ok: true, detail: '', button: { id: 'stopHost', label: 'Stop' } }, browser: { enabled: true }, updates: { count: 2, label: 'Updates ready' } };
 /** Each page, what it is shown, and how many actions it has then. */
-const PAGES: [string, unknown, number][] = [['setup', null, 12], ['over', null, 6], ['prompt', null, 3], ['pad', PAD, 7], ['panel', PANEL, 5], ['updates', UPDATES, 15]];
+const PAGES: [string, unknown, number][] = [['setup', null, 12], ['over', null, 6], ['prompt', null, 3], ['pad', PAD, 7], ['panel', PANEL, 5], ['updates', UPDATES, 16]];
 
 describe('every action of the launcher\'s windows is a button (#1777)', () => {
     it.each(PAGES)('%s', (page, model, count) => {
@@ -91,13 +91,15 @@ describe('the focus is seen, and what scrolls can be read by keyboard (#1777)', 
         for (const f of ['base.css', 'theme-c.css', ...PAGES.map(([p]) => `${p}.html`)]) expect(source(f)).not.toMatch(/outline:\s*(none|0)/);
     });
 
-    it('a long reason and the opened names take the focus, so the arrow keys scroll them; a short line does not', () => {
+    it('a long reason has a button, and the opened names take the focus, so the arrow keys scroll them; a short line has neither', () => {
         const { document } = load('updates', UPDATES);
-        expect(document.querySelector('[data-track="browser"] .why')!.getAttribute('tabindex')).toBe('0');
+        // A long reason is opened by a button (Tynn #1833), so nothing of it is behind a scroll bar.
+        expect(document.querySelector('[data-track="browser"] [data-act-reason]')!.tagName).toBe('BUTTON');
         (document.querySelector('[data-act-affected]') as HTMLElement).click();
         expect(document.querySelector('[data-affected]')!.getAttribute('tabindex')).toBe('0');
         const short = load('updates', { ...UPDATES, tracks: [track('browser', 'failed', { why: 'No room on the disk.' })] });
-        expect(short.document.querySelector('[data-track="browser"] .why')!.getAttribute('tabindex')).toBeNull();
+        expect(short.document.querySelector('[data-track="browser"] .why')).not.toBeNull();
+        expect(short.document.querySelector('[data-track="browser"] [data-act-reason]')).toBeNull();
     });
 
     it('the page says which action has the focus', () => {
