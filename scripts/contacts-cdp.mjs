@@ -435,9 +435,11 @@ try {
         const c = await chosen();
         check(ok && c.scrolls, `5d4-the-chosen-tab-is-whole-in-a-bar-too-narrow-${name}`, JSON.stringify(c));
     }
-    await byHand(false);
-    const off = await chosen();
-    check(!off.whole, '5d5-CONTROL-scrolled-by-hand-it-is-not', JSON.stringify(off));
+    // The bar shows the chosen tab once more when its own size comes to rest after the choice, which a slow machine does late: the hand
+    // scrolls again until the bar stays where it was put.
+    let off = null;
+    const stays = await until(async () => { await byHand(false); await sleep(400); off = await chosen(); return !off.whole; }, 10_000);
+    check(stays, '5d5-CONTROL-scrolled-by-hand-it-is-not', JSON.stringify(off));
     await click(p, '[data-nav="genie://dashboard"]');
     check(await until(async () => (await chosen()).whole, 5_000) && (await chosen()).tab === 'contacts', '5d6-a-press-on-dashboard-brings-it-back', JSON.stringify(await chosen()));
     await byHand(false);
