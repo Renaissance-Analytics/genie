@@ -941,7 +941,8 @@ const NOT_TOLD = 'The agent was not told to carry on: ';
 interface CutBefore { readonly cut: CutWork; readonly paused: boolean; readonly withNext?: boolean }
 /** `turn`: they are about the turn that was cut, and void when it turns out never to have begun (Tynn #1214). */
 /** `keep`: not a word of Genie's about the run, but a message for the next one that could not be written down yet (Tynn #1535). */
-interface OwedWords { readonly id: string; readonly text: string; readonly by: string | null; readonly turn?: true; keep?: true }
+/** `cut`: they say that its turn was cut, with whatever else. */
+interface OwedWords { readonly id: string; readonly text: string; readonly by: string | null; readonly turn?: true; readonly cut?: true; keep?: true }
 
 /** Every helper a cut run's work names: those cut, those that were over with work of their own, and those that started one of its tasks. */
 const helpersIn = (cut: CutWork): ReadonlySet<string> => new Set([...cut.subagents.flatMap((s) => [s.id, s.owner ?? s.id]), ...(cut.over ?? []).map((s) => s.id), ...cut.tasks.flatMap((t) => t.owner ?? [])]);
@@ -1634,12 +1635,19 @@ export class SessionHost {
     }
 
     /**
-     * WHO GOES ON AFTER A SUDDEN END (Tynn #1745): those that run, and those ended in order to be started again whose new run is not up yet.
-     * `midTurn`: of them, those with a turn in flight, or cut by that restart and not told so yet.
+     * WHO GOES ON AFTER A SUDDEN END (Tynn #1745): those that run, those ended in order to be started again whose new run is not up yet, and
+     * those whose start after an update that was called off only waits. `midTurn`: of them, those with a turn in flight that is to go on, or whose
+     * turn was cut and who were not told so yet.
      */
     goesOn(): { readonly ids: AgentId[]; readonly midTurn: AgentId[] } {
-        const ids = [...new Set([...this.#running.keys(), ...this.#startsAgain.keys()])];
-        return { ids, midTurn: ids.filter((id) => this.#running.has(id) ? this.inTurn(id) : this.#startsAgain.get(id)?.cut === true) };
+        const waits = [...this.#blockedStarts.keys()].filter((id) => this.endedForShutdown(id));
+        const ids = [...new Set([...this.#running.keys(), ...this.#startsAgain.keys(), ...waits])];
+        return { ids, midTurn: ids.filter((id) => (this.#running.has(id) ? this.cutsTurn(id) : this.#startsAgain.get(id)?.cut === true) || this.#cutUntold(id)) };
+    }
+    /** That its turn was cut is known here only: its move's new run is still coming up, or the words are neither with a run nor in its chat. */
+    #cutUntold(agentId: AgentId): boolean {
+        const move = this.#cutByMove.get(agentId);
+        return (move?.of.turnCut === true && !move.paused) || [...this.#owedWords.get(agentId) ?? []].some((words) => words.cut === true);
     }
 
     /** Of an agent that was stopped (Tynn #1771): its run is not over yet, or it left programs running, by name; `null` = it is over. */
@@ -3538,11 +3546,11 @@ export class SessionHost {
     }
 
     /** What the agent is owed goes to this run, and then what its move ended: with its next message when it did nothing, or the person had stopped it. */
-    async #carryOn(agentId: AgentId, entry: Running, words: string | null, cut: Pick<CutBefore, 'paused' | 'withNext'> | undefined, turn = false): Promise<void> {
+    async #carryOn(agentId: AgentId, entry: Running, words: string | null, cut: (CutBefore & { readonly of: MoveCut }) | undefined, turn = false): Promise<void> {
         const paused = cut?.paused === true;
         if ((paused || cut?.withNext === true) && words !== null) this.#holdForNext(entry, words, 'Genie told it what the move ended.');
         // Owed before anything here can fail.
-        else if (words !== null) this.#owe(agentId, words, 'genie', turn);
+        else if (words !== null) this.#owe(agentId, words, 'genie', turn, cut?.of.turnCut === true);
         // What was sent while it came up waits in this run already.
         this.#releaseWork(entry);
         await this.deliverOwed(agentId, undefined, paused ? (by) => by === 'you' : undefined);
@@ -3863,9 +3871,9 @@ export class SessionHost {
         if (!this.#blockedStarts.has(agentId)) { await this.#inOrder(agentId, () => this.#keepWords(agentId, owed)); return; }
         // Its start only waits for something short: carried to that run, here or in the next Genie, which so need not say it again (Tynn #1745).
         owed.keep = true;
-        await this.#writeKept(agentId, owed.id, owed.text, owed.by, null, owed).catch(() => { /* still owed: that start is handed it, or it is written before Genie ends */ });
         const again = this.#startsAgain.get(agentId);
         if (again) again.cut = false;
+        await this.#writeKept(agentId, owed.id, owed.text, owed.by, null, owed).catch(() => { /* still owed: that start is handed it, or it is written before Genie ends */ });
         this.#emit(agentId);
     }
 
@@ -3874,11 +3882,11 @@ export class SessionHost {
         this.#cutByMove.delete(agentId);
         if (!cut || cut.paused) return null;
         const of = { ...cut.of, ...(fresh === undefined ? {} : { fresh }) }, words = cutWorkWords(cut.cut, of);
-        return words === null ? null : this.#owe(agentId, words, 'genie', onlyTheTurn(cut.cut, of));
+        return words === null ? null : this.#owe(agentId, words, 'genie', onlyTheTurn(cut.cut, of), of.turnCut);
     }
 
-    #owe(agentId: AgentId, text: string, by: string | null, turn = false): OwedWords {
-        const words: OwedWords = { id: randomUUID(), text, by, ...(turn ? { turn: true as const } : {}) };
+    #owe(agentId: AgentId, text: string, by: string | null, turn = false, cut = turn): OwedWords {
+        const words: OwedWords = { id: randomUUID(), text, by, ...(turn ? { turn: true as const } : {}), ...(cut ? { cut: true as const } : {}) };
         const owed = this.#owedWords.get(agentId);
         if (owed) owed.add(words); else this.#owedWords.set(agentId, new Set([words]));
         return words;
@@ -4345,7 +4353,7 @@ export class SessionHost {
      */
     deliverOwed(agentId: AgentId, then?: { text: string; by: string; turn?: true }, only?: (by: string | null) => boolean, kept = false): Promise<number> {
         // `then` (the word to carry on after a Restart cut a turn) goes AFTER what was owed. Owed from here on, whatever fails below.
-        if (then) this.#owe(agentId, then.text, then.by, then.turn);
+        if (then) { this.#owe(agentId, then.text, then.by, then.turn, true); this.#emit(agentId); }
         // A Restart ended the move's new run before it was up: this run is told what the move cut.
         const here = this.#running.get(agentId);
         if (here && here.sayRunning !== true && this.#cutByMove.has(agentId) && (!this.#moving.has(agentId) || this.#moveStarted.has(agentId))) this.#oweCut(agentId);
@@ -4903,7 +4911,7 @@ export class SessionHost {
 
         if (options.again === true) {
             const { session } = entry, move = this.#moving.has(agentId) ? this.#cutByMove.get(agentId) : undefined;
-            this.#startsAgain.set(agentId, { tries: 0, taken: 0, accepts: entry.accepts, cut: move ? move.of.turnCut : (session.inTurn && !session.limitIdle) || (options.setting === true && !session.running && (entry.startAgain?.cut ?? entry.midTurn === true)), failed: options.failed });
+            this.#startsAgain.set(agentId, { tries: 0, taken: 0, accepts: entry.accepts, cut: move ? move.of.turnCut && !move.paused : (this.cutsTurn(agentId) && !session.limitIdle) || (options.setting === true && !session.running && (entry.startAgain?.cut ?? entry.midTurn === true)), failed: options.failed });
         }
         // A grace only for a provider that can end on its own, and never at quit or upgrade (`graceful: false`).
         const graceMs = options.graceful !== false && gracefulEndFor(entry.provider) ? this.#stopGraceMs : 0;
@@ -5317,7 +5325,10 @@ export class SessionHost {
     probeAtStop(agentId: AgentId): { readonly running: boolean; readonly turnState: string; readonly inTurn?: boolean | undefined } | null {
         // Between two runs it has none, or one that does not say whether its turn was cut. One the person stopped there is not among them.
         const again = this.#running.has(agentId) ? undefined : this.#startsAgain.get(agentId);
-        return again ? { running: false, turnState: 'idle', inTurn: again.cut } : this.probe(agentId);
+        if (again) return { running: false, turnState: 'idle', inTurn: again.cut };
+        const now = this.probe(agentId);
+        // Its turn ends with the stop it was asked for, and is not gone on with.
+        return now && this.#running.get(agentId)?.session.stopAskedByYou === true ? { ...now, inTurn: false } : now;
     }
 
     probe(agentId: AgentId): LiveSession | null {
