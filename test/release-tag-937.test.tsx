@@ -300,6 +300,15 @@ describe('the Repository panel\'s Tag release, by workspace (the host)', () => {
         ], reason: null } });
         expect(t.calls).toEqual([{ path: '/api/v1/projects/p1/releases?limit=100', method: 'GET' }]);
     });
+
+    it('a release on a later page of the list is offered too; when that page cannot be read none is, and the reason is said (Tynn #1815)', async () => {
+        await link();
+        const first = { status: 200, body: { ...RELEASES, data: [], paging: { next: 'c=2' } } }, at = '/api/v1/projects/p1/releases?limit=100';
+        const all = await repoCall(deps(tynn({ [at]: first, [`${at}&cursor=c%3D2`]: { status: 200, body: RELEASES } }).ports), 'tagOptions', 'w', '') as { value: { versions: Array<{ id: string }> } };
+        expect(all.value.versions.map((v) => v.id)).toEqual(['v1', 'h1', 'v2']);
+        const cut = await repoCall(deps(tynn({ [at]: { ...first, body: { ...first.body, data: RELEASES.data } } }).ports), 'tagOptions', 'w', '');
+        expect(cut).toMatchObject({ ok: true, value: { versions: [], reason: expect.stringMatching(/[a-z]/) } });
+    });
 });
 
 describe('the Tag release form (react-fancy)', () => {

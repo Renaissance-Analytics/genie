@@ -136,6 +136,11 @@ try {
             return [c.getAttribute('data-tynn-column'), { at: Math.round(list?.scrollTop ?? -1), room: list ? list.scrollHeight - list.clientHeight : -1, top: Math.round(c.querySelector('h3').getBoundingClientRect().top) }];
         })) };
     });
+    /** The card at the top of a column and how far down it begins: what a person sees of its place, also when the cards are wider or narrower. */
+    const topCard = (selector) => page((s) => {
+        const list = document.querySelector(s), l = list.getBoundingClientRect(), c = [...list.querySelectorAll('[data-tynn-card]')].find((el) => el.getBoundingClientRect().bottom > l.top + 12);
+        return c ? { card: c.getAttribute('data-tynn-card'), down: Math.round(c.getBoundingClientRect().top - l.top) } : null;
+    }, selector);
     const middle = (selector) => page((s) => { const b = document.querySelector(s).getBoundingClientRect(); return { x: b.left + b.width / 2, y: Math.min(innerHeight - 20, b.top + b.height / 2) }; }, selector);
     const PROPOSED = '[data-tynn-column="proposed"] [data-tynn-column-cards]';
     /** Is the card seen whole in its column, and is it itself that is seen there? */
@@ -173,21 +178,22 @@ try {
         await both(`${at}-column-scrolled`);
         // A Slice opened and closed beside it, and the board read again.
         const seen = await page((s) => { const l = document.querySelector(s).getBoundingClientRect(); return [...document.querySelectorAll(`${s} [data-tynn-open]`)].find((b) => { const r = b.getBoundingClientRect(); return r.top > l.top + 40 && r.bottom < Math.min(l.bottom, innerHeight) - 40; }).getAttribute('data-tynn-open'); }, PROPOSED);
-        const kept = (await stands()).columns.proposed.at;
+        const kept = await topCard(PROPOSED), same = (now) => now?.card === kept.card && Math.abs(now.down - kept.down) <= 2;
         await press(`[data-tynn-open="${seen}"]`);
         await there(`[data-tynn-detail="${seen}"]`);
         await sleep(400);
-        const opened = (await stands()).columns.proposed.at;
-        if (wide) await both(`${at}-slice-open`);
+        const opened = await topCard(PROPOSED), panel = await page(() => { const p = document.querySelector('[data-tynn-detail]').getBoundingClientRect(), t = document.querySelector('[data-tynn-tab]').getBoundingClientRect(); return { inside: p.left >= t.left - 1 && p.right <= t.right + 1, wide: Math.round(p.width) }; });
+        await both(`${at}-slice-open`);
+        check(panel.inside && panel.wide >= 300, `S6-${at}-the-open-Slice-is-whole`, panel);
         await press('[data-tynn-detail] [data-tynn-detail-close]');
         await until(async () => !(await has('[data-tynn-detail]')), 10_000, 100);
         await sleep(400);
-        const closed = (await stands()).columns.proposed.at, reads = read.length;
+        const closed = await topCard(PROPOSED), reads = read.length;
         await press('[data-tynn-refresh]');
         await until(() => read.length > reads, 10_000, 100);
         await sleep(500);
-        const again = (await stands()).columns.proposed.at;
-        check(kept > 900 && [opened, closed, again].every((n) => Math.abs(n - kept) <= 2), `S4-${at}-a-column-keeps-its-place`, { kept, opened, closed, again });
+        const again = await topCard(PROPOSED);
+        check(opened?.card === kept.card && same(closed) && same(again), `S4-${at}-a-column-keeps-its-place`, { kept, opened, closed, again });
         // The keyboard.
         await page((s) => { const list = document.querySelector(s); list.scrollTop = 0; list.focus(); return true; }, PROPOSED);
         await key('PageDown', 34, 2); await sleep(500);

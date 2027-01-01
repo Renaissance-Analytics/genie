@@ -197,7 +197,7 @@ describe('deleting a proposed Slice (delete-proposed)', () => {
         click($('[data-tynn-slice-delete]'));
         click($('[data-tynn-delete-confirm] [data-tynn-delete-yes]'));
         await flush();
-        expect(acts).toEqual(['slice.delete']);
+        expect(acts.filter((a) => !a.endsWith('.list'))).toEqual(['slice.delete']);
         expect(reads.at(-1)?.focus).toBeUndefined();
         expect($('[data-tynn-detail]')).toBeNull();
         expect($('[data-tynn-detail-refused]')).toBeNull();
@@ -348,6 +348,6 @@ describe('the wiring under the panel', () => {
             },
         };
         expect(await runTynnBoardAction(p, 'ws1', { action: 'releases.list', ids: {} })).toEqual({ ok: true, releases: [{ id: 'r1', number: '0.4.0', title: 'Board', status: 'active', kind: 'roadmap' }] });
-        expect(calls).toEqual(['/api/v1/projects/p1/releases']);
+        expect(calls).toEqual(['/api/v1/projects/p1/releases?limit=100']);
     });
 });

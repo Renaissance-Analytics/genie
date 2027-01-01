@@ -36,12 +36,13 @@ describe('each column scrolls by itself', () => {
     });
 
     it('a column keeps its place when the board updates itself and when a Slice is opened', () => {
-        draw({ state: 'ready', view: view() });
-        const list = cards('proposed')!;
+        const ready = Array.from({ length: 30 }, (_, i) => card(`r${i}`, 'ready'));
+        draw({ state: 'ready', view: view(ready) });
+        const list = cards('ready')!;
         list.scrollTop = 420;
-        draw({ state: 'ready', view: view([card('r1', 'ready')]) }, {});
-        draw({ state: 'ready', view: view() }, { focus: 'slice:p3' });
-        expect(cards('proposed')).toBe(list);
+        draw({ state: 'ready', view: view([...ready, card('n1', 'running')]) }, {});
+        draw({ state: 'ready', view: view(ready) }, { focus: 'slice:r3' });
+        expect(cards('ready')).toBe(list);
         expect(list.scrollTop).toBe(420);
     });
 });
