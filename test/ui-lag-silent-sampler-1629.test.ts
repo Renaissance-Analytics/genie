@@ -1,9 +1,7 @@
-import { spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { cpus, tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
-import { machineOver, parseReadings, readProcStat, sharedClockMs, startMachineLoad, type MachineOver } from '../scripts/perf-lag/machine-load.mjs';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { machineOver, parseReadings, readProcStat, type MachineOver } from '../scripts/perf-lag/machine-load.mjs';
 import { hostBudgetVerdict, hostGapCause, indexProfile, type CpuProfile } from '../scripts/perf-lag/ui-lag-analyze.mjs';
 
 /*
@@ -11,6 +9,9 @@ import { hostBudgetVerdict, hostGapCause, indexProfile, type CpuProfile } from '
  * on Linux alike (0 samples in 200 ms, runs 1231-074250-d8f406 and 1231-074258-ae3a83), and none while the machine runs nobody (1231-035938-03db7f:
  * one sample in 102.7 ms, right after two stalls of the machine). So its silence says nothing. How busy the machine was, read by another
  * process, says whose the moment was: a machine with a processor free could have run the host.
+ *
+ * Made-up profiles and made-up readings. The real counters of a real machine, full and at rest, are the row's own controls (scripts/ui-lag-cdp.mjs):
+ * filling every processor in the middle of this suite would take its other tests over their time.
  */
 const nodes: CpuProfile['nodes'] = [
     { id: 1, callFrame: { functionName: '(root)', url: '', lineNumber: -1 }, children: [2, 3, 4, 5] },
@@ -86,30 +87,15 @@ describe('how busy the machine was', () => {
     });
 });
 
-describe('this machine, read by another process', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'real-holds-'));
-    afterAll(() => { rmSync(dir, { recursive: true, force: true }); });
-    const rest = (ms: number) => new Promise((r) => setTimeout(r, ms));
-    // The other side, a wait for another program on an idle machine, is the row's own control: a suite of tests leaves no machine idle.
-    it('with more programs at work than it has processors it is busy', async () => {
-        const load = startMachineLoad(join(dir, 'load.txt')), n = cpus().length;
-        // The row starts the reader long before it needs it. Here the whole suite can be at work: it waits for the first reading, and for one past the end.
-        const upTo = async (at: number) => { for (let i = 0; i < 100 && !load.readings().some((r) => r.at >= at); i += 1) await rest(100); };
-        await upTo(0);
-        const at = Array.from({ length: n * 2 }, () => spawn(process.execPath, ['-e', 'setTimeout(() => process.exit(), 20000); setImmediate(function f() { const t = Date.now(); while (Date.now() - t < 50); setImmediate(f); })'], { stdio: 'ignore', windowsHide: true }));
-        try {
-            await rest(2_000);
-            const from = sharedClockMs(); await rest(500); const to = sharedClockMs();
-            await upTo(to);
-            expect(load.readings().length, 'the machine was read').toBeGreaterThan(1);
-            expect(machineOver(load.readings(), from, to)).toMatchObject({ processors: n, busy: true });
-        } finally { load.stop(); for (const c of at) c.kill(); }
-    }, 60_000);
-});
-
 it('the row judges by it on both systems, and shows itself that a wait for another program is counted', () => {
     const row = readFileSync(resolve('scripts/ui-lag-cdp.mjs'), 'utf8');
     expect(row).not.toMatch(/samplesEveryHold/);
     expect(row).toMatch(/hostGapCause\(hostIdx, [^\n]*\{ machine: machineOver\(/);
     expect(row).toMatch(/await call\(hostCdp, uiLagControlWaitHost, /);
+});
+
+it('the row shows first that a full machine is read as busy, and measures only once that work has ended', () => {
+    const row = readFileSync(resolve('scripts/ui-lag-cdp.mjs'), 'utf8'), at = (text: string) => { const i = row.indexOf(text); expect(i, text).toBeGreaterThan(0); return i; };
+    expect(at('machineLoad = startMachineLoad(')).toBeLessThan(at('await machineFullControl(machineLoad)'));
+    for (const measured of ['await main.evaluate(`(${installMainGauge', 'await hostCdp.evaluate(`(${installHostGauge', 'async function runPass(']) expect(at('await machineFullControl(machineLoad)'), measured).toBeLessThan(at(measured));
 });
