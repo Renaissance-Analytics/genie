@@ -72,9 +72,21 @@ export function DeployPlanCardView({ item, plan, onAnswer, refusal = null, answe
     const names = looking ? null : plan.type.map((name) => (
         <label key={name} className="flex flex-col gap-1 text-[13px]"><span>Its data is lost for good. Type <span className="font-mono text-[var(--danger)] [overflow-wrap:anywhere]">{name}</span></span><Input size={size} data-deploy-type={name} aria-label={`Type ${name}`} autoComplete="off" value={typed[name] ?? ''} onValueChange={(text: string) => onType(name, text)} /></label>
     ));
+    // An older host sends no keys, or does not say whether one was found.
+    const found = plan.keys?.found ?? plan.keys?.looked ?? false;
+    const keys = plan.keys ? (
+        <div data-deploy-keys={found ? 'found' : plan.keys.looked ? 'not-all' : 'not-looked'} className={`flex items-start gap-2 text-[13px] [overflow-wrap:anywhere] ${found ? 'text-[var(--danger)]' : 'text-[var(--warning)]'}`}>
+            <Icon name="key-round" size="sm" className="mt-0.5 shrink-0" />
+            <div className="flex min-w-0 flex-1 flex-col">
+                {/* One yes lets all of them pass, so all are here; in a notice the part around them scrolls already. */}
+                <div data-deploy-key-list="" {...(!bounded && plan.keys.lines.length > 6 ? { tabIndex: 0, role: 'group', 'aria-label': found ? 'What looks like a key' : 'What was not looked through', className: 'flex max-h-40 flex-col overflow-y-auto' } : { className: 'flex flex-col' })}>{plan.keys.lines.map((line, i) => <span key={i}>{line}</span>)}</div>
+                {found ? <span className="text-[var(--fg-3)]">Approve only if none of these is in use.</span> : null}
+            </div>
+        </div>
+    ) : null;
     /** Approve does nothing before it is done, so it stands beside the answers. */
     const first = plan.first.map(({ what, pageUrl }) => (
-        <p key={pageUrl + what} data-deploy-first="" className="flex flex-wrap items-center gap-2 text-[13px]"><Icon name="circle-alert" size="sm" className="shrink-0" /><span className="min-w-32 flex-1">First: {what}</span><Button size="xs" href={pageUrl} target="_blank" rel="noreferrer" iconTrailing="external-link">Open</Button></p>
+        <p key={what} data-deploy-first="" className="flex flex-wrap items-center gap-2 text-[13px]"><Icon name="circle-alert" size="sm" className="shrink-0" /><span className="min-w-32 flex-1">First: {what}</span>{pageUrl === null ? null : <Button size="xs" href={pageUrl} target="_blank" rel="noreferrer" iconTrailing="external-link">Open</Button>}</p>
     ));
     const Part = bounded ? Scrolls : Whole;
     return (
@@ -85,6 +97,8 @@ export function DeployPlanCardView({ item, plan, onAnswer, refusal = null, answe
                     <div className="min-w-0"><p className="text-sm font-medium [overflow-wrap:anywhere]">{personLine(item.title)}</p><p className={MUTED}>{[CLOUD_NAMES[plan.provider], plan.account, plan.environment].filter((part) => part !== null).join(', ')}</p></div>
                 </div>
                 {item.why ? <p data-deploy-said="" className="text-[13px] text-[var(--warning)]">{item.why}</p> : null}
+                {/* As many lines as there are keys: in a notice they scroll too, and stand first. */}
+                {bounded ? keys : null}
                 <ul className="divide-y divide-[var(--border-1)] rounded-md border border-[var(--border-1)]">{plan.steps.map((step, i) => <Step key={i} step={step} />)}</ul>
                 {plan.trial ? <p className={`whitespace-pre-line [overflow-wrap:anywhere] ${MUTED}`}>{plan.trial}</p> : null}
                 <p className={MUTED}>{plan.why}</p>
@@ -97,7 +111,7 @@ export function DeployPlanCardView({ item, plan, onAnswer, refusal = null, answe
                     {plan.pricesUrls.map((url) => <Button key={url} size="xs" href={url} target="_blank" rel="noreferrer" iconTrailing="external-link">See its prices</Button>)}
                 </div>
                 {destroyed.length > 0 ? <p data-deploy-destroys="" className="flex items-start gap-2 text-[13px] font-medium text-[var(--danger)] [overflow-wrap:anywhere]"><Icon name="triangle-alert" size="sm" className="mt-0.5 shrink-0" />Destroys {destroyed.map((step) => step.name).join(', ')}</p> : null}
-                {bounded ? null : names}
+                {bounded ? null : <>{keys}{names}</>}
                 {first}
                 {looking ? null : <>
                     {refusal ? <p data-approval-refusal="" role="alert" className="text-xs text-[var(--danger)]">{refusal}</p> : null}

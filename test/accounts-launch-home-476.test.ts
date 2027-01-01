@@ -160,14 +160,14 @@ describe('S3: login and its status carry no home (Tynn #753)', () => {
         const scratch = await directory();
         const a = account('codex');
         let current = a, exit: ((id: string, code: number) => void) | undefined;
-        const opened: Array<{ env?: Env | undefined }> = [], statuses: Array<{ command: string }> = [];
+        const opened: Array<{ env?: Env | undefined }> = [], statuses: unknown[] = [];
         const options: LoginHostOptions & { accountFor(provider: string): AccountRecord } = {
             scratch: () => scratch,
             accountFor: () => current,
             terminals: { open: o => { opened.push(o); return { id: 'login', pid: 1, shell: 'sh' }; },
                 onExit: listener => { exit = listener; return () => {}; } } as LoginHostOptions['terminals'],
             openWindow: () => {}, onSignedIn: () => {},
-            runStatus: async (command: string) => { statuses.push({ command }); return 0; },
+            runStatus: async (run: unknown) => { statuses.push(run); return 0; },
         };
         const login = new LoginHost(options);
         expect(login.start('codex').ok).toBe(true);

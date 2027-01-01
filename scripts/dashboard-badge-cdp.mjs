@@ -165,12 +165,13 @@ try {
     await size(720); const folded = await state('720-chat-folded');
     check('CONTROL-720-the-chat-is-folded', folded.chat === 'folded', 'it is folded away', folded.chat);
     // As its words and as its count alone: the same colour, and one press opens the same request under the row.
-    const all = Object.entries({ ...seen, 720: folded }), inWords = all.find(([, m]) => m.badges[0].text !== '1'), counted = all.find(([, m]) => m.badges[0].text === '1');
+    // Only boards the hand below comes back to: with the chat at its narrowest, or folded. A chat dragged out again is as wide as it goes, which is no width seen above.
+    const all = Object.entries({ ...seen, 720: folded }).filter(([at]) => at.endsWith('n') || at === '720'), inWords = all.find(([, m]) => m.badges[0].text !== '1'), counted = all.find(([, m]) => m.badges[0].text === '1');
     check('CONTROL-both-were-seen', inWords && counted, 'a badge in words and one that shows its count', { inWords: inWords?.[0], counted: counted?.[0] });
     check('a-count-keeps-its-colour', inWords && counted && inWords[1].badges[0].colour === counted[1].badges[0].colour, 'the colours are the same', [inWords?.[1].badges[0].colour, counted?.[1].badges[0].colour]);
     for (const [how, found] of [['words', inWords], ['count', counted]]) {
         if (!found) continue;
-        await size(1440); await chatTo(found[0].endsWith('n') ? 1_000 : -1_000); await size(parseInt(found[0], 10));
+        await size(1440); await chatTo(1_000); await size(parseInt(found[0], 10));
         const text = (await measure()).badges[0].text;
         await press(BADGE); await sleep(400);
         const opened = await page.evaluate((id) => document.querySelector(`[data-waiting-items="${id}"] [data-approval-question]`)?.textContent.trim() ?? null, wren.id);

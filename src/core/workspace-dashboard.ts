@@ -1,5 +1,5 @@
 import { heartbeat, type ActivityFeed, type FeedItem } from './activity-feed.js';
-import { groupByWorkspace, shownState, statusOf, type AgentRow, type AgentState, type Fidelity, type StatusCell } from './dashboard-view.js';
+import { colourState, groupByWorkspace, shownState, statusOf, type AgentRow, type AgentState, type Fidelity, type StatusCell } from './dashboard-view.js';
 import { deckBand, isStale, type DeckItem } from './deck.js';
 import { ageOf } from './delivery.js';
 
@@ -44,6 +44,8 @@ export interface DashLane {
     provider: string;
     fidelity: Fidelity;
     state: AgentState;
+    /** The state whose colour its dot has, where that is another one (Tynn #1771). */
+    dot?: AgentState;
     /** The state word; `Stopped` for an agent with no running session. */
     word: string;
     tone: StatusCell['tone'];
@@ -113,7 +115,8 @@ export function workspaceDashboard(input: {
             provider: row.provider,
             fidelity: row.fidelity,
             state: shownState(row),
-            word: stopped ? 'Stopped' : status.word,
+            ...(colourState(row) !== shownState(row) ? { dot: colourState(row) } : {}),
+            word: stopped && row.stoppedByYou !== true && row.notStarted !== true ? 'Stopped' : status.word,
             tone: stopped ? 'muted' : status.tone,
             stopped,
             inState: feed && feed.since !== null && !stopped ? ageOf(feed.since, now) : null,

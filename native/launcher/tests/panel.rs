@@ -183,6 +183,7 @@ fn the_pad_with_a_stopped_host_offers_start_and_one_agent_is_one() {
     f.view.browser = false;
     let d = panel::pad(&f);
     assert_eq!(d["host"]["title"], "No host on this computer");
+    assert_eq!(d["host"]["detail"], "No agents run here", "nothing is promised that is not there yet (Tynn #1777)");
     assert!(d["host"]["button"].is_null(), "nothing to start or stop: {d}");
     assert_eq!(d["browser"]["enabled"], false, "no Browser installed: its Open is not offered");
     f.view.updates = 0;

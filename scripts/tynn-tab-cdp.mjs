@@ -621,6 +621,19 @@ async function waitFor(label, expression, ms = 30_000) {
     say(`NOTE timed out waiting for ${label}`);
     return null;
 }
+/** How strongly the mark at the right end of a date field stands out from the field: the greatest contrast in there. */
+async function markSeen(selector) {
+    const box = await ev((s) => { const r = document.querySelector(s)?.getBoundingClientRect(); return r ? { x: r.right - 30, y: r.top + 4, width: 26, height: r.height - 8, scale: 1 } : null; }, selector);
+    if (!box) return null;
+    const { result: { data } } = await cdp.send('Page.captureScreenshot', { format: 'png', clip: box }, 30_000);
+    return ev(async (png) => {
+        const img = await createImageBitmap(new Blob([Uint8Array.from(atob(png), (c) => c.charCodeAt(0))], { type: 'image/png' }));
+        const pen = Object.assign(document.createElement('canvas'), { width: img.width, height: img.height }).getContext('2d'); pen.drawImage(img, 0, 0);
+        const px = pen.getImageData(0, 0, img.width, img.height).data, light = [];
+        for (let i = 0; i < px.length; i += 4) light.push([0, 1, 2].map((k) => px[i + k] / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((sum, v, k) => sum + v * [0.2126, 0.7152, 0.0722][k], 0));
+        return Math.round(((Math.max(...light) + 0.05) / (Math.min(...light) + 0.05)) * 10) / 10;
+    }, data);
+}
 async function shot(name) {
     await sleep(900);
     const r = await cdp.send('Page.captureScreenshot', { format: 'png' }, 30_000);
@@ -1162,6 +1175,14 @@ try {
     })()`));
     await sleep(300);
     await shot('4a-issues-a-spikes-time-box');
+    // The field's calendar can be seen in both looks (Tynn #1720): the mark against its ground, as the screen has them.
+    for (const to of ['light', 'dark']) {
+        await themeIs(to);
+        const seen = await markSeen('[aria-label="Time-box ends"]');
+        await shot(`4a-1720-time-box-calendar-${to}`);
+        check(seen !== null && seen >= 3, `A10f-the-calendar-of-the-time-box-can-be-seen-${to}`, `contrast ${seen}`);
+    }
+    await themeIs(themeWas);
     await ev(`(() => { document.querySelector('[data-issue-confirm-triage="issue.spike"]')?.click(); return true; })()`);
     const refusedSpike = await waitFor('why the Spike was refused', `(document.querySelector('[data-issue-form="i1"]')?.innerText ?? '').includes('The time-box is longer than this project allows.')`, 15_000);
     const spikeSent = tynn.log.find((e) => e.method === 'POST' && e.path.endsWith('/issues/i1/triage') && e.body?.action === 'spike')?.body;

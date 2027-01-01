@@ -58,7 +58,7 @@ describe('a tool used by many processes (#1131)', () => {
         expect(r.textContent).toContain('Used by 38 processes');
         for (const name of NAMES) expect(r.textContent).not.toContain(name);
         // Its Update anyway is still there: the warning is what the person confirms.
-        expect([...r.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Update anyway']);
+        expect([...r.querySelectorAll('button.btn')].map((b) => b.textContent)).toEqual(['Update anyway']);
     });
 
     it('Show all opens every name in a list of its own, which scrolls, and it stays open across the redraws', () => {
@@ -87,7 +87,7 @@ describe('a tool used by many processes (#1131)', () => {
         p.render(MANY);
         press(p.row('php')!.querySelector('[data-act-affected]'));
         expect(p.said.filter((m) => m.kind !== 'shown')).toEqual([]);
-        press(p.row('php')!.querySelector('button'));
+        press(p.row('php')!.querySelector('button.btn'));
         expect(p.said.filter((m) => m.kind === 'applyTool')).toEqual([{ kind: 'applyTool', tool: 'php', version: '8.4.15', confirmed: true }]);
     });
 

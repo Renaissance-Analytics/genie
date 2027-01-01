@@ -95,6 +95,8 @@ describe('approvals and alerts share one column', () => {
         const html = render(2, 2);
         expect(html).toContain('data-dashboard-filter='); // CONTROL: the board itself, not its loading or first-run page
         expect(html.match(/<main[^>]*>/)![0]).toMatch(/[ "]overflow-auto[ "]/);
+        // The room of its scroll bar is kept on the Dashboard: a page that begins to scroll moves nothing (Tynn #1555).
+        expect(html.match(/<main[^>]*>/)![0]).toContain('[scrollbar-gutter:stable]');
         expect(html.match(/<div[^>]*data-surface="dashboard"[^>]*>/)![0]).not.toMatch(/overflow/);
     });
 });

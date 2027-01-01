@@ -217,7 +217,7 @@ describe('genie-host', () => {
                 addAgain: async () => { calls.push('add'); s.removed = false; return { ok: true, status: 'enrolled', workstationId: 'ws_old' }; },
             },
             enabled: () => over.enabled ?? true, readRole: async () => (over.role ?? 'pilot') as never,
-            start: () => { calls.push('start'); return { status: () => ({ state: 'connecting' }), stop: () => { calls.push('stop'); }, revalidate: async () => {} }; },
+            start: () => { calls.push('start'); return { status: () => ({ state: 'connecting' }), stop: () => { calls.push('stop'); }, revalidate: async () => {}, judge: () => {} }; },
             onChange: () => {}, schedule: () => { s.scheduled += 1; return () => {}; },
         });
         return { service, calls, s };

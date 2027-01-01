@@ -119,7 +119,7 @@ describe('once the CLI is there', () => {
 
     it('genie-host says so after every measurement of a CLI: a check for updates, an install, the page and a start', () => {
         const src = readFileSync(new URL('../src/main/genie-host.ts', import.meta.url), 'utf8');
-        expect(src).toMatch(/new ProviderHealthBook\(async \(provider, own\) => \{[^}]*await cliReadings\.run\(provider, measure, readingFolder\(accounts\.activeFor\(provider\)\)\);[^}]*hostForNotes\?\.cliMeasured\(provider\);[^}]*return health;/);
+        expect(src).toMatch(/new ProviderHealthBook\(async \(provider, own, signal\) => \{[^}]*await cliReadings\.run\(provider, measure, readingFolder\(accounts\.activeFor\(provider\)\)\);[^}]*signal\?\.throwIfAborted\(\);[^}]*hostForNotes\?\.cliMeasured\(provider\);[^}]*return health;/);
     });
 });
 
