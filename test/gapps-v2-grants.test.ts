@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { DEPLOYS } from '../src/core/deploy-on.js';
 import { Catalog, type ElementDefinition } from '../src/core/catalog.js';
 import { callDecision, grantFor, installReview, PERSON_ONLY_TOOLS, updateReview, type GAppRequest } from '../src/core/gapp-grants.js';
 import { genieCatalog } from '../src/main/genie-catalog.js';
@@ -134,7 +135,9 @@ describe('Genie\'s own tools that act as the person are never granted', () => {
         // `compliance` too (Tynn #512): it tells a repo's weak spots, and what it answers is marked as an agent's.
         expect([...PERSON_ONLY_TOOLS].sort()).toEqual(['ForceTheQuestion', 'agentinbox', 'compliance', 'computerLoad', 'council', 'createAgent', 'deploy', 'flows', 'imDone', 'lists', 'mail', 'manageTerminals', 'pages', 'pin', 'plan', 'playwright', 'processes', 'services', 'sites', 'thumbsUp', 'workspaceTabs'].sort());
         for (const id of PERSON_ONLY_TOOLS) {
-            expect(genie.get(id)?.payload.grantable, id).toBe(false);
+            // `deploy` is in the catalog once Genie has a provider to deploy to (Tynn #875); before that an app that lists it is refused as well.
+            if (id === 'deploy' && !DEPLOYS) expect(genie.get(id) ?? null).toBeNull();
+            else expect(genie.get(id)?.payload.grantable, id).toBe(false);
             const r = installReview(request({ uses: [id] }), (x) => genie.get(x));
             expect(r.ok, id).toBe(false);
         }

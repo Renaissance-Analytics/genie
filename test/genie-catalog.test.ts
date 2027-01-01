@@ -13,18 +13,18 @@ import { parseManifest } from '../src/core/plugins.js';
  * whatever module could run it.
  */
 
-/** Today's list, every part present (normal Genie): 24 builtin tools (`deploy` since Tynn #875; `pin` since Tynn #1611; `computerLoad` since Tynn #1439; `compliance` since Tynn #512; `council` since Tynn #865; Genie Mail's `mail` since G6, Tynn #492; `playwright` since Tynn #846), then the three official plugin tools. */
+/** Today's list, every part present (normal Genie): 23 builtin tools (`pin` since Tynn #1611; `computerLoad` since Tynn #1439; `compliance` since Tynn #512; `council` since Tynn #865; Genie Mail's `mail` since G6, Tynn #492; `playwright` since Tynn #846), then the three official plugin tools. `deploy` (Tynn #875) comes with the first provider: until then there is nothing to deploy with (core/deploy-on.ts). */
 const TODAY = [
     'imDone', 'ForceTheQuestion', 'agentinbox', 'lists', 'thumbsUp', 'checkIssues', 'knowledge', 'manageTerminals', 'openFileForUser', 'plan',
-    'services', 'sites', 'processes', 'flows', 'mail', 'createAgent', 'workspaceTabs', 'pages', 'playwright', 'council', 'compliance', 'computerLoad', 'pin', 'deploy',
+    'services', 'sites', 'processes', 'flows', 'mail', 'createAgent', 'workspaceTabs', 'pages', 'playwright', 'council', 'compliance', 'computerLoad', 'pin',
     'ai.genie.spreadsheet.createWorkbook', 'ai.genie.presentation.createDeck', 'ai.genie.artboard.post',
 ];
 
 describe('the catalog alone lists today’s MCP tools', () => {
-    it('exactly today’s 27 names, in today’s order — from the catalog, with no tool module and no deps', () => {
+    it('exactly today’s 26 names, in today’s order — from the catalog, with no tool module and no deps', () => {
         const names = genieCatalog().list('tool').map((d) => d.id);
         expect(names).toEqual(TODAY);
-        expect(names).toHaveLength(27);
+        expect(names).toHaveLength(26);
     });
 
     it('the five official plugins are there whole: their editors and panels too, each in its own package', () => {
@@ -38,8 +38,8 @@ describe('the catalog alone lists today’s MCP tools', () => {
         expect(catalog.revision).toBe(7);
     });
 
-    it('CONTROL: there are 24 builtin tool declarations and three official plugin tools (24 + 3 = 27)', () => {
-        expect(BUILTIN_TOOLS).toHaveLength(24);
+    it('CONTROL: there are 23 builtin tool declarations and three official plugin tools (23 + 3 = 26)', () => {
+        expect(BUILTIN_TOOLS).toHaveLength(23);
         const official = OFFICIAL_PLUGINS.flatMap((p) => ((p.manifest.mcpTools as unknown[] | undefined) ?? []));
         expect(official).toHaveLength(3);
     });

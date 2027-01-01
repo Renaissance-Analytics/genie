@@ -7,6 +7,7 @@ import { cloudAccountBook } from '../src/main/deploy-accounts.js';
 import { APPROVAL_TTL_MS } from '../src/main/deploy-approval.js';
 import { DeployAudit, type AuditActor } from '../src/main/deploy-audit.js';
 import type { ConnectHow, ConnectWay, ProviderAdapter, ProviderRef, ProviderStep, StepPrice, TargetSpec, Want } from '../src/main/deploy-provider.js';
+import { makePlan } from '../src/main/deploy-plan.js';
 import { DeployRunner, type DeployItem, type RunnerPorts } from '../src/main/deploy-runner.js';
 import { ProviderSessions } from '../src/main/deploy-session.js';
 import { targetBook, type KeptTarget } from '../src/main/deploy-targets.js';
@@ -873,6 +874,14 @@ describe('how it ended is told after a restart too (Tynn #875)', () => {
         await (await broken.start()).tellKept();
         const next = world({ dir }); await (await next.start()).tellKept();
         expect(next.ended.map(([how, i]) => [how, i.id])).toEqual([['unknown', id]]);
+    });
+    it('a plan with a step that this Genie does not know is left in the file and out of the list, so the card of no plan can stop the start', async () => {
+        const w = world(), { runner } = await waiting(w), file = join(w.dir, 'items.json'), kept = JSON.parse(readFileSync(file, 'utf8')) as { items: DeployItem[] };
+        expect(runner.items()).toHaveLength(1);
+        const [one] = kept.items, plan = makePlan({ ...one!.plan, steps: one!.plan.steps.map((s) => ({ ...s, kind: 'of-another-genie' as 'deploy' })) });
+        writeFileSync(file, JSON.stringify({ items: [{ ...one!, plan }] }));
+        const next = world({ dir: w.dir }), again = await next.start();
+        expect([again.items(), readFileSync(file, 'utf8').includes('of-another-genie')]).toEqual([[], true]);
     });
     it('CONTROL: what was told when it ended is not told again', async () => {
         const w = world(), runner = await w.start();
