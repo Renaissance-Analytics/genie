@@ -45,6 +45,8 @@ describe('Take control', () => {
         expect(nobody).toMatch(/>Take control</);
         const other = withTake({ host: 'aion', driver: 'desk', driving: false, locked: false });
         expect(other).toMatch(/Take control from desk/);
+        // In words to read, not in a tooltip alone.
+        expect(other.replace(/<[^>]*>/g, ' ')).toMatch(/desk is driving/);
     });
 
     it('says who took control from this window', () => {

@@ -31,7 +31,7 @@ export function RelayConnecting({ name, state, onRetry, onMachines, signIn = nul
             </ol> : null}
             {view.notice !== null ? <p data-notice="reconnecting" className="text-center text-sm text-[var(--fg-2)]">{view.notice}</p> : null}
             {state.kind === 'failed' && state.left === true ? (
-                <Button size="xs" color="blue" labelClassName="contents" type="button" data-action="retry-connect" onClick={onRetry} className="inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm font-medium">
+                <Button size="xs" color="blue" labelClassName="contents" type="button" data-action="retry-connect" autoFocus onClick={onRetry} className="inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm font-medium">
                     <Icon name="monitor" size="sm" />Connect again
                 </Button>
             ) : null}

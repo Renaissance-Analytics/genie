@@ -32,7 +32,7 @@ export const READ_TITLE_BAR = () => {
     const drawn = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && getComputedStyle(el).visibility === 'visible'; };
     const all = (sel) => [...bar.querySelectorAll(sel)].filter(drawn);
     const name = (el) => (el.getAttribute('aria-label') || el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 60);
-    const parts = [...all('button'), ...all('[data-title-workspace], [data-route], [data-workstation-health]'), ...all('[data-remote-badge] > span, [data-accounts-active-out] > .truncate')];
+    const parts = [...all('button'), ...all('[data-title-workspace], [data-route], [data-workstation-health]'), ...all('[data-remote-badge] > span:not(:has(button)), [data-accounts-active-out] > .truncate')];
     const rects = parts.map((el) => ({ name: name(el), r: el.getBoundingClientRect() }));
     // The window's own buttons are over the first 36 px, at the right.
     const free = (r) => window.innerWidth - (r.top < 36 ? inset : 0);

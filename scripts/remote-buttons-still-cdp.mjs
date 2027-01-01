@@ -4,16 +4,18 @@
  * a TEST MACHINE only.
  *   node scripts/remote-buttons-still-cdp.mjs <out>
  * Many new connections, each with one press on "Agents" at some moment of its first second; then control taken by somebody else,
- * taken back, given up, limited and blocked. Where each button stood is written down at every change of the page.
+ * taken back, given up, limited and blocked. Where EVERY button of the title bar stood is written down at every change of the page, on
+ * a machine with an account that has used some of its limits; then also with a flow that runs there and an update that is due.
  * `### remote-buttons-still <check>=PASS|FAIL`, then `### remote-buttons-still=`.
  */
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { click, has, text, uncover } from './cdp-hands.mjs';
 import { closeWhatsNew } from './cdp-whats-new.mjs';
-import { Page, twoGenies, until } from './two-genies-relay.mjs';
+import { buttonsFollow, READ_TITLE_BAR, TITLE_BAR_AT_REST, titleBarWhole } from './title-bar-read.mjs';
+import { Page, twoGenies, until, WORKSPACE } from './two-genies-relay.mjs';
 
-const OUT = resolve(process.argv[2]), WIDTHS = [1440, 1024, 480], ROUNDS = Number(process.env.ROUNDS ?? 24);
+const OUT = resolve(process.argv[2]), WIDTHS = [1440, 1280, 1024, 720, 480], DIALED = [1440, 1024, 480], ROUNDS = Number(process.env.ROUNDS ?? 24);
 const failures = [];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const say = (t) => console.log(`[${new Date().toISOString().slice(11, 19)}] ${t}`);
@@ -30,13 +32,20 @@ const over = async () => {
 };
 setTimeout(() => { check(false, 'the-18-min-cap'); void over(); }, 18 * 60_000).unref();
 
-/** In the page: where every button of the badge stands, at every change; what a press reached. */
+/** In the page: what a button is called here, whatever it says at the moment. */
+const NAMED = () => {
+    window.stillName = (b) => b.getAttribute('data-action') ?? b.getAttribute('data-system-icon') ?? b.getAttribute('data-feature') ?? (b.hasAttribute('data-palette') ? 'Search' : b.hasAttribute('data-account-chip') ? `account ${b.getAttribute('data-account-chip')}` : b.hasAttribute('data-flow-pill') ? 'the flow' : b.hasAttribute('data-flow-stop') ? 'Stop of the flow' : b.getAttribute('data-nav') ?? b.getAttribute('aria-label') ?? b.textContent);
+    window.stillButtons = () => [...document.querySelectorAll('[data-title-bar] button')].filter((b) => b.getBoundingClientRect().width > 0 && getComputedStyle(b).visibility === 'visible');
+    return true;
+};
+/** In the page: where every button of the title bar stands, at every change; what a press reached. */
 const RECORD = () => {
     const began = performance.now(), log = [];
     let last = '';
     const look = () => {
         const at = {};
-        for (const b of document.querySelectorAll('[data-remote-badge] button')) { const r = b.getBoundingClientRect(); if (r.width > 0) at[b.getAttribute('data-action')] = [r.left, r.right, r.top].map((n) => Math.round(n)); }
+        // What is in the right end is counted from the bar's right end, all else from its left.
+        for (const b of window.stillButtons()) { const r = b.getBoundingClientRect(); at[window.stillName(b)] = [...[r.left, r.right, r.top].map((n) => Math.round(n)), b.closest('[data-title-end]') ? 1 : 0]; }
         const now = JSON.stringify([at, document.querySelector('[data-remote-says]')?.textContent ?? null]);
         if (now !== last) { last = now; log.push({ ms: Math.round(performance.now() - began), at, says: JSON.parse(now)[1] }); }
     };
@@ -51,15 +60,15 @@ const RECORD = () => {
 /** In the page: each thing that may come later is put in, measured and taken out again. */
 const LATER = async () => {
     const q = (s) => document.querySelector(s), frame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-    const at = () => Object.fromEntries([...document.querySelectorAll('[data-remote-badge] button')].map((b) => [b.getAttribute('data-action'), Math.round(b.getBoundingClientRect().right)]));
+    const at = () => Object.fromEntries(window.stillButtons().map((b) => [window.stillName(b), Math.round(b.getBoundingClientRect()[b.closest('[data-title-end]') ? 'right' : 'left'])]));
     const words = (el, to) => { const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), n = w.nextNode(), was = n.nodeValue; n.nodeValue = to; return () => { n.nodeValue = was; }; };
     const badge = q('[data-remote-badge]'), start = at(), out = [];
     const put = {
-        'a longer name': () => words(badge.querySelector('span'), 'REMOTE - the workstation in the back office of the second floor'),
-        'a short name': () => words(badge.querySelector('span'), 'REMOTE - pc'),
+        'a longer name': () => words(badge.querySelector('[title*="REMOTE"]'), 'REMOTE - the workstation in the back office of the second floor'),
+        'a short name': () => words(badge.querySelector('[title*="REMOTE"]'), 'REMOTE - pc'),
         'a count': () => words(q('[data-action="agent-mail"]'), 'Agents 3'),
-        'the update of the host': () => { const s = document.createElement('span'); s.textContent = 'Update available'; s.className = '[[data-tight~=names]_&]:hidden'; q('[data-action="host-menu"]').append(s); return () => s.remove(); },
-        'one more chip': () => { const s = document.createElement('span'); s.textContent = 'new'; s.className = 'shrink-0 px-1'; badge.before(s); return () => s.remove(); },
+        'the update of the host': () => { const s = document.createElement('span'); s.textContent = 'Update available'; s.className = 'shrink-0 whitespace-nowrap max-2xl:hidden'; (q('[data-action="host-menu"]') ?? badge.querySelector('[title*="REMOTE"]').parentElement).append(s); return () => s.remove(); },
+        'one more chip': () => { const s = document.createElement('span'); s.textContent = 'new'; s.className = 'shrink-0 px-1'; q('[data-title-end]').prepend(s); return () => s.remove(); },
     };
     for (const [what, draw] of Object.entries(put)) {
         const undo = draw(); window.dispatchEvent(new Event('resize')); await frame();
@@ -72,11 +81,11 @@ const LATER = async () => {
 /** Every button that stood in two places, and every moment in which Disconnect stood where another button had stood. */
 function moves(log) {
     const places = new Map(), moved = [], onto = [];
-    for (const { ms, at, says } of log) for (const [name, [left, right, top]] of Object.entries(at)) {
-        // A button may be longer at its left end: its right end is what its neighbours are counted from.
-        const was = places.get(name);
-        if (was && (was.right !== right || was.top !== top)) moved.push(`${name} ${was.right},${was.top} -> ${right},${top} at ${ms} ms (${says})`);
-        places.set(name, { right, top });
+    for (const { ms, at, says } of log) for (const [name, [left, right, top, end]] of Object.entries(at)) {
+        // A button may be longer at the end that no neighbour is counted from.
+        const was = places.get(name), edge = end ? right : left;
+        if (was && (was.edge !== edge || was.top !== top)) moved.push(`${name} ${was.edge},${was.top} -> ${edge},${top} at ${ms} ms (${says})`);
+        places.set(name, { edge, top });
     }
     for (const now of log) { const d = now.at['disconnect-host']; if (!d) continue; for (const before of log) for (const [name, b] of Object.entries(before.at)) if (before.ms < now.ms && name !== 'disconnect-host' && b[2] === d[2] && b[0] < d[1] - 1 && b[1] > d[0] + 1) onto.push(`Disconnect ${d[0]}-${d[1]} on ${name} ${b[0]}-${b[1]}`); }
     return { moved: [...new Set(moved)], onto: [...new Set(onto)] };
@@ -100,13 +109,20 @@ const look = async (g, p, to) => {
     await act(g.viewer.page, { kind: 'settings.set', key: 'theme', value: to });
     await p.evaluate((v) => { localStorage.setItem('fancy-ui.theme', v); document.documentElement.classList.toggle('dark', v === 'dark'); document.documentElement.setAttribute('data-theme', v); return true; }, to);
 };
+/** The widest and the narrowest, and where its room changes; 384 is a window of 480 at a zoom of 1.25. */
 async function pictures(g, p, name) {
-    for (const width of WIDTHS) for (const to of ['light', 'dark']) { await p.size(width, 900); await look(g, p, to); await sleep(500); await p.shot(join(OUT, `${name}-${width}-${to}.png`)); }
+    for (const width of [...WIDTHS, 384]) for (const to of ['light', 'dark']) { await p.size(width, 900); await look(g, p, to); await sleep(500); await p.shot(join(OUT, `${name}-${width}-${to}.png`)); }
     await p.size(1440, 900); await sleep(400);
 }
 
 try {
-    const g = live = await twoGenies({ out: OUT, say, grant: { cap: 'control', scope: ['host:all'] }, second: { grant: { cap: 'control', scope: ['host:all'] } } });
+    const now = Date.now(), claude = 'account_legacy_claude';
+    const seed = ({ home, genieHome, runtime }) => {
+        writeFileSync(join(runtime, 'accounts.json'), JSON.stringify({ version: 1, active: { claude }, accounts: [{ id: claude, provider: 'claude', legacy: true, label: 'Main', labelEdited: true, home: join(home, '.claude'), identity: { name: null, email: 'main@example.invalid', plan: 'max' }, createdAt: new Date(now).toISOString() }] }));
+        const windows = [{ window: '5h', usedPct: 38, leftPct: 62, resetsAtMs: now + 4 * 3_600_000, over: false }];
+        writeFileSync(join(genieHome, 'headroom-board.json'), JSON.stringify({ format: 2, readings: [{ source: { provider: 'claude', accountId: claude }, runId: 'seed', room: { plan: null, ...windows[0], windows } }] }));
+    };
+    const g = live = await twoGenies({ out: OUT, say, host: { seed }, grant: { cap: 'control', scope: ['host:all'] }, second: { grant: { cap: 'control', scope: ['host:all'] } } });
     g.state.grant = { cap: 'control', scope: ['host:all'] };
     await g.host.start(); await g.viewer.start(); await g.second.start();
     await closeWhatsNew((expression) => g.viewer.page.evaluate(expression));
@@ -115,11 +131,11 @@ try {
     const bad = { press: [], moved: [], onto: [] };
     let remote = null;
     for (let n = 0; n < ROUNDS; n += 1) {
-        const width = WIDTHS[n % WIDTHS.length], wait = n < 6 ? 0 : Math.round(Math.random() * 1_000);
+        const width = DIALED[n % DIALED.length], wait = n < 6 ? 0 : Math.round(Math.random() * 1_000);
         remote = await g.dial();
         await uncover(g.viewer, remote);
         await remote.size(width, 900);
-        await remote.evaluate(RECORD);
+        await remote.evaluate(NAMED); await remote.evaluate(RECORD);
         await g.allow();
         await until(() => remote.evaluate((sel) => document.querySelector(sel) !== null, AGENTS), 30_000, 10);
         await sleep(wait);
@@ -148,8 +164,46 @@ try {
     await uncover(g.viewer, remote);
     if (await remote.evaluate((sel) => document.querySelector(sel) !== null, PANEL)) await click(remote, AGENTS);
     const mode = (m) => act(g.host.page, { kind: 'remote.setMode', label: 'Visiting Person', mode: m });
-    for (const width of WIDTHS) {
+    // A flow that runs there for as long as this does, and an update that is due, drawn in as the bar draws it.
+    const startFlow = (name) => g.host.page.evaluate(async (workspaceId, called) => {
+        const a = (window.genieTest ?? window.genie).features, document = { $schema: 'https://particle.academy/schemas/workflow/v1.json', version: 1, graph: {
+            nodes: [{ id: 'start', kind: '@particle-academy/manual_trigger', position: { x: 0, y: 0 }, config: {} }, { id: 'wait', kind: '@particle-academy/wait', position: { x: 240, y: 0 }, config: { mode: 'duration', duration: '1h' } }],
+            edges: [{ id: 'start-wait', source: 'start', target: 'wait' }] } };
+        const saved = (await a.act({ kind: 'flows.saveGraph', workspaceId, name: called, document }))?.flows?.saved;
+        if (saved?.ok) await a.act({ kind: 'flows.runNow', flowId: saved.flowId });
+        return saved ?? null;
+    }, WORKSPACE, name);
+    const flow = await startFlow('Weekly report of the whole garden');
+    await startFlow('Second one, of the back office');
+    check(flow?.ok === true && await has(remote, '[data-title-bar] [data-flow-stop]', 20_000) === true, '2b-CONTROL-a-flow-runs-there', JSON.stringify(flow));
+    const taken = await buttonsFollow(remote); await remote.evaluate(NAMED);
+    /** As wide as that; the window's own buttons are smaller for a page that is zoomed. */
+    const wide = async (width) => {
+        if (taken !== null) await remote.evaluate((own) => { const api = navigator.windowControlsOverlay, high = api.getTitlebarAreaRect().height; api.getTitlebarAreaRect = () => new DOMRect(0, 0, window.innerWidth - own, high); return true; }, width === 384 ? Math.round(taken / 1.25) : taken);
         await remote.size(width, 900); await sleep(900);
+    };
+    await remote.evaluate(() => {
+        const b = document.createElement('button'); b.type = 'button'; b.setAttribute('data-action', 'the update'); b.setAttribute('aria-label', 'Update');
+        b.className = 'flex shrink-0 items-center gap-1.5 rounded-md bg-[var(--primary)]/15 px-2 py-0.5 text-[11px] font-medium text-[var(--primary)]'; b.textContent = 'U';
+        document.querySelector('[data-title-end]').prepend(b); return true;
+    });
+    /** How wide each part is where nothing is cut, and the account with fewer words: what core/title-fit.ts counts with. */
+    await wide(2400);
+    const sizes = await remote.evaluate(async () => {
+        const end = document.querySelector('[data-title-end]'), of = (s) => { const r = document.querySelector(s)?.getBoundingClientRect(); return r ? Math.round(r.width * 10) / 10 : null; };
+        const all = () => ({ mark: of('[data-title-bar] [data-nav="genie://dashboard"]'), word: of('[data-title-word]'), version: of('[data-running-version], [data-version-room]'), opens: of('[data-action="whats-new"]'), icons: of('[data-title-icons]'), name: of('[data-title-workspace]'), flows: of('[data-flow-pills]'), pill: of('[data-flow-pill]'), stop: of('[data-flow-stop]'), more: of('[data-flow-more]'), account: of('[data-title-account-pills]'), update: of('[data-action="the update"]'), chip: of('[data-workstation-health]'), badge: of('[data-remote-badge]'), host: of('[data-remote-badge] [title*="REMOTE"]'), says: of('[data-remote-badge] [data-remote-says]'), menu: of('[data-action="host-menu"]'), agents: of('[data-action="agent-mail"]'), control: of('[data-remote-control]'), disconnect: of('[data-action="disconnect-host"]') });
+        const whole = all(), was = end.getAttribute('data-tight'), at = {};
+        for (const t of ['names words small', 'names words small figures']) { end.setAttribute('data-tight', t); await new Promise((r) => setTimeout(r, 300)); at[t] = of('[data-title-account-pills]'); }
+        end.setAttribute('data-tight', was);
+        // The words of an update of the host, in the button as it is drawn.
+        const words = {}; for (const [what, text, font] of [['Update available', 'Update available', 'sans'], ['Second Person is driving', 'Second Person is driving', 'sans'], ['nobody is driving', 'nobody is driving', 'sans'], ['studio', 'studio', 'mono']]) { const s = document.createElement('span'); s.className = `absolute whitespace-nowrap text-[11px] font-${font}`; s.textContent = text; document.querySelector('[data-remote-badge]').append(s); words[what] = Math.round(s.getBoundingClientRect().width * 10) / 10; s.remove(); }
+        return { whole, account: at, words };
+    });
+    say(`  WIDTHS ${JSON.stringify(sizes)}`);
+    if (process.env.MEASURE === '1') { await over(); }
+    const read = async () => { await remote.evaluate(TITLE_BAR_AT_REST); return remote.evaluate(READ_TITLE_BAR); };
+    for (const width of [...WIDTHS, 384]) {
+        await wide(width);
         if (!(await state(remote))?.driving) await remote.evaluate(() => window.genieTestRemote.takeBaton({ force: true }).then(() => true));
         await until_(remote, (s) => s.driving); await sleep(700);
         await remote.evaluate(() => { window.stillSeen.again(); return true; });
@@ -165,16 +219,36 @@ try {
         await mode('control'); await step('not limited any more', (s) => !s.viewOnly);
         await act(g.host.page, { kind: 'remote.lock' }); await step('blocked', (s) => s.locked);
         await act(g.host.page, { kind: 'remote.unlock' }); await step('not blocked any more', (s) => !s.locked);
-        const seen = moves(await remote.evaluate(() => window.stillSeen.log));
+        const log = await remote.evaluate(() => window.stillSeen.log), seen = moves(log), names = [...new Set(log.flatMap((l) => Object.keys(l.at)))];
+        check(['Search', 'GApps', 'DoNotDisturb', 'AgentInbox', 'account claude', 'the update', 'the flow', 'Stop of the flow', 'agent-mail', 'take-control', 'disconnect-host'].every((n) => names.includes(n)), `3-CONTROL-every-button-is-watched-${width}`, names.join(', '));
         check(steps.every((s) => s.endsWith(':yes')), `3-CONTROL-control-really-changed-${width}`, steps.join(', '));
         check(seen.moved.length === 0, `3b-no-button-moves-when-control-changes-${width}`, seen.moved.join('; '));
         check(seen.onto.length === 0, `3c-Disconnect-stays-off-the-others-places-${width}`, seen.onto.join('; '));
         const edge = await remote.evaluate(() => { const bar = document.querySelector('[data-title-bar]'), end = document.querySelector('[data-title-end]').getBoundingClientRect(); return { over: document.documentElement.scrollWidth - innerWidth, out: [...bar.querySelectorAll('button')].filter((b) => { const r = b.getBoundingClientRect(); return r.width > 0 && (r.right > innerWidth + 1 || r.left < -1); }).length, end: [Math.round(end.left), Math.round(end.right)] }; });
         check(edge.over <= 0 && edge.out === 0, `3d-nothing-runs-out-${width}`, JSON.stringify(edge));
     }
+    // 3g. NOTHING LIES OVER ANYTHING ELSE, with all of that in the bar, whoever has control; and who has it is there to read where there is room.
+    if (!(await state(remote))?.driving) await remote.evaluate(() => window.genieTestRemote.takeBaton({ force: true }).then(() => true));
+    await until_(remote, (s) => s.driving);
+    await pictures(g, remote, '2b-a-flow-and-an-update');
+    for (const who of ['this window', 'somebody else']) {
+        if (who === 'somebody else') { await other.evaluate(() => window.genieTestRemote.takeBaton({ force: true }).then(() => true, String)); await until_(remote, (s) => !s.driving && s.driver !== null); }
+        for (const width of [...WIDTHS, 384]) {
+            await wide(width);
+            const bar = await read();
+            check(titleBarWhole(bar), `3g-all-of-it-is-whole-${width}-${who.replace(' ', '-')}`, JSON.stringify(bar));
+            const stop = await remote.evaluate(() => { const b = document.querySelector('[data-flow-stop]'), r = b.getBoundingClientRect(), hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return b.contains(hit) ? 'Stop' : hit?.closest('[data-action]')?.getAttribute('data-action') ?? hit?.tagName ?? null; });
+            check(stop === 'Stop', `3h-the-flow-can-be-stopped-${width}-${who.replace(' ', '-')}`, stop);
+            // Read as it is drawn: what is hidden or cut is not said.
+            const said = await remote.evaluate(() => [...document.querySelectorAll('[data-remote-says]')].filter((e) => e.getBoundingClientRect().width > 0 && getComputedStyle(e).visibility === 'visible').map((e) => ({ text: e.innerText, cut: e.scrollWidth > e.clientWidth })));
+            const want = who === 'this window' ? 'you are driving' : 'Second Person is driving';
+            if (width >= 1024 || who === 'this window') check(said.some((s) => s.text === want && !s.cut), `3i-who-has-control-is-there-to-read-${width}-${who.replace(' ', '-')}`, JSON.stringify(said));
+            else check((await remote.evaluate(() => document.querySelector('[data-action="take-control"]')?.title ?? '')) === 'Take control from Second Person', `3i-who-has-control-is-in-the-buttons-tooltip-${width}`);
+        }
+    }
     // 3e. WHAT ELSE MAY COME INTO THE BAR, drawn into the real window: a longer name, a count, the host's update, one more chip.
-    for (const width of WIDTHS) {
-        await remote.size(width, 900); await sleep(900);
+    for (const width of [...WIDTHS, 384]) {
+        await wide(width);
         const seen = await remote.evaluate(LATER);
         say(`  ${width} px: ${JSON.stringify(seen)}`);
         check(seen.every((s) => s.moved.length === 0) && seen.length === 5, `3e-nothing-that-comes-later-moves-a-button-${width}`, seen.filter((s) => s.moved.length).map((s) => `${s.what}: ${s.moved.join(', ')}`).join(' | '));
@@ -195,6 +269,7 @@ try {
     await click(remote, DISCONNECT);
     const said = await until(async () => { const t = await text(remote, '[data-relay-connecting]'); return t !== null ? t : null; }, 20_000);
     check(/^You disconnected from /.test(said ?? '') && !/dropped|failed|Retry/i.test(said ?? ''), '5-it-says-that-the-person-disconnected', said);
+    check(await remote.evaluate(() => document.activeElement?.getAttribute('data-action') ?? null) === 'retry-connect', '5a-the-focus-is-on-Connect-again');
     await pictures(g, remote, '5-disconnected');
     check(await click(remote, '[data-action="retry-connect"]') && await g.allow() && (await until_(remote, (s) => s.connected, 30_000)) !== null, '5b-and-connects-again');
     await until_(remote, (s) => s.driving);

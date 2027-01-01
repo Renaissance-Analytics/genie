@@ -15,6 +15,13 @@ export const ADDRESS_LEAST = 64;
 export const ONE_ROW = 860;
 /** What the workspace's name is left with, at least. */
 export const PLACE_LEAST = 130;
+/**
+ * A window on another machine (Tynn #1737) holds that machine's badge as well, of one width. So it has one row from this much room only, and
+ * below it the right end has the whole second row: what runs or waits on the first takes nothing from it.
+ */
+export const ONE_ROW_AWAY = 1240;
+/** There, on one row, what stays free for the workspace's name and the running flows, also while none runs: one that starts moves nothing. */
+export const PLACE_AWAY = 260;
 /** On one row, what stays free for the place and the right end before the version may stand there: it does not come and go with them. */
 const OTHERS = 640;
 
@@ -34,6 +41,8 @@ export interface TitleWidths {
     readonly room: number;
     /** There is a right end at all: a workspace's own window has none. */
     readonly end: boolean;
+    /** It shows another machine. */
+    readonly away?: boolean | undefined;
 }
 export interface TitleFit {
     /** What the second row begins with; null: there is one row. */
@@ -53,18 +62,18 @@ export function titleFit(w: TitleWidths): TitleFit {
     // The window's own buttons lie over the first row only.
     const first = w.bar - TITLE_PADDING - w.controls;
     const bare = w.mark + TITLE_GAP + w.icons;
-    const word = bare + w.word <= first;
+    const word = bare + w.word + (w.away ? TITLE_GAP + PLACE_LEAST : 0) <= first;
     const tools = word ? bare + w.word : bare;
     const beside = first - tools - TITLE_GAP;
-    const second = first >= ONE_ROW ? null : beside < PLACE_LEAST ? 'place' : w.end ? 'end' : null;
+    const second = first >= (w.away ? ONE_ROW_AWAY : ONE_ROW) ? null : w.away ? 'end' : beside < PLACE_LEAST ? 'place' : w.end ? 'end' : null;
     const least = PLACE_LEAST + (w.flows > 0 ? TITLE_GAP + w.flows : 0);
     const spare = first - tools - (second === 'place' ? 0 : TITLE_GAP + (second === 'end' || !w.end ? PLACE_LEAST : OTHERS));
     return {
         second, word, version: spare >= w.version, address: w.address > 0 && w.room >= Math.min(w.address, ADDRESS_LEAST),
         // Never wider than its row, or it would begin a third.
-        place: second === 'place' ? Math.min(least, Math.floor((w.bar - TITLE_PADDING) * 0.6)) : Math.min(least, Math.max(0, beside)),
+        place: w.away && second === null ? PLACE_AWAY : second === 'place' ? Math.min(least, Math.floor((w.bar - TITLE_PADDING) * 0.6)) : Math.min(least, Math.max(0, beside)),
     };
 }
 
 /** What the right end gives up, one after the other, while its names are cut as far as they go and it still has no room. */
-export const TIGHTER = ['names', 'words', 'small'] as const;
+export const TIGHTER = ['names', 'words', 'small', 'figures'] as const;

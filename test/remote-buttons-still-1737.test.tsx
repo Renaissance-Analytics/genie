@@ -68,11 +68,55 @@ describe('the badge of the other machine', () => {
         // The words of the narrow bar leave nothing beside another button that could change its width.
         for (const at of ['[data-action="agent-mail"]', '[data-remote-control]', '[data-action="disconnect-host"]']) expect(q(at)!.outerHTML).not.toContain('data-tight');
     });
+    it('has one width, whoever has control and however full the bar is, so nothing left of it moves', async () => {
+        await draw();
+        const was = q('[data-remote-badge]')!.className;
+        expect(was.split(' ')).toEqual(expect.arrayContaining(['w-[278px]', 'sm:w-[400px]', 'lg:w-[540px]', '2xl:w-[640px]', 'shrink-0']));
+        for (const [what, remote] of STATES) {
+            await draw(remote);
+            expect(q('[data-remote-badge]')!.className, what).toBe(was);
+            expect(q('[data-remote-badge]')!.outerHTML, what).not.toContain('data-tight');
+        }
+    });
+    it('what comes and goes at the right end stands before the buttons that stay', async () => {
+        await draw({}, { outside: { exchanges: [{ id: 'e1', from: 'a', to: 'b', at: 1 }], onOpen: () => {} } as never });
+        for (const at of ['[data-title-outside]', '[data-workstation-health]']) expect(q(at)!.className.split(' '), at).toContain('order-first');
+        // CONTROL: on its own machine the bar keeps its order.
+        await draw({}, { remote: null, outside: { exchanges: [{ id: 'e1', from: 'a', to: 'b', at: 1 }], onOpen: () => {} } as never });
+        for (const at of ['[data-title-outside]', '[data-workstation-health]']) expect(q(at)!.className.split(' '), at).not.toContain('order-first');
+    });
     it('control is offered where there is some to take, and nowhere else', async () => {
         for (const [what, remote] of STATES) {
             await draw(remote);
             expect(q('[data-action="take-control"]') !== null, what).toBe(['nobody drives', 'somebody with a long name drives', 'somebody took it'].includes(what));
         }
+    });
+});
+
+describe('the icons at the left', () => {
+    const icons = () => [...q('[data-title-icons]')!.children].map((e) => (e.querySelector('button') ?? e).getAttribute('data-system-icon') ?? (e.querySelector('button') ?? e).getAttribute('data-action') ?? (e.hasAttribute('data-icon-room') ? 'room' : 'icon'));
+    const more = { dnd: { view: { on: false, label: 'Do not disturb', tooltip: 'Do not disturb', icon: 'bell' } as never, onToggle: () => {} }, inbox: { unread: 2, open: false, onToggle: () => {} }, share: { onShare: () => {} }, version: '2.0.0', onOpenWhatsNew: () => {} };
+    it('an icon that is not there, or not yet, leaves its room, and no other moves', async () => {
+        await draw({}, more);
+        const all = icons();
+        expect(all.slice(-3)).toEqual(['DoNotDisturb', 'AgentInbox', 'share-workstation']);
+        await draw({ viewOnly: true }, { ...more, dnd: undefined, inbox: undefined });
+        expect(icons()).toEqual([...all.slice(0, -3), 'room', 'room', 'share-workstation']);
+        // CONTROL: a window of one workspace has none of them, and no room for them.
+        await draw({}, { scopedHome: 'genie://workspace/lab' });
+        expect(document.querySelectorAll('[data-icon-room]')).toHaveLength(0);
+    });
+    it('the name of Genie stands at the same place where it opens nothing, and the version keeps its room while an update is due', async () => {
+        await draw({}, more);
+        const beside = () => q('[data-title-word]')!.parentElement!.className.split(' ').filter((c) => ['-ml-1.5', 'gap-2', 'px-1', 'py-0.5'].includes(c)).sort();
+        const was = beside();
+        expect(was).toHaveLength(4);
+        await draw({ viewOnly: true }, { ...more, onOpenWhatsNew: undefined });
+        expect(beside()).toEqual(was);
+        expect(q('[data-title-word]')!.closest('button')).toBeNull();
+        await draw({}, { ...more, update: { phase: 'available', label: 'An update', action: 'update-download', version: '2.1.0' } as never });
+        expect(q('[data-running-version]')).toBeNull();
+        expect(q('[data-version-room]')!.className.split(' ')).toContain('invisible');
     });
 });
 
@@ -100,6 +144,27 @@ describe('Agents, before its first answer', () => {
     });
 });
 
+describe('more flows than one on another machine', () => {
+    const flow = (id: string) => ({ flowId: id, name: `Flow ${id}`, workspaceId: 'w1', at: new Date(0).toISOString() });
+    it('the others open from "+N" with their Stop, the focus goes to them and comes back', async () => {
+        const stopped: string[] = [];
+        await draw({}, { flows: { live: [flow('a'), flow('b'), flow('c')], ended: [], now: 0, onOpen: () => {}, onStop: (id: string) => { stopped.push(id); } } as never });
+        const plus = q('[data-flow-more="2"]')!;
+        expect(document.querySelectorAll('[data-flow-stop]')).toHaveLength(1);
+        plus.focus(); act(() => plus.click());
+        await act(async () => { await new Promise((r) => setTimeout(r, 60)); });
+        const list = q('[aria-label="More running flows"]')!;
+        expect(list.contains(document.activeElement)).toBe(true);
+        const stops = [...list.querySelectorAll<HTMLElement>('[data-flow-stop]')];
+        expect(stops).toHaveLength(2);
+        act(() => stops[1]!.click()); await flush();
+        expect(stopped).toEqual([stops[1]!.getAttribute('data-flow-stop')]);
+        act(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); }); await flush();
+        expect(q('[aria-label="More running flows"]')).toBeNull();
+        expect(document.activeElement).toBe(plus);
+    });
+});
+
 describe('after a pressed Disconnect', () => {
     const show = (state: Parameters<typeof RelayConnecting>[0]['state'], onRetry = () => {}) => act(() => root.render(<RelayConnecting name="studio" state={state} onRetry={onRetry} />));
     it('the window says that the person did it, and connects again when asked to', () => {
@@ -107,6 +172,8 @@ describe('after a pressed Disconnect', () => {
         show(YOU_LEFT, () => { asked += 1; });
         expect(el.textContent).toBe('You disconnected from studioConnect again');
         expect(el.querySelector('[data-status="failed"]')).toBeNull();
+        // Disconnect had the focus and is gone.
+        expect(document.activeElement).toBe(el.querySelector('[data-action="retry-connect"]'));
         act(() => el.querySelector<HTMLElement>('[data-action="retry-connect"]')!.click());
         expect(asked).toBe(1);
         expect(YOU_LEFT.kind === 'failed' && overForGood(YOU_LEFT.reason)).toBe(false);
