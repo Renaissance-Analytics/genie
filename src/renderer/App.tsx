@@ -3183,7 +3183,8 @@ function DesktopApp({ bridge }: AppProps) {
         {features.whatsNew && look === null && windowScope.kind === 'workstation' ? (
             <WhatsNewWindow
                 whatsNew={features.whatsNew}
-                onClose={() => { void featureAct({ kind: 'whatsNew.close', version: features.whatsNew!.version }).then((r) => { if (!r.ok) showAlert({ title: 'What’s new was not recorded as seen', body: r.reason }); }); }}
+                clientBuild={resolvedBridge !== undefined && resolvedBridge === ownBridge ? ownBridge.clientBuild ?? null : null}
+                onClose={(seen) => { void featureAct({ kind: 'whatsNew.close', version: features.whatsNew!.version, ...(seen ? { seen } : {}) }).then((r) => { if (!r.ok) showAlert({ title: 'What’s new was not recorded as seen', body: r.reason }); }); }}
             />
         ) : null}
         {/* ADD A WORKSPACE (Genie 1's modal). Before the picker, so Browse opens on top of it. */}
