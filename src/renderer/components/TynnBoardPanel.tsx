@@ -518,7 +518,7 @@ function PickRelease({ scope = {}, onScope, releases, releasesUnread, onLoadRele
     // The chosen release as the list has it (shipped since, too), else as a card on the board does.
     const card = carried?.();
     const chosen: Pick<PickableRelease, 'id' | 'number' | 'title' | 'kind'> | null = scope.release === undefined ? null
-        : offered.find((r) => r.id === scope.release) ?? { id: scope.release, number: card?.number ?? '', title: card ? '' : 'One release' };
+        : offered.find((r) => r.id === scope.release) ?? { id: scope.release, number: card?.number ?? '', title: card ? '' : 'One release', ...(card ? { kind: card.kind } : {}) };
     return (
         <ReleasePicker all releases={offered} chosen={chosen} shipped={shipped} loading={releases === 'loading'} unread={releasesUnread} onOpen={onLoadReleases}
             onPick={(id) => onScope({ ...without(scope, 'release', 'focus'), ...(id !== null ? { release: id } : {}) })} onShipped={(on) => onShipped?.(on)} />
