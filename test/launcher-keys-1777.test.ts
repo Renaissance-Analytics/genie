@@ -44,7 +44,7 @@ const PANEL = {
 };
 const PAD = { sub: 'Everything is running.', host: { title: 'This computer’s host', pill: 'Running', ok: true, detail: '', button: { id: 'stopHost', label: 'Stop' } }, browser: { enabled: true }, updates: { count: 2, label: 'Updates ready' } };
 /** Each page, what it is shown, and how many actions it has then. */
-const PAGES: [string, unknown, number][] = [['setup', null, 12], ['over', null, 6], ['prompt', null, 3], ['pad', PAD, 7], ['panel', PANEL, 5], ['updates', UPDATES, 14]];
+const PAGES: [string, unknown, number][] = [['setup', null, 12], ['over', null, 6], ['prompt', null, 3], ['pad', PAD, 7], ['panel', PANEL, 5], ['updates', UPDATES, 16]];
 
 describe('every action of the launcher\'s windows is a button (#1777)', () => {
     it.each(PAGES)('%s', (page, model, count) => {

@@ -400,7 +400,7 @@ export interface HostApiDeps {
         check(): Promise<UpdateState>;
         download(): Promise<boolean>;
         install(): Promise<{ report: string }> | null;
-        forceDrain?(): boolean | Promise<boolean>;
+        forceDrain?(how?: 'cancel-moves'): boolean | Promise<boolean>;
         notes?(): Promise<UpdateState | null>;
         /** Under the launcher (L6): its Updates window opened; `false` = no launcher here, or it did not. */
         openLauncher?(): Promise<boolean>;
@@ -1053,7 +1053,7 @@ export function buildHostApi(deps: HostApiDeps): HostApi {
             case 'updates.install':
                 return deps.updates?.install() ?? null;
             case 'updates.forceDrain':
-                return deps.updates?.forceDrain?.() ?? false;
+                return deps.updates?.forceDrain?.(args[0] === 'cancel-moves' ? 'cancel-moves' : undefined) ?? false;
             case 'updates.notes':
                 return deps.updates?.notes?.() ?? null;
             case 'updates.openLauncher':

@@ -138,7 +138,7 @@ probe "shut-down-ends-the-host" src/core/quit.ts \
     test/quit-sequence.test.ts "calls stopAll and then engine.shutdown"
 
 probe "quit-asks-two-answers" src/core/quit.ts \
-    "    if (input.host) return hostPlan(input.runningAgents, input.liveTerminals, input.host.keptProcesses, input.host.armedFlows, input.host.scheduledTasks);" "" \
+    "    if (input.host) return hostPlan(input.runningAgents, input.liveTerminals, input.host.keptProcesses, input.host.armedFlows, input.host.scheduledTasks, input.host.moves ?? []);" "" \
     test/quit-plan.test.ts "the two answers, Cancel by default"
 
 probe "tray-only-exits-after-the-grace" src/core/tray-only.ts \
@@ -162,7 +162,7 @@ probe "armed-flow-keeps-the-tray" src/core/tray-only.ts \
     test/tray-only.test.ts "and nothing running: stays"
 
 probe "scheduled-task-keeps-the-host" src/core/host-idle.ts \
-    "    if (holds.agents + holds.windows + holds.ptys + holds.armedFlows + holds.scheduledTasks > 0) return { lastBusy: now, exit: false };" "    if (holds.agents + holds.windows + holds.ptys + holds.armedFlows > 0) return { lastBusy: now, exit: false };" \
+    "    if (holds.agents + holds.windows + holds.ptys + holds.armedFlows + holds.scheduledTasks + holds.moves > 0) return { lastBusy: now, exit: false };" "    if (holds.agents + holds.windows + holds.ptys + holds.armedFlows + holds.moves > 0) return { lastBusy: now, exit: false };" \
     test/host-idle.test.ts "alone holds the host"
 
 probe "left-running-comes-back-with-the-setting-off" src/core/logon.ts \

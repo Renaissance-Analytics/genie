@@ -25,10 +25,10 @@ export function quitPlan(input: {
     runningAgents: readonly string[];
     liveTerminals: number;
     /** Set while a live genie-host runs the agents and can outlive this window; absent or null = this process is the host. */
-    host?: { readonly keptProcesses: number; readonly armedFlows: number; readonly scheduledTasks: number } | null;
+    host?: { readonly keptProcesses: number; readonly armedFlows: number; readonly scheduledTasks: number; /** The workspaces being moved now, by name (Tynn #1778). */ readonly moves?: readonly string[] | undefined } | null;
 }): QuitPlan {
     const agents = input.runningAgents.length;
-    if (input.host) return hostPlan(input.runningAgents, input.liveTerminals, input.host.keptProcesses, input.host.armedFlows, input.host.scheduledTasks);
+    if (input.host) return hostPlan(input.runningAgents, input.liveTerminals, input.host.keptProcesses, input.host.armedFlows, input.host.scheduledTasks, input.host.moves ?? []);
     const terminalsEnd = input.liveTerminals;
     if (agents === 0 && terminalsEnd === 0) return { confirm: false };
 
@@ -47,9 +47,9 @@ export function quitPlan(input: {
 }
 
 /** The host keeps the agents, every terminal (the host owns them), the kept processes, and what waits on its clock. */
-function hostPlan(runningAgents: readonly string[], terminals: number, processes: number, flows: number, tasks: number): QuitPlan {
+function hostPlan(runningAgents: readonly string[], terminals: number, processes: number, flows: number, tasks: number, moves: readonly string[]): QuitPlan {
     const agents = runningAgents.length;
-    const total = agents + terminals + processes + flows + tasks;
+    const total = agents + terminals + processes + flows + tasks + moves.length;
     if (total === 0) return { confirm: false };
     const parts: string[] = [];
     const ends: string[] = [];
@@ -73,8 +73,13 @@ function hostPlan(runningAgents: readonly string[], terminals: number, processes
         parts.push(`${tasks} ${plural(tasks, 'task is', 'tasks are')} scheduled`);
         ends.push(tasks === 1 ? 'stops it firing' : 'stops the tasks firing');
     }
+    if (moves.length > 0) {
+        parts.push(`${listed(moves)} ${plural(moves.length, 'is', 'are')} being moved to another folder`);
+    }
+    // A shutdown waits for a move first (Tynn #1778), on the screen that offers both ways out (core/install-screen.ts).
+    const waits = moves.length === 0 ? '' : `waits until ${listed(moves)} ${plural(moves.length, 'is in its new folder', 'are in their new folders')}, without a time limit; the next screen lets you cancel the ${plural(moves.length, 'move', 'moves')} or quit now.`;
     const one = total === 1;
-    const message = `${listed(parts)}. Just close the UI and ${one ? 'it keeps' : 'they keep'} running, and Genie stays in the tray. Shut down everything ${listed(ends)}.`;
+    const message = `${listed(parts)}. Just close the UI and ${one ? 'it keeps' : 'they keep'} running, and Genie stays in the tray. Shut down everything ${ends.length === 0 ? waits : `${listed(ends)}.${waits === '' ? '' : ` It first ${waits}`}`}`;
     return { confirm: true, defaultChoice: 'cancel', title: 'Quit Genie?', message, buttons: ['Cancel', 'Just close the UI', 'Shut down everything'] };
 }
 

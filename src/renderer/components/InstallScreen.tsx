@@ -6,7 +6,7 @@ import type { InstallScreen as InstallScreenModel } from '../../core/install-scr
  * that time"). Covers the window from the "Restart to install" click until Genie is gone, saying what it waits for —
  * the words come from core/install-screen.ts. While agents finish, the person can choose to proceed immediately.
  */
-export function InstallScreen({ screen, onForce }: { screen: InstallScreenModel; onForce?: (() => unknown) | undefined }) {
+export function InstallScreen({ screen, onForce, onCancelMove }: { screen: InstallScreenModel; onForce?: (() => unknown) | undefined; /** The workspace move it waits for (Tynn #1778). */ onCancelMove?: (() => unknown) | undefined }) {
     return (
         <div
             data-install-screen
@@ -17,8 +17,11 @@ export function InstallScreen({ screen, onForce }: { screen: InstallScreenModel;
         >
             <div aria-hidden className="h-8 w-8 animate-spin rounded-full border-2 border-[var(--border-1)] border-t-[var(--fg-1)]" />
             <h2 className="text-base font-semibold text-[var(--fg-1)]">{screen.title}</h2>
-            <p data-install-screen-detail className="text-[13px] text-[var(--fg-2)]">{screen.detail}</p>
-            {screen.forceLabel && onForce ? <HostButton action="update.force" run={onForce}>{screen.forceLabel}</HostButton> : null}
+            <p data-install-screen-detail className="max-w-[560px] px-6 text-[13px] text-[var(--fg-2)]">{screen.detail}</p>
+            <div className="flex flex-wrap items-center justify-center gap-2">
+                {screen.cancelLabel && onCancelMove ? <HostButton action="workspace.move-cancel" of="waited-for" underWay={screen.cancelling === true} busyWords="Cancelling…" run={onCancelMove}>{screen.cancelLabel}</HostButton> : null}
+                {screen.forceLabel && onForce ? <HostButton action="update.force" run={onForce}>{screen.forceLabel}</HostButton> : null}
+            </div>
         </div>
     );
 }

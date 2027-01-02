@@ -756,7 +756,8 @@ export interface GenieBridge {
         check(): Promise<UpdateState>;
         download(): Promise<boolean>;
         install(): Promise<{ report: string } | null>;
-        forceDrain?(): Promise<boolean>;
+        /** The wait of a quit or an update ends now; `cancel-moves`: only the workspace moves it waits for (Tynn #1778). */
+        forceDrain?(how?: 'cancel-moves'): Promise<boolean>;
         /** Read the release notes again when what is held is empty, unavailable or partial (UpdateHost.refreshNotes). */
         notes?(): Promise<UpdateState | null>;
         /** Under the launcher (L6): its Updates window opened (a local window's only); `false` = not opened. */

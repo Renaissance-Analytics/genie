@@ -343,9 +343,9 @@ function refreshAlerts(): void {
 }
 
 /** What waits on the host's clock, from genie-host's summary (core/tray-only.ts's rule). With no host, nothing outlives the window. */
-function onTheClockNow(): { armedFlows: number; scheduledTasks: number } {
-    if (agentEngineLink?.live !== true) return { armedFlows: 0, scheduledTasks: 0 };
-    return { armedFlows: hostSummaryNow.armedFlows.length, scheduledTasks: hostSummaryNow.scheduledTasks.length };
+function onTheClockNow(): { armedFlows: number; scheduledTasks: number; moves: readonly string[] } {
+    if (agentEngineLink?.live !== true) return { armedFlows: 0, scheduledTasks: 0, moves: [] };
+    return { armedFlows: hostSummaryNow.armedFlows.length, scheduledTasks: hostSummaryNow.scheduledTasks.length, moves: hostSummaryNow.moves };
 }
 
 /** The person closed the main window (its `close`, which a `destroy()` never emits): what may end the client. */
@@ -569,7 +569,7 @@ let activityFeeds: ActivityFeeds | null = null;
 
 /** The Dashboard's comms cell (§4.1): AgentInbox traffic since the session started, bounded to the newest 2000 mails. */
 /** The updater as this window reads and drives it: genie-host's, through a replica (P5b). */
-let updates: (Pick<UpdateHost, 'state' | 'check' | 'download' | 'install' | 'refreshNotes' | 'onChange' | 'setChannel'> & { prepareQuit?: () => Promise<unknown>; forceDrain?: () => boolean | Promise<boolean>; cancelDrain?: () => void | Promise<void> }) | null = null;
+let updates: (Pick<UpdateHost, 'state' | 'check' | 'download' | 'install' | 'refreshNotes' | 'onChange' | 'setChannel'> & { prepareQuit?: () => Promise<unknown>; forceDrain?: (how?: 'cancel-moves') => boolean | Promise<boolean>; cancelDrain?: () => void | Promise<void> }) | null = null;
 /** Repeated quit requests cannot skip the pending safe-point wait or overwrite its final record. */
 let quitPreparation: Promise<unknown> | null = null;
 let updateQuitReady = false;

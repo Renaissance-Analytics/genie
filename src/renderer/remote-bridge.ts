@@ -1004,7 +1004,7 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
             check: () => read<UpdateState>('updates.check'),
             download: () => read<boolean>('updates.download'),
             install: () => read<{ report: string } | null>('updates.install'),
-            forceDrain: () => read<boolean>('updates.forceDrain'),
+            forceDrain: (how) => (how === undefined ? read<boolean>('updates.forceDrain') : read<boolean>('updates.forceDrain', how)),
             onTynn: () => state.hostUpdate?.onTynn === true,
             ...(local ? { notes: () => read<UpdateState | null>('updates.notes'), openLauncher: () => read<boolean>('updates.openLauncher') } : {}),
         },

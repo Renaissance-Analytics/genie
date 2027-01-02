@@ -126,6 +126,19 @@ describe('the launcher’s link to the host, and host.update', () => {
         expect(server).toMatch(/conn\.launcher \? \{ window: false, launcher: true, connection: conn\.id \}/);
     });
 
+    it('the launcher’s window may end a wait, and cancel the move it waits for (Tynn #1778)', async () => {
+        expect(readFileSync('src/main/session-engine-server.ts', 'utf8')).toContain("!['state', 'check', 'install', 'forceDrain'].includes(str(0))");
+        const asked: unknown[] = [];
+        const service = new UpdatesService({ host: { ...hostOptions, agents: { live: () => [], stopAll: () => {}, waitForSafe: () => new Promise(() => {}), force: (how?: string) => { asked.push(how ?? 'now'); return true; } } }, port: launcherUpdaterPort(fakeLauncher(HOST_READY).call, 10), windowConnected: () => false, exit: () => {}, defer: (fn: () => void) => { fn(); } } as unknown as ConstructorParameters<typeof UpdatesService>[0]);
+        const launcher = { window: false, launcher: true } as UpdatesCaller;
+        void service.call('install', [], launcher); await ticks(); await ticks();
+        expect(await service.call('forceDrain', ['cancel-moves'], launcher)).toBe(true);
+        expect(await service.call('forceDrain', [], launcher)).toBe(true);
+        expect(await service.call('forceDrain', ['something else'], launcher)).toBe(true);
+        expect(asked).toEqual(['cancel-moves', 'now', 'now']);
+        await expect(service.call('forceDrain', ['cancel-moves'], { window: false, remote: true } as UpdatesCaller)).rejects.toThrow();
+    });
+
     it('host.update with a launcher starts the install and says so: never the stub', async () => {
         const asked: string[] = [];
         const service = { call: async (m: string) => { asked.push(m); return m === 'check' ? { phase: 'available', version: '2026.11.26-1' } : null; } };

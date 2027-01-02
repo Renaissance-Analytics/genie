@@ -160,6 +160,8 @@ export interface DeckItem {
      * asked for by another notice that lists it. Absent = an ordinary item.
      */
     listed?: 'quiet' | 'grouped' | undefined;
+    /** Shown while its workspace sleeps too: the workspace sleeps BECAUSE this waits (a move that was cut off, Tynn #1778). Absent = put away with it. */
+    whileAsleep?: true | undefined;
 }
 
 export type NoticeClass = 'info' | 'action';

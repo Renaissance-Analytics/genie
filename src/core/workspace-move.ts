@@ -1,3 +1,5 @@
+import type { DeckItem } from './deck.js';
+
 /**
  * MOVE WORKSPACE, THE PURE HALF (Tynn #1133; the owner, 2026-12-18, Tynn issue #820: "we need a "Move Workspace" option in
  * the workspace settings for moving an entire workspace, including untracked files, into a new folder/disk. This is for
@@ -267,6 +269,162 @@ export function moveStepWords(step: MoveStep, method: MoveMethod | null): string
     if (method === 'rename' && step === 'copying') return 'Moving the folder: it is on the same disk, so it is renamed, not copied';
     return movePhaseWords(step);
 }
+
+/** What the hibernation stopped that the switch starts again: kept processes, and the terminals it closed (Tynn #1140). */
+export interface RuntimeHeld { readonly processes: readonly string[]; readonly terminals?: readonly HeldTerminal[] | undefined }
+
+/**
+ * THE STEP A MOVE IS ABOUT TO TAKE, WRITTEN DOWN BEFORE IT TAKES IT (Tynn #1778), so that a host started after a sudden end
+ * knows what the one before it was doing:
+ *  - `stopping`, `copying`, `renaming`: the files may not all be in the new folder;
+ *  - `fixing`: they are (renamed, or copied and checked), and what names the old folder may not be changed yet;
+ *  - `switched`: Genie names the new folder; the workspace is to be woken, and a copied one's old folder to go to the trash;
+ *  - `back`: it was putting everything back;
+ *  - `cut`: it was found cut off, the workspace runs where it was, and an unfinished copy waits for the person's word.
+ */
+export type MoveRecordStep = 'stopping' | 'copying' | 'renaming' | 'fixing' | 'switched' | 'back' | 'cut';
+const RECORD_STEPS: readonly string[] = ['stopping', 'copying', 'renaming', 'fixing', 'switched', 'back', 'cut'];
+export interface MoveRecord {
+    readonly workspaceId: string;
+    readonly source: string;
+    readonly target: string;
+    /** The folder the person chose, which `target` is in: what Move again moves to. */
+    readonly destination: string;
+    readonly method: MoveMethod;
+    readonly step: MoveRecordStep;
+    /** The agents it stopped; `resume`: cut mid-turn. */
+    readonly agents: readonly { readonly id: string; readonly name: string; readonly resume: boolean }[];
+    readonly held: RuntimeHeld;
+    readonly startedAt: number;
+    readonly total: { readonly files: number; readonly bytes: number } | null;
+    /** When nothing of the workspace ran any more: what the original changed later, the copy may not have. */
+    readonly quietAt?: number | undefined;
+    /** What tells the disks of the two folders from others (`WorkspaceMoveDisk.mark`). */
+    readonly marks?: { readonly source: string | null; readonly destination: string | null } | undefined;
+    /** Of a `cut` one: why a whole copy was not used, and what did not start again. */
+    readonly why?: string | undefined;
+    readonly notes?: readonly string[] | undefined;
+}
+
+/** One record as a file holds it, read strictly; `null` = not one. */
+export function moveRecordOf(raw: unknown): MoveRecord | null {
+    if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const r = raw as Record<string, unknown>;
+    const text = (v: unknown): v is string => typeof v === 'string' && v !== '';
+    if (!text(r.workspaceId) || !text(r.source) || !text(r.target) || !text(r.destination) || (r.method !== 'copy' && r.method !== 'rename') || !text(r.step) || !RECORD_STEPS.includes(r.step)) return null;
+    const held = (r.held ?? {}) as { processes?: unknown; terminals?: unknown };
+    const total = r.total as { files?: unknown; bytes?: unknown } | null | undefined;
+    const marks = r.marks as { source?: unknown; destination?: unknown } | null | undefined;
+    return {
+        workspaceId: r.workspaceId, source: r.source, target: r.target, destination: r.destination, method: r.method, step: r.step as MoveRecordStep,
+        agents: (Array.isArray(r.agents) ? r.agents as { id?: unknown; name?: unknown; resume?: unknown }[] : []).flatMap((a) => (text(a?.id) && text(a.name) ? [{ id: a.id, name: a.name, resume: a.resume === true }] : [])),
+        held: { processes: Array.isArray(held.processes) ? held.processes.filter(text) : [], terminals: Array.isArray(held.terminals) ? held.terminals as HeldTerminal[] : [] },
+        startedAt: typeof r.startedAt === 'number' ? r.startedAt : 0,
+        total: typeof total?.files === 'number' && typeof total.bytes === 'number' ? { files: total.files, bytes: total.bytes } : null,
+        ...(typeof r.quietAt === 'number' ? { quietAt: r.quietAt } : {}),
+        ...(marks && typeof marks === 'object' ? { marks: { source: text(marks.source) ? marks.source : null, destination: text(marks.destination) ? marks.destination : null } } : {}),
+        ...(text(r.why) ? { why: r.why } : {}),
+        ...(Array.isArray(r.notes) ? { notes: r.notes.filter(text) } : {}),
+    };
+}
+
+/** What a folder holds. `atLeast`: there is more, the count was not taken to its end. */
+export interface MoveSize { readonly files: number; readonly bytes: number; readonly atLeast?: true }
+/**
+ * A move that was cut off and waits for the person (Tynn #1778):
+ *  - `copy-left`: the workspace runs where it was, and a copy that was not used is left;
+ *  - `waits`: Genie is in safe mode, where nothing goes on by itself;
+ *  - `missing`: a folder it needs cannot be seen, most often because its disk is not connected;
+ *  - `both`: it was renamed, and both folders hold files: which of them is the workspace only the person can say.
+ */
+export interface CutMove {
+    readonly workspaceId: string; readonly source: string; readonly target: string; readonly at: number;
+    readonly what: 'copy-left' | 'waits' | 'missing' | 'both';
+    /** What the copy holds; `null` = not counted yet, or it could not be read. */
+    readonly left: MoveSize | null;
+    /** Why a copy that was whole was not used, and what did not start again: whole sentences. */
+    readonly why?: string | undefined; readonly notes?: readonly string[] | undefined;
+    /** The folders that cannot be seen. `runs`: the workspace runs all the same. */
+    readonly missing?: readonly string[]; readonly runs?: boolean;
+    /** What was pressed and is being done. */
+    readonly pressed?: CutMoveAnswer | undefined;
+    /** Why the last press came to nothing. */
+    readonly refused?: string | undefined;
+}
+export type CutMoveAnswer = 'again' | 'remove' | 'leave' | 'go' | 'look';
+const ANSWERS: readonly string[] = ['again', 'remove', 'leave', 'go', 'look'];
+export const cutMoveAnswerOf = (option: string): CutMoveAnswer | null => (ANSWERS.includes(option) ? option as CutMoveAnswer : null);
+export const CUT_MOVE_DECK_PREFIX = 'genie:workspace-move:';
+
+const sizeWords = (size: MoveSize | null | undefined): string => (size ? `: ${size.atLeast ? 'at least ' : ''}${size.files.toLocaleString('en-US')} ${size.files === 1 ? 'file' : 'files'}, ${bytesWords(size.bytes)}` : '');
+const option = (id: CutMoveAnswer | 'dismiss', label: string) => ({ id, label, tone: 'neutral' as const });
+const DOING: Readonly<Record<CutMoveAnswer, string>> = { again: 'Moving the copy to the trash', remove: 'Moving the copy to the trash', leave: 'Leaving it', go: 'Going on with it', look: 'Looking' };
+const moveNotice = (id: string, workspaceId: string, at: number): Pick<DeckItem, 'id' | 'source' | 'notice' | 'agentId' | 'agentName' | 'workspaceId' | 'blocking' | 'priority' | 'at' | 'forwardedFrom' | 'whileAsleep'> =>
+    ({ id, source: 'genie', notice: 'action', agentId: null, agentName: null, workspaceId, blocking: false, priority: 'normal', at, forwardedFrom: null, whileAsleep: true });
+
+/** The notice about it. `why` is read without opening it: where the workspace is, what is left and how much, and what it waits for. */
+export function cutMoveItem(cut: CutMove, name: string): DeckItem {
+    const { source, target } = cut, said = (words: readonly (string | undefined)[]): string => words.filter((w) => w !== undefined && w !== '').join(' ');
+    const head = { ...moveNotice(`${CUT_MOVE_DECK_PREFIX}${cut.workspaceId}`, cut.workspaceId, cut.at), ...(cut.pressed === undefined ? {} : { press: { option: cut.pressed, words: DOING[cut.pressed] } }) };
+    const answer = (...options: ReturnType<typeof option>[]): DeckItem['answer'] => ({ kind: 'inline', options: cut.pressed === undefined ? options : options.filter((o) => o.id === cut.pressed) });
+    if (cut.what === 'waits') {
+        const why = cut.refused ? `${cut.refused} ${name} was on its way from ${source} to ${target}.` : `Genie stopped while it moved ${name} from ${source} to ${target}. It is in safe mode, so it does not go on by itself, and ${name} sleeps until then.`;
+        return { ...head, title: `Workspace move not finished: ${name}`, why, detail: `${why} Where every file is in the new folder, going on finishes the move. Otherwise ${name} runs from ${source}, as before.`, answer: answer(option('go', 'Go on with it')) };
+    }
+    if (cut.what === 'both') {
+        const why = said([cut.refused, `Genie stopped while it moved ${name}, and now there are files in both folders: ${source} and ${target}. It cannot tell which one is ${name}.`]);
+        return { ...head, title: `Workspace move not finished: ${name}`, why, detail: `${why} Move the files that do not belong to it out of the way, then press Look again. "Forget this move" changes no file.`, answer: answer(option('look', 'Look again'), option('leave', 'Forget this move')) };
+    }
+    if (cut.what === 'missing') {
+        const gone = cut.missing ?? [], back = 'connect it: Genie goes on by itself then, or when you press Look again.';
+        const why = said([cut.refused, gone.length > 1 ? `Genie cannot find ${name}: neither ${gone.join(' nor ')} is there. If a disk is not connected, ${back}` : `Genie cannot find ${gone.join()}. If its disk is not connected, ${back}`, cut.runs ? `${name} runs from ${source} meanwhile.` : undefined, ...(cut.notes ?? [])]);
+        return { ...head, title: `Workspace move waits for a disk: ${name}`, why, detail: `${why} "Forget this move" changes no file${gone.includes(target) ? '' : `: what was copied to ${target} stays there`}.`, answer: answer(option('look', 'Look again'), option('leave', 'Forget this move')) };
+    }
+    const why = said([cut.refused, cut.why && `${cut.why} So Genie did not switch to the new folder.`, `${name} runs from ${source}, as before. ${cut.why ? 'The copy' : 'An unfinished copy'} is at ${target}${sizeWords(cut.left)}.`, ...(cut.notes ?? [])]);
+    return {
+        ...head, title: `Workspace move cut off: ${name}`, why,
+        detail: `${why} ${cut.why ? '' : 'Genie stopped before every file was copied. '}"Remove the unfinished copy" puts it in the .trash folder beside it. "Move again" does the same and starts from the beginning.`,
+        answer: answer(option('again', 'Move again'), option('remove', 'Remove the unfinished copy'), option('leave', 'Leave it there')),
+    };
+}
+
+/** How a move ended that nobody followed, or that left something to do; kept until it is read. */
+export interface MoveTold {
+    readonly workspaceId: string; readonly at: number;
+    /** `moved`: `path` is the new folder; `stayed`: the old one; `removed`: where an unfinished copy is in the trash. */
+    readonly what: 'moved' | 'stayed' | 'removed';
+    readonly path: string;
+    /** Genie stopped in the middle of it. */
+    readonly cutOff: boolean;
+    readonly trashedTo?: string | null; readonly size?: MoveSize | null;
+    readonly notes: readonly string[];
+}
+export const MOVE_TOLD_DECK_PREFIX = 'genie:workspace-moved:';
+export function moveToldOf(raw: unknown): MoveTold | null {
+    const r = (raw !== null && typeof raw === 'object' ? raw : {}) as Record<string, unknown>, size = r.size as { files?: unknown; bytes?: unknown; atLeast?: unknown } | null | undefined;
+    if (r.what !== 'moved' && r.what !== 'stayed' && r.what !== 'removed') return null;
+    if (typeof r.workspaceId !== 'string' || r.workspaceId === '' || typeof r.path !== 'string') return null;
+    return {
+        workspaceId: r.workspaceId, at: typeof r.at === 'number' ? r.at : 0, what: r.what, path: r.path, cutOff: r.cutOff === true,
+        ...(typeof r.trashedTo === 'string' ? { trashedTo: r.trashedTo } : {}),
+        ...(typeof size?.files === 'number' && typeof size.bytes === 'number' ? { size: { files: size.files, bytes: size.bytes, ...(size.atLeast === true ? { atLeast: true as const } : {}) } } : {}),
+        notes: Array.isArray(r.notes) ? r.notes.filter((n): n is string => typeof n === 'string') : [],
+    };
+}
+export function moveToldItem(told: MoveTold, name: string): DeckItem {
+    const { what, path, cutOff } = told;
+    const title = what === 'removed' ? 'Unfinished copy in the trash' : what === 'stayed' ? 'Workspace not moved' : cutOff ? 'Workspace move finished' : 'Workspace moved, but not all of it runs';
+    const why = [
+        what === 'removed' ? `The unfinished copy is at ${path}${sizeWords(told.size)}. Nothing was deleted. Delete it there when you want the space back.` : `${name} is at ${path}${what === 'moved' ? ' now' : ', as before'}.`,
+        ...(!cutOff ? [] : [what === 'moved' ? TAKEN_UP_NOTE : 'Genie stopped in the middle of this move.']),
+        ...(told.trashedTo ? [`The old folder is in the trash, at ${told.trashedTo}.`] : []),
+        ...told.notes,
+    ].join(' ');
+    return { ...moveNotice(`${MOVE_TOLD_DECK_PREFIX}${told.workspaceId}`, told.workspaceId, told.at), title: `${title}: ${name}`, why, detail: why, answer: { kind: 'inline', options: [option('dismiss', 'Dismiss')] } };
+}
+
+export const cutOffWords = (at: string): string => `Genie stopped in the middle of this move. The workspace stays at ${at}.`;
+export const TAKEN_UP_NOTE = 'Genie stopped in the middle of this move and finished it when it started again.';
 
 /** The words a cancelled move ends with. */
 export const cancelledWords = (at: string): string => `Cancelled. Nothing was moved: the workspace stays at ${at}.`;

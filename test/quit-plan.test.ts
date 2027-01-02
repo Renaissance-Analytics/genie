@@ -44,6 +44,22 @@ describe('quitPlan with genie-host', () => {
         });
     });
 
+    it('a workspace on its way to another folder asks by itself, and says that a shutdown waits for it, and where it can be cancelled (Tynn #1778)', () => {
+        const quiet = { runningAgents: [], liveTerminals: 0 }, none = { keptProcesses: 0, armedFlows: 0, scheduledTasks: 0 };
+        expect(quitPlan({ ...quiet, host: { ...none, moves: ['orbit'] } })).toMatchObject({
+            confirm: true,
+            message: 'orbit is being moved to another folder. Just close the UI and it keeps running, and Genie stays in the tray. Shut down everything waits until orbit is in its new folder, without a time limit; the next screen lets you cancel the move or quit now.',
+            buttons: three,
+        });
+        expect(quitPlan({ ...quiet, host: { ...none, moves: ['orbit', 'harbor'] } })).toMatchObject({
+            message: 'orbit and harbor are being moved to another folder. Just close the UI and they keep running, and Genie stays in the tray. Shut down everything waits until orbit and harbor are in their new folders, without a time limit; the next screen lets you cancel the moves or quit now.',
+        });
+        expect(quitPlan({ ...quiet, runningAgents: ['atlas'], host: { ...none, moves: ['orbit'] } })).toMatchObject({
+            message: '1 agent is running (atlas) and orbit is being moved to another folder. Just close the UI and they keep running, and Genie stays in the tray. Shut down everything ends its session. It first waits until orbit is in its new folder, without a time limit; the next screen lets you cancel the move or quit now.',
+        });
+        expect(quitPlan({ ...quiet, host: { ...none, moves: [] } })).toEqual({ confirm: false });
+    });
+
     it('nothing for the host to keep → no question', () => {
         expect(quitPlan({ runningAgents: [], liveTerminals: 0, host: { keptProcesses: 0, armedFlows: 0, scheduledTasks: 0 } })).toEqual({ confirm: false });
     });

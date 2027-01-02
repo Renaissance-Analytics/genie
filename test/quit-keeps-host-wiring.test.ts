@@ -118,6 +118,8 @@ describe('main.ts', () => {
         const src = main();
         const now = block(src, 'function onTheClockNow(', '\n}\n');
         expect(now).toMatch(/armedFlows: hostSummaryNow\.armedFlows\.length, scheduledTasks: hostSummaryNow\.scheduledTasks\.length/);
+        // A move under way is one of them (Tynn #1778).
+        expect(now).toContain('moves: hostSummaryNow.moves');
         expect(block(src, "app.on('before-quit'")).toMatch(/\{ keptProcesses: hostSummaryNow\.processes\.length, \.\.\.onTheClockNow\(\) \}/);
     });
 
