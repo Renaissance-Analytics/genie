@@ -428,6 +428,7 @@ export class Registry {
     /** Live sessions' permission requests, then everything the composition root's Deck source holds. */
     #deckItems(): readonly DeckItem[] {
         return [...this.#sessionApprovals(), ...this.#deckSource()].filter((item) => {
+            if (item.whileAsleep === true) return true;
             const workspaceId = item.workspaceId ?? this.#agents.find((record) => record.id === item.agentId)?.workspaceId;
             return workspaceId === undefined || !this.#isHibernated(workspaceId);
         });

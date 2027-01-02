@@ -11,7 +11,10 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mintAgentId } from '../src/core/identity.js';
 import { InboxStore, type InboxStoreOptions } from '../src/main/inbox-store.js';
-import { closeMail, rmHome } from './helpers/mail.js';
+import { closeMail, rmHome, waitsForTheCopy } from './helpers/mail.js';
+
+/** These tests start the worker that copies the mail. */
+waitsForTheCopy();
 
 /** `refuse`: a rename the system refuses. `asked`: before a file is looked for. */
 const fs = vi.hoisted(() => ({ refuse: null as ((from: string, to: string) => boolean) | null, asked: null as ((path: string) => void) | null }));

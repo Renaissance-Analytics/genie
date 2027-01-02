@@ -258,6 +258,10 @@ fn main() {
                         browser_journal(&home, &format!("browser-{method} {} {args}", std::process::id()));
                         let _ = writeln!(out, "{}", json!({"kind": "result", "id": id, "ok": true, "value": {"browserUp": false}}));
                     }
+                    Some("engine.updates") if frame["args"][0] == "forceDrain" => {
+                        journal(&home, &format!("force-drain {} {}", std::process::id(), frame["args"][1]));
+                        let _ = writeln!(out, "{}", json!({"kind": "result", "id": id, "ok": true, "value": true}));
+                    }
                     Some("engine.updates") if frame["args"][0] == "state" => {
                         let failed = FAILED.lock().unwrap().clone();
                         let now = std::fs::read_to_string(home.join(format!("fake-host-mode-{build}.txt"))).map(|m| m.trim().to_string()).unwrap_or_else(|_| mode.clone());

@@ -35,7 +35,7 @@ function host(answers: Record<string, Said | Said[]>, over: { removed?: boolean 
             return { ok: said.status < 300, status: said.status, json: async () => { if (said.body === undefined) throw new Error('not JSON'); return said.body; } };
         } }),
         workstation: () => (off ? { registered: false, removed: true, reason: 'removed' } : { registered: true, workstationId: 'ws_own' }),
-        endSessions: async () => { order.push('sessions'); }, notLetIn: () => {}, locked: async (id) => { order.push(`locked ${id}`); }, removed: async (id) => { order.push(`removed ${id}`); off = true; }, addAgain: async () => { order.push('add'); off = false; return { ok: true }; },
+        endSessions: async () => { order.push('sessions'); }, notLetIn: () => {}, locked: async (id) => { order.push(`locked ${id}`); }, removed: async (id) => { order.push(`removed ${id}`); off = true; }, addAgain: async () => { order.push('add'); off = false; return { ok: true }; }, openSignIn: async () => ({ ok: true }), cancelAddAgain: () => {}, addingAgain: () => ({}),
     });
     return { api, asked, bodies, order, lines };
 }
@@ -131,7 +131,7 @@ describe('the page', () => {
     /** Opened anew each time, as it is when a person comes back to it. */
     async function page(reads: AccessReading | (() => Promise<AccessReading>), over: Partial<WhoHasAccessApi> = {}, pairedDevices?: () => void) {
         const yes = () => vi.fn(async (): Promise<AccessAnswer> => ({ ok: true }));
-        const api: { [K in keyof WhoHasAccessApi]: Mock<WhoHasAccessApi[K]> } = { read: vi.fn(typeof reads === 'function' ? reads : async () => reads), newLink: vi.fn(), endLink: yes(), takeAway: yes(), lock: yes(), remove: yes(), addAgain: yes(), ...over } as never;
+        const api: { [K in keyof WhoHasAccessApi]: Mock<WhoHasAccessApi[K]> } = { read: vi.fn(typeof reads === 'function' ? reads : async () => reads), newLink: vi.fn(), endLink: yes(), takeAway: yes(), lock: yes(), remove: yes(), addAgain: yes(), openSignIn: yes(), cancelAddAgain: yes(), ...over } as never;
         await act(async () => { root.render(<WhoHasAccess key={opened += 1} api={api} signedInAs="me@example.com" onSignIn={() => {}} pairedDevices={pairedDevices} workspaces={[{ id: 'desk', name: 'Booking desk' }]} />); });
         return api;
     }
@@ -231,7 +231,7 @@ describe('the page', () => {
         there = false;
         await w.answer({ ok: true });
         expect(w.fn).toHaveBeenCalledTimes(1);
-        expect(words()).toMatch(/This computer is not on Tynn/);
+        expect(words()).toMatch(/This computer was removed from Tynn/);
         expect([q('[data-remove-machine]'), q('[data-access-people]')]).toEqual([null, null]);
     });
     it.each([[0, 0, null], [2, 0, 'Access of 2 people.'], [0, 1, 'Access of 1 share link.'], [1, 2, 'Access of 1 person and 2 share links.']] as const)('what ends is counted: %i and %i', async (people, links, said) => {
@@ -244,7 +244,7 @@ describe('the page', () => {
     it('off Tynn: added again with one press, that works until it is, and then its page is back', async () => {
         let off = true;
         const w = waits(); await page(async () => (off ? { state: 'removed', tynnUrl: `${HOST}/workstations` } : reading({}, { shares: [], links: [] })), { addAgain: w.fn });
-        expect(words()).toMatch(/This computer is not on Tynn/);
+        expect(words()).toMatch(/This computer was removed from Tynn/);
         await press('[data-action="access-add-again"]');
         expect(q('[data-action="access-add-again"]')!.getAttribute('aria-busy')).toBe('true');
         off = false;

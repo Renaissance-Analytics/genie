@@ -328,7 +328,7 @@ export function localSession(port: LocalFramePort | undefined): { control: Local
             check: () => read((bridge) => bridge.updates.check()),
             download: () => read((bridge) => bridge.updates.download()),
             install: () => read((bridge) => bridge.updates.install()),
-            forceDrain: () => read((bridge) => bridge.updates.forceDrain?.() ?? Promise.resolve(false)),
+            forceDrain: (how) => read((bridge) => bridge.updates.forceDrain?.(how) ?? Promise.resolve(false)),
             notes: () => read((bridge) => bridge.updates.notes!()),
             openLauncher: () => read((bridge) => bridge.updates.openLauncher?.() ?? Promise.resolve(false)),
             subscribe: (listener) => subscribe((bridge) => bridge.updates.subscribe(listener)),
@@ -346,6 +346,8 @@ export function localSession(port: LocalFramePort | undefined): { control: Local
             lock: () => requestBridge((bridge) => bridge.access!.lock()),
             remove: () => requestBridge((bridge) => bridge.access!.remove()),
             addAgain: () => requestBridge((bridge) => bridge.access!.addAgain()),
+            openSignIn: () => requestBridge((bridge) => bridge.access!.openSignIn()),
+            cancelAddAgain: () => requestBridge((bridge) => bridge.access!.cancelAddAgain()),
         },
         // The people whose agents reach this machine's, and the other way (Tynn #1555); heard again after every reconnect.
         contacts: {

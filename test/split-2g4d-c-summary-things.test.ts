@@ -45,7 +45,7 @@ describe('the host summary carries the processes, the services and the sites, by
     });
 
     it('READER, fail closed: read as said; any of the three absent or not a list of names is the EMPTY summary, whatever else it says', () => {
-        const said = { terminals: [{ workspaceId: 'ws_a', pid: 1 }], armedFlows: ['nightly'], scheduledTasks: [], tynnAccountKey: 'k', keychainReady: true, githubBlocked: false, processes: ['vite'], services: ['postgres 17'], sites: ['shop.gen'] };
+        const said = { terminals: [{ workspaceId: 'ws_a', pid: 1 }], armedFlows: ['nightly'], scheduledTasks: [], tynnAccountKey: 'k', keychainReady: true, githubBlocked: false, processes: ['vite'], services: ['postgres 17'], sites: ['shop.gen'], moves: ['orbit'] };
         // CONTROL: a whole summary reads as it was said, so the refusals below are the reader's and not a broken fixture.
         expect(readHostSummary(said)).toEqual(said);
         for (const member of ['processes', 'services', 'sites'] as const) {
@@ -288,7 +288,7 @@ describe('wired', () => {
 
     it('genie-host reads the three from its own supervisor and hosting, and reads again when any of them changes', () => {
         const feed = block(host, 'const hostSummary = hostSummaryFeed({', '\n    });');
-        expect(feed).toMatch(/\{ processes: processSupervisor\.list\(\), services: hostingStack\?\.engines\.list\(\) \?\? \[\], routes: hostingStack\?\.routes\(\) \?\? \[\] \}/);
+        expect(feed).toMatch(/\{ processes: processSupervisor\.list\(\), services: hostingStack\?\.engines\.list\(\) \?\? \[\], routes: hostingStack\?\.routes\(\) \?\? \[\], moves: movingNames\(\) \}/);
         expect(feed).toMatch(/processSupervisor\.onChange\(\(\) => listener\(\)\)/);
         expect(feed).toMatch(/hostingStack\?\.sites\.onChange\(listener\)/);
         expect(feed).toMatch(/hostingStack\?\.engines\.onChange\(listener\)/);

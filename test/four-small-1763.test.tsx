@@ -21,6 +21,10 @@ import { redialer } from '../src/renderer/remote-redial.js';
 import { siteWebviewLayer } from '../src/renderer/site-webview-layer.js';
 import { composeServices } from './helpers/compose-alone.js';
 import { hostingRig, tick, type HostingRig } from './helpers/hosting-rig.js';
+import { waitsForTheCopy } from './helpers/mail.js';
+
+/** These tests start the worker that copies the mail. */
+waitsForTheCopy();
 
 registerAppIcons();
 

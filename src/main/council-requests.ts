@@ -225,7 +225,7 @@ export class CouncilRequests {
     async #tellAll(): Promise<void> {
         for (const k of this.#kept.all.filter((x) => x.state === 'ended')) {
             try {
-                if (this.#p.agent(k.asker.id)) await this.#p.send({ ...this.#mail(k, k.ended!), to: k.asker.id, key: `council-request:${k.id}` });
+                if (this.#p.agent(k.asker.id)) await this.#p.send({ ...this.#mail(k, k.ended!), decides: true, to: k.asker.id, key: `council-request:${k.id}` });
                 this.#held.delete(k.id);
                 await this.#kept.remove(k);
             } catch (error) { this.#p.log(`${k.asker.name} was not told how its request for a council ended: ${words(error)}`); }

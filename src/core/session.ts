@@ -23,7 +23,8 @@ import { describeProcesses, newChildrenOf, stillRunning, subtreeOf, systemProces
 import { limitReadingsFromMeta, type LimitReading } from './rate-limit-gate.js';
 import { mcpReportsFromMeta, type McpServerReport } from './mcp-missing.js';
 import type { SaveNote } from './save-note.js';
-import { RATE_LIMIT_META, headroomFromMeta, rateLimitWarning, type Headroom } from './headroom.js';
+import { RATE_LIMIT_META, headroomFromMeta, rateLimitNotice, rateLimitWarning, type Headroom } from './headroom.js';
+import type { TimeInText } from './timed-text.js';
 import { accountPauseOf, type AccountPause } from './account-pause.js';
 import { randomUUID } from 'node:crypto';
 import { SLEEPING_AFTER_IDLE_MS } from './agent-status.js';
@@ -1031,7 +1032,7 @@ export class AgentSession {
         this.#inTurn = true;
         this.#limitThisTurn = false;
         this.#stopWindow = false;
-        void this.#emitRow({ kind: 'notice', level: 'info', message: `The provider was busy, so Genie sent ${failed.by === 'you' ? 'your' : 'the'} last message again (try ${this.#overloads} of ${OVERLOAD_RETRY_MS.length}).` });
+        void this.#emitRow({ kind: 'notice', level: 'info', message: `The provider was busy, so Genie sent ${failed.by === 'you' ? 'your' : 'the'} last message again (try ${this.#overloads} of ${OVERLOAD_RETRY_MS.length}).`, whole: true });
         this.#echo = failed.text;
         this.#echoSeen = '';
         this.#turnState = 'working';
@@ -1841,8 +1842,8 @@ export class AgentSession {
                 ...(to && left.has(p.id) ? { given: { provider: to.provider, chat: this.cliSessionId ?? to.chat, ...left.get(p.id)! } } : {}), ...toSendAgain(p) });
         } else this.#handed.openingRead();
         // A Genie notice is not kept: its sender tells it again.
-        if (!none) this.notice(TOOL_MAY_HAVE_RUN, { chat: true });
-        else if (!given.retold && !quiet) this.notice(NO_TOOL_RAN);
+        if (!none) this.notice(TOOL_MAY_HAVE_RUN, { chat: true, whole: true });
+        else if (!given.retold && !quiet) this.notice(NO_TOOL_RAN, { whole: true });
         this.#given = null;
     }
 
@@ -1886,10 +1887,10 @@ export class AgentSession {
         // AN INTERRUPT NEVER DROPS THE QUEUE (Tynn #702): the agent starts again on the same conversation and what waited goes.
         if (this.#interruptAsked) {
             this.#carryQueue = true;
-            void this.#emitRow({ kind: 'notice', level: 'warning', message: RESTARTED_FOR_QUEUE });
+            void this.#emitRow({ kind: 'notice', level: 'warning', message: RESTARTED_FOR_QUEUE, whole: true });
             this.#options.onRestartForQueue?.();
         } else {
-            void this.#emitRow({ kind: 'notice', level: 'warning', message: 'The Stop could not be confirmed, so this run was ended to be sure nothing kept going. Your next message starts the agent again on the same conversation.' });
+            void this.#emitRow({ kind: 'notice', level: 'warning', message: 'The Stop could not be confirmed, so this run was ended to be sure nothing kept going. Your next message starts the agent again on the same conversation.', whole: true });
         }
         this.#changed();
         void this.#endStoppedTools();
@@ -2369,6 +2370,8 @@ export class AgentSession {
     carry(carryOver: CarryOver): void {
         this.#carryOver = carryOver;
     }
+    /** The one the agent's chat has told of already, with its text: the prompt that takes it leaves no second line (Tynn #1244). */
+    #carryTold: CarryOver | null = null;
 
     /** Genie gave this run work: to continue its cut turn, that its wait is over. Not a notice of mail, what stands folded in the chat, nor a word beside its work (`aside`). */
     get toldByGenie(): boolean {
@@ -2442,12 +2445,12 @@ export class AgentSession {
         const redockAt = this.#inTurn || command ? null : this.#redockAt;
         const redock = redockAt === null ? null : redockReorientation(redockAt);
         // Recheck the newest reading, its reset and the other accounts at delivery, not when this turn's notice was armed.
-        const rateWarning = this.#rateWarningPending && !command ? rateLimitWarning(this.#latestHeadroom, this.#now(), this.#options.saveNote?.(this.#latestHeadroom)) : null;
+        const rateWarning = this.#rateWarningPending && !command ? rateLimitNotice(this.#latestHeadroom, this.#now(), this.#options.saveNote?.(this.#latestHeadroom)) : null;
         // The provider's last stop, named, goes FIRST (Tynn #859): one line, only on the next turn that opens.
         const stopNote = this.#inTurn || command ? null : this.#stopNote;
         // The account switch goes FIRST of all (Tynn #1011): the room the agent has now, before anything it might weigh it by.
         const accountNote = this.#inTurn || command ? null : this.#accountNote;
-        const above = `${accountNote ? `${accountNote}\n\n---\n\n` : ''}${stopNote ? `${stopNote}\n\n---\n\n` : ''}${rateWarning ? `${rateWarning}\n\n---\n\n` : ''}${carry ? `${carry.text}\n\n---\n\n` : ''}${redock ? `${redock}\n\n---\n\n` : ''}`;
+        const above = `${accountNote ? `${accountNote}\n\n---\n\n` : ''}${stopNote ? `${stopNote}\n\n---\n\n` : ''}${rateWarning ? `${rateWarning.text}\n\n---\n\n` : ''}${carry ? `${carry.text}\n\n---\n\n` : ''}${redock ? `${redock}\n\n---\n\n` : ''}`;
         // Not into a running turn: a prompt folded there is not the next work, and the turn is not told mid-way.
         // What Genie held for the next work goes between the carry-over and the person's words.
         const held = this.#inTurn || command ? null : this.#heldForNextWork;
@@ -2489,8 +2492,8 @@ export class AgentSession {
         }
         // What the turn carried, marked where it happened: the exact text sent, opened from the chat — never your message.
         if (redock) void this.#emitRow({ kind: 'notice', level: 'info', message: redock });
-        if (carry) void this.#emitRow({ kind: 'notice', level: 'info', message: carriedLabel(carry), carried: { from: carry.from, turns: carry.turns, text: carry.text } });
-        if (rateWarning) void this.#emitRow({ kind: 'notice', level: 'warning', message: rateWarning });
+        if (carry && carry !== this.#carryTold) void this.#emitRow({ kind: 'notice', level: 'info', message: carriedLabel(carry), carried: { from: carry.from, turns: carry.turns, text: carry.text } });
+        if (rateWarning) void this.#emitRow({ kind: 'notice', level: 'warning', message: rateWarning.text, times: rateWarning.times, whole: true });
         // YOUR MESSAGE, recorded as it is sent. Claude does not echo a prompt back, so waiting for the wire's
         // `user_message_chunk` left the owner's own words out of the thread. A peer's prompt is that peer's message.
         // What Genie put ahead of it is shown as Genie's, not as part of the person's words.
@@ -3005,9 +3008,13 @@ export class AgentSession {
     }
 
     /** A warning Genie says about this agent, in its Stream (the plan keepalive's stop, core/plan-keepalive.ts). Not a prompt.
-     * `chat`: also a line in the agent's chat (Tynn #1248), where the person looks; `level`: `info` when nothing is wrong. */
-    notice(message: string, how: { readonly level?: 'info' | 'warning' | 'debug'; readonly chat?: boolean; readonly switchedOff?: string; readonly helper?: HelperEnd; readonly tools?: { readonly state: 'missing' | 'back'; readonly names: readonly string[] } } = {}): void {
-        void this.#emitRow({ kind: 'notice', level: how.level ?? 'warning', message, ...(how.helper === undefined ? {} : { helper: how.helper }), ...(how.chat === true ? { chat: true } : {}), ...(how.switchedOff === undefined ? {} : { switchedOff: how.switchedOff }), ...(how.tools === undefined ? {} : { tools: how.tools }) });
+     * `chat`: also a line in the agent's chat (Tynn #1248), where the person looks; `level`: `info` when nothing is wrong; `whole`:
+     * never cut to a line in the stream; `times`: the times in it, for the window to word; `foreignFrom`: where another program's own
+     * words begin in it (Tynn #1735). `carries`: it tells of this carry-over (`carry`), and opens to its exact text (Tynn #1244). */
+    notice(message: string, how: { readonly level?: 'info' | 'warning' | 'debug'; readonly chat?: boolean; readonly switchedOff?: string; readonly helper?: HelperEnd; readonly tools?: { readonly state: 'missing' | 'back'; readonly names: readonly string[] }; readonly whole?: true; readonly times?: readonly TimeInText[]; readonly foreignFrom?: number; readonly carries?: CarryOver | null } = {}): void {
+        const carries = how.carries ?? null;
+        if (carries !== null) this.#carryTold = carries;
+        void this.#emitRow({ kind: 'notice', level: how.level ?? 'warning', message, ...(carries === null ? {} : { carried: { from: carries.from, turns: carries.turns, text: carries.text } }), ...(how.helper === undefined ? {} : { helper: how.helper }), ...(how.chat === true ? { chat: true } : {}), ...(how.switchedOff === undefined ? {} : { switchedOff: how.switchedOff }), ...(how.tools === undefined ? {} : { tools: how.tools }), ...(how.whole === undefined ? {} : { whole: how.whole }), ...(how.times === undefined ? {} : { times: how.times }), ...(how.foreignFrom === undefined ? {} : { foreignFrom: how.foreignFrom }) });
         this.#changed();
     }
 
@@ -3128,7 +3135,7 @@ export class AgentSession {
     }
 
     #sayStoppedAtLimit(): void {
-        void this.#emitRow({ kind: 'notice', level: 'warning', message: 'The provider reported a rate limit during this turn. The turn is stopped; your queued messages remain available when the limit clears.' });
+        void this.#emitRow({ kind: 'notice', level: 'warning', message: 'The provider reported a rate limit during this turn. The turn is stopped; your queued messages remain available when the limit clears.', whole: true });
     }
 
     /** No turn-end frame arrived. End the old run instead of claiming an idle provider that is still working. */
@@ -3509,7 +3516,7 @@ export class AgentSession {
             this.#held = true;
             // ITS turn was cut off: at the reset it is told to continue, once (Tynn #543).
             this.#cutByLimit = true;
-            void this.#emitRow({ kind: 'notice', level: 'warning', message: "Paused: the provider's rate limit was reached. Genie resumes this agent when the limit resets." });
+            void this.#emitRow({ kind: 'notice', level: 'warning', message: "Paused: the provider's rate limit was reached. Genie resumes this agent when the limit resets.", whole: true });
             // A reading already told the gate; a failure alone has not, and it carries no reset of its own.
             if (!readingSaidSo && outcome.failure) this.#options.onLimitBreach?.(outcome.failure.reason);
         } else if (byOverload) {

@@ -4,8 +4,8 @@
  *   node scripts/repo-files-foot-cdp.mjs [out-dir]   (the `repo-files-foot` row of linux.sh and windows.ps1)
  *
  * A lived-in workspace with 6 and then 60 changed files, in a wide, a low, a narrower and a narrow window, the chat open. A file is ticked,
- * staged and taken back; the summary, the description and the commit are reached. Only with the mouse and its wheel: what a script scrolls
- * can be a box that no person can. `### repo-files-foot <check>=PASS|FAIL`, then `### repo-files-foot=`.
+ * staged and taken back; the summary, the description and the commit are reached; nothing in the panel scrolls sideways (Tynn #1855). Only with the mouse and its wheel: what a script scrolls
+ * can be a box that no person can. Then the strip of tabs over it with 1, 6 and 12 terminals: each tab and button is reached, nothing scrolls sideways. `### repo-files-foot <check>=PASS|FAIL`, then `### repo-files-foot=`.
  */
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -13,12 +13,14 @@ import { join, resolve } from 'node:path';
 import { callFunction } from './cdp-call.mjs';
 import { closeWhatsNew } from './cdp-whats-new.mjs';
 import { attach, gone, hostPid, killHard, launch, makeHome, sleep, until } from './crash-cdp-lib.mjs';
+import { endOwnRun } from './end-own-tree.mjs';
 import { seedLivedIn, SHOP } from './lived-in/world.mjs';
 
 if (process.env.CI !== 'true' && process.env.GENIE_TEST_MACHINE !== '1') { console.error('refused: this launches Electron; it runs only on CI or a test machine'); process.exit(2); }
 
 const PORT = 9575, INSPECT = 9576, OUT = resolve(process.argv[2] ?? 'ci-out/repo-files-foot');
 mkdirSync(OUT, { recursive: true });
+const BEGAN = Date.now();
 const failures = [];
 const check = (ok, name, detail = '') => { console.log(`### repo-files-foot ${name}=${ok ? 'PASS' : 'FAIL'}${detail === '' ? '' : `  ${(typeof detail === 'string' ? detail : JSON.stringify(detail)).slice(0, 600)}`}`); if (!ok) failures.push(name); return ok; };
 
@@ -29,7 +31,13 @@ async function finish() {
     if (ending) return;
     ending = true;
     for (const [from, to] of [[h.hostLog, 'genie-host.log'], [join(h.root, 'electron-foot.log'), 'electron.log']]) { try { if (existsSync(from)) copyFileSync(from, join(OUT, to)); } catch { /* held */ } }
-    for (const pid of [app?.child?.pid, hostPid(h)].filter((p) => Number.isInteger(p))) { killHard(pid); if (!(await gone(pid, 10_000))) check(false, 'z-everything-started-is-ended', String(pid)); }
+    // The host's own helpers end by themselves once it has gone, a moment after it: the row waits for them too (Tynn #1031).
+    if (process.platform === 'win32') {
+        const ended = await endOwnRun({ app: app?.child ?? null, hostPid: hostPid(h), since: BEGAN });
+        check(ended.ok, 'z-everything-started-is-ended', ended.ok ? '' : `LEFT RUNNING by this row's own cleanup: ${ended.words}`);
+    } else {
+        for (const pid of [app?.child?.pid, hostPid(h)].filter((p) => Number.isInteger(p))) { killHard(pid); if (!(await gone(pid, 10_000))) check(false, 'z-everything-started-is-ended', String(pid)); }
+    }
     try { rmSync(h.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 }); } catch { /* the VM is deleted anyway */ }
     console.log(`### repo-files-foot=${failures.length === 0 ? 'PASS' : `FAIL  failed: ${failures.join(', ')}`}`);
     process.exit(failures.length === 0 ? 0 : 1);
@@ -107,6 +115,28 @@ try {
         return found.slice(0, 4);
     }, CARD);
 
+    /**
+     * Every box in the panel, and every one around it that a person can scroll, that is too narrow for what it holds, with what reaches furthest out of it. Not the lines of a diff:
+     * they scroll in their own box, because a line of code is not broken.
+     */
+    const sideways = () => page((sel) => {
+        const panel = document.querySelector(sel), found = [], px = (n) => Math.round(n);
+        const called = (e) => [e.tagName.toLowerCase(), ...[...e.attributes].filter((a) => a.name.startsWith('data-')).map((a) => a.name), (e.textContent ?? '').trim().slice(0, 24)].filter(Boolean).join(' ');
+        const around = []; for (let up = panel; up; up = up.parentElement) if (['auto', 'scroll'].includes(getComputedStyle(up).overflowX)) around.push(up);
+        for (const box of [...around, ...panel.querySelectorAll('*')]) {
+            const how = getComputedStyle(box);
+            if (how.overflowX === 'visible' || box.clientWidth === 0 || box.scrollWidth <= box.clientWidth + 1 || box.closest('[data-git-diff] pre, input, textarea') !== null) continue;
+            // A word that is shortened with three dots is meant to be.
+            if (how.textOverflow === 'ellipsis') continue;
+            const edge = box.getBoundingClientRect().left + box.clientLeft + box.clientWidth;
+            // What another box in between cuts off makes this one no wider.
+            const cut = (e) => { for (let up = e.parentElement; up !== box; up = up.parentElement) if (getComputedStyle(up).overflowX !== 'visible') return true; return false; };
+            const out = [...box.querySelectorAll('*')].map((e) => [e.getBoundingClientRect().right - edge, e]).filter(([by, e]) => by > 0.5 && !cut(e)).sort((a, b) => b[0] - a[0]).slice(0, 4);
+            found.push({ box: called(box), wide: box.clientWidth, holds: box.scrollWidth, out: out.map(([by, e]) => `${px(by)} ${called(e)}, in ${called(e.parentElement)}`) });
+        }
+        return found;
+    }, PANEL);
+
     // ── THE PANEL, with the chat beside it ──
     await size([1440, 900]);
     await look('dark');
@@ -153,6 +183,8 @@ try {
             check(JSON.stringify(before) === JSON.stringify(after), `${at}-nothing-moves-when-a-file-is-ticked`, [before.slice(0, 4), after.slice(0, 4)]);
             check((await spot(STAGE))?.whole === true, `${at}-stage-is-in-view-beside-the-ticked-file`, await spot(STAGE));
             check((await underFoot()).length === 0, `${at}-no-file-shows-under-the-buttons`, await underFoot());
+            const wide = await sideways();
+            check(wide.length === 0, `${at}-nothing-scrolls-sideways`, wide);
             await shot(`${at}-ticked`);
             if (width === 1440 && height === 900) { await look('light'); await sleep(500); await shot(`${at}-ticked-light`); await look('dark'); await sleep(500); }
             const pressed = await press(STAGE);
@@ -198,6 +230,101 @@ try {
             check((await ticked()) === 0, `${at}-CONTROL-nothing-ticked-for-the-next`);
         }
     }
+    // ── A FILE THAT GIT KNOWS, with long lines and a long path: its changes beside or under the list ──
+    const long = 'src/suppliers/agreements-of-the-spring-catalogue/conditions-for-orders-and-their-delivery-dates.ts';
+    mkdirSync(join(shop, long, '..'), { recursive: true });
+    const lines = (n) => Array.from({ length: 12 }, (_, i) => `export const condition${i} = 'Delivery within ${i + n} days, or the supplier says so in writing before the order is confirmed by the shop';`).join('\n');
+    writeFileSync(join(shop, long), lines(1)); git('add', '-A'); git('commit', '-q', '-m', 'The conditions'); writeFileSync(join(shop, long), lines(2));
+    await size([1440, 900]);
+    await pressAt(await spot(['[data-action="repo-refresh"]', 0]));
+    const ONE = [`${CARD} [data-git-path="${long}"] label`, 0];
+    if (check(Boolean(await until(async () => (await spot(ONE)) !== null, 20_000, 200)), 'CONTROL-the-long-path-is-listed')) {
+        const it = await wheelTo(ONE);
+        if (it?.whole) await pressAt(it);
+        check(Boolean(await until(() => page((s) => document.querySelector(`${s} [data-git-diff] pre`) !== null, PANEL), 20_000, 200)), 'CONTROL-its-changes-are-shown');
+        for (const [width, height] of [...SIZES, [760, 900]]) for (const mode of ['one', 'two']) {
+            await size([width, height]);
+            const wide = await sideways();
+            check(wide.length === 0, `changes-${mode}-${width}x${height}-nothing-scrolls-sideways`, wide);
+            await wheelTo(['[data-action="repo-diff-mode"]', 0]);
+            await shot(`changes-${mode}-${width}x${height}`);
+            await pressAt(await spot(['[data-action="repo-diff-mode"]', 0]));
+            await sleep(400);
+        }
+    }
+
+    // ── THE STRIP OF TABS over the panes (Tynn #1855): what has no room goes on in a further row ──
+    const TAB = '[data-terminal-tab]', ADDS = ['[data-terminal-add]', '[data-action="add-code"]', '[data-action="add-plugin-pane"]'];
+    const PICK = ['[data-terminal-tab] > button:first-child', '[data-plugin-tab] > button:first-child'];
+    const many = (sel) => page((s) => document.querySelectorAll(s).length, sel);
+    /** How the strip stands: each tab's line, what around it or in it is wider than it may be, and the height left for the panes. */
+    const strip = () => page(() => {
+        const bar = document.querySelector('[data-terminal-tabs]'), top = bar.getBoundingClientRect().top, wide = [];
+        for (let up = bar; up; up = up.parentElement) if (up.scrollWidth > up.clientWidth + 1 && (up === bar || getComputedStyle(up).overflowX !== 'visible')) wide.push(`${up.tagName.toLowerCase()} ${up.clientWidth} holds ${up.scrollWidth}`);
+        const edge = bar.getBoundingClientRect().right;
+        for (const e of bar.children) if (e.getBoundingClientRect().right > edge + 0.5) wide.push(`${(e.textContent ?? '').slice(0, 24)} ends ${Math.round(e.getBoundingClientRect().right - edge)} past the strip`);
+        return { lines: [...bar.children].map((e) => Math.round(e.getBoundingClientRect().top - top)), wide, high: Math.round(bar.clientHeight), panes: Math.round(bar.parentElement.querySelector('[data-layout]')?.clientHeight ?? 0) };
+    });
+    // A workspace takes eight until its person allows it more, in its Settings.
+    await page((id) => window.genieTest.workspaces.setSetting(id, 'limit_terminals', '12').then(() => true), SHOP);
+    for (const wanted of [1, 6, 12]) {
+        await size([1440, 900]);
+        for (let n = await many(TAB); n < wanted; n += 1) { await pressAt(await spot([ADDS[0], 0])); if (!(await until(async () => (await many(TAB)) > n, 30_000, 200))) break; }
+        if (!check((await many(TAB)) === wanted, `CONTROL-${wanted}-terminals`, String(await many(TAB)))) break;
+        // Terminals of one program are told apart by their number, each in its own tab.
+        const names = () => page((s) => [...document.querySelectorAll(`${s} button span[title]`)].map((e) => e.textContent), TAB);
+        check(await until(async () => new Set(await names()).size === wanted, 10_000, 200), `${wanted}-terminals-each-has-a-name-of-its-own`, await names());
+        if (wanted === 6) {
+            // The first is closed, and another opened: nobody else is called differently for it.
+            const was = (await names()).slice(1), stays = async (when) => { const now = (await names()).slice(0, 5); return check(JSON.stringify(now) === JSON.stringify(was), `the-others-keep-their-names-${when}`, { was, now }); };
+            await pressAt(await spot(['[data-terminal-close]', 0])); await until(() => page(() => document.querySelector('[data-terminal-close-confirm]') !== null), 10_000, 100);
+            await shot('the-question-before-closing-1440'); await pressAt(await spot(['[data-action="confirm-close-terminal"]', 0]));
+            await until(async () => (await many(TAB)) === 5, 30_000, 200); await sleep(1_500); await stays('when-one-is-closed');
+            await pressAt(await spot([ADDS[0], 0])); await until(async () => new Set(await names()).size === 6, 30_000, 200); await sleep(1_500); await stays('when-one-is-opened');
+            check(new Set(await names()).size === 6, 'the-new-one-has-a-name-of-its-own', await names());
+        }
+        for (const width of [480, 760, 1000, 1440]) {
+            const at = `${wanted}-terminals-${width}`;
+            await size([width, 900]);
+            const away = [], moved = [], wide = [];
+            for (const sel of ADDS) if ((await spot([sel, 0]))?.whole !== true) away.push(sel);
+            for (const sel of PICK) for (let i = 0; i < (await many(sel)); i += 1) {
+                const there = await spot([sel, i]), before = await strip();
+                if (there?.whole !== true) { away.push(`${sel} ${i}`); continue; }
+                await pressAt(there); await sleep(250);
+                const after = await strip();
+                if (JSON.stringify(before.lines) !== JSON.stringify(after.lines)) moved.push([sel, i, before.lines, after.lines]);
+                wide.push(...after.wide);
+            }
+            const now = await strip();
+            check(away.length === 0, `${at}-every-tab-and-button-is-reached`, away);
+            check(moved.length === 0, `${at}-no-tab-changes-its-line-when-one-is-picked`, moved);
+            check(wide.length === 0, `${at}-nothing-scrolls-sideways-with-any-of-them`, [...new Set(wide)]);
+            check(now.panes >= 300, `${at}-the-panes-keep-their-height`, { strip: now.high, panes: now.panes });
+            await shot(`${at}-dark`); await look('light'); await sleep(400); await shot(`${at}-light`); await look('dark'); await sleep(300);
+        }
+    }
+    const inTabs = await page((s) => [...document.querySelectorAll(`${s} button span[title]`)].slice(0, 2).map((e) => e.textContent), TAB);
+    await size([480, 900]);
+    const LONG = 'powershell-with-the-settings-of-the-spring-catalogue-and-its-suppliers';
+    await page((s, name) => { document.querySelector(`${s} button span[title]`).textContent = name; return true; }, TAB, LONG);
+    await sleep(300);
+    const cut = await page((s) => { const e = document.querySelector(`${s} button span[title]`); return { shown: e.clientWidth, whole: e.scrollWidth }; }, TAB), said = await strip();
+    check(cut.shown < cut.whole && said.wide.length === 0 && (await spot(['[data-terminal-close]', 0]))?.whole === true, 'a-long-name-is-cut-and-its-tab-stays-in-the-strip', { ...cut, ...said });
+    await shot('a-long-name-480');
+
+    // ── A TAB OF ONE'S OWN with two terminals: each is headed by its folder, its program and its number, as its tab says them; where that folder is and the id are only on hover ──
+    const ids = await page((s) => [...document.querySelectorAll(s)].slice(0, 2).map((e) => e.getAttribute('data-terminal-tab')), TAB);
+    const own = { tabs: [{ id: 'shells', name: 'Shells', layout: 'columns-2', cells: ids.map((ref) => ({ kind: 'terminal', ref })) }] };
+    const where = await page((id) => window.genieTest.snapshot().then((s) => s.workspaces.find((w) => w.id === id)?.path ?? ''), SHOP);
+    await page((id, tabs) => window.genieTest.workspaces.setSetting(id, 'workspace_tabs', tabs).then(() => true), SHOP, JSON.stringify(own));
+    await page((id) => { window.location.hash = `#genie://workspace/${id}?view=tab:shells`; return true; }, SHOP);
+    const heads = () => page(() => [...document.querySelectorAll('[data-panel-name]')].map((e) => ({ name: e.textContent, hover: e.getAttribute('title') ?? '' })));
+    const folder = where.split(/[^-a-zA-Z0-9_. ]/).pop();
+    const right = (h) => folder !== '' && h.length === 2 && inTabs[0] !== inTabs[1] && h.every((e, i) => e.name === `${folder} · ${inTabs[i]}` && e.hover.startsWith(`${where} · `) && e.hover.includes(ids[i]));
+    await until(async () => right(await heads()), 15_000, 250);
+    check(right(await heads()), 'two-terminals-in-a-tab-are-headed-by-their-folder-and-told-apart', { folder, ids, inTabs, heads: await heads() });
+    for (const width of [480, 1440]) { await size([width, 900]); await shot(`two-terminals-in-a-tab-${width}`); }
 } catch (error) {
     check(false, 'the-row-threw', error instanceof Error ? error.stack ?? error.message : String(error));
 }

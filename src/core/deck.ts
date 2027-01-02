@@ -1,6 +1,7 @@
 import type { ApprovalOption } from './approval.js';
 import type { Question } from './attention.js';
 import type { DeployPlanView } from './deploy-view.js';
+import type { TimeInText } from './timed-text.js';
 
 /**
  * THE DECK — "does anything need me?"
@@ -113,6 +114,8 @@ export interface DeckItem {
     arrivedAt?: number | undefined;
     /** The rest of what there is to know: drawn once, folded with the rest of the item, never in its title (Tynn #693). */
     detail?: string | undefined;
+    /** The times in `detail`, which the window words for its reader (core/timed-text.ts, Tynn #1735). Absent = none, or an older host. */
+    detailTimes?: readonly TimeInText[] | undefined;
     /** The detail is technical output (an error, lines for a file), drawn as it was written; absent = sentences (Tynn #1363). */
     detailAs?: 'output' | undefined;
     /** What an approval says before its answer, a line each (Tynn #1184: what a new agent may and may not do, and why). */
@@ -157,6 +160,8 @@ export interface DeckItem {
      * asked for by another notice that lists it. Absent = an ordinary item.
      */
     listed?: 'quiet' | 'grouped' | undefined;
+    /** Shown while its workspace sleeps too: the workspace sleeps BECAUSE this waits (a move that was cut off, Tynn #1778). Absent = put away with it. */
+    whileAsleep?: true | undefined;
 }
 
 export type NoticeClass = 'info' | 'action';

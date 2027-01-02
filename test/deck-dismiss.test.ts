@@ -14,7 +14,10 @@ import { handleFeatureAction } from '../src/main/feature-ipc.js';
 import { InboxStore } from '../src/main/inbox-store.js';
 import { QuestionWindow, type QuestionView } from '../src/main/question-window.js';
 import type { PtyPort } from '../src/main/terminal-host.js';
-import { rmHome } from './helpers/mail.js';
+import { rmHome, waitsForTheCopy } from './helpers/mail.js';
+
+/** These tests start the worker that copies the mail. */
+waitsForTheCopy();
 
 /**
  * NOTHING WAITS FOREVER (the owner, 2026-10-15: "the Deck pending questions is not in sync with FTQ. I see a bunch of

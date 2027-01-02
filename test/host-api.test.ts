@@ -1,4 +1,6 @@
+import { homedir } from 'node:os';
 import { describe, expect, it } from 'vitest';
+import { terminalName } from '../src/core/terminal-names.js';
 import type { AgentRecord } from '../src/core/identity.js';
 import { buildHostApi, type HostApiDeps } from '../src/main/host-api.js';
 import { capabilityOf, type CallContext } from '../src/core/remote-protocol.js';
@@ -290,6 +292,46 @@ describe('invoke', () => {
         expect(f.calls).toEqual(['ws-default:tynn:a1', 'ws-default:tynn:null']);
     });
 
+    describe('the list of terminals (Tynn #1855)', () => {
+        const at = (id: string, cwd?: string, more = {}) => ({ id, workspaceId: 'tynn', pid: 1, shell: 'sh', ...(cwd === undefined ? {} : { cwd, cwdAt: 3 }), ...more });
+        const all = [at('in', '/w/tynn/api', { number: 2 }), at('out', '/private/letters'), at('home', homedir()), at('none'), at('new', undefined, { number: 3, spec: { cwd: '/w/tynn/web' } }), { ...at('other', '/w/fancy'), workspaceId: 'fancy' }];
+        const ask = async (isOwner: boolean, more: Partial<CallContext> = {}) => {
+            const f = fakes(), api = buildHostApi({ ...f.deps, terminals: { ...f.deps.terminals, list: () => all } });
+            return api.invoke('terminals.list', ['tynn'], { connectionId: 'c', origin: 'relay', profile: 'desktop', isOwner, workspaceId: null, readonly: false, label: 'a window', ...more });
+        };
+        const said = (id: string, folder?: string, number = 1, more = {}) => ({ id, pid: 1, shell: 'sh', number, ...(folder === undefined ? {} : { folder }), ...more });
+        const short = [said('in', 'tynn/api', 2), said('out', 'letters'), said('home', '~'), said('none'), said('new', 'tynn/web', 3, { started: true })];
+
+        it('says every window the same folder and number, and the person whose Genie it is the whole path too, wherever they are', async () => {
+            const paths: Record<string, string> = { in: '/w/tynn/api', out: '/private/letters', home: homedir(), new: '/w/tynn/web' };
+            const whole = short.map((t) => (paths[t.id] === undefined ? t : { ...t, path: paths[t.id] }));
+            expect(await ask(true, { origin: 'local-window' })).toStrictEqual(whole); expect(await ask(true)).toStrictEqual(whole);
+        });
+
+        it('the folder a terminal was started in, where its shell has reported none', async () => {
+            const two = [at('inside', undefined, { spec: { cwd: '/w/tynn/web' } }), at('outside', undefined, { number: 2, spec: { cwd: '/private/letters' } })], f = fakes();
+            const api = buildHostApi({ ...f.deps, terminals: { ...f.deps.terminals, list: () => two } });
+            const list = (isOwner: boolean) => api.invoke('terminals.list', ['tynn'], { connectionId: 'c', origin: 'relay', profile: 'desktop', isOwner, workspaceId: 'tynn', readonly: false, label: 'a window' });
+            expect(await list(false)).toStrictEqual([said('inside', 'tynn/web', 1, { started: true }), said('outside', undefined, 2)]);
+            expect(await list(true)).toStrictEqual([said('inside', 'tynn/web', 1, { path: '/w/tynn/web', started: true }), said('outside', 'letters', 2, { path: '/private/letters', started: true })]);
+        });
+
+        it('two terminals in one folder are in the same one for every window, whether their shells report it or not', async () => {
+            const two = [at('told', '/w/tynn', { spec: { cwd: '/w/tynn' } }), at('quiet', undefined, { number: 2, spec: { cwd: '/w/tynn' } })], f = fakes();
+            const api = buildHostApi({ ...f.deps, terminals: { ...f.deps.terminals, list: () => two } });
+            for (const isOwner of [true, false]) {
+                const list = await api.invoke('terminals.list', ['tynn'], { connectionId: 'c', origin: 'relay', profile: 'desktop', isOwner, workspaceId: 'tynn', readonly: false, label: 'a window' }) as { id: string; pid: number; shell: string; folder?: string; number?: number }[];
+                expect(list.map((t) => terminalName(t, t).name), String(isOwner)).toEqual(['tynn · sh', 'tynn · sh 2']);
+            }
+        });
+
+        it('says anybody else the folder from the workspace on, and only the name of one outside it', async () => {
+            expect(await ask(false, { workspaceId: 'tynn' })).toStrictEqual(short);
+            const f = fakes(); // A call nobody vouched for is anybody else's.
+            expect(await buildHostApi({ ...f.deps, terminals: { ...f.deps.terminals, list: () => all } }).invoke('terminals.list', ['tynn'])).toStrictEqual(short);
+        });
+    });
+
     it('From Tynn’s confirm carries the CHOSEN project with the parent folder', async () => {
         const f = fakes();
         expect(await buildHostApi(f.deps).invoke('workspaces.confirmAddFromTynn', ['/w', '42'])).toEqual({ ok: true });
@@ -305,7 +347,7 @@ describe('invoke', () => {
         expect(await api.invoke('terminals.write', ['term_1', 'ls\n'])).toBe(true);
         expect(await api.invoke('terminals.resize', ['term_1', 100, 30])).toBe(true);
         expect(await api.invoke('terminals.close', ['term_1'])).toBe(true);
-        expect(await api.invoke('terminals.list', ['tynn'])).toEqual([{ id: 'term_1', pid: 7, shell: 'sh' }]);
+        expect(await api.invoke('terminals.list', ['tynn'])).toEqual([{ id: 'term_1', pid: 7, shell: 'sh', number: 1 }]);
         // JOIN (§6.5): the scrollback so far; another workspace's id, or an unknown one, is null — never another terminal.
         expect(await api.invoke('terminals.attach', ['tynn', 'term_1'])).toEqual({ id: 'term_1', pid: 7, shell: 'sh', scrollback: 'replay' });
         expect(await api.invoke('terminals.attach', ['fancy', 'term_1'])).toBeNull();

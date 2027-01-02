@@ -12,7 +12,10 @@ import { handleFeatureAction } from '../src/main/feature-ipc.js';
 import { InboxStore } from '../src/main/inbox-store.js';
 import { genieTools, type Caller } from '../src/main/mcp-tools.js';
 import type { PtyPort } from '../src/main/terminal-host.js';
-import { rmHome } from './helpers/mail.js';
+import { rmHome, waitsForTheCopy } from './helpers/mail.js';
+
+/** These tests start the worker that copies the mail. */
+waitsForTheCopy();
 
 /**
  * A DONE ON THE PERSON'S LIST REACHES THE AGENT THAT ASKED (B23). An agent puts something only a person can do on the

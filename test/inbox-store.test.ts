@@ -6,7 +6,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mintAgentId } from '../src/core/identity.js';
 import { HUMAN } from '../src/core/inbox.js';
 import { InboxStore } from '../src/main/inbox-store.js';
-import { rmHome } from './helpers/mail.js';
+import { rmHome, waitsForTheCopy } from './helpers/mail.js';
+
+/** These tests start the worker that copies the mail. */
+waitsForTheCopy();
 
 /**
  * AGENTINBOX — the durable half (§6.4).

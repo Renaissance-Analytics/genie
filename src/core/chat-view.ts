@@ -4,6 +4,7 @@ import type { MoveHold } from './move-hold.js';
 import { limitTitle, limitWords } from './limit-words.js';
 import { chatPlanView, type ChatPlanView } from './chat-plan.js';
 import { planSteps } from './agent-view.js';
+import type { TimeInText } from './timed-text.js';
 import { isSleeping } from './agent-status.js';
 import { stalledWords } from './hung-call.js';
 import { comingStatus, type AgentRow, type Fidelity } from './dashboard-view.js';
@@ -82,6 +83,8 @@ export interface ChatMessage {
     /** `you`, the agent's name, or `peer → agent`. */
     from: string;
     text: string;
+    /** The times in `text`, which the window words for its reader (core/timed-text.ts, Tynn #1735). */
+    times?: readonly TimeInText[];
     delivered: boolean;
     /** A compaction that runs (Tynn #1549): since when, epoch ms. Its line moves and counts; absent = it does not run. */
     runsSince?: number | null;
@@ -461,7 +464,7 @@ export function chatMessages(detail: ChatDetail, _rows: readonly AgentRow[] = []
         if (e.kind === 'notice' && e.chat === true) {
             const text = ofTools.has(row.id) ? ofTools.get(row.id)! : e.message;
             if (text === null) continue;
-            out.push({ id: row.id, who: 'system', from: '', text, delivered: true, at: row.at, ...(e.switchedOff === undefined ? {} : { switchedOff: e.switchedOff }), ...(goesOn.line.has(row.id) ? { carried: goesOn.line.get(row.id)! } : {}) });
+            out.push({ id: row.id, who: 'system', from: '', text, ...(e.times && text === e.message ? { times: e.times } : {}), delivered: true, at: row.at, ...(e.switchedOff === undefined ? {} : { switchedOff: e.switchedOff }), ...(goesOn.line.has(row.id) ? { carried: goesOn.line.get(row.id)! } : {}) });
             continue;
         }
         // A helper's end, said once (Tynn #1426).

@@ -1,3 +1,4 @@
+import type { TimeInText } from '../core/timed-text.js';
 import type { FileAddedProps } from '../core/file-trigger.js';
 import type { OutsideMailProps } from '../core/outside-comms.js';
 import { safeToRerun, type NodeOutcome } from '../core/flow-canvas.js';
@@ -94,6 +95,8 @@ export interface FlowRun {
     readonly nodes?: Readonly<Record<string, NodeOutcome>>;
     /** The Log nodes' lines, in order (bounded). */
     readonly log?: readonly string[];
+    /** The times in each of those lines, for the window to word (core/timed-text.ts, Tynn #1735). Absent = none has one. */
+    readonly logTimes?: readonly (readonly TimeInText[])[];
     /** A run Genie quit under, resumed at the next launch from the step it had reached (genie#1204). */
     readonly resumed?: true;
     /** A run a person or an agent STOPPED (Tynn #833): `you`, or the agent's name. Absent on a run Genie's quit stopped. */
@@ -351,7 +354,7 @@ export class FlowStore {
     }
 
     /** Record one run as it ended; the history keeps the last `RUN_HISTORY_LIMIT`. Returns the run, or null for a flow removed meanwhile. */
-    async recordRun(id: string, run: { trigger: FlowRun['trigger']; outcome: RunOutcome; reason?: string; startedAt: number; file?: string; steps?: readonly FlowRunStep[]; nodes?: Readonly<Record<string, NodeOutcome>>; log?: readonly string[]; resumed?: boolean; stoppedBy?: string; timeline?: readonly FlowRunStepDetail[]; startedBy?: Actor }): Promise<FlowRun | null> {
+    async recordRun(id: string, run: { trigger: FlowRun['trigger']; outcome: RunOutcome; reason?: string; startedAt: number; file?: string; steps?: readonly FlowRunStep[]; nodes?: Readonly<Record<string, NodeOutcome>>; log?: readonly string[]; logTimes?: readonly (readonly TimeInText[])[]; resumed?: boolean; stoppedBy?: string; timeline?: readonly FlowRunStepDetail[]; startedBy?: Actor }): Promise<FlowRun | null> {
         const flow = this.get(id);
         if (!flow) return null;
         const entry: FlowRun = {
@@ -364,6 +367,7 @@ export class FlowStore {
             ...(run.outcome !== 'ran' && run.reason !== undefined ? { reason: run.reason } : {}),
             ...(run.nodes !== undefined && Object.keys(run.nodes).length > 0 ? { nodes: run.nodes } : {}),
             ...(run.log !== undefined && run.log.length > 0 ? { log: run.log.slice(-RUN_LOG_LIMIT) } : {}),
+            ...(run.logTimes?.slice(-RUN_LOG_LIMIT).some((t) => t.length > 0) ? { logTimes: run.logTimes.slice(-RUN_LOG_LIMIT) } : {}),
             ...(run.resumed === true ? { resumed: true as const } : {}),
             ...(run.outcome === 'stopped' && run.stoppedBy !== undefined ? { stoppedBy: run.stoppedBy } : {}),
             // Tynn #839: each step as it went, bounded (a command keeps its output's tail; the process keeps the whole log).
