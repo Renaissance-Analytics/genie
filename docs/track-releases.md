@@ -45,7 +45,8 @@ Do **not** push the `v<version>` tag. The round makes it (below). A `v*` tag pus
 1. **tracks-guard** (no environment) builds `dist/` and fingerprints each track (`scripts/track-release-plan.ts`; what each
    covers is in `src/core/track-release-plan.ts`). A track is drafted only when its fingerprint differs from its last
    **published** release's. A changed host brings its client, and a client brings its browser (the browser runs on the
-   client build its manifest names). The run stops, naming the file, when a changed track's notes are missing.
+   client build its manifest names). A round that carries the bridge drafts all four, changed or not: the installer is
+   built from them. The run stops, naming the file, when a changed track's notes are missing.
 
    **The bridge** is carried when `docs/releases/v<package.json version>.bridge` names this round's build. The guard then
    refuses, before anyone is asked to approve, when the round does not have all four tracks, the bridge's notes are missing
