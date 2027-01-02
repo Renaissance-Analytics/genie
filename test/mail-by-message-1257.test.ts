@@ -18,7 +18,10 @@ import { answerDeck, type DeckAnswerPorts } from '../src/main/deck-answer.js';
 import { InboxStore, type InboxMessage, type InboxStoreOptions } from '../src/main/inbox-store.js';
 import { MAIL_COPY_SOURCE } from '../src/main/mail-copy.js';
 import { InboxStore as Older } from './fixtures/inbox-store-69-1.js';
-import { closeMail, rmHome } from './helpers/mail.js';
+import { COPY_WAIT_MS, closeMail, rmHome, waitsForTheCopy } from './helpers/mail.js';
+
+/** These tests start the worker that copies the mail. */
+waitsForTheCopy();
 
 let home: string;
 let said: string[];
@@ -217,7 +220,7 @@ for (let n = Number(process.argv[3]); ; n += 1) { add.run('m' + n, n, JSON.strin
         setTimeout(() => { rmdirSync(json()); writeFileSync(json(), copy); }, 300);
         const back = await open();
         expect([back.closed(), texts(back.all())]).toEqual([null, ['in the copy', 'later']]);
-    }, 15_000);
+    });
 
     it('what only the damaged one had is in mail.json before it is set aside: a crash right after loses nothing', async () => {
         await brokenWithMore();
@@ -404,10 +407,13 @@ describe('the copy older versions read', () => {
         while (Date.now() - began < 1_900) { await send(store, a, b, 'x'); await new Promise((r) => { setTimeout(r, 50); }); }
         expect(made.length).toBe(1);
         expect(made[0]! - began).toBeGreaterThanOrEqual(1_400);
-        await vi.waitFor(() => { expect(made.length).toBe(2); expect(JSON.parse(readFileSync(json(), 'utf8')).messages).toHaveLength(store.all().length); }, 10_000);
+        // One that began late has read all of it, and then no second is owed: what comes after it is in place is in no copy yet.
+        await vi.waitFor(() => { expect(existsSync(json())).toBe(true); }, COPY_WAIT_MS);
+        await send(store, a, b, 'after the first');
+        await vi.waitFor(() => { expect(made.length).toBe(2); expect(JSON.parse(readFileSync(json(), 'utf8')).messages).toHaveLength(store.all().length); }, COPY_WAIT_MS);
         await new Promise((r) => { setTimeout(r, 900); });
         expect(made.length).toBe(2);
-    }, 20_000);
+    });
 
     it('a clean stop makes it, and does not wait longer than its limit', async () => {
         const store = await open();
@@ -456,8 +462,8 @@ describe('the copy older versions read', () => {
         await store.copyNow();
         expect(await readFile(json(), 'utf8')).toContain('a secret of ours');
         await store.deleteThread(a, b);
-        await vi.waitFor(async () => { expect(await readFile(json(), 'utf8')).not.toContain('a secret of ours'); }, 10_000);
-    }, 15_000);
+        await vi.waitFor(async () => { expect(await readFile(json(), 'utf8')).not.toContain('a secret of ours'); }, COPY_WAIT_MS);
+    });
 
     it('the worker is source that runs as text, with no import of ours', () => {
         expect(MAIL_COPY_SOURCE).toContain('renameSync');
@@ -646,11 +652,11 @@ describe('a mail.json an older Genie left that cannot be read', () => {
         expect(statSync(json()).isDirectory()).toBe(true);
         // The opening says the same line. Looked at once more and still not to be read: only what is asked for after that finds it gone.
         said = [];
-        await vi.waitFor(() => { expect(said.join()).toContain('was not taken over yet'); }, 10_000);
+        await vi.waitFor(() => { expect(said.join()).toContain('was not taken over yet'); }, COPY_WAIT_MS);
         rmdirSync(json());
-        await vi.waitFor(() => { expect(texts(JSON.parse(readFileSync(json(), 'utf8')).messages)).toEqual(['here']); }, 10_000);
+        await vi.waitFor(() => { expect(texts(JSON.parse(readFileSync(json(), 'utf8')).messages)).toEqual(['here']); }, COPY_WAIT_MS);
         await again.close();
-    }, 15_000);
+    });
 });
 
 describe('two programs at the mail at once', () => {

@@ -114,7 +114,8 @@ fn open_download_page(window: &tao::window::Window) -> Result<(), String> {
 }
 
 /// The failure in words a person acts on, with the launcher's own words kept for Show details. `retry` is false when
-/// trying again cannot help; `get` offers the right installer (another channel, not Genie's, damaged).
+/// trying again cannot help; `get` offers the right installer (another channel, not Genie's, damaged); `step` is the step
+/// that failed, where the failure itself says which.
 pub fn failure_view(why: &str) -> Value {
     let channel = why.find("(channel ").and_then(|at| {
         let rest = &why[at + "(channel ".len()..];
@@ -140,8 +141,10 @@ pub fn failure_view(why: &str) -> Value {
     } else {
         ("Genie could not be set up", "Something stopped the install. Try again.".to_string(), true)
     };
-    let get = is_channel || why.contains("signature is not Genie's") || why.contains("do not match its signed manifest");
-    json!({"title": title, "words": words, "detail": why, "retry": retry, "get": get})
+    // The package itself was refused: what failed is the check, also when its files are only compared while they are
+    // unpacked (Tynn #1777). `null`: the step that was running.
+    let refused = is_channel || why.contains("signature is not Genie's") || why.contains("do not match its signed manifest");
+    json!({"title": title, "words": words, "detail": why, "retry": retry, "get": refused, "step": refused.then_some("check")})
 }
 
 /// A step's words in each state: waiting (`todo`), running (`now`), `done`, and `failed` (the failure screen's).
@@ -170,6 +173,11 @@ pub fn step_label(id: &str, state: &str) -> &'static str {
 /// Every step's words in every state, for the page's failure screen (it marks the running step failed).
 pub fn failed_labels() -> Value {
     json!({"check": step_label("check", "failed"), "client": step_label("client", "failed"), "host": step_label("host", "failed"), "start": step_label("start", "failed")})
+}
+
+/// Every step's words while it waits: what comes after the step that failed.
+pub fn waiting_labels() -> Value {
+    json!({"check": step_label("check", "todo"), "client": step_label("client", "todo"), "host": step_label("host", "todo"), "start": step_label("start", "todo")})
 }
 
 fn eval(proxy: &EventLoopProxy<Resident>, call: &str, arg: &Value) {
@@ -292,6 +300,7 @@ pub fn run_setup(roots: &Roots, options: InstallOptions, keys: Vec<VerifyingKey>
                         println!("setup: failed: {why}");
                         let mut view = failure_view(&why);
                         view["failedLabels"] = failed_labels();
+                        view["waitingLabels"] = waiting_labels();
                         eval(&proxy, "failed", &view)
                     }
                 }

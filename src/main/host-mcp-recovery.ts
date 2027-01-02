@@ -1,5 +1,6 @@
 import { GENIE_MANAGED_MCP, MCP_RECOVERY_ATTEMPTS, McpRecovery, missingServers, type McpServerReport } from '../core/mcp-missing.js';
 import { reconnectWords, refusedWords, TOOLS_BACK_BOUND_MS } from '../core/mcp-wait.js';
+import type { TimeInText } from '../core/timed-text.js';
 import type { ServerWaits, ToolServer } from './mcp-server-waits.js';
 
 /**
@@ -18,7 +19,7 @@ import type { ServerWaits, ToolServer } from './mcp-server-waits.js';
  */
 export interface HostMcpRecoveryPorts {
     /** A line in the agent's chat, in the place of the one before it about the same case. */
-    readonly notice: (agentId: string, text: string, names: readonly string[]) => void;
+    readonly notice: (agentId: string, text: string, names: readonly string[], times?: readonly TimeInText[]) => void;
     /** These tools are there. `told`: the chat was told that they were not, and that case is over; else what it has since Genie started, each time that is more than was said before. */
     readonly back: (agentId: string, names: readonly string[], told: boolean) => void;
     /** The graceful restart: stop, the old run ended, the same conversation started again. */
@@ -57,11 +58,11 @@ export function hostMcpRecovery(ports: HostMcpRecoveryPorts): HostMcpRecovery {
     const told = new Map<string, Set<string>>();
     /** What was said to be there of whom, each time: the chat looks for a case in ONE of them, so what comes later is said together with the rest. */
     const noted = new Map<string, ReadonlyArray<readonly string[]>>();
-    const tell = (agentId: string, text: string): void => {
+    const tell = (agentId: string, text: string, times?: readonly TimeInText[]): void => {
         const names = told.get(agentId) ?? new Set<string>();
         for (const m of missingNow(agentId)) names.add(m.name);
         told.set(agentId, names);
-        ports.notice(agentId, text, [...names]);
+        ports.notice(agentId, text, [...names], times);
     };
     /** Said only of what is really there: a server still on its way, or not given to this run, is not. */
     const there = (agentId: string, reports: readonly McpServerReport[]): void => {
@@ -84,7 +85,8 @@ export function hostMcpRecovery(ports: HostMcpRecoveryPorts): HostMcpRecovery {
             refused = await ports.waits.ready(server, (untilMs) => {
                 if (said || !stillMine()) return;
                 said = true;
-                tell(agentId, refusedWords(name, untilMs, ports.inTurn(agentId)));
+                const words = refusedWords(name, untilMs, ports.inTurn(agentId));
+                tell(agentId, words.text, words.times);
             }) || refused;
             if (!stillMine()) return;
         }

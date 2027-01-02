@@ -43,9 +43,9 @@ describe('the row', () => {
     });
 
     it('reads the board\'s line, the plan first when the provider named it', () => {
-        expect(headroomLine(headroomOf([t('c', read(claude))])!, null, at(12, 0))).toBe('38% of 5h window left · resets 4:00 PM');
-        expect(headroomLine(headroomOf([t('a', read(codex))])!, null, at(12, 0))).toBe('Pro · 60% of 5h window left · resets 6:30 PM');
-        expect(headroomLine({ plan: null, window: '5h', leftPct: 0, resetsAtMs: at(16, 0), over: true, windows: [{ window: '5h', usedPct: 108, leftPct: 0, resetsAtMs: at(16, 0), over: true }] }, null, at(12, 0))).toBe('over the 5h window · resets 4:00 PM');
+        expect(headroomLine(headroomOf([t('c', read(claude))])!, null, at(12, 0))).toBe('38% of 5h window left · resets 4:00\u00a0PM');
+        expect(headroomLine(headroomOf([t('a', read(codex))])!, null, at(12, 0))).toBe('Pro · 60% of 5h window left · resets 6:30\u00a0PM');
+        expect(headroomLine({ plan: null, window: '5h', leftPct: 0, resetsAtMs: at(16, 0), over: true, windows: [{ window: '5h', usedPct: 108, leftPct: 0, resetsAtMs: at(16, 0), over: true }] }, null, at(12, 0))).toBe('over the 5h window · resets 4:00\u00a0PM');
     });
 });
 
@@ -58,7 +58,7 @@ describe('the rail', () => {
 
     it('shows the headroom before the first turn, under Budget; with no reading there is no row (positive control)', () => {
         const html = render([{ id: 'n', event: toStreamEvent(notice(claude))!, at: 1 }]);
-        expect(html).toMatch(/data-rail="budget"[\s\S]*data-rail-headroom[^>]*title="Resets [A-Z][a-z]+day, [A-Z][a-z]+ \d{1,2}, \d{4} at 4:00 PM"[^>]*>38% of 5h window left · resets 4:00 PM</);
+        expect(html).toMatch(/data-rail="budget"[\s\S]*data-rail-headroom[^>]*title="Resets [A-Z][a-z]+day, [A-Z][a-z]+ \d{1,2}, \d{4} at 4:00 PM"[^>]*>38% of 5h window left · resets 4:00\u00a0PM</);
         expect(render([])).not.toContain('data-rail-headroom');
     });
 });

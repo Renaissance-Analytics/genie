@@ -34,10 +34,13 @@ const WHO_TONE = { you: 'text-[var(--primary)]', agent: 'text-[var(--violet-400)
  * with no recorded time. ONE formatter for every row (genie#1340): `toLocaleTimeString` builds an ICU formatter per
  * call, and with every visible row drawn per push it was the hottest function in the window (9.4 s of 76 s busy).
  */
-const CLOCK = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: 'numeric', second: 'numeric', hour12: false });
-function timeOf(at: number | null): string | null {
+const clockNow = () => new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: 'numeric', second: 'numeric', hour12: false });
+/** It keeps the zone it was made in: a new one for each day, and when the computer's zone changes (Tynn #1735). */
+let clock: { readonly day: string | undefined; readonly of: Intl.DateTimeFormat } | null = null;
+function timeOf(at: number | null, day: string | undefined): string | null {
     if (at === null) return null;
-    return CLOCK.format(at);
+    if (clock === null || clock.day !== day) clock = { day, of: clockNow() };
+    return clock.of.format(at);
 }
 
 /** A clock's words up to its minutes, and the seconds with what stands before them. */
@@ -69,6 +72,8 @@ export interface StreamRowProps {
      * every pill is its words.
      */
     markup?: StreamMarkup | undefined;
+    /** The reader's day and time zone (use-readers-day.ts): with another one its time is written again. */
+    day?: string | undefined;
 }
 
 export interface StreamMarkup {
@@ -79,11 +84,11 @@ export interface StreamMarkup {
 
 /** MEMOISED (genie#1340): a push redraws only the rows whose props changed. Rows keep their object while unchanged
  * (core/stream-view.ts LedgerRowCache) and the Stream's callbacks are stable, so an unchanged row is skipped. */
-export const StreamRow = memo(function StreamRow({ row, selected, live = false, streaming = false, cursor = false, expanded = false, onToggle, onSelect, markup, loadFull }: StreamRowProps) {
+export const StreamRow = memo(function StreamRow({ row, selected, live = false, streaming = false, cursor = false, expanded = false, onToggle, onSelect, markup, loadFull, day }: StreamRowProps) {
     countRender('StreamRow');
     const answer = row.toolOutput;
     const fetched = useWholeOutput(expanded ? answer : undefined, loadFull);
-    const time = timeOf(row.at);
+    const time = timeOf(row.at, day);
 
     // Only an inspectable row (an edit: opens the inspector) and a thought with text (opens in place; a second click
     // closes it) are controls. An empty cell is not a control, and a row that highlights on hover and then does

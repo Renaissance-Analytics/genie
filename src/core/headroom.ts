@@ -1,7 +1,8 @@
-import { fullDateTime, shortDateTime, timeOrDate } from './clock-words.js';
+import { fullDateTime } from './clock-words.js';
 import { planName } from './plan-name.js';
 import { providerLogin } from './provider-login.js';
 import type { SaveNote } from './save-note.js';
+import { readTimed, timedText, type TimedText } from './timed-text.js';
 import type { StreamEvent } from './stream-event.js';
 import type { TimedEvent } from './stream-view.js';
 
@@ -168,16 +169,20 @@ export function headroomOf(rows: readonly TimedEvent[]): Headroom | null {
 }
 
 /** Story389: a stale window cannot warn about a limit that has already reset. No reading means no notice. `how`: core/save-note.ts. */
-export function rateLimitWarning(headroom: Headroom | null, nowMs: number, how: SaveNote = { nobody: false }): string | null {
+export function rateLimitNotice(headroom: Headroom | null, nowMs: number, how: SaveNote = { nobody: false }): TimedText | null {
     if (how === null || !headroom || !Number.isFinite(nowMs)) return null;
     let left = Infinity;
     for (const window of headroom.windows) {
         if (!Number.isFinite(window.leftPct) || !Number.isFinite(window.resetsAtMs) || window.resetsAtMs <= nowMs) continue;
         left = Math.min(left, window.over ? 0 : Math.max(0, window.leftPct));
     }
-    const alone = !how.nobody ? '' : `, and no other account can take over${how.firstResetAtMs === null ? '' : `: the first limit resets ${shortDateTime(how.firstResetAtMs)}`}`;
-    return left <= 10 ? `You have ${Math.floor(left)}% until you hit your rate limit${alone}. Reduce the size of your work per turn to minimize loss` : null;
+    if (left > 10) return null;
+    const first = how.nobody && how.firstResetAtMs !== null ? [': the first limit resets ', { at: how.firstResetAtMs }] : [];
+    return timedText(`You have ${Math.floor(left)}% until you hit your rate limit${how.nobody ? ', and no other account can take over' : ''}`, ...first, '. Reduce the size of your work per turn to minimize loss');
 }
+
+/** The same as the agent is told it. */
+export const rateLimitWarning = (...of: Parameters<typeof rateLimitNotice>): string | null => rateLimitNotice(...of)?.text ?? null;
 
 
 /**
@@ -185,9 +190,15 @@ export function rateLimitWarning(headroom: Headroom | null, nowMs: number, how: 
  * account the reading is (Tynn #1084): `Max · 67% of 7d window left on wish+ai@ · resets Tue, Jan 5, 6:30 PM`, the day where it is not today.
  */
 export function headroomLine(h: Headroom, account: string | null = null, nowMs: number = Date.now()): string {
+    const { text, times } = headroomTimed(h, account);
+    return readTimed(text, times, nowMs);
+}
+
+/** The same, for a window to word its time. */
+export function headroomTimed(h: Headroom, account: string | null = null): TimedText {
     const share = h.over ? `over the ${h.window} window` : `${h.leftPct}% of ${h.window} window left`;
     const plan = planName(h.plan);
-    return `${plan ? `${plan} · ` : ''}${share}${account ? ` on ${account}` : ''} · resets ${timeOrDate(h.resetsAtMs, nowMs)}`;
+    return timedText(`${plan ? `${plan} · ` : ''}${share}${account ? ` on ${account}` : ''} · resets `, { at: h.resetsAtMs });
 }
 
 /** The hover on that line: the full date and time the window resets. */

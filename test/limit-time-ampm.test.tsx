@@ -41,9 +41,9 @@ describe('the two formatters', () => {
 
 describe('every surface says it that way, with the hover', () => {
     it('the shared wording, and its title', () => {
-        expect(limitWords(paused)).toBe('rate limit · resumes 2:31 PM');
+        expect(limitWords(paused)).toBe('rate limit · resumes 2:31\u00a0PM');
         expect(limitTitle(paused)).toBe('Resumes Sunday, October 25, 2026 at 2:31 PM');
-        expect(limitWords(retrying)).toBe('rate limit · next try 9:05 AM');
+        expect(limitWords(retrying)).toBe('rate limit · next try 9:05\u00a0AM');
         expect(limitTitle(retrying)).toBe('Next try Sunday, October 25, 2026 at 9:05 AM');
         // No time, no title: needing the person, open, absent.
         expect(limitTitle({ state: 'needs-person', message: null })).toBeNull();
@@ -53,19 +53,19 @@ describe('every surface says it that way, with the hover', () => {
 
     it("the Agent view's pill", () => {
         const session = { running: true, turnState: 'idle', startedAt: at(13, 0), pendingApproval: null, failure: null, limit: paused } as unknown as LiveSession;
-        expect(statePill(session, () => at(14, 0), { turns: 3 })).toEqual({ word: 'Paused · rate limit · resumes 2:31 PM', elapsed: '31:00', tone: 'warn', title: 'Resumes Sunday, October 25, 2026 at 2:31 PM' });
+        expect(statePill(session, () => at(14, 0), { turns: 3 })).toEqual({ word: 'Paused · rate limit · resumes 2:31\u00a0PM', elapsed: '31:00', tone: 'warn', title: 'Resumes Sunday, October 25, 2026 at 2:31 PM' });
     });
 
     it('the Dashboard row and the chat line carry the title', () => {
         const row = { id: 'a1', name: 'atlas', provider: 'claude', workspaceId: 'tynn', fidelity: 'declared', state: 'idle', limit: paused } as unknown as AgentRow;
-        expect(statusOf(row)).toEqual({ word: 'Paused', detail: 'rate limit · resumes 2:31 PM', tone: 'warn', title: 'Resumes Sunday, October 25, 2026 at 2:31 PM' });
+        expect(statusOf(row)).toEqual({ word: 'Paused', detail: 'rate limit · resumes 2:31\u00a0PM', tone: 'warn', title: 'Resumes Sunday, October 25, 2026 at 2:31 PM' });
         const detail = { agent: { fidelity: 'declared', provider: 'claude' }, session: { running: true, turnState: 'idle', pendingApproval: null, failure: null, plan: null, limit: paused }, rows: [] } as never;
-        expect(chatContext(detail)).toEqual({ text: 'Paused · rate limit · resumes 2:31 PM', tone: 'warn', held: 'rate limit · resumes 2:31 PM', title: 'Resumes Sunday, October 25, 2026 at 2:31 PM' });
+        expect(chatContext(detail)).toEqual({ text: 'Paused · rate limit · resumes 2:31\u00a0PM', tone: 'warn', held: 'rate limit · resumes 2:31\u00a0PM', title: 'Resumes Sunday, October 25, 2026 at 2:31 PM' });
     });
 
     it('the chat line shows it on hover (title attribute), and only when there is one', () => {
         const thread = (context: ChatThread['context']) => ({ agentId: 'a1', name: 'atlas', provider: 'claude', workspaceId: 'tynn', context, messages: [] }) as unknown as ChatThread;
-        const held = renderToStaticMarkup(<ChatFlyout thread={thread({ text: 'Paused · rate limit · resumes 2:31 PM', tone: 'warn', title: 'Resumes Sunday, October 25, 2026 at 2:31 PM' })} onSend={() => {}} onClose={() => {}} />);
+        const held = renderToStaticMarkup(<ChatFlyout thread={thread({ text: 'Paused · rate limit · resumes 2:31\u00a0PM', tone: 'warn', title: 'Resumes Sunday, October 25, 2026 at 2:31 PM' })} onSend={() => {}} onClose={() => {}} />);
         expect(held).toMatch(/data-chat-context="warn"[^>]*title="Resumes Sunday, October 25, 2026 at 2:31 PM"/);
         const idle = renderToStaticMarkup(<ChatFlyout thread={thread({ text: 'Idle', tone: 'muted' })} onSend={() => {}} onClose={() => {}} />);
         expect(idle).not.toMatch(/data-chat-context="muted"[^>]*title=/);
@@ -73,7 +73,7 @@ describe('every surface says it that way, with the hover', () => {
 
     it("the plan window's reset", () => {
         const h = { plan: 'pro', window: '5h', leftPct: 60, resetsAtMs: at(18, 30), over: false, windows: [{ window: '5h', usedPct: 40, leftPct: 60, resetsAtMs: at(18, 30), over: false }] };
-        expect(headroomLine(h)).toBe('Pro · 60% of 5h window left · resets 6:30 PM');
+        expect(headroomLine(h)).toBe('Pro · 60% of 5h window left · resets 6:30\u00a0PM');
         expect(headroomTitle(h)).toBe('Resets Sunday, October 25, 2026 at 6:30 PM');
     });
 });

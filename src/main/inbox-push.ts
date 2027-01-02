@@ -3,7 +3,7 @@ import type { LiveSession } from '../core/roster.js';
 import type { PromptContext } from '../core/session.js';
 import type { NoticeMail, StreamEvent } from '../core/stream-event.js';
 import { inboxAgentPaused } from '../core/inbox.js';
-import { AppTurnBudget, appDelivery, isAppCaused, type AppDelivery, type AppWakeCap } from '../core/app-inbox.js';
+import { AppTurnBudget, appDelivery, isAppCaused, restsUntilWork, type AppDelivery, type AppWakeCap } from '../core/app-inbox.js';
 
 /**
  * §6.4 THE INBOX PUSH — GENIE'S, FOR EVERY PROVIDER. When mail lands for an agent, Genie puts the notice into that
@@ -236,10 +236,14 @@ export function wireInboxPush(ports: InboxPushPorts): () => void {
             const id = r.agentId as AgentId;
             const run = host.runOf(id);
             if (run === null) { settled(id, false); continue; }
+            // What could open a turn: everything but a council's mail (Tynn #1868). With nothing else, it is told only in
+            // a turn that already runs; the start of the next one is an event of the host and comes here again.
+            const causes = r.mail?.filter((m) => !restsUntilWork(m.from));
+            if (r.mail && r.mail.length > 0 && causes?.length === 0 && !host.inTurn(id)) { settled(id, false); continue; }
             // Only apps' mail: spent from the app wake cap if it opens a turn; past the cap, told when the window allows.
             // Held then even mid-turn: whether the provider folds it (no turn) or holds it (its own turn) is known only
             // once it is handed over.
-            const appCaused = ports.appBudget !== undefined && r.mail !== undefined && r.mail.length > 0 && r.mail.every((m) => isAppCaused(m.from));
+            const appCaused = ports.appBudget !== undefined && causes !== undefined && causes.length > 0 && causes.every((m) => isAppCaused(m.from));
             if (appCaused) {
                 const wait = ports.appBudget!.waitMs(id);
                 if (wait > 0) {
@@ -311,7 +315,8 @@ export function wireInboxPush(ports: InboxPushPorts): () => void {
         if (inboxAgentPaused(host.probe(to as AgentId))) return;
         const app = message ? ports.appMail?.(to as AgentId, message) ?? null : null;
         // Only WHETHER a stopped agent is started differs for an app's message; one with a session is told as for any.
-        if (host.runOf(to as AgentId) === null && ports.wake && app !== 'push-no-wake') {
+        // A council's mail starts nobody (Tynn #1868).
+        if (host.runOf(to as AgentId) === null && ports.wake && app !== 'push-no-wake' && !(message && restsUntilWork(message.from))) {
             let started: boolean | Promise<boolean> = false;
             try { started = ports.wake(to as AgentId); } catch { started = false; }
             if (started === true) return; // its start announces itself, and that event delivers the notice

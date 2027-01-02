@@ -10,6 +10,10 @@ import { handleFeatureAction, type FeatureState } from '../src/main/feature-ipc.
 import { featureOrigin, HostPicks, REMOTE_ORIGIN } from '../src/main/host-picks.js';
 import type { PtyPort } from '../src/main/terminal-host.js';
 import { uploadSender } from '../src/main/uploads.js';
+import { waitsForTheCopy } from './helpers/mail.js';
+
+/** These tests start the worker that copies the mail. */
+waitsForTheCopy();
 
 /**
  * ONLY THE HOST'S OWN WINDOW NAMES A PATH ON THE HOST (genie#1354, after genie#1347).

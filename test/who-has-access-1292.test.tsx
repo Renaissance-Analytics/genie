@@ -42,7 +42,7 @@ function host(answers: Record<string, Said>, over: { opens?: Promise<unknown>; s
             return { ok: said.status < 300, status: said.status, json: async () => { if (said.body === undefined) throw new Error('not JSON'); return said.body; } };
         } }),
         workstation: () => (registered ? { registered: true, workstationId: 'ws_own' } : { registered: false, reason: 'its key could not be read' }),
-        register, endSessions: ended, removed: async () => {}, addAgain: async () => ({ ok: true }), notLetIn: () => {}, locked: async () => {},
+        register, endSessions: ended, removed: async () => {}, addAgain: async () => ({ ok: true }), openSignIn: async () => ({ ok: true }), cancelAddAgain: () => {}, addingAgain: () => ({}), notLetIn: () => {}, locked: async () => {},
     });
     return { api, asked, bodies, ended, register };
 }
@@ -176,7 +176,7 @@ describe('genie-host changes it at Tynn', () => {
 
 describe('only this machine\'s own window', () => {
     const me: CallContext = { connectionId: 'c1', origin: 'local-window', profile: 'desktop', isOwner: true, workspaceId: null, readonly: false, label: 'here' };
-    const calls = () => { const api = { read: vi.fn(async () => ({ state: 'signed-out' as const })), newLink: vi.fn(async () => ({ ok: false as const, reason: 'x' })), endLink: vi.fn(async () => ({ ok: true as const })), takeAway: vi.fn(async () => ({ ok: true as const })), lock: vi.fn(async () => ({ ok: true as const })), remove: vi.fn(async () => ({ ok: true as const })), addAgain: vi.fn(async () => ({ ok: true as const })) }; return { api, own: accessOwnAnswers(() => api) }; };
+    const calls = () => { const api = { read: vi.fn(async () => ({ state: 'signed-out' as const })), newLink: vi.fn(async () => ({ ok: false as const, reason: 'x' })), endLink: vi.fn(async () => ({ ok: true as const })), takeAway: vi.fn(async () => ({ ok: true as const })), lock: vi.fn(async () => ({ ok: true as const })), remove: vi.fn(async () => ({ ok: true as const })), addAgain: vi.fn(async () => ({ ok: true as const })), openSignIn: vi.fn(async () => ({ ok: true as const })), cancelAddAgain: vi.fn(async () => ({ ok: true as const })) }; return { api, own: accessOwnAnswers(() => api) }; };
     it('every call is `local`: no other machine, phone or guest gets them, whatever control it has', () => { for (const m of ACCESS_METHODS) expect(capabilityOf(m), m).toBe('local'); });
     it('and genie-host refuses one from anywhere else itself', async () => {
         const { api, own: answers } = calls();
@@ -231,7 +231,7 @@ describe('the page', () => {
     const press = (s: string) => act(async () => { q(s)!.click(); });
     const signIn = vi.fn();
     async function page(reads: AccessReading | (() => Promise<AccessReading>), over: Partial<WhoHasAccessApi> = {}, signedInAs: string | null = 'me@example.com') {
-        const api: { [K in keyof WhoHasAccessApi]: Mock<WhoHasAccessApi[K]> } = { read: vi.fn(typeof reads === 'function' ? reads : async () => reads), newLink: vi.fn(async (): Promise<NewLinkAnswer> => ({ ok: false, reason: 'x' })), endLink: vi.fn(async () => ({ ok: true as const })), takeAway: vi.fn(async () => ({ ok: true as const })), lock: vi.fn(async () => ({ ok: true as const })), remove: vi.fn(async () => ({ ok: true as const })), addAgain: vi.fn(async () => ({ ok: true as const })), ...(over as object) };
+        const api: { [K in keyof WhoHasAccessApi]: Mock<WhoHasAccessApi[K]> } = { read: vi.fn(typeof reads === 'function' ? reads : async () => reads), newLink: vi.fn(async (): Promise<NewLinkAnswer> => ({ ok: false, reason: 'x' })), endLink: vi.fn(async () => ({ ok: true as const })), takeAway: vi.fn(async () => ({ ok: true as const })), lock: vi.fn(async () => ({ ok: true as const })), remove: vi.fn(async () => ({ ok: true as const })), addAgain: vi.fn(async () => ({ ok: true as const })), openSignIn: vi.fn(async () => ({ ok: true as const })), cancelAddAgain: vi.fn(async () => ({ ok: true as const })), ...(over as object) };
         const draw = (as: string | null) => act(async () => { root.render(<WhoHasAccess api={api} signedInAs={as} onSignIn={signIn} now={() => NOW} workspaces={[{ id: 'shop', name: 'Shop front' }, { id: 'desk', name: 'Booking desk' }]} />); });
         await draw(signedInAs);
         return { api, draw };

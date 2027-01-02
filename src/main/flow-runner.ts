@@ -1,3 +1,4 @@
+import { timedText, type TimeInText } from '../core/timed-text.js';
 import { confinePathSync, OutsideWorkspaceError } from './workspace-confine.js';
 import { getNodeKind, runFlow, type NodeExecutor } from '@particle-academy/fancy-flow/engine';
 import { canonicalKind, type NodeOutcome } from '../core/flow-canvas.js';
@@ -75,7 +76,7 @@ export interface FlowRunnerDeps {
 export interface RunObserver {
     /** `notBegun`: the steps held back before they began (Tynn #1535). */
     readonly nodes?: (outcomes: Record<string, NodeOutcome>, notBegun?: readonly string[]) => void;
-    readonly log?: (nodeId: string, line: string) => void;
+    readonly log?: (nodeId: string, line: string, times?: readonly TimeInText[]) => void;
     /** The run's step is paused at its agent's provider limit (Tynn #749), or goes again (`null`): kept with the run in flight, shown as Paused. */
     readonly paused?: (info: { resumesAtMs: number | null; agentId: string; agent: string } | null) => void;
     /** Each step's output as it finishes (genie#1204): kept with the run in flight, so a quit can resume after it. */
@@ -147,7 +148,12 @@ export function createFlowRunner(deps: FlowRunnerDeps): (flow: FlowRecord, trigg
                 delivered: (how, note) => { observer?.log?.('', note); hooks?.delivered?.(how, note); },
                 paused: (info) => {
                     paused = info;
-                    if (info !== null) observer?.log?.('', `paused: ${info.agent} is at its provider limit${info.resumesAtMs !== null ? `; it resumes at ${new Date(info.resumesAtMs).toISOString()}` : ''}`);
+                    if (info !== null) {
+                        // The line alone keeps the instant, which an agent reads whatever its zone; the window words it for its reader (Tynn #1735).
+                        const until = info.resumesAtMs !== null ? ['; it resumes at ', { at: info.resumesAtMs, as: new Date(info.resumesAtMs).toISOString() }] : [];
+                        const said = timedText(`paused: ${info.agent} is at its provider limit`, ...until);
+                        observer?.log?.('', said.text, said.times);
+                    }
                     observer?.paused?.(info);
                     observer?.nodes?.(outcomes(false), [...notBegun]);
                     hooks?.paused?.(info);

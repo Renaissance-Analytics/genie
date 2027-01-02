@@ -1,3 +1,4 @@
+import type { TimeInText } from '../core/timed-text.js';
 import type { Fired, HeldClock } from './update-hold.js';
 import { nextCronAfter } from '../core/cron.js';
 import { matchesFileTrigger, type FileAddedProps, type FileTriggerConfig } from '../core/file-trigger.js';
@@ -405,6 +406,8 @@ export class FlowScheduler implements HeldClock {
         // recorded at the next launch rather than lost — and the Log nodes' lines.
         let nodes: Record<string, NodeOutcome> = {};
         const log: string[] = [];
+        /** The times in each of those lines, by its place. */
+        const logTimes: (readonly TimeInText[])[] = [];
         const timeline = new Map<string, FlowRunStepDetail>();
         const outputs: Record<string, unknown> = { ...(resume?.outputs ?? {}) };
         const entry = trigger?.nodeId;
@@ -418,7 +421,7 @@ export class FlowScheduler implements HeldClock {
             },
             paused: (info) => { pause = info; },
             output: (nodeId, value) => { outputs[nodeId] = value; },
-            log: (_nodeId, line) => { log.push(line); },
+            log: (_nodeId, line, times = []) => { log.push(line); logTimes.push(times); },
             // Tynn #839: what each step did, folded as it goes, recorded with the run.
             step: (nodeId, patch) => { timeline.set(nodeId, mergeStep(timeline.get(nodeId) ?? { nodeId }, patch)); },
         };
@@ -431,10 +434,10 @@ export class FlowScheduler implements HeldClock {
         } finally {
             if (this.#controls.get(flow.id) === own) this.#controls.delete(flow.id);
         }
-        return this.#record(flow.id, { trigger: kind, startedAt, ...result, ...fileOf, nodes, log, timeline: [...timeline.values()], ...(by ? { startedBy: by } : {}), ...(resume ? { resumed: true } : {}) });
+        return this.#record(flow.id, { trigger: kind, startedAt, ...result, ...fileOf, nodes, log, logTimes, timeline: [...timeline.values()], ...(by ? { startedBy: by } : {}), ...(resume ? { resumed: true } : {}) });
     }
 
-    #record(flowId: string, run: { trigger: FlowRun['trigger']; outcome: RunOutcome; reason?: string; startedAt: number; file?: string; steps?: readonly FlowRunStep[]; nodes?: Readonly<Record<string, NodeOutcome>>; log?: readonly string[]; resumed?: boolean; stoppedBy?: string; timeline?: readonly FlowRunStepDetail[]; startedBy?: Actor }): Promise<FlowRun | null> {
+    #record(flowId: string, run: { trigger: FlowRun['trigger']; outcome: RunOutcome; reason?: string; startedAt: number; file?: string; steps?: readonly FlowRunStep[]; nodes?: Readonly<Record<string, NodeOutcome>>; log?: readonly string[]; logTimes?: readonly (readonly TimeInText[])[]; resumed?: boolean; stoppedBy?: string; timeline?: readonly FlowRunStepDetail[]; startedBy?: Actor }): Promise<FlowRun | null> {
         return this.#deps.store.recordRun(flowId, run);
     }
 }

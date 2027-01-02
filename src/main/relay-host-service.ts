@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import type { TynnWorkstationState } from '../renderer/features.js';
+import type { AddAgain, AddAgainResult } from './add-again.js';
 import type { RelayHostHandle, RelayHostStatus } from './tynn-network.js';
 import { TynnUnreached } from './tynn-unreached.js';
-import type { LegacyIdentity } from './workstation-identity.js';
+import { REMOVED_FROM_TYNN, type LegacyIdentity } from './workstation-identity.js';
 import type { OwnWorkstation, readOwnWorkstation } from './own-workstation-reader.js';
 import type { WorkstationPort } from './workstation-service.js';
 
@@ -16,7 +17,7 @@ type TynnRequest = Parameters<typeof readOwnWorkstation>[0];
 export interface RelayHostServicePorts {
     /** The Tynn account in use, once it is open. */
     readonly account: () => { host(): string; status(): { signedIn: boolean; tooOld?: { readonly reason: string } }; readonly request: TynnRequest } | null;
-    readonly workstation: Pick<WorkstationPort, 'identity' | 'ensure' | 'legacyDone' | 'markRemoved' | 'addAgain'>;
+    readonly workstation: Pick<WorkstationPort, 'identity' | 'ensure' | 'legacyDone' | 'markRemoved' | 'addAgain' | 'isRemoved'>;
     /** This machine has its own key and its own sign-in (Tynn #1567): it is reached whether or not that sign-in stands. */
     readonly managed?: boolean;
     /** The `remote_access` setting. */
@@ -28,6 +29,8 @@ export interface RelayHostServicePorts {
     /** Start the link on this identity (`startRelayHost`, wired in genie-host). */
     readonly start: (input: { host: string; workstationId: string; fingerprint: string; onStatus: (status: RelayHostStatus) => void }) => RelayHostHandle;
     readonly onChange: () => void;
+    /** What adding it again is at (add-again.ts). */
+    readonly addingAgain?: () => ReturnType<AddAgain['view']>;
     /** Tynn's word on whether this is a cloud machine is another than before (Tynn #1323). Not in the view, so no window is told by it. */
     readonly onCloud?: (cloud: boolean) => void;
     /** A timer, for asking Tynn again when Tynn did not answer. Absent = only the callers' own reads. */
@@ -86,6 +89,9 @@ export class RelayHostService {
 
     #shown(): TynnWorkstationState | null {
         const w = this.#workstation, held = this.#notLetIn;
+        // What adding it again is at: the page that shows it reads again when this changes (Tynn #1790).
+        const again = w?.registered === false && w.removed === true ? this.#ports.addingAgain?.() : undefined;
+        if (w?.registered === false && again && (again.adding || again.why !== undefined)) return { ...w, adding: again.adding?.step ?? 'failed', ...(again.said !== undefined ? { addingSaid: again.said } : {}) };
         return w?.registered && held !== null && held.count > 0 && held.workstationId === w.workstationId ? { ...w, notLetIn: held.count } : w;
     }
 
@@ -95,6 +101,9 @@ export class RelayHostService {
         this.#notLetIn = { workstationId, count };
         this.#changed();
     }
+
+    /** What adding this machine again is at has changed. */
+    addingChanged(): void { this.#changed(); }
 
     /** Every change is numbered before the windows are told, so the view they are sent is newer than any taken before it. */
     #changed(): void {
@@ -123,7 +132,8 @@ export class RelayHostService {
         const now = account.status();
         if (!now.signedIn && !this.#ports.managed) {
             // Too old for Tynn (Tynn #1106) is said as that: signing in again would not help.
-            this.#workstation = { registered: false, reason: now.tooOld?.reason ?? 'sign in to Tynn to register this machine' };
+            const gone = now.tooOld === undefined && (await this.#ports.workstation.isRemoved?.(host).catch(() => false)) === true;
+            this.#workstation = { registered: false, reason: now.tooOld?.reason ?? (gone ? REMOVED_FROM_TYNN : 'sign in to Tynn to register this machine'), ...(gone ? { removed: true as const } : {}) };
         } else {
             // Kept until a registration WITH it succeeds (the security review of #2120): one that fails tries it again.
             const legacy = this.#legacy;
@@ -149,11 +159,11 @@ export class RelayHostService {
         await this.#registerAnew();
     }
 
-    async addAgain(): Promise<{ readonly ok: true } | { readonly ok: false; readonly reason: string }> {
+    async addAgain(): Promise<AddAgainResult> {
         const account = this.#ports.account();
-        if (!account || !account.status().signedIn) return { ok: false, reason: 'Sign in to Tynn to add this machine again.' };
+        if (!account || !account.status().signedIn) return { ok: false, reason: 'Sign in to Tynn to add this machine again.', signIn: true };
         const added = await this.#ports.workstation.addAgain?.(account.host());
-        if (!added?.ok) return { ok: false, reason: added?.reason ?? 'This Genie cannot add it again.' };
+        if (!added?.ok) return { ok: false, reason: added?.reason ?? 'This Genie cannot add it again.', ...(added?.signIn ? { signIn: true as const } : {}) };
         await this.#registerAnew();
         return { ok: true };
     }

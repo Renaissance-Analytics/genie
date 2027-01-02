@@ -31,6 +31,8 @@ export interface WorkstationPort {
     /** Tynn said that this machine, as it was known there, is removed (Tynn #1293): kept until it is added again. */
     markRemoved?(host: string, workstationId: string): Promise<void>;
     addAgain?(host: string): Promise<EnsureWorkstationResult>;
+    /** Tynn said that this machine was removed, and it was not added again since. */
+    isRemoved?(host: string): Promise<boolean>;
 }
 
 export class WorkstationService implements WorkstationPort {
@@ -84,6 +86,7 @@ export class WorkstationService implements WorkstationPort {
     /** What was removed and could not be written down is still not put back while this host runs. */
     readonly #removed = new Set<string>();
     async #isRemoved(host: string): Promise<boolean> { return this.#removed.has(host) || (await this.#options.store.removed?.(host)) === true; }
+    isRemoved(host: string): Promise<boolean> { return this.#isRemoved(host); }
     async #keepRemoved(host: string, workstationId: string): Promise<void> {
         if ((await this.#options.store.recorded?.(host)) !== workstationId) return;
         this.#removed.add(host);

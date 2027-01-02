@@ -1,3 +1,4 @@
+import type { TerminalPlace } from '../core/terminal-names.js';
 import type { FilesWaiting } from '../core/unsaved-files.js';
 import type { ApprovalAnswered } from '../core/approval-answering.js';
 import type { ComplianceBridge } from '../core/compliance-view.js';
@@ -351,7 +352,7 @@ export interface GenieBridge {
      */
     onWorkspacePulse?(onPulse: (pulse: WorkspacePulse) => void): () => void;
     /** What an agent just did (Tynn #766 C), for its sound. Absent on a remote bridge for now: the host's own window plays it. */
-    onAction?(onAction: (action: { agentId: string | null; kind: string; to?: string; id?: string; ids?: readonly string[]; workspaceId?: string; terminalId?: string; agentName?: string; sound?: string; title?: string; body?: string; outcome?: unknown; retry?: unknown; about?: unknown; card?: boolean; alerts?: readonly SecurityAbout[]; context?: string; from?: string; station?: string; person?: boolean; forPerson?: boolean }) => void): () => void;
+    onAction?(onAction: (action: { agentId: string | null; kind: string; to?: string; id?: string; ids?: readonly string[]; workspaceId?: string; terminalId?: string; agentName?: string; sound?: string; title?: string; body?: string; times?: unknown; outcome?: unknown; retry?: unknown; about?: unknown; card?: boolean; alerts?: readonly SecurityAbout[]; context?: string; from?: string; station?: string; person?: boolean; forPerson?: boolean }) => void): () => void;
     /** Each provider's rate limit for the Dashboard header, buffered in main; the current ones at once, then each change. */
     onHeadroom?(onHeadroom: (limits: Readonly<Record<string, Headroom>>) => void): () => void;
 
@@ -646,7 +647,7 @@ export interface GenieBridge {
         resize(id: string, cols: number, rows: number): void | Promise<void>;
         close(id: string): void | Promise<void>;
         /** Open terminals in one workspace — so a window that reloads can re-attach (§6.5). */
-        list(workspaceId: string): Promise<readonly { id: string; pid: number; shell: string }[]>;
+        list(workspaceId: string): Promise<readonly ({ id: string; pid: number; shell: string } & TerminalPlace)[]>;
         /**
          * JOIN a running terminal (§6.5 multi-attach): its scrollback so far; the live bytes follow on `onData`. Null when it is
          * gone or not this workspace's. `null` for the workspace means "whichever it is in" — the host's OWN windows may; a remote
