@@ -22,7 +22,7 @@ export type RelayConnect =
      * `skew` (Tynn #651): the host runs a Genie older than this client needs: its build (`null`: it did not say) and this
      * client's, to update it to. Said in place of the reason, which is the host's protocol words.
      */
-    | { readonly kind: 'failed'; readonly step: RelayStep; readonly reason: string; readonly offline?: boolean; /** The way in is gone for good (a share link cancelled or ended): trying again cannot help. */ readonly over?: boolean; /** What is missing is the sign-in of the Genie on THIS computer: set where that is known, never read from `reason` (Tynn #1654). */ readonly signIn?: true; readonly skew?: { readonly host: string | null; readonly client: string | null } }
+    | { readonly kind: 'failed'; readonly step: RelayStep; readonly reason: string; /** The person disconnected here. */ readonly left?: true; readonly offline?: boolean; /** The way in is gone for good (a share link cancelled or ended): trying again cannot help. */ readonly over?: boolean; /** What is missing is the sign-in of the Genie on THIS computer: set where that is known, never read from `reason` (Tynn #1654). */ readonly signIn?: true; readonly skew?: { readonly host: string | null; readonly client: string | null } }
     /** The host went away after it was up (an upgrade's restart, a quit): the window dials again by itself (Tynn #651). */
     | { readonly kind: 'reconnecting' }
     /** Tynn took the access back, and is asked once for a new one (Tynn #1587). */
@@ -64,6 +64,9 @@ export const asksSignIn = (state: RelayConnect): boolean => state.kind === 'fail
 
 /** A connection the machine or the relay ended for `reason`. The device that was removed is this one: that whole sentence, and no other, is about the sign-in here. */
 export const connectEnded = (reason: string): RelayConnect => ({ kind: 'failed', step: 'host', reason, ...(reason === DEVICE_REMOVED ? { signIn: true as const } : {}) });
+
+/** The person pressed Disconnect in this window (Tynn #1737). */
+export const YOU_LEFT: RelayConnect = { kind: 'failed', step: 'host', reason: 'You disconnected.', left: true };
 
 /** Why a session ended that Tynn did not confirm in time, as the machine says it (main/relay-host.ts). */
 export const TYNN_SILENT = 'Tynn did not answer for 2 minutes whether this access still holds, so the connection was ended. Connect again once Tynn answers.';
@@ -146,6 +149,8 @@ export function relayConnectView(name: string | null, state: RelayConnect): Rela
             notice: `${who} is restarting, reconnecting…`,
         };
     }
+    // Nothing went wrong: no step is shown as failed.
+    if (state.kind === 'failed' && state.left === true) return { title: `You disconnected from ${who}`, steps: [], problem: null, notice: null };
     const at = ORDER.indexOf(state.step);
     return {
         title: `Connecting to ${who}`,

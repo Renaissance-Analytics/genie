@@ -51,7 +51,7 @@ ROWS=(
     installer-over
     installer-over-faults
     logon
-    full-control shared-listed link-end-date who-has-access who-gets-in add-again contacts only-look title-bar-menus guest-sites guest-mail browser-workstation browser-windows remote-long-chat message-stays inbox-answers account-key
+    full-control shared-listed link-end-date who-has-access who-gets-in add-again contacts only-look title-bar-menus remote-buttons-still guest-sites guest-mail browser-workstation browser-windows remote-long-chat message-stays inbox-answers account-key
     actions-show actions-everywhere feature-actions long-install machine-pages dashboard-buttons workspace-buttons add-workspace inbox-buttons git-address inbox-narrow browser-buttons site-inside files-buttons agent-key-renew-guest agent-keys-again alerts-awake mail-closed machine-lock lock-this-machine cloud-never-locks phone-pages phone-start phone-pinned phone-why
     toolchain
     client-only-update
@@ -858,6 +858,7 @@ row_who-gets-in() { two_genies 1200 who-gets-in scripts/who-gets-in-cdp.mjs; }
 row_contacts() { two_genies 900 contacts scripts/contacts-cdp.mjs; }
 row_only-look() { two_genies 1140 only-look scripts/only-look-cdp.mjs; }
 row_title-bar-menus() { two_genies 660 title-bar-menus scripts/title-bar-menus-cdp.mjs; }
+row_remote-buttons-still() { two_genies 1140 remote-buttons-still scripts/remote-buttons-still-cdp.mjs; }
 row_guest-sites() { two_genies 1020 guest-sites scripts/guest-sites-cdp.mjs; }
 row_guest-mail() { two_genies 1020 guest-mail scripts/guest-mail-cdp.mjs; }
 row_browser-workstation() { two_genies 900 browser-workstation scripts/browser-workstation-cdp.mjs; }
@@ -1185,7 +1186,7 @@ ceiling() {
         remote-long-chat|message-stays|inbox-answers|actions-everywhere|inbox-buttons|git-address|inbox-narrow|files-buttons) echo 1020 ;;
         guest-sites|guest-mail|lock-this-machine|cloud-never-locks|account-key|workspace-buttons) echo 1080 ;;
         full-control|only-look|long-install|add-workspace|browser-buttons|site-inside) echo 1200 ;;
-        machine-lock|who-gets-in) echo 1320 ;;
+        machine-lock|who-gets-in|remote-buttons-still) echo 1320 ;;
         phone-pages|phone-start|phone-pinned|phone-why) echo 960 ;;
         links) echo 1500 ;;
         installer-over|installer-over-faults) echo 3300 ;;
@@ -1383,7 +1384,7 @@ run_rows() {
     for name in "${selected[@]}"; do
         echo "=== $name"
         machine_line "$name"
-        case " finished-call agent-narrow narrow-window narrow-words notices-narrow notices-letters approval-buttons approval-request dashboard-badge own-errors claude-tools council-change take-over-tynn computer-load agent-key-renew agent-sync tynn-tab tynn-too-old helpers local-door-break local-door files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table dashboard-still pinned deck-card toolchain-remove toolchain-cli-found toolchain-offers toolchain-patch composer-page dashboard-notices alerts-awake connect-roles tynn-approvals compliance-write council-notices compliance-journey approval-cards councils-page compliance-page genie-mail mail-html host-update-offer chat-long-lines chat-end chat-mail tynn-board chat-activity ftq-survives-restart trust-step accounts-popover claude-accounts codex-accounts signed-out-says-so account-cards-stay usage-on-switch limit-hold account-switch-truth title-bar-calm panel-notices sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills file-at-line kept-files repo-files-foot app-mcp question-note-images question-draft-kept site-panel site-panel-locked browser-process safe-mode hang renderer-crash quit-keeps-host stop-remembers cli-drain move-workspace move-cut host-late-ready package-fuse launcher-install client-no-host logon full-control shared-listed link-end-date who-has-access who-gets-in add-again contacts only-look title-bar-menus guest-sites guest-mail browser-workstation browser-windows remote-long-chat message-stays inbox-answers account-key actions-show actions-everywhere feature-actions long-install agent-key-renew-guest agent-keys-again mail-closed machine-lock lock-this-machine cloud-never-locks phone-pages phone-start phone-pinned phone-why toolchain client-only-update host-update host-update-rollback host-update-slow-tools host-update-rollback-hung launcher-self-update migrate-single-install version-skew links machine-pages dashboard-buttons workspace-buttons add-workspace inbox-buttons git-address inbox-narrow browser-buttons site-inside lived-in-pages files-buttons " in
+        case " finished-call agent-narrow narrow-window narrow-words notices-narrow notices-letters approval-buttons approval-request dashboard-badge own-errors claude-tools council-change take-over-tynn computer-load agent-key-renew agent-sync tynn-tab tynn-too-old helpers local-door-break local-door files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table dashboard-still pinned deck-card toolchain-remove toolchain-cli-found toolchain-offers toolchain-patch composer-page dashboard-notices alerts-awake connect-roles tynn-approvals compliance-write council-notices compliance-journey approval-cards councils-page compliance-page genie-mail mail-html host-update-offer chat-long-lines chat-end chat-mail tynn-board chat-activity ftq-survives-restart trust-step accounts-popover claude-accounts codex-accounts signed-out-says-so account-cards-stay usage-on-switch limit-hold account-switch-truth title-bar-calm panel-notices sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills file-at-line kept-files repo-files-foot app-mcp question-note-images question-draft-kept site-panel site-panel-locked browser-process safe-mode hang renderer-crash quit-keeps-host stop-remembers cli-drain move-workspace move-cut host-late-ready package-fuse launcher-install client-no-host logon full-control shared-listed link-end-date who-has-access who-gets-in add-again contacts only-look title-bar-menus remote-buttons-still guest-sites guest-mail browser-workstation browser-windows remote-long-chat message-stays inbox-answers account-key actions-show actions-everywhere feature-actions long-install agent-key-renew-guest agent-keys-again mail-closed machine-lock lock-this-machine cloud-never-locks phone-pages phone-start phone-pinned phone-why toolchain client-only-update host-update host-update-rollback host-update-slow-tools host-update-rollback-hung launcher-self-update migrate-single-install version-skew links machine-pages dashboard-buttons workspace-buttons add-workspace inbox-buttons git-address inbox-narrow browser-buttons site-inside lived-in-pages files-buttons " in
             *" $name "*) reap_leftovers "$name" ;;
         esac
         from="$(now_ms)"

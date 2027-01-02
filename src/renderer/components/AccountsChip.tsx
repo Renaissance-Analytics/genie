@@ -268,10 +268,10 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, onAcc
                         <ProviderLogo provider={provider} size="xs" className="text-[var(--fg-3)]" quiet={open} />
                         <span data-account-chip-label="" title={open ? undefined : active.email ?? active.label} className={`min-w-8 max-w-[10rem] truncate ${LESS.small} ${stuck && !tight ? LEVEL_TEXT.danger : 'text-[var(--fg-2)]'}`}>{active.label}</span>
                         {active.perUse ? <PerUseBadge perUse={active.perUse} /> : null}
-                        {tight ? <span data-account-chip-used="" className={`min-w-[4.4rem] shrink-0 text-right tabular-nums ${LEVEL_TEXT[level]}`}>{usedWords(tight)}</span> : null}
+                        {tight ? <span data-account-chip-used="" className={`min-w-[4.4rem] shrink-0 text-right tabular-nums ${LESS.figures} ${LEVEL_TEXT[level]}`}>{usedWords(tight)}</span> : null}
                         {tight ? <span data-account-chip-window="" className={`shrink-0 text-[11px] text-[var(--fg-4)] ${LESS.small}`}>{tight.window}</span> : null}
                         {/* Its reading is still to come: its room is kept, so that nothing beside it moves then (Tynn #1643). */}
-                        {!tight && !active.perUse && !active.cloud && active.method !== 'key' ? <span data-account-chip-room="" aria-hidden="true" className="w-[5.6rem] shrink-0" /> : null}
+                        {!tight && !active.perUse && !active.cloud && active.method !== 'key' ? <span data-account-chip-room="" aria-hidden="true" className={`w-[5.6rem] shrink-0 ${LESS.figures}`} /> : null}
                         {offer ? <Icon name="arrow-right-left" size="xs" className="shrink-0 text-[var(--warning)]" /> : null}
                     </span>
                 </Button>

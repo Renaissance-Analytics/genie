@@ -40,7 +40,9 @@ afterEach(() => {
 const draw = (over: Partial<TitleBarProps> = {}): void => act(() => root.render(
     <TitleBar route="genie://settings" version="2.0.0-beta.70" workstation={{ name: 'station', healthy: true }} workspace={{ name: 'shop.example', color: '#3b82f6' }} controlsInset={138} platform="generic"
         onNavigate={() => {}} onOpenPalette={() => {}} onOpenWhatsNew={() => {}} inbox={{ unread: 3, open: false, onToggle: () => {} }}
-        remote={{ host: 'studio', driver: null, driving: true, locked: false, onDisconnect: () => {} }} {...over} />));
+        {...over} />));
+/** The same window, on another machine. */
+const AWAY: Partial<TitleBarProps> = { remote: { host: 'studio', driver: null, driving: true, locked: false, onDisconnect: () => {} } };
 const bar = () => host.querySelector<HTMLElement>('[data-title-bar]')!;
 const q = (s: string) => host.querySelector<HTMLElement>(s)!;
 /** Not drawn, not pressed and not read out, though still there to be measured. */
@@ -63,7 +65,22 @@ describe('one row or two', () => {
         expect(q('[data-title-break]').nextElementSibling).toBe(q('[data-title-end]'));
         // The first row still leaves the window's own buttons free.
         expect(q('[data-title-place]').style.marginRight).toBe('138px');
-        expect(q('[data-title-end]').querySelector('[data-remote-badge]')).not.toBeNull();
+    });
+
+    it('in a window on another machine the second row is the right end’s alone, from a wider window on, and a flow takes nothing from it (Tynn #1737)', () => {
+        for (const width of [1160, 1024, 480]) {
+            window_ = width; draw(AWAY);
+            expect(bar().getAttribute('data-title-second'), `${width}`).toBe('end');
+            expect(q('[data-title-break]').nextElementSibling).toBe(q('[data-title-end]'));
+            expect(q('[data-title-end]').querySelector('[data-remote-badge]')).not.toBeNull();
+        }
+        window_ = 1280; draw(AWAY);
+        expect(bar().hasAttribute('data-title-second')).toBe(false);
+        window_ = 1440; draw(AWAY);
+        expect(bar().hasAttribute('data-title-second')).toBe(false);
+        const place = q('[data-title-place]').style.minWidth;
+        words['data-flow-pills'] = 130; draw({ ...AWAY, route: 'genie://settings/2' });
+        expect(q('[data-title-place]').style.minWidth).toBe(place);
     });
 
     it('in the smallest window the names go down as well, and every icon stays with its mark', () => {
@@ -107,11 +124,22 @@ describe('one row or two', () => {
         draw(); expect(tight()).toBe('');
         ends = (t) => (t.includes('words') ? 180 : 400); draw({ route: 'genie://settings/2' });
         expect(tight()).toBe('names words');
-        expect(q('[data-remote-says]').className).toContain('[[data-tight~=words]_&]:hidden');
         ends = () => 400; draw({ route: 'genie://settings/3' });
-        expect(tight()).toBe('names words small');
+        expect(tight()).toBe('names words small figures');
         ends = () => 180; draw({ route: 'genie://settings/4' });
         expect(tight()).toBe('');
+    });
+
+    it('what would spill out at the left counts as no room too: the row is counted from its right end (Tynn #1737)', () => {
+        const flat = HTMLElement.prototype.getBoundingClientRect;
+        HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) { const r = flat.call(this); return this.parentElement?.hasAttribute('data-title-end') && !q('[data-title-end]').getAttribute('data-tight')!.includes('words') ? { ...r, left: -20, width: drawn } as DOMRect : r; };
+        let drawn = 0;
+        draw({ remote: { host: 'studio', driver: 'desk', driving: false, locked: false, onDisconnect: () => {} } });
+        // Not drawn: it takes no room, wherever it is said to be.
+        expect(q('[data-title-end]').getAttribute('data-tight')).toBe('');
+        drawn = 40; draw({ route: 'genie://settings/5', remote: { host: 'studio', driver: 'desk', driving: false, locked: false, onDisconnect: () => {} } });
+        expect(q('[data-title-end]').getAttribute('data-tight')).toBe('names words');
+        for (const at of ['[data-title-end]', '[data-remote-badge]']) expect(q(at).className.split(' ')).toContain('justify-end');
     });
 
     it('what is left of the offer is its button, which does not shrink: the account’s name beside it is cut, not taken away', () => {
@@ -136,8 +164,8 @@ describe('one row or two', () => {
     });
 
     it('the same parts stay mounted when the rows change: an open menu is not closed by a resize', () => {
-        draw(); const before = [q('[data-title-end]'), q('[data-remote-badge]'), q('[data-title-icons]')];
-        window_ = 480; draw({ route: 'genie://settings/2' });
+        draw(AWAY); const before = [q('[data-title-end]'), q('[data-remote-badge]'), q('[data-title-icons]')];
+        window_ = 480; draw({ ...AWAY, route: 'genie://settings/2' });
         expect([q('[data-title-end]'), q('[data-remote-badge]'), q('[data-title-icons]')]).toEqual(before);
         expect(before.every((el) => host.contains(el))).toBe(true);
     });
@@ -145,7 +173,11 @@ describe('one row or two', () => {
 
 describe('the names and the badge', () => {
     it('a name longer than its room is cut with all of it on hover, the visited machine’s as well; no button of the badge is', () => {
-        window_ = 480; draw();
+        window_ = 480; draw(AWAY);
+        // So narrow a window has no room for the workspace's name beside the flows: it is not drawn rather than cut to nothing (Tynn #1737).
+        expect(q('[data-title-workspace]')).toBeNull();
+        for (const b of q('[data-remote-badge]').querySelectorAll('button')) expect(b.className.split(' '), b.outerHTML.slice(0, 90)).toContain('shrink-0');
+        window_ = 720; draw(AWAY);
         for (const [at, name] of [['[data-title-workspace]', 'shop.example'], ['[data-workstation-health]', 'station']] as const) {
             expect(q(at).getAttribute('title')).toBe(name);
             expect(q(at).className.split(' ')).toContain('min-w-0');
@@ -186,11 +218,13 @@ describe('both rows move the window', () => {
     it('the bar is the drag area, no row of it opts out, and each button does', () => {
         window_ = 480; draw();
         expect(bar().className).toContain('[-webkit-app-region:drag]');
-        for (const at of ['[data-title-place]', '[data-title-end]', '[data-title-break]', '[data-title-icons]', '[data-remote-badge]']) expect(q(at).className, at).not.toContain('app-region');
+        for (const at of ['[data-title-place]', '[data-title-end]', '[data-title-break]', '[data-title-icons]']) expect(q(at).className, at).not.toContain('app-region');
         for (const b of bar().querySelectorAll('button')) {
             let el: Element | null = b; while (el && el !== bar() && !el.className.toString().includes(NO_DRAG)) el = el.parentElement;
             expect(el, b.outerHTML.slice(0, 120)).not.toBe(bar());
         }
+        draw(AWAY);
+        expect(q('[data-remote-badge]').className).not.toContain('app-region');
     });
 });
 

@@ -69,13 +69,13 @@ const PANEL = () => {
     if (!panel || panel.getBoundingClientRect().width === 0 || getComputedStyle(panel).visibility !== 'visible') return null;
     const on = (r) => { const b = r.querySelector('[role="checkbox"]'), i = r.querySelector('input[type="checkbox"]'); return b ? b.getAttribute('aria-checked') === 'true' || b.getAttribute('data-state') === 'checked' : i?.checked === true; };
     return {
-        text: panel.innerText, button: document.querySelector('[data-action="agent-mail"]')?.textContent ?? null, busy: panel.querySelector('[data-busy="true"]') !== null,
+        text: panel.innerText, button: document.querySelector('[data-action="agent-mail"]')?.textContent ?? null, busy: panel.querySelector('[data-busy="true"], [role="status"]') !== null,
         mine: [...panel.querySelectorAll('[data-agent-mail-mine]')].map((r) => ({ id: r.getAttribute('data-agent-mail-mine'), on: on(r), closed: r.getAttribute('data-closed') === 'true' })),
         theirs: [...panel.querySelectorAll('[data-agent-mail-theirs]')].map((r) => ({ at: r.getAttribute('data-agent-mail-theirs'), closed: r.getAttribute('data-closed') === 'true', text: r.innerText })),
     };
 };
 const panel = (p, ready = () => true, ms = 20_000) => until(async () => { const s = await p.evaluate(PANEL); return s && !s.busy && ready(s) ? s : null; }, ms);
-/** Pressed until it is open: a press on an open one closes it. */
+/** Pressed once, as a person does it, unless it is open: a press on an open one closes it. One press must do (Tynn #1737). */
 async function openPanel(p, ready) {
     if (!(await p.evaluate(PANEL))) await click(p, '[data-action="agent-mail"]');
     return panel(p, ready);

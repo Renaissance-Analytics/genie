@@ -3,7 +3,7 @@ import { LESS } from './title-less.js';
 import { browserPlatformHints, Button, detectPlatform, Icon, modifierKeyLabel, Popover, Tooltip, type FancyPlatform } from '@particle-academy/react-fancy';
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { FEATURE_ICONS } from '../../core/rail-view.js';
-import { ALL_FITS, TIGHTER, TITLE_GAP, titleFit, type TitleFit } from '../../core/title-fit.js';
+import { ALL_FITS, FLOWS_AWAY, FLOWS_LEAST, OUTSIDE_LEAST, TIGHTER, TITLE_GAP, titleFit, type TitleFit } from '../../core/title-fit.js';
 import { TITLE_BAR_HEIGHT } from '../../core/window.js';
 import type { GAppListing } from '../../core/gapps.js';
 import { GAppStoreFlyout, type GAppStoreActions } from './GAppStore.js';
@@ -26,8 +26,8 @@ import type { OutsideExchange } from '../../core/outside-comms.js';
  * THE TITLE BAR — 36px while all of it fits on one row, and the only chrome that is on every surface.
  *
  * Left to right: the brand mark, `Genie`, the Command Window's search icon, the four feature icons and the system
- * icons, **the current route**, the running flows, and (at the right end) the remote badge, the update, the account
- * pills and the workstation chip.
+ * icons, **the current route**, the running flows, and (at the right end) the update, the account pills, the workstation chip
+ * and, in a window on another machine, its badge.
  *
  * In a narrow window the version goes, then the address; what still does not fit goes to a second row (Tynn #1317,
  * core/title-fit.ts), never out of the window or under its own buttons. Both rows move the window.
@@ -168,8 +168,8 @@ export interface RemoteBadge {
     /** The link itself only reads (Tynn #1265). */
     readonly readonly?: boolean | undefined;
     readonly onTakeControl?: (() => void) | undefined;
-    /** Which of this computer's agents may message the visited machine (Tynn #1268). Absent = no button. */
-    readonly agentMail?: AskAgentMail | undefined;
+    /** Which of this computer's agents may message the visited machine (Tynn #1268). Absent = no button; `null`: it cannot be asked yet, and the button stands from the first moment. */
+    readonly agentMail?: AskAgentMail | null | undefined;
     /** End this window's link to the host (Tynn #640: it used to be on Settings → Remote access). Absent = no button. */
     readonly onDisconnect?: (() => void) | undefined;
     /** The host's menu (Tynn #1108): its version and Update host at any time. Given to the host's OWNER only; absent = no menu. */
@@ -187,7 +187,13 @@ const AWAY = 'pointer-events-none invisible absolute left-0 top-0';
 
 /** The right end in its own words, or with less of them (core/title-fit.ts `TIGHTER`): the first that has room. Its names are cut before. */
 function tighten(end: HTMLElement): void {
-    const over = (el: Element): boolean => el.scrollWidth > el.clientWidth + 1;
+    // What has no room spills to the left where a row is counted from its right end, and `scrollWidth` says nothing of that. What is
+    // not drawn has its place at 0 and spills nowhere.
+    const before = (el: Element): boolean => {
+        const first = [...el.children].map((child) => child.getBoundingClientRect()).find((at) => at.width > 0);
+        return first !== undefined && first.left < el.getBoundingClientRect().left + (Number.parseFloat(getComputedStyle(el).paddingLeft) || 0) - 1;
+    };
+    const over = (el: Element): boolean => el.scrollWidth > el.clientWidth + 1 || before(el);
     for (let n = 0; n <= TIGHTER.length; n += 1) {
         end.setAttribute('data-tight', TIGHTER.slice(0, n).join(' '));
         if (![end, ...end.querySelectorAll('[data-title-fits]')].some(over)) return;
@@ -195,7 +201,7 @@ function tighten(end: HTMLElement): void {
 }
 
 /** What of the bar is drawn on which row, from the widths its parts have in this window (core/title-fit.ts). */
-function useTitleFit(controls: number): [RefObject<HTMLDivElement | null>, TitleFit] {
+function useTitleFit(controls: number, away: boolean): [RefObject<HTMLDivElement | null>, TitleFit] {
     const bar = useRef<HTMLDivElement | null>(null);
     const [fit, setFit] = useState<TitleFit>(ALL_FITS);
     const read = useRef<() => void>(() => {});
@@ -217,11 +223,11 @@ function useTitleFit(controls: number): [RefObject<HTMLDivElement | null>, Title
         const next = titleFit({
             bar: Math.floor(el.getBoundingClientRect().width), controls, mark: Math.ceil(wide('data-title-mark') + beside), icons: wide('data-title-icons'),
             // With the room inside its button and the gap beside it; the version with the gap before it.
-            word: and(whole('data-title-word'), 14), version: and(whole('data-running-version'), 8), flows: wide('data-flow-pills'), address: whole('data-route'),
+            word: and(whole('data-title-word'), 14), version: and(whole('data-running-version') || whole('data-version-room'), 8), flows: wide('data-flow-pills'), address: whole('data-route'),
             // Where it stands with what is free beside it; out of the row it has the gap to gain as well.
-            room: route?.classList.contains('invisible') ? wide('data-title-spacer') - TITLE_GAP : wide('data-route') + wide('data-title-spacer'), end: (end?.childElementCount ?? 0) > 0,
+            room: route?.classList.contains('invisible') ? wide('data-title-spacer') - TITLE_GAP : wide('data-route') + wide('data-title-spacer'), end: (end?.childElementCount ?? 0) > 0, away,
         });
-        setFit((now) => (now.second === next.second && now.word === next.word && now.version === next.version && now.address === next.address && now.place === next.place ? now : next));
+        setFit((now) => (now.second === next.second && now.word === next.word && now.version === next.version && now.address === next.address && now.place === next.place && now.badge === next.badge && now.away?.name === next.away?.name && now.away?.flows === next.away?.flows ? now : next));
         // What fills the window begins under the bar (core/preview-full.ts): its drag area would take their clicks.
         document.documentElement.style.setProperty('--title-bar-height', `${el.getBoundingClientRect().height}px`);
     };
@@ -239,6 +245,37 @@ function useTitleFit(controls: number): [RefObject<HTMLDivElement | null>, Title
         return () => { observer.disconnect(); gone(); };
     }, []);
     return [bar, fit];
+}
+
+/**
+ * INCOMING FROM OUTSIDE (Tynn #1111; the owner, 2026-11-25: "a visual display in the genie header during the exchange
+ * on the right side … host related data like machine name, and incoming activity"): while an exchange goes on, who
+ * wrote from which workstation, to whom here, and how many more. A click opens the inbox. no-drag: a click is ours. It
+ * has a widest, and it alone gives way in its row: down to what is left of it without the sender's name, which is cut first.
+ * It gives way so much sooner that not even a part of a pixel is left for the others: that alone made an ellipsis of the end of a name.
+ * So the workstation's name stays as it is, however long the names are (Tynn #1643).
+ *
+ * In a window on another machine it comes into the room of the workspace's name, which has one width, and is its icon alone where that is
+ * too little for names (Tynn #1737): so nothing moves when it comes or goes.
+ */
+function OutsideChip({ outside, room }: { outside: NonNullable<TitleBarProps['outside']>; /** What it has in a window on another machine. */ room?: number | undefined }) {
+    const list = outside.exchanges, newest = list[list.length - 1]!, more = list.length - 1;
+    const bare = room !== undefined && room < OUTSIDE_LEAST;
+    return (
+        <Button variant="ghost" size="xs" labelClassName="contents" type="button" data-title-outside={list.length}
+            onClick={() => outside.onOpen?.()} title={list.map((e) => `${e.from} → ${e.to}`).join('\n')} aria-label={`Messages from other workstations: ${list.length}`}
+            className={`[-webkit-app-region:no-drag] items-center gap-1.5 overflow-hidden rounded-md bg-[var(--accent)]/15 py-0.5 text-[11px] text-[var(--accent)] hover:bg-[var(--accent)]/25 ${room === undefined ? 'max-w-[340px] shrink-[9999999] px-2' : bare ? 'w-7 shrink-0 justify-center px-0' : 'max-w-full px-2'}`}
+            // Its least width is all but the sender's name: that column alone has none.
+            style={bare ? { display: 'flex' } : { display: 'grid', minWidth: room === undefined ? 'min-content' : 0, gridTemplateColumns: 'max-content minmax(0, max-content) max-content max-content', gridAutoColumns: 'max-content', gridAutoFlow: 'column' }}>
+            <Icon name="radio-tower" size="xs" className="shrink-0 animate-pulse" />
+            {bare ? null : <>
+                <span data-title-outside-from="" className={`col-start-2 min-w-0 truncate font-mono ${LESS.words}`}>{newest.from}</span>
+                <Icon name="arrow-right" size="xs" className="col-start-3 shrink-0" />
+                <span data-title-outside-to="" className={`col-start-4 shrink-0 truncate font-medium ${room === undefined ? 'max-w-[110px]' : 'max-w-[72px]'}`}>{newest.to}</span>
+                {more > 0 ? <span data-title-outside-more={more} className="col-start-5 shrink-0 rounded-full bg-[var(--accent)]/20 px-1.5">{`+${more}`}</span> : null}
+            </>}
+        </Button>
+    );
 }
 
 /** Here the second row begins. */
@@ -287,12 +324,40 @@ export function TitleBar(props: TitleBarProps) {
         if (platform === undefined) setResolved(detectPlatform(browserPlatformHints()));
     }, [platform]);
 
-    const [bar, fit] = useTitleFit(controlsInset);
+    const [bar, fit] = useTitleFit(controlsInset, Boolean(remote));
+    const far = remote ? fit.away ?? { name: 2 * OUTSIDE_LEAST, flows: FLOWS_AWAY } : null;
+    const outside = props.outside && props.outside.exchanges.length > 0 && !scopedHome ? props.outside : null;
+    /** A window on another machine with no room for it in the bar says it at the AgentInbox, which is where it leads. */
+    const atInbox = outside !== null && far !== null && far.name === 0 ? `Messages from other workstations: ${outside.exchanges.length}` : null;
+    /** What this window may do there where there is no control to take (`null`: there is), and who has it. */
+    const fixed = !remote ? null : remote.readonly ? 'read only' : remote.viewOnly ? 'view only' : remote.locked ? 'changes blocked' : remote.driving ? 'you are driving' : null;
+    const says = !remote ? '' : remote.lostTo && remote.lostTo === remote.driver ? `${remote.lostTo} took control` : remote.driver ? `${remote.driver} is driving` : 'nobody is driving';
+    /** The button says it too: its words stand in the bar only where there is room. */
+    const takes = remote?.driver ? `Take control from ${remote.driver}` : 'Take control: nobody is driving';
+    // The running version until there is an update to act on; then the button at the right says what comes next. Its room stays, so nothing beside it moves.
+    // That of another machine is known a moment later than its bar is drawn: one width, in px.
+    const noVersion = !version || Boolean(update);
+    const versionShown = !version && (!remote || scopedHome) ? null : <span {...(noVersion ? { 'data-version-room': '', 'aria-hidden': true } : { 'data-running-version': version })} className={`whitespace-nowrap font-mono text-[10px] text-[var(--fg-4)] ${remote ? 'inline-block w-[84px]' : ''} ${fit.version ? (noVersion ? 'invisible' : '') : AWAY}`}>{version ? `${update ? '' : 'v'}${version}` : ''}</span>;
+    /** The room of an icon that this window does not have, or does not know yet (Tynn #1737): those beside it stand where they will stand. */
+    const noIcon = scopedHome ? null : <span aria-hidden="true" data-icon-room="" className="size-6 shrink-0" />;
     const modifier = modifierKeyLabel(platform ?? resolved);
     // The key that ACTUALLY opens it (Tynn #759): Genie's default reads as before; a remapped one by its own name.
     const hint = paletteKey === undefined || paletteKey === DEFAULT_HOTKEYS.commandWindow
         ? (modifier === 'Ctrl' ? 'Ctrl K' : `${modifier}K`)
         : hotkeyLabel(paletteKey, (platform ?? resolved) === 'apple' ? 'darwin' : 'generic');
+
+    const named = workspace ? (
+        <span data-title-workspace={workspace.name} title={workspace.name} className="flex min-w-0 items-center gap-1.5 text-[12px] font-medium text-[var(--fg-2)]">
+            <WorkspaceSwatch color={workspace.color} />
+            <span className="truncate">{workspace.name}</span>
+        </span>
+    ) : null;
+    /* It takes the room that is left, up to its own length, so it never makes a second row. */
+    const where = (
+        <span data-route className={`min-w-0 truncate font-mono text-[11px] text-[var(--fg-4)] ${fit.address ? 'w-0 max-w-max grow-[9999]' : AWAY}`}>
+            {route}
+        </span>
+    );
 
     return (
         <div
@@ -302,13 +367,13 @@ export function TitleBar(props: TitleBarProps) {
             // The bar is the window's drag region (the OS title bar is hidden); every control inside
             // opts out below. The right padding is the width of the native window buttons the overlay
             // draws there on Windows/Linux — zero where there is no overlay.
-            className={`relative flex min-h-9 shrink-0 items-center gap-x-3 border-b border-[var(--border-1)] bg-[var(--bg-1)] px-2.5 [-webkit-app-region:drag] ${fit.second ? 'flex-wrap' : ''}`}
+            className={`relative flex min-h-9 shrink-0 items-center border-b border-[var(--border-1)] bg-[var(--bg-1)] px-2.5 [-webkit-app-region:drag] ${far && far.name === 0 && far.flows < FLOWS_LEAST ? 'gap-x-1' : 'gap-x-3'} ${fit.second ? 'flex-wrap' : ''}`}
             // The measured space the native buttons take, plus the bar's own padding: nothing sits under them. They are as tall
             // as the first row; a second one has the whole width.
             data-controls-inset={controlsInset}
             style={{ paddingRight: fit.second ? '10px' : `calc(${controlsInset}px + 10px)` }}
         >
-            {onOpenWhatsNew ? (
+            {onOpenWhatsNew || remote && !scopedHome ? (
                 <>
                     {/* The mark is a button, not an ornament: clicking it lands on the Dashboard. */}
                     <Button variant="ghost" size="xs" labelClassName="contents"
@@ -325,7 +390,13 @@ export function TitleBar(props: TitleBarProps) {
                       * What's new opens. It looks clickable — a pointer, and a hover that lights it — and it is out of the drag
                       * region, or the OS takes the click as the start of a window drag.
                       */}
-                    <Tooltip content="What’s new" placement="bottom">
+                    {!onOpenWhatsNew ? (
+                        // Looking only: the same words at the same place, and no button (Tynn #1737).
+                        <span className={`-ml-1.5 flex shrink-0 items-baseline gap-2 px-1 py-0.5 ${fit.word ? '' : AWAY}`}>
+                            <span data-title-word="" className={`text-[13px] font-semibold ${fit.word ? '' : AWAY}`}>Genie</span>
+                            {versionShown}
+                        </span>
+                    ) : <Tooltip content="What’s new" placement="bottom">
                         <HostButton action="whats-new.open" variant="ghost" size="xs" labelClassName="contents"
                             type="button"
                             data-action="whats-new"
@@ -334,10 +405,9 @@ export function TitleBar(props: TitleBarProps) {
                             className={`[-webkit-app-region:no-drag] -ml-1.5 flex shrink-0 cursor-pointer items-baseline gap-2 rounded-md px-1 py-0.5 hover:bg-[var(--bg-2)] hover:text-[var(--fg-1)] hover:underline hover:decoration-[var(--fg-4)] hover:underline-offset-4 ${fit.word ? '' : AWAY}`}
                         >
                             <span data-title-word="" className={`text-[13px] font-semibold ${fit.word ? '' : AWAY}`}>Genie</span>
-                            {/* The running version until there is an update to act on — then the chip says what comes next. */}
-                            {version && !update ? <span data-running-version={version} className={`whitespace-nowrap font-mono text-[10px] text-[var(--fg-4)] ${fit.version ? '' : AWAY}`}>v{version}</span> : null}
+                            {versionShown}
                         </HostButton>
-                    </Tooltip>
+                    </Tooltip>}
                 </>
             ) : (
                 /* The mark is a button, not an ornament: clicking it lands on the Dashboard (or this workspace's page). */
@@ -350,7 +420,7 @@ export function TitleBar(props: TitleBarProps) {
                 >
                     <span data-title-mark="" className="flex shrink-0"><GenieLogo /></span>
                     <span data-title-word="" className={`text-[13px] font-semibold ${fit.word ? '' : AWAY}`}>Genie</span>
-                    {version && !update ? <span data-running-version={version} className={`whitespace-nowrap font-mono text-[10px] text-[var(--fg-4)] ${fit.version ? '' : AWAY}`}>v{version}</span> : null}
+                    {versionShown}
                 </Button>
             )}
 
@@ -417,19 +487,20 @@ export function TitleBar(props: TitleBarProps) {
                             <span data-dnd-icon={dnd.view.icon} className="contents"><Icon name={dnd.view.icon} size="sm" /></span>
                         </Button>
                     </Tooltip>
-                ) : null}
+                ) : noIcon}
                 {inbox ? (
-                    <Tooltip content={inbox.unread ? `AgentInbox · ${inbox.unread} unread` : 'AgentInbox'} placement="bottom" className={tipBeside(inbox.open)}>
+                    <Tooltip content={[inbox.unread ? `AgentInbox · ${inbox.unread} unread` : 'AgentInbox', ...(atInbox ? [atInbox] : [])].join(' · ')} placement="bottom" className={tipBeside(inbox.open)}>
                         <Button variant="ghost" size="xs" labelClassName="contents"
                             type="button"
                             data-system-icon="AgentInbox"
                             data-inbox-icon={inbox.open ? 'open' : 'closed'}
-                            aria-label={inbox.unread ? `AgentInbox, ${inbox.unread} unread` : 'AgentInbox'}
+                            aria-label={[inbox.unread ? `AgentInbox, ${inbox.unread} unread` : 'AgentInbox', ...(atInbox ? [atInbox] : [])].join('. ')}
+                            {...(atInbox ? { 'data-title-outside': outside!.exchanges.length } : {})}
                             aria-pressed={inbox.open}
                             onClick={inbox.onToggle}
-                            className={`[-webkit-app-region:no-drag] relative flex size-6 items-center justify-center rounded-md hover:bg-[var(--bg-2)] hover:text-[var(--fg-1)] ${inbox.open ? 'bg-[var(--bg-2)] text-[var(--fg-1)]' : 'text-[var(--fg-3)]'}`}
+                            className={`[-webkit-app-region:no-drag] relative flex size-6 items-center justify-center rounded-md hover:bg-[var(--bg-2)] hover:text-[var(--fg-1)] ${inbox.open ? 'bg-[var(--bg-2)] text-[var(--fg-1)]' : atInbox ? 'bg-[var(--accent)]/15 text-[var(--accent)]' : 'text-[var(--fg-3)]'}`}
                         >
-                            <Icon name="mail" size="sm" />
+                            {atInbox ? <Icon name="radio-tower" size="sm" className="animate-pulse" /> : <Icon name="mail" size="sm" />}
                             {inbox.unread ? (
                                 <span data-inbox-badge={inbox.unread} className="absolute -right-1 -top-1 min-w-[14px] rounded-full bg-[var(--warning)] px-1 text-center font-mono text-[9px] leading-[14px] text-black">
                                     {inbox.unread > 99 ? '99+' : inbox.unread}
@@ -437,7 +508,7 @@ export function TitleBar(props: TitleBarProps) {
                             ) : null}
                         </Button>
                     </Tooltip>
-                ) : null}
+                ) : atInbox ? <span data-title-outside={outside!.exchanges.length} role="img" aria-label={atInbox} title={atInbox} className="flex size-6 shrink-0 items-center justify-center rounded-md bg-[var(--accent)]/15 text-[var(--accent)]"><Icon name="radio-tower" size="sm" className="animate-pulse" /></span> : noIcon}
                 {share ? (
                     <Tooltip content="Share this workstation" placement="bottom">
                         <Button variant="ghost" size="xs" labelClassName="contents"
@@ -489,22 +560,14 @@ export function TitleBar(props: TitleBarProps) {
             {fit.second === 'place' ? <TitleBreak /> : null}
             {/* Where you are: the workspace, the address, the running flows; and the room that is left. */}
             <div data-title-place="" className={`flex max-w-full shrink grow basis-0 items-center gap-x-3 ${fit.second === 'place' ? 'min-h-[30px]' : 'min-h-[35px]'}`} style={{ minWidth: `${fit.place}px`, ...(fit.second === 'end' ? { marginRight: `${controlsInset}px` } : {}) }}>
-            {workspace ? (
-                <span data-title-workspace={workspace.name} title={workspace.name} className="flex min-w-0 items-center gap-1.5 text-[12px] font-medium text-[var(--fg-2)]">
-                    <WorkspaceSwatch color={workspace.color} />
-                    <span className="truncate">{workspace.name}</span>
-                </span>
-            ) : null}
-            {/* It takes the room that is left, up to its own length, so it never makes a second row. */}
-            <span data-route className={`min-w-0 truncate font-mono text-[11px] text-[var(--fg-4)] ${fit.address ? 'w-0 max-w-max grow-[9999]' : AWAY}`}>
-                {route}
-            </span>
+            {/* On another machine the name, the address and what comes from outside share one room, by the window's width alone (Tynn #1737): the flows beside it stand still. */}
+            {far ? (far.name === 0 ? null : <span data-title-name-room="" className="flex shrink-0 items-center gap-x-3" style={{ width: `${far.name}px` }}>{outside ? <OutsideChip outside={outside} room={far.name} /> : <>{named}{workspace && far.name < OUTSIDE_LEAST ? null : where}</>}</span>) : <>{named}{where}</>}
 
             {/*
              * THE RUNNING FLOWS sit RIGHT of the address (the owner, beta.65: "on the wrong side. these should be on the
              * right side of the view address"). Here a flow starting or ending moves nothing left of the address.
              */}
-            {flows ? <FlowPills {...flows} /> : null}
+            {flows ? <FlowPills {...flows} away={far?.flows} /> : null}
 
             {/*
              * The spacer keeps the chips below at the right end whatever the address and the pills measure (it took the
@@ -515,54 +578,8 @@ export function TitleBar(props: TitleBarProps) {
             {workspace?.color ? <span aria-hidden="true" data-title-edge="" style={wsStyle(workspace.color)} className="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 bg-[var(--ws)]" /> : null}
             {fit.second === 'end' ? <TitleBreak /> : null}
             {/* The right end: the machine and what goes on there. It never breaks (Tynn #1643): its names are cut, then it has fewer words. */}
-            <div data-title-end="" className={`ml-auto flex min-w-0 items-center gap-x-3 ${fit.second ? 'min-h-[30px]' : ''}`} style={{ maxWidth: fit.second === 'place' ? `calc(100% - ${fit.place + TITLE_GAP + 1}px)` : '100%' }}>
+            <div data-title-end="" className={`ml-auto flex min-w-0 items-center justify-end gap-x-3 ${fit.second ? 'min-h-[30px]' : ''}`} style={{ maxWidth: fit.second === 'place' ? `calc(100% - ${fit.place + TITLE_GAP + 1}px)` : '100%' }}>
 
-            {/*
-             * The workstation chip. Health is a DOT, not a word — the word would be read as a
-             * status message and this is a persistent reading. A remote workstation shows its
-             * own chip here, which is how "am I driving another machine" stays answerable.
-             */}
-            {remote ? (
-                <div
-                    data-remote-badge
-                    data-title-fits=""
-                    className="flex min-w-0 items-center gap-x-2 rounded-md bg-[var(--warning)]/15 px-2 py-0.5 font-mono text-[11px] text-[var(--warning)]"
-                >
-                    <span title={remoteBadge(remote.host)} className="min-w-12 truncate font-semibold">{remoteBadge(remote.host)}</span>
-                    {remote.update ? (
-                        <Popover placement="bottom-end" open={hostMenuOpen} onOpenChange={setHostMenuOpen}>
-                            <Popover.Trigger>
-                                <Button variant="ghost" size="xs" labelClassName="contents" type="button" data-action="host-menu" data-host-behind={remote.update.behind ? 'true' : 'false'}
-                                    aria-label={`${remote.host}: version and update`}
-                                    // no-drag on the button itself (Tynn #686): in the bar's drag region a click is the OS's.
-                                    title={remote.update.behind ? `${remote.host}: an update is available` : `${remote.host}: version and update`}
-                                    className="[-webkit-app-region:no-drag] flex shrink-0 items-center gap-1 whitespace-nowrap rounded border border-[var(--warning)]/40 px-1.5 py-0 font-sans text-[11px] font-medium text-[var(--warning)] hover:bg-[var(--warning)]/20">
-                                    {remote.update.behind ? <><Icon name="download" size="xs" /><span className={LESS.names}>Update available</span></> : <Icon name="chevron-down" size="xs" />}
-                                </Button>
-                            </Popover.Trigger>
-                            <Popover.Content className="[-webkit-app-region:no-drag]">
-                                <HostUpdateMenu host={remote.host} update={remote.update} />
-                            </Popover.Content>
-                        </Popover>
-                    ) : null}
-                    <span data-remote-says="" className={`shrink-0 whitespace-nowrap text-[var(--fg-3)] ${LESS.words}`}>{remote.readonly ? 'read only' : remote.viewOnly ? 'view only' : remote.locked ? 'changes blocked' : remote.driving ? 'you are driving' : remote.lostTo && remote.lostTo === remote.driver ? `${remote.lostTo} took control` : remote.driver ? `${remote.driver} is driving` : 'nobody is driving'}</span>
-                    {remote.onTakeControl && !remote.driving && !remote.locked && !remote.viewOnly ? (
-                        <Button size="xs" type="button" data-action="take-control" title={remote.driver ? `Take control from ${remote.driver}` : 'Take control'} labelClassName="whitespace-pre" onClick={remote.onTakeControl}
-                            // no-drag: in the bar's drag region a click is the OS's.
-                            className="[-webkit-app-region:no-drag] shrink-0 whitespace-nowrap rounded border border-[var(--warning)]/40 px-1.5 py-0 font-sans text-[11px] font-medium text-[var(--warning)] hover:bg-[var(--warning)]/20">
-                            Take control{remote.driver ? <span className={LESS.names}>{` from ${remote.driver}`}</span> : null}
-                        </Button>
-                    ) : null}
-                    {remote.agentMail ? <AgentMailButton host={remote.host} ask={remote.agentMail}
-                        className="[-webkit-app-region:no-drag] shrink-0 whitespace-nowrap rounded border border-[var(--warning)]/40 px-1.5 py-0 font-sans text-[11px] font-medium text-[var(--warning)] hover:bg-[var(--warning)]/20" /> : null}
-                    {remote.onDisconnect ? (
-                        <Button size="xs" type="button" data-action="disconnect-host" aria-label={`Disconnect from ${remote.host}`} title={`Disconnect from ${remote.host}`} onClick={remote.onDisconnect}
-                            className="[-webkit-app-region:no-drag] shrink-0 whitespace-nowrap rounded border border-[var(--warning)]/40 px-1.5 py-0 font-sans text-[11px] font-medium text-[var(--warning)] hover:bg-[var(--warning)]/20">
-                            <span className={LESS.small}>Disconnect</span><Icon name="log-out" size="xs" className="hidden [[data-tight~=small]_&]:block" />
-                        </Button>
-                    ) : null}
-                </div>
-            ) : null}
             {/*
               * THE UPDATE (the owner: "in the header, not buried in the deck page"). The button opens the update window — what is
               * in the update, every version since yours, and the step that takes it (Genie 1's header control; the owner,
@@ -595,45 +612,75 @@ export function TitleBar(props: TitleBarProps) {
                     <RateLimitPills {...accountPills} />
                 </div>
             ) : null}
-            {/*
-              * INCOMING FROM OUTSIDE (Tynn #1111; the owner, 2026-11-25: "a visual display in the genie header during the exchange
-              * on the right side … host related data like machine name, and incoming activity"): while an exchange goes on, who
-              * wrote from which workstation, to whom here, and how many more. A click opens the inbox. no-drag: a click is ours. It
-              * has a widest, and it alone gives way in its row: down to what is left of it without the sender's name, which is cut first.
-              * It gives way so much sooner that not even a part of a pixel is left for the others: that alone made an ellipsis of the end of a name.
-              * So the workstation's name stays as it is, however long the names are (Tynn #1643).
-              */}
-            {props.outside && props.outside.exchanges.length > 0 && !scopedHome ? (() => {
-                const list = props.outside.exchanges;
-                const newest = list[list.length - 1]!;
-                const more = list.length - 1;
-                const title = list.map((e) => `${e.from} → ${e.to}`).join('\n');
-                return (
-                    <Button variant="ghost" size="xs" labelClassName="contents" type="button" data-title-outside={list.length}
-                        onClick={() => props.outside?.onOpen?.()} title={title} aria-label={`Messages from other workstations: ${list.length}`}
-                        className="[-webkit-app-region:no-drag] max-w-[340px] shrink-[9999999] items-center gap-1.5 overflow-hidden rounded-md bg-[var(--accent)]/15 px-2 py-0.5 text-[11px] text-[var(--accent)] hover:bg-[var(--accent)]/25"
-                        // Its least width is all but the sender's name: that column alone has none.
-                        style={{ display: 'grid', minWidth: 'min-content', gridTemplateColumns: 'max-content minmax(0, max-content) max-content max-content', gridAutoColumns: 'max-content', gridAutoFlow: 'column' }}>
-                        <Icon name="radio-tower" size="xs" className="shrink-0 animate-pulse" />
-                        <span data-title-outside-from="" className={`col-start-2 min-w-0 truncate font-mono ${LESS.words}`}>{newest.from}</span>
-                        <Icon name="arrow-right" size="xs" className="col-start-3 shrink-0" />
-                        <span data-title-outside-to="" className="col-start-4 max-w-[110px] shrink-0 truncate font-medium">{newest.to}</span>
-                        {more > 0 ? <span data-title-outside-more={more} className="col-start-5 shrink-0 rounded-full bg-[var(--accent)]/20 px-1.5">{`+${more}`}</span> : null}
-                    </Button>
-                );
-            })() : null}
+            {outside && !far ? <OutsideChip outside={outside} /> : null}
+            {/* Health is a DOT, not a word: the word would be read as a status message, and this is a persistent reading. */}
             {workstation && !scopedHome ? (
                 <div
                     data-workstation-health={workstation.healthy ? 'healthy' : 'unhealthy'}
                     title={workstation.name}
                     data-title-fits=""
-                    className="flex min-w-0 shrink-[3] items-center gap-1.5 font-mono text-[11px] text-[var(--fg-3)]"
+                    // Beside another machine's name its dot is the first to go: the buttons there need the room.
+                    className={`flex min-w-0 shrink-[3] items-center gap-1.5 font-mono text-[11px] text-[var(--fg-3)] ${remote ? `order-first ${LESS.small}` : ''}`}
                 >
                     <span
                         aria-hidden="true"
                         className={`size-1.5 shrink-0 rounded-full ${workstation.healthy ? 'bg-[var(--success)]' : 'bg-[var(--danger)]'}`}
                     />
                     <span className={`min-w-8 truncate ${LESS.small}`}>{workstation.name}</span>
+                </div>
+            ) : null}
+            {/*
+             * THE REMOTE BADGE STANDS LAST AND HAS ONE WIDTH, by the window's width alone (Tynn #1737). Its buttons are counted from the bar's
+             * end, and Disconnect is the outermost. So no name, count, notice or change of control moves a button of it, or one left of it.
+             */}
+            {remote ? (
+                <div
+                    data-remote-badge
+                    style={{ width: `${fit.badge.width}px` }}
+                    className={`flex shrink-0 items-center justify-end rounded-md bg-[var(--warning)]/15 py-0.5 font-mono text-[11px] text-[var(--warning)] ${fit.badge.small ? 'gap-x-1 px-1.5' : 'gap-x-2 px-2'}`}
+                >
+                    {/* A Fancy button grows and shrinks over 200 ms: here only its colour may take time, or its neighbours move (Tynn #1737). */}
+                    {/* What may be long or go stands left of the buttons, and has the room that they leave. */}
+                    <span className="flex min-w-0 flex-1 items-center gap-x-2">
+                        <span title={remoteBadge(remote.host)} className="min-w-0 truncate font-semibold">{remoteBadge(remote.host)}</span>
+                        {fixed === null ? <span data-remote-says="" title={says} className={`max-w-[70%] shrink-0 truncate font-sans text-[var(--fg-3)] ${fit.badge.control ? '' : 'hidden'}`}>{says}</span> : null}
+                    </span>
+                    {remote.update ? (
+                        <Popover placement="bottom-end" open={hostMenuOpen} onOpenChange={setHostMenuOpen}>
+                            <Popover.Trigger>
+                                <Button variant="ghost" size="xs" labelClassName="contents" type="button" data-action="host-menu" data-host-behind={remote.update.behind ? 'true' : 'false'}
+                                    aria-label={`${remote.host}: version and update`}
+                                    // no-drag on the button itself (Tynn #686): in the bar's drag region a click is the OS's.
+                                    title={remote.update.behind ? `${remote.host}: an update is available` : `${remote.host}: version and update`}
+                                    className="[-webkit-app-region:no-drag] flex shrink-0 items-center gap-1 whitespace-nowrap rounded border border-[var(--warning)]/40 px-1.5 py-0 font-sans text-[11px] font-medium text-[var(--warning)] transition-colors hover:bg-[var(--warning)]/20">
+                                    {remote.update.behind ? <><Icon name="download" size="xs" /><span className={fit.badge.update ? '' : 'hidden'}>Update available</span></> : <Icon name="chevron-down" size="xs" />}
+                                </Button>
+                            </Popover.Trigger>
+                            <Popover.Content className="[-webkit-app-region:no-drag]">
+                                <HostUpdateMenu host={remote.host} update={remote.update} />
+                            </Popover.Content>
+                        </Popover>
+                    ) : null}
+                    {remote.agentMail !== undefined ? <AgentMailButton host={remote.host} ask={remote.agentMail}
+                        // Room for its count from the start, so that the count pushes nothing aside.
+                        className={`[-webkit-app-region:no-drag] justify-center shrink-0 whitespace-nowrap rounded border border-[var(--warning)]/40 px-1.5 py-0 font-sans text-[11px] font-medium text-[var(--warning)] transition-colors hover:bg-[var(--warning)]/20 ${fit.badge.small ? 'min-w-[60px]' : 'min-w-[68px]'}`} /> : null}
+                    {/* One place, in px (a letter's width changes when its font arrives), for the button and for what stands there without it. */}
+                    <span data-remote-control="" className="flex w-[88px] shrink-0 items-center justify-center whitespace-nowrap font-sans">
+                        {fixed !== null ? <span data-remote-says="" className="text-[var(--fg-3)]">{fixed}</span> : remote.onTakeControl ? (
+                            <Button size="xs" type="button" data-action="take-control" title={takes} aria-label={takes} onClick={remote.onTakeControl}
+                                // no-drag: in the bar's drag region a click is the OS's.
+                                className="[-webkit-app-region:no-drag] w-full shrink-0 justify-center whitespace-nowrap rounded border border-[var(--warning)]/40 px-1.5 py-0 font-sans text-[11px] font-medium text-[var(--warning)] transition-colors hover:bg-[var(--warning)]/20">
+                                Take control
+                            </Button>
+                        ) : null}
+                    </span>
+                    {remote.onDisconnect ? (
+                        <Button size="xs" type="button" data-action="disconnect-host" aria-label={`Disconnect from ${remote.host}`} title={`Disconnect from ${remote.host}`} onClick={remote.onDisconnect}
+                            className="[-webkit-app-region:no-drag] shrink-0 whitespace-nowrap rounded border border-[var(--warning)]/40 px-1.5 py-0 font-sans text-[11px] font-medium text-[var(--warning)] transition-colors hover:bg-[var(--warning)]/20">
+                            {/* By the window's width alone, never by what else the bar holds: then it would change its place with that. */}
+                            {fit.badge.small ? <Icon name="log-out" size="xs" /> : 'Disconnect'}
+                        </Button>
+                    ) : null}
                 </div>
             ) : null}
             </div>

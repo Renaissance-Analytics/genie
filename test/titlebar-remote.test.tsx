@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { TitleBar } from '../src/renderer/components/TitleBar.js';
+import { markupText } from './helpers/markup-text.js';
 import { RemoteRefusalBar } from '../src/renderer/components/RemoteRefusalBar.js';
 
 /**
@@ -45,6 +46,8 @@ describe('Take control', () => {
         expect(nobody).toMatch(/>Take control</);
         const other = withTake({ host: 'aion', driver: 'desk', driving: false, locked: false });
         expect(other).toMatch(/Take control from desk/);
+        // In words to read, not in a tooltip alone.
+        expect(markupText(other, ' ')).toMatch(/desk is driving/);
     });
 
     it('says who took control from this window', () => {
