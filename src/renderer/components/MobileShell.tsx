@@ -325,7 +325,7 @@ export function MobilePinned({ workspaces, onBack, reconnecting = false }: { wor
     return (
         <div data-mobile="pinned" className={SCREEN}>
             <header className={`flex shrink-0 items-center gap-2 border-b border-[var(--border-1)] bg-[var(--bg-0)] px-4 pb-3 ${SAFE_TOP}`}>
-                <Button size="xs" type="button" data-action="back" onClick={onBack} className={`${TOUCH} text-sm text-[var(--fg-3)]`}>← back</Button>
+                <Button size="xs" type="button" data-action="back" onClick={onBack} className={`${TOUCH} shrink-0 whitespace-nowrap text-sm text-[var(--fg-3)]`}>← back</Button>
                 <h1 className="text-sm font-semibold">Pinned</h1>
             </header>
             {reconnecting ? <Reconnecting /> : null}
@@ -617,7 +617,7 @@ export function MobileAgent({ detail, kept = null, coming: comingSaid = null, se
         return (
             <div data-mobile-agent-view="loading" className={SCREEN} aria-busy>
                 <div data-mobile-scroll className={`${SCROLL} flex flex-col px-4 pb-4 ${SAFE_TOP}`}>
-                    <Button size="xs" type="button" data-action="back" onClick={onBack} className={`${TOUCH} self-start text-xs text-[var(--fg-3)]`}>← back</Button>
+                    <Button size="xs" type="button" data-action="back" onClick={onBack} className={`${TOUCH} shrink-0 whitespace-nowrap self-start text-xs text-[var(--fg-3)]`}>← back</Button>
                     <div className="mt-4 h-6 w-40 animate-pulse rounded-md bg-[var(--bg-2)]" />
                 </div>
             </div>
@@ -696,7 +696,7 @@ export function MobileAgent({ detail, kept = null, coming: comingSaid = null, se
             }}
         >
             <header className={`flex shrink-0 items-center gap-3 border-b border-[var(--border-1)] px-4 pb-2 ${SAFE_TOP}`}>
-                <Button size="xs" type="button" data-action="back" onClick={onBack} className={`${TOUCH} pr-2 text-sm text-[var(--fg-3)]`}>← back</Button>
+                <Button size="xs" type="button" data-action="back" onClick={onBack} className={`${TOUCH} shrink-0 whitespace-nowrap pr-2 text-sm text-[var(--fg-3)]`}>← back</Button>
                 <span className="truncate text-sm font-semibold">{detail.agent.name}</span>
                 <ProviderLogo provider={detail.agent.provider} />
                 <TynnSyncMark sync={detail.tynnSync} />
@@ -860,7 +860,7 @@ export function MobileCompliance({ workspaceName, onBack, reconnecting = false, 
     return (
         <div data-mobile-compliance="" className={SCREEN}>
             <header className={`flex shrink-0 flex-wrap items-center gap-x-2 border-b border-[var(--border-1)] bg-[var(--bg-0)] px-4 pb-3 ${SAFE_TOP}`}>
-                <Button size="xs" type="button" data-action="back" onClick={onBack} className="py-1 pr-2 text-sm text-[var(--fg-3)]">← back</Button>
+                <Button size="xs" type="button" data-action="back" onClick={onBack} className="shrink-0 whitespace-nowrap py-1 pr-2 text-sm text-[var(--fg-3)]">← back</Button>
                 <h1 className="text-sm font-semibold">Compliance</h1>
                 <span className="min-w-0 truncate text-sm text-[var(--fg-3)]">{workspaceName}</span>
                 <p className="w-full pt-1 text-xs text-[var(--fg-3)]">What applies, what's open. Genie never certifies anything.</p>
@@ -899,7 +899,7 @@ export function MobileFiles({ workspaceName, path, entries, onOpen, onUp, onBack
     return (
         <div data-mobile-files={path} className={SCREEN}>
             <header className={`flex shrink-0 items-center gap-2 border-b border-[var(--border-1)] bg-[var(--bg-0)] px-4 pb-3 ${SAFE_TOP}`}>
-                <Button size="xs" type="button" data-action="back" onClick={onBack} className="py-1 pr-2 text-sm text-[var(--fg-3)]">← back</Button>
+                <Button size="xs" type="button" data-action="back" onClick={onBack} className="shrink-0 whitespace-nowrap py-1 pr-2 text-sm text-[var(--fg-3)]">← back</Button>
                 <span className="truncate text-sm font-semibold">{workspaceName}</span>
                 <span className="truncate font-mono text-xs text-[var(--fg-3)]">/{path}</span>
             </header>
@@ -962,7 +962,7 @@ export function MobileFileView({ path, preview, onBack }: { path: string; previe
     return (
         <div data-mobile-file-view={path} className={SCREEN}>
             <header className={`flex shrink-0 items-center gap-2 border-b border-[var(--border-1)] bg-[var(--bg-0)] px-4 pb-3 ${SAFE_TOP}`}>
-                <Button size="xs" type="button" data-action="back" onClick={onBack} className="py-1 pr-2 text-sm text-[var(--fg-3)]">← back</Button>
+                <Button size="xs" type="button" data-action="back" onClick={onBack} className="shrink-0 whitespace-nowrap py-1 pr-2 text-sm text-[var(--fg-3)]">← back</Button>
                 <span className="truncate text-sm font-semibold">{name}</span>
             </header>
             <main data-mobile-scroll className={`${SCROLL} overflow-x-auto ${SAFE_BOTTOM}`}>

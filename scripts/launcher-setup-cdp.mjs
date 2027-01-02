@@ -88,6 +88,10 @@ if (mode === 'fail') {
         actionsShown: !document.getElementById('fail-actions').hidden, detail: document.getElementById('details').textContent })`);
     console.log(`the failure screen: ${JSON.stringify(seen)}`);
     if (!seen.step) fail('no step is marked failed');
+    // The check is what failed: no green "Checked that everything is from Genie" above it (Tynn #1777), and what comes after waits.
+    const rows = await js(`[...document.querySelectorAll('#steps li')].map((l) => ({ mark: l.className, says: l.textContent }))`);
+    console.log(`the steps: ${JSON.stringify(rows)}`);
+    if (rows[0]?.mark !== 'failed' || rows.some((r) => r.mark === 'done' || r.mark === 'now' || /^Checked that|…/.test(r.says))) fail(`the steps do not say that the check failed: ${JSON.stringify(rows)}`);
     // The damaged-package failure (src/ui.rs failure_view): its title, and plain words that say what to do.
     if (!/damaged/.test(seen.title) || !/Download the installer again/.test(seen.words)) fail(`not the damaged-package failure: ${seen.title} / ${seen.words}`);
     // A damaged installer: trying it again cannot help, so Get the installer and Close (never Try again).

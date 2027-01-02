@@ -179,6 +179,7 @@ describe('the person’s answer', () => {
         expect(await r.store().verify()).toEqual({ ok: true });
         expect(r.items()).toEqual([]);
         await expect.poll(() => r.sent.map((m) => [m.to, m.body.event])).toEqual([['agent-a', 'council_changed'], ['agent-d', 'council_joined'], ['agent-c', 'council_left']]);
+        expect(r.sent.map((m) => m.decides ?? false), 'only who asked may be started by it (Tynn #1868)').toEqual([true, false, false]);
         expect(r.sent[0]!.body).toMatchObject({ owner_says: 'Good.', added: ['name-d'], removed: ['name-c'], changed: ['name-b'] });
         // The new one can vote: its key is there.
         const ref = await r.propose();

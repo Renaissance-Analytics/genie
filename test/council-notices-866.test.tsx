@@ -628,6 +628,10 @@ describe('what the person decides', () => {
         expect(r.items()).toEqual([]);
         expect(await r.told()).toEqual(['owner_note a', 'round_opened a', 'round_opened b', 'round_opened c', 'round_opened s']);
         expect(r.mail().find((m) => m.body.event === 'owner_note')!.body.owner_says).toBe('Go ahead.');
+        // Only what was decided on what it asked for may start an agent (Tynn #1868).
+        expect(r.mail().map((m) => [m.body.event, m.from]).sort()).toEqual([
+            ['owner_note', 'app:genie:council-decisions'], ...Array(4).fill(['round_opened', 'app:genie:councils']), ['waits_for_owner', 'app:genie:councils'],
+        ]);
     });
 
     it('and Reject ends it, with a signed ruling that checks out', async () => {
@@ -1183,6 +1187,8 @@ describe('the person’s note (Tynn #1199)', () => {
         await r.press(again!, 'reject', `Set it to ${VALUE} first`);
         await r.genie.notices.tick();
         expect(r.mail().filter((m) => m.body.event === 'ruling').map((m) => m.body.owner_says)).toEqual(Array(3).fill(`Set it to ${VALUE} first`));
+        // Three are told of the ruling, and one of them asked for it (Tynn #1868).
+        expect(r.mail().filter((m) => m.from === 'app:genie:council-decisions').map((m) => [m.to, m.body.event])).toEqual([['agent-a', 'ruling']]);
     });
 
     it('at the owner’s gate too, where only its agent reads it', async () => {

@@ -52,7 +52,7 @@ ROWS=(
     installer-over-faults
     logon
     full-control shared-listed link-end-date who-has-access who-gets-in add-again contacts only-look title-bar-menus guest-sites guest-mail browser-workstation browser-windows remote-long-chat message-stays inbox-answers account-key
-    actions-show actions-everywhere feature-actions long-install machine-pages dashboard-buttons workspace-buttons add-workspace inbox-buttons git-address inbox-narrow browser-buttons site-inside files-buttons agent-key-renew-guest agent-keys-again alerts-awake mail-closed machine-lock lock-this-machine cloud-never-locks phone-pages phone-start phone-pinned
+    actions-show actions-everywhere feature-actions long-install machine-pages dashboard-buttons workspace-buttons add-workspace inbox-buttons git-address inbox-narrow browser-buttons site-inside files-buttons agent-key-renew-guest agent-keys-again alerts-awake mail-closed machine-lock lock-this-machine cloud-never-locks phone-pages phone-start phone-pinned phone-why
     toolchain
     client-only-update
     host-update
@@ -891,11 +891,14 @@ row_cloud-never-locks() { two_genies 1020 cloud-never-locks scripts/cloud-never-
 # resolved under the real home first, as need_app does (mise refuses under another one).
 phone_row() {
     need_build && need_display || return 1
-    local home node_bin code=0
+    local home node_bin path code=0
     node_bin="$( (command -v mise >/dev/null 2>&1 && mise which node 2>/dev/null) || readlink -f "$(command -v node)")"
     [ -x "$node_bin" ] || { block "node could not be resolved to its own binary (got '$node_bin')"; return 1; }
+    path="$(dirname "$node_bin"):$PATH"
+    # Why one does not start: the row's own Claude Code is the only one there is. Genie puts the newest of several first on its PATH.
+    [ "$1" != why ] || path="$(path_without claude "$path")"
     home="$(mktemp -d /tmp/genie-ci-phone-XXXXXX)"
-    HOME="$home" XDG_CONFIG_HOME="$home/.config" PATH="$(dirname "$node_bin"):$PATH" MOBILE_PROOF="$1" \
+    HOME="$home" XDG_CONFIG_HOME="$home/.config" PATH="$path" MOBILE_PROOF="$1" \
         MOBILE_PROOF_BUILT=1 timeout 900 node scripts/ci/counted-row.mjs "phone-$1" bash scripts/mobile-proof/run.sh || code=$?
     mkdir -p "$OUT/phone-$1" && cp -r mobile-evidence/. "$OUT/phone-$1/" && rm -rf mobile-evidence
     return "$code"
@@ -903,6 +906,7 @@ phone_row() {
 row_phone-pages() { phone_row pages; }
 row_phone-start() { phone_row start; }
 row_phone-pinned() { phone_row pinned; }
+row_phone-why() { phone_row why; }
 
 # THE TOOLCHAIN AS A PERSON GETS IT (Tynn #967): scripts/toolchain-real-cdp.mjs drives the real app and genie-host
 # through Settings → Toolchain with real pacman installs and updates, Docker, and the in-client password prompt, under
@@ -1182,7 +1186,7 @@ ceiling() {
         guest-sites|guest-mail|lock-this-machine|cloud-never-locks|account-key|workspace-buttons) echo 1080 ;;
         full-control|only-look|long-install|add-workspace|browser-buttons|site-inside) echo 1200 ;;
         machine-lock|who-gets-in) echo 1320 ;;
-        phone-pages|phone-start|phone-pinned) echo 960 ;;
+        phone-pages|phone-start|phone-pinned|phone-why) echo 960 ;;
         links) echo 1500 ;;
         installer-over|installer-over-faults) echo 3300 ;;
         *) echo 600 ;;
@@ -1379,7 +1383,7 @@ run_rows() {
     for name in "${selected[@]}"; do
         echo "=== $name"
         machine_line "$name"
-        case " finished-call agent-narrow narrow-window narrow-words notices-narrow notices-letters approval-buttons approval-request dashboard-badge own-errors claude-tools council-change take-over-tynn computer-load agent-key-renew agent-sync tynn-tab tynn-too-old helpers local-door-break local-door files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table dashboard-still pinned deck-card toolchain-remove toolchain-cli-found toolchain-offers toolchain-patch composer-page dashboard-notices alerts-awake connect-roles tynn-approvals compliance-write council-notices compliance-journey approval-cards councils-page compliance-page genie-mail mail-html host-update-offer chat-long-lines chat-end chat-mail tynn-board chat-activity ftq-survives-restart trust-step accounts-popover claude-accounts codex-accounts signed-out-says-so account-cards-stay usage-on-switch limit-hold account-switch-truth title-bar-calm panel-notices sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills file-at-line kept-files repo-files-foot app-mcp question-note-images question-draft-kept site-panel site-panel-locked browser-process safe-mode hang renderer-crash quit-keeps-host stop-remembers cli-drain move-workspace move-cut host-late-ready package-fuse launcher-install client-no-host logon full-control shared-listed link-end-date who-has-access who-gets-in add-again contacts only-look title-bar-menus guest-sites guest-mail browser-workstation browser-windows remote-long-chat message-stays inbox-answers account-key actions-show actions-everywhere feature-actions long-install agent-key-renew-guest agent-keys-again mail-closed machine-lock lock-this-machine cloud-never-locks phone-pages phone-start phone-pinned toolchain client-only-update host-update host-update-rollback host-update-slow-tools host-update-rollback-hung launcher-self-update migrate-single-install version-skew links machine-pages dashboard-buttons workspace-buttons add-workspace inbox-buttons git-address inbox-narrow browser-buttons site-inside lived-in-pages files-buttons " in
+        case " finished-call agent-narrow narrow-window narrow-words notices-narrow notices-letters approval-buttons approval-request dashboard-badge own-errors claude-tools council-change take-over-tynn computer-load agent-key-renew agent-sync tynn-tab tynn-too-old helpers local-door-break local-door files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table dashboard-still pinned deck-card toolchain-remove toolchain-cli-found toolchain-offers toolchain-patch composer-page dashboard-notices alerts-awake connect-roles tynn-approvals compliance-write council-notices compliance-journey approval-cards councils-page compliance-page genie-mail mail-html host-update-offer chat-long-lines chat-end chat-mail tynn-board chat-activity ftq-survives-restart trust-step accounts-popover claude-accounts codex-accounts signed-out-says-so account-cards-stay usage-on-switch limit-hold account-switch-truth title-bar-calm panel-notices sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills file-at-line kept-files repo-files-foot app-mcp question-note-images question-draft-kept site-panel site-panel-locked browser-process safe-mode hang renderer-crash quit-keeps-host stop-remembers cli-drain move-workspace move-cut host-late-ready package-fuse launcher-install client-no-host logon full-control shared-listed link-end-date who-has-access who-gets-in add-again contacts only-look title-bar-menus guest-sites guest-mail browser-workstation browser-windows remote-long-chat message-stays inbox-answers account-key actions-show actions-everywhere feature-actions long-install agent-key-renew-guest agent-keys-again mail-closed machine-lock lock-this-machine cloud-never-locks phone-pages phone-start phone-pinned phone-why toolchain client-only-update host-update host-update-rollback host-update-slow-tools host-update-rollback-hung launcher-self-update migrate-single-install version-skew links machine-pages dashboard-buttons workspace-buttons add-workspace inbox-buttons git-address inbox-narrow browser-buttons site-inside lived-in-pages files-buttons " in
             *" $name "*) reap_leftovers "$name" ;;
         esac
         from="$(now_ms)"
