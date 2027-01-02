@@ -1172,26 +1172,27 @@ try {
     const older = { said: await reads(`${SIGN} [data-rule-signers]`), offered: await ev(`Boolean(document.querySelector('[data-signers-choice]'))`) };
     check(older.said === '2 people and 1 agent named in Tynn. Change it in Tynn.' && !older.offered, 'S1-a-tynn-that-does-not-say-who-can-be-named-has-the-rule-in-words-and-untouched', JSON.stringify(older));
     await shot('14g-rules-signers-older-tynn');
+    // Ids as Tynn writes them: letters and digits only.
     tynn.rules.signers = { people: [{ id: '7', name: 'Test Person', you: true }, { id: '8', name: 'Second Person', you: false }],
-        agents: [{ id: 'ag-1', name: 'builder', manager: false, active: true, no: false }, { id: 'ag-2', name: 'release desk', manager: true, active: true, no: false }, { id: 'ag-3', name: 'night shift', manager: false, active: false, no: false }] };
+        agents: [{ id: 'ag-1', name: 'builder', manager: false, active: true, no: false }, { id: 'ag2', name: 'release desk', manager: true, active: true, no: false }, { id: 'ag3', name: 'night shift', manager: false, active: false, no: false }] };
     delete tynn.rules.repo.rules['release.signoff'];
     await again();
     await spikeFill(`${SIGN} [data-signers-choice]`, 'release_manager_agent'); await sleep(300);
     const role = { now: await reads(`${SIGN} [data-signers-managers]`), gives: await reads(`${SIGN} [data-signer-gives]`) };
     check(role.now.startsWith('Now: release desk.') && role.gives.startsWith('What this gives agents with this role'), 'S2-any-release-manager-says-who-that-is-now-and-what-it-gives', JSON.stringify(role));
     await spikeFill(`${SIGN} [data-signers-choice]`, 'named'); await sleep(300);
-    await spikeFill(`${SIGN} [data-signer-add]`, 'agent:ag-3'); await sleep(300);
+    await spikeFill(`${SIGN} [data-signer-add]`, 'agent:ag3'); await sleep(300);
     const stuck = { note: await reads(`${SIGN} [data-signer-note]`), stuck: await reads(`${SIGN} [data-signers-stuck]`) };
     check(stuck.note.startsWith('night shift cannot sign now') && stuck.stuck.startsWith('Nobody on this list could sign now'), 'S3-it-warns-before-save-when-nobody-is-left', JSON.stringify(stuck));
     await spikeFill(`${SIGN} [data-signer-add]`, '8'); await sleep(300);
-    await spikeFill(`${SIGN} [data-signer-add]`, 'agent:ag-2'); await sleep(300);
+    await spikeFill(`${SIGN} [data-signer-add]`, 'agent:ag2'); await sleep(300);
     const names = await ev(`[...document.querySelectorAll('[data-signer]')].map((el) => el.innerText.trim()).join(',')`);
     const signersUnseen = await partSeen('14h-rules-signers', `${SIGN} [data-rule-input="release.signoff"]`, [`${SIGN} [data-signer="agent"]`, `${SIGN} [data-signer-add]`]);
     check(names === 'night shift,Second Person,release desk' && signersUnseen.length === 0, 'S4-people-and-agents-by-name-in-sight-wide-and-at-480', JSON.stringify({ names, signersUnseen }));
     await spikePress(`${SIGN} button[type="submit"]`);
     await waitFor('the saved signers', `(document.querySelector('[data-rules-repo="rp-1"] [data-rule-value="release.signoff"]')?.innerText ?? '').includes('release desk')`, 30_000);
     const signSent = rulesSent().filter((x) => x.method === 'PUT').at(-1), nowSaid = await reads('[data-rules-repo="rp-1"] [data-rule-value="release.signoff"]');
-    check(JSON.stringify(signSent?.body?.rules) === JSON.stringify({ 'release.signoff': ['agent:ag-3', '8', 'agent:ag-2'] }) && nowSaid.endsWith('night shift, Second Person and release desk'), 'S5-saved-as-named-and-shown-by-name', JSON.stringify({ sent: signSent?.body ?? null, nowSaid }));
+    check(JSON.stringify(signSent?.body?.rules) === JSON.stringify({ 'release.signoff': ['agent:ag3', '8', 'agent:ag2'] }) && nowSaid.endsWith('night shift, Second Person and release desk'), 'S5-saved-as-named-and-shown-by-name', JSON.stringify({ sent: signSent?.body ?? null, nowSaid }));
 
     await section('issues');
     await waitFor('the Issues queue', `Boolean(document.querySelector('[data-issue-card="i1"]'))`, 30_000);

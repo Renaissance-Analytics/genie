@@ -193,8 +193,8 @@ function RulesetForm({ of, view, repository, keys, rules, revision, makesOwn, bu
         onSave(sentFrom(form, built.body));
     };
     return (
-        <form data-rules-form={of} onSubmit={save} className="flex flex-col gap-2 rounded border border-[var(--border-1)] bg-[var(--bg-2)] p-2">
-            <div className="grid grid-cols-[minmax(140px,max-content)_1fr] items-center gap-x-3 gap-y-1.5">
+        <form data-rules-form={of} onSubmit={save} className="@container flex flex-col gap-2 rounded border border-[var(--border-1)] bg-[var(--bg-2)] p-2">
+            <div className="grid grid-cols-[minmax(0,1fr)] items-center gap-x-3 gap-y-1.5 @sm:grid-cols-[minmax(140px,max-content)_1fr]">
                 {keys.map((k) => k.type === 'signers' && (k.agents || !['', ...k.values].includes(over(k.key).value as string)) ? (
                     <div key={k.key} className="contents">
                         <span className="self-start pt-1 text-[12px] text-[var(--fg-2)]" title={k.note ?? undefined}>{k.label}</span>
