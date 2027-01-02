@@ -86,7 +86,7 @@ $Rows = @(
 # toolchain-patch (Tynn #1237): a new PHP patch takes the older one's place while its sites are asked ten times a second.
 # mail-html (Tynn #1247): Mailpit's own Windows build is downloaded, and a picture comes from the public internet.
 # composer-page (Tynn #1396): Composer installed, updated and brought back from the real getcomposer.org, on php.net's newest 8.4.
-$OptInRows = @('php-live-shots', 'php-card-shots', 'toolchain-patch', 'composer-page', 'mail-html')
+$OptInRows = @('php-live-shots', 'php-card-shots', 'toolchain-patch', 'composer-page', 'mail-html', 'full-disk-start')
 
 if ($List) { $Rows | ForEach-Object { Write-Output $_ }; exit 0 }
 
@@ -717,6 +717,15 @@ function Row-client-only-update {
 # no restart, and the four logon cases. HKCU is the machine's: the row takes its value away again.
 # Since Tynn #1058 L5 the LAUNCHER writes the Run value and decides at logon (scripts/vm-logon-launcher-windows.ps1 table).
 function Row-logon { Need-Tracks; Need-TestMachine; Run 'vm-logon-launcher' { powershell -NoProfile -ExecutionPolicy Bypass -File scripts/vm-logon-launcher-windows.ps1 -Mode table } }
+# A START ON A FULL DISK (Tynn #1852; linux.sh has the words). By name only: Windows makes a disk for an administrator alone, so the
+# machine has to come with one, S: (the test kit's `smalldisk=1`).
+function Row-full-disk-start {
+    Need-Build; Need-Tracks; Need-TestMachine
+    if (-not (Test-Path -LiteralPath 'S:/')) { Block 'there is no small disk S: on this machine' }
+    $env:SMALL_DISK = 'S:/'; $env:LAUNCHER_ROW_OUT = (Join-Path $Out 'full-disk-start'); $env:CDP_PORT = '9450'
+    try { Run 'full-disk-start' { node scripts/full-disk-start-row.mjs } }
+    finally { foreach ($k in 'SMALL_DISK', 'LAUNCHER_ROW_OUT', 'CDP_PORT') { [Environment]::SetEnvironmentVariable($k, $null, 'Process') } }
+}
 # A host update drains and swaps (Tynn #1036 P6-2), from the launcher since L6; and its rollback (see client-only-update).
 function Row-host-update {
     Need-Build; Need-Tracks; Need-TestMachine
@@ -990,6 +999,7 @@ function Ceiling([string]$name) {
         'launcher-install' { return 900 }
         'client-no-host' { return 900 }
         'logon' { return 900 }
+        'full-disk-start' { return 1200 }
         { $_ -in 'client-only-update', 'host-update', 'host-update-rollback', 'host-update-slow-tools', 'host-update-rollback-hung' } { return 1800 }
         'launcher-self-update' { return 2400 }
         'migrate-single-install' { return 3300 }

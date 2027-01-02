@@ -63,6 +63,9 @@ export interface HostDirectoryView {
     readonly add: { readonly label: 'Add a host'; readonly detail: string };
 }
 
+/** The launcher's words for a disk that did not let the host start (native/launcher/src/host.rs `no_room_words`): room on it is what helps, and then Start again. */
+const NO_ROOM = /^The disk .+? (?:is full|cannot be written)(?=, )/;
+
 const STEP4_LINE = 'Open from a computer with a host until sign-in arrives';
 const STEP4_MORE = 'Opening another computer’s host from here needs this computer’s own Genie sign-in, which is coming. Until then, open it from a computer that has a host of its own.';
 
@@ -77,8 +80,11 @@ function localRow(local: LocalHostState, launcher: boolean): HostRow | null {
             return launcher
                 ? { ...base, state: 'stopped', dot: 'amber', detail: local.build ? `Genie’s host ${local.build} is stopped.` : 'Genie’s host is stopped.', action: { kind: 'start', label: 'Start' } }
                 : { ...base, state: 'stopped', dot: 'amber', detail: 'Genie’s host is stopped, and Genie’s launcher is not running to start it. Open Genie from its Start menu entry or desktop entry.', action: null };
-        case 'failed':
+        case 'failed': {
+            const noRoom = launcher ? NO_ROOM.exec(local.reason)?.[0] : undefined;
+            if (noRoom !== undefined) return { ...base, state: 'failed', dot: 'red', detail: `${noRoom}.`, action: { kind: 'start', label: 'Start' } };
             return { ...base, state: 'failed', dot: 'red', detail: local.reason, action: { kind: 'open-log', label: 'Open log' } };
+        }
         case 'incompatible':
             return { ...base, state: 'incompatible', dot: 'amber', detail: `This computer’s host speaks engine protocol ${local.protocol} and this Genie speaks ${local.mine}. Update Genie to use it.`, action: null };
     }

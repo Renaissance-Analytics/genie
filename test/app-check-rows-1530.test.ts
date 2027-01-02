@@ -41,6 +41,7 @@ const ONE_SYSTEM: Readonly<Record<string, readonly ['linux' | 'windows', string]
     'councils-page-cdp': ['linux', `${OWN_CA}; and it gives the test account a password`], 'compliance-write-cdp': ['linux', OWN_CA],
     'helpers-cdp': ['linux', 'it ends what it started, and reads what runs, with the programs of Linux'],
     'genie-mail-cdp': ['linux', DOCKER], 'mail-html-cdp': ['linux', 'on Windows it downloads Mailpit\'s own build: asked for by name there'],
+    'full-disk-start-row': ['linux', 'it fills a small disk, and Windows makes one for an administrator only: asked for by name there'],
     'browser-process-cdp': ['linux', 'it reads the processes of Linux'],
     'toolchain-real-cdp': ['linux', 'it installs with the package manager of Omarchy'],
     'launcher-setup-cdp': ['windows', 'the window of the launcher that it drives is WebView2'],

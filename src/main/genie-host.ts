@@ -75,6 +75,8 @@ import { StallWatchdog } from './stall-watchdog.js';
 import { watchHolds } from './hold-stack.js';
 import { HangWatchdog } from './hang-watchdog.js';
 import { CrashStateHost } from './crash-state-host.js';
+import { EXIT_NO_ROOM } from '../core/no-room.js';
+import { noRoomFor } from './disk-room.js';
 import { crashHeader, exitRecordOf, previousRunCause, previousRunRecord, readLifecycleTail, writeCrashRecord } from './crash-records.js';
 import { runningAgentNote } from '../core/crash-record.js';
 import { pluginGuardOption } from './plugin-guard-memory.js';
@@ -611,6 +613,7 @@ async function main(): Promise<void> {
     // build before it, and that one is not after a crash. An exit of its own before then is one, and takes the marker along.
     const safeMode = SafeMode.open(runtime, { asyncBeat: true, unattended: managed !== null, untilServed: build, machineBootedAt: () => Date.now() - uptime() * 1000, log: (line) => { say(line); lifecycleLog(line); }, cause: () => previousRunCause(join(runtime, 'crash'), parseHostRecord(readOrNull(recordFile))?.startedAt ?? null) });
     process.once('exit', () => safeMode.endedBeforeServing());
+    neverBegan = () => { safeMode.neverBegan(); };
     const safeNow = () => safeMode.active();
     // THE CRASH STATE (Tynn #386): the previous run's newest record (its host.json is still the old one here) and, after a
     // hang, the reopened window's notice; local windows are told both (crash-state-host.ts).
@@ -4796,13 +4799,15 @@ async function main(): Promise<void> {
     await comeBackAfterSuddenEnd(registryStore, safeMode.comingBack()).catch((error: unknown) => { const line = `the agents to start again after the sudden end could not be recorded: ${error instanceof Error ? error.message : String(error)}`; say(line); lifecycleLog(line); });
     // Read before anything can start one: who the last host's end recorded.
     restoreStates.expect(await Promise.all([registryStore.readRunningAtQuit(), registryStore.readInterruptedAtQuit()]).then((lists) => lists.flat().filter((id) => hostRegistry.find(id) !== null), () => []));
-    // From here on this host is a run of its own (Tynn #1153): its end without a clean one is a crash.
-    safeMode.served();
     // The token first, then the record that points at it: a window that reads the record can always read the token.
     await writeTextPrivate(tokenFile, token);
     if (process.platform !== 'win32') chmodSync(tokenFile, 0o600);
     const record: HostRecord = { pid: process.pid, endpoint, protocol: ENGINE_PROTOCOL, build, startedAt: Date.now() };
     await writeTextPrivate(recordFile, JSON.stringify(record));
+    // From here on this host is a run of its own (Tynn #1153): its end without a clean one is a crash. Not before its record is on the
+    // disk (Tynn #1852): a full disk ends a start at the latest there, and that is none.
+    safeMode.served();
+    starts = false;
     starting.served();
     say(`serving ${endpoint} (protocol ${ENGINE_PROTOCOL}, build ${build})`);
     lifecycleLog(`host serving pid=${process.pid} build=${build}`);
@@ -5029,7 +5034,21 @@ function listenOnce(server: Server, endpoint: string): Promise<boolean> {
     });
 }
 
+/** Takes back what this start has replaced (SafeMode.neverBegan); `null` before it replaced anything. */
+let neverBegan: (() => void) | null = null;
+/** Until it serves. */
+let starts = true;
+/** A START THE DISK DID NOT LET THROUGH (Tynn #1852) is no crash, and its exit code says so to the launcher: its log is on that disk too. */
+function endForNoRoom(error: unknown): void {
+    const why = starts ? noRoomFor(error, home) : null;
+    if (why === null) return;
+    say(`the disk with ${home} ${why === 'full' ? 'is full' : 'cannot be written'} (${error instanceof Error ? error.message : String(error)})`);
+    neverBegan?.();
+    process.exit(EXIT_NO_ROOM[why]);
+}
+
 void main().catch((error: unknown) => {
     say(`could not start: ${error instanceof Error ? error.stack ?? error.message : String(error)}`);
+    endForNoRoom(error);
     process.exit(1);
 });
