@@ -104,16 +104,16 @@ const live = (): boolean => false;
  */
 export const RestsContext = createContext(false);
 
-/** Whether a card that is `up` still rests; from the first frame it is drawn in. Outside a window nothing does. */
-export function useComesUp(up: boolean): boolean {
-    const window_ = useContext(ApprovalHoldContext) !== null, [live, setLive] = useState(false);
-    if (!up && live) setLive(false);
+/** Whether a card that is `up` still rests; from the first frame it is drawn in. Another request (`of`) in the same card rests again. Outside a window nothing does. */
+export function useComesUp(up: boolean, of: string): boolean {
+    const window_ = useContext(ApprovalHoldContext) !== null, [rested, setLive] = useState<string | null>(null), live = rested === of;
+    if (!up && rested !== null) setLive(null);
     useLayoutEffect(() => {
         if (!up || !window_) return undefined;
         let over: ReturnType<typeof setTimeout> | undefined;
-        const most = setTimeout(() => setLive(true), REST_AT_MOST_MS), stop = afterPaint(() => { over = setTimeout(() => setLive(true), REST_MS); });
+        const most = setTimeout(() => setLive(of), REST_AT_MOST_MS), stop = afterPaint(() => { over = setTimeout(() => setLive(of), REST_MS); });
         return () => { stop(); clearTimeout(most); clearTimeout(over); };
-    }, [up, window_]);
+    }, [up, of, window_]);
     return window_ && up && !live;
 }
 

@@ -1,4 +1,4 @@
-import { linkOf, linksOf, machineAccessOf, tynnUrlOf, type AccessAnswer, type AccessReading, type NewLinkInput, type WhoHasAccessApi } from '../core/who-has-access.js';
+import { linkOf, linksOf, machineAccessOf, tynnUrlOf, type AccessAnswer, type AccessReading, type AddingAgain, type NewLinkInput, type WhoHasAccessApi } from '../core/who-has-access.js';
 import { ACCESS_METHODS, type AccessMethod, type CallContext, type RemoteMethod } from '../core/remote-protocol.js';
 import { isTynnTooOld, tynnTooOld } from '../core/tynn-too-old.js';
 import { saysRemoved } from './tynn-network.js';
@@ -31,7 +31,11 @@ export interface WhoHasAccessPorts {
     readonly endSessions: () => Promise<void>;
     /** Tynn said that this machine, by this id, is removed: kept, and its link to Tynn ends. */
     readonly removed: (workstationId: string) => Promise<void>;
-    readonly addAgain: () => Promise<AccessAnswer>;
+    readonly addAgain: (context?: CallContext) => Promise<AccessAnswer>;
+    readonly openSignIn: (context?: CallContext) => Promise<AccessAnswer>;
+    readonly cancelAddAgain: () => void;
+    /** What adding it again is at (add-again.ts). */
+    readonly addingAgain: () => AddingAgain;
     /** Tynn has just locked this machine (Tynn #1351): the devices paired with it are cut off too. */
     readonly locked: (workstationId: string) => Promise<void>;
     /** Tynn's list was read: how many on it are not let in yet (Tynn #1117). */
@@ -53,19 +57,24 @@ const CLOUD = 'Tynn runs this machine in the cloud, and it is always reached fro
 const NOT_KNOWN = 'Genie could not find out from Tynn whether this machine runs in the cloud, so nothing was changed. Try again.';
 export const NOT_SHOWN = 'Tynn does not show this machine to this Genie, so no link was made.';
 
-export function whoHasAccess(ports: WhoHasAccessPorts): WhoHasAccessApi {
+/** As genie-host has it: adding again knows whose window asked, for the browser it opens. */
+export interface HostAccessApi extends WhoHasAccessApi { addAgain(context?: CallContext): Promise<AccessAnswer>; openSignIn(context?: CallContext): Promise<AccessAnswer> }
+
+export function whoHasAccess(ports: WhoHasAccessPorts): HostAccessApi {
     const machineId = (): string | null => { const w = ports.workstation(); return w?.registered === true ? w.workstationId : null; };
 
     const read = async (): Promise<AccessReading> => {
         await ports.ready().catch(() => {});
         const account = ports.account();
         if (account?.tooOld()) return { state: 'offline', why: account.tooOld()!, tooOld: true };
-        if (!account || !account.signedIn()) return { state: 'signed-out' };
+        if (!account) return { state: 'signed-out' };
         const removed = (): boolean => { const w = ports.workstation(); return w?.registered === false && w.removed === true; };
-        const off: AccessReading = { state: 'removed', tynnUrl: tynnUrlOf(null, account.host()) };
-        if (removed()) return off;
+        const off = (): AccessReading => ({ state: 'removed', tynnUrl: tynnUrlOf(null, account.host()), ...ports.addingAgain() });
+        // Removed comes before signed out: its button does the sign-in too (Tynn #1790).
+        if (!account.signedIn()) return removed() ? off() : { state: 'signed-out' };
+        if (removed()) return off();
         if (machineId() === null) await ports.register().catch(() => {});
-        if (removed()) return off;
+        if (removed()) return off();
         const now = ports.workstation(), id = machineId();
         if (id === null) return { state: 'not-registered', why: now?.registered === false ? now.reason : 'Genie has not finished adding it' };
         try {
@@ -73,7 +82,7 @@ export function whoHasAccess(ports: WhoHasAccessPorts): WhoHasAccessApi {
             if (res.status === 401 || res.status === 419) return { state: 'signed-out' };
             const body = await bodyOf(res), old = tynnTooOld(res.status, body);
             if (old) return { state: 'offline', why: old.reason, tooOld: true };
-            if (saysRemoved(res.status, body)) { await ports.removed(id); return off; }
+            if (saysRemoved(res.status, body)) { await ports.removed(id); return off(); }
             if (res.ok) {
                 const machine = machineAccessOf(body);
                 if (!machine) return { state: 'offline', why: 'Tynn’s answer could not be read' };
@@ -156,7 +165,9 @@ export function whoHasAccess(ports: WhoHasAccessPorts): WhoHasAccessApi {
             if (id !== null) await ports.removed(id);
             return { ok: true };
         },
-        addAgain: () => ports.addAgain(),
+        addAgain: (context) => ports.addAgain(context),
+        openSignIn: (context) => ports.openSignIn(context),
+        cancelAddAgain: async () => { ports.cancelAddAgain(); return { ok: true }; },
     };
 }
 
@@ -168,12 +179,12 @@ export const isAccessMethod = (method: string): method is AccessMethod => (ACCES
  * genie-host's answers for `access.*`. RemoteHost refuses them to every connection but this machine's own window (`local`); a call
  * that says it came from anywhere else, or does not say, is refused here as well.
  */
-export function accessOwnAnswers(port: () => WhoHasAccessApi | null): Partial<Record<RemoteMethod, (args: unknown[], context?: CallContext) => Promise<unknown>>> {
-    const here = <T>(perform: (api: WhoHasAccessApi, arg: unknown) => Promise<T>) => async ([arg]: unknown[], context?: CallContext) => {
+export function accessOwnAnswers(port: () => HostAccessApi | null): Partial<Record<RemoteMethod, (args: unknown[], context?: CallContext) => Promise<unknown>>> {
+    const here = <T>(perform: (api: HostAccessApi, arg: unknown, context: CallContext) => Promise<T>) => async ([arg]: unknown[], context?: CallContext) => {
         if (context?.origin !== 'local-window') throw new Error(NOT_HERE);
         const api = port();
         if (!api) throw new Error(STARTING);
-        return perform(api, arg);
+        return perform(api, arg, context);
     };
     const no: AccessAnswer = { ok: false, reason: 'Nobody was named.' };
     return {
@@ -191,6 +202,7 @@ export function accessOwnAnswers(port: () => WhoHasAccessApi | null): Partial<Re
         }),
         'access.lockMachine': here((api) => api.lock()),
         'access.remove': here((api) => api.remove()),
-        'access.addAgain': here((api) => api.addAgain()),
+        'access.addAgain': here((api, arg, context) => (arg === 'open' ? api.openSignIn(context) : api.addAgain(context))),
+        'access.cancelAddAgain': here((api) => api.cancelAddAgain()),
     };
 }

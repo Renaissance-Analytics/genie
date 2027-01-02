@@ -6,6 +6,7 @@ import { quote, toldParts } from '../../core/deploy-words.js';
 import { personLine } from '../../core/person-text.js';
 import { heldAs } from '../../core/sent-answers.js';
 import { useApprovalHold } from '../approval-hold.js';
+import { NOT_HELD, useHeldWords, type HeldWords } from '../card-read.js';
 import { useKeptWords } from '../kept-words.js';
 import { useOnlyLook } from '../only-look.js';
 import { useStepsBelow } from '../steps-below.js';
@@ -47,7 +48,7 @@ const KEY_LOOK = { count: 'font-medium text-[var(--danger)]', place: 'py-px pl-3
 
 function Step({ step, first }: { step: DeployStepView; /** Nobody approves what they saw nothing of (read-down.ts). */ first: boolean }) {
     return (
-        <li data-deploy-step="" {...(first ? { 'data-read-end': '' } : {})} data-destroys={step.destroys ? 'true' : undefined} className={`relative flex flex-wrap items-start gap-x-3 gap-y-0.5 px-3 py-2 text-[13px] ${step.destroys ? 'text-[var(--danger)]' : ''}`}>
+        <li data-deploy-step="" {...(first ? { 'data-read-end': 'the first step' } : {})} data-destroys={step.destroys ? 'true' : undefined} className={`relative flex flex-wrap items-start gap-x-3 gap-y-0.5 px-3 py-2 text-[13px] ${step.destroys ? 'text-[var(--danger)]' : ''}`}>
             <Icon name={step.icon} size="sm" className="mt-0.5 shrink-0" />
             <span className="flex min-w-32 flex-1 flex-col [overflow-wrap:anywhere]">
                 <span className="font-medium">{step.does} <Given>{step.name}</Given></span>
@@ -82,12 +83,12 @@ export function DeployPlanCard(props: DeployPlanCardProps) {
     const [typed, setTyped] = useKeptWords<Readonly<Record<string, string>>>('typed', NOTHING_TYPED);
     const [manage, setManage] = useKeptWords<boolean>('manage', false);
     const { off, pressed } = useApprovalHold(heldAs(props.item));
-    return <DeployPlanCardView {...props} typed={typed} manage={manage} onManage={setManage} onType={(name, text) => setTyped((was) => ({ ...was, [name]: text }))} off={off} looking={useOnlyLook() !== null}
+    return <DeployPlanCardView {...props} typed={typed} manage={manage} onManage={setManage} onType={(name, text) => setTyped((was) => ({ ...was, [name]: text }))} off={off} held={useHeldWords()} looking={useOnlyLook() !== null}
         onAnswer={(item, optionId) => { pressed(); props.onAnswer(item, optionId); }} />;
 }
 
 /** Hook-free, so a test can press it. */
-export function DeployPlanCardView({ item, plan, onAnswer, refusal = null, answering = null, bounded = false, touch = false, typed, onType, manage, onManage, off, looking }: DeployPlanCardProps & { typed: Readonly<Record<string, string>>; onType: (name: string, text: string) => void; /** Genie is to manage it from now on, not only change it this time. */ manage: boolean; onManage: (on: boolean) => void; off: boolean; looking: boolean }) {
+export function DeployPlanCardView({ item, plan, onAnswer, refusal = null, answering = null, bounded = false, touch = false, typed, onType, manage, onManage, off, held = NOT_HELD, looking }: DeployPlanCardProps & { held?: HeldWords; typed: Readonly<Record<string, string>>; onType: (name: string, text: string) => void; /** Genie is to manage it from now on, not only change it this time. */ manage: boolean; onManage: (on: boolean) => void; off: boolean; looking: boolean }) {
     const destroyed = plan.steps.filter((step) => step.destroys), waits = plan.type.some((name) => typed[name]?.trim() !== name), size = touch ? 'md' : 'sm', yes = plan.manage && manage ? DEPLOY_APPROVE_MANAGE : DEPLOY_APPROVE, doubt = plan.pricesUrls.length > 0;
     const sources = plan.sources.map((source) => <span key={source} data-deploy-source="" className={MUTED}>{source}</span>);
     const names = looking ? null : plan.type.map((name) => (
@@ -152,8 +153,8 @@ export function DeployPlanCardView({ item, plan, onAnswer, refusal = null, answe
                 {looking ? null : <>
                     {refusal ? <p data-approval-refusal="" role="alert" className="text-xs text-[var(--danger)]">{refusal}</p> : null}
                     <div className="flex flex-wrap items-center gap-2">
-                        <Button type="button" size={size} color="blue" data-approval-option={yes} loading={answering === yes} disabled={off || waits || answering !== null} onClick={() => onAnswer({ ...item, typed: plan.type.map((name) => typed[name]!.trim()) }, yes)}>Approve</Button>
-                        <Button type="button" size={size} data-approval-option={DEPLOY_REJECT} loading={answering === DEPLOY_REJECT} disabled={off || answering !== null} onClick={() => onAnswer(item, DEPLOY_REJECT)}>Reject</Button>
+                        <Button type="button" size={size} color="blue" data-approval-option={yes} loading={answering === yes} disabled={off || waits || answering !== null} {...held} onClick={() => onAnswer({ ...item, typed: plan.type.map((name) => typed[name]!.trim()) }, yes)}>Approve</Button>
+                        <Button type="button" size={size} data-approval-option={DEPLOY_REJECT} loading={answering === DEPLOY_REJECT} disabled={off || answering !== null} {...held} onClick={() => onAnswer(item, DEPLOY_REJECT)}>Reject</Button>
                         {/* In a notice the fields are at the end of what scrolls. */}
                         {waits ? <Button type="button" size={size} icon="pencil" data-action="type-first" disabled={answering !== null} onClick={(e) => toTheName(e.currentTarget, plan.type.find((name) => typed[name]?.trim() !== name))}>Type what is lost first</Button> : null}
                         {/* What Approve does besides, where the switch may be scrolled away. */}

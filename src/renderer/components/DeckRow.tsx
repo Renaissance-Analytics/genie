@@ -11,6 +11,7 @@ import { DeckPress } from './DeckPress.js';
 import { ProviderLogo } from './ProviderLogo.js';
 import { useOnlyLook } from '../only-look.js';
 import { RestsContext } from '../approval-hold.js';
+import { useHeldWords } from '../card-read.js';
 import { useArrived } from '../arrived.js';
 import { personText } from '../../core/person-text.js';
 import { answeringFor, deckApproval, type ApprovalAnswering } from '../../core/approval-answering.js';
@@ -98,7 +99,7 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, o
     const questions = read.answer.kind === 'form' ? (read.answer.questions ?? null) : null;
     // One that may only look reads the row (Tynn #1265): no answer, no Dismiss, no form. What it had written is kept (kept-answers.ts).
     const looking = useOnlyLook() !== null;
-    const rests = useContext(RestsContext);
+    const rests = useContext(RestsContext), held = useHeldWords();
     const dismissable = !looking && onDismiss !== undefined && isDismissable(item);
     const focused = item.id === focusId;
     const opens = Boolean(item.agentId) && item.source !== 'genie';
@@ -215,7 +216,7 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, o
                 ) : null}
                 {/* A stale question goes in one click (its form is folded; once opened, its own Dismiss carries the notes). */}
                 {stale && dismissable && !showForm ? (
-                    <HostButton {...dismissing} size="xs" type="button" data-action="question-dismiss" data-deck-dismiss={item.id} disabled={formGoing || rests} run={() => onDismiss?.(item, [])} title="Put this question aside; the agent is told" className={HEAD_BUTTON}>
+                    <HostButton {...dismissing} size="xs" type="button" data-action="question-dismiss" data-deck-dismiss={item.id} disabled={formGoing || rests} run={() => onDismiss?.(item, [])} title="Put this question aside; the agent is told" {...held} className={HEAD_BUTTON}>
                         Dismiss
                     </HostButton>
                 ) : null}
@@ -292,7 +293,7 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, o
                         {item.answer.fields === 1 ? 'Answer 1 question' : `Answer ${item.answer.fields} questions`}
                     </Button>
                     {dismissable && !stale ? (
-                        <HostButton {...dismissing} size="xs" type="button" data-action="question-dismiss" data-deck-dismiss={item.id} disabled={formGoing || rests} run={() => onDismiss?.(item, [])} className="rounded-md border border-[var(--border-1)] px-2 py-1 text-xs text-[var(--fg-2)] hover:bg-[var(--bg-2)]">Dismiss</HostButton>
+                        <HostButton {...dismissing} size="xs" type="button" data-action="question-dismiss" data-deck-dismiss={item.id} disabled={formGoing || rests} {...held} run={() => onDismiss?.(item, [])} className="rounded-md border border-[var(--border-1)] px-2 py-1 text-xs text-[var(--fg-2)] hover:bg-[var(--bg-2)]">Dismiss</HostButton>
                     ) : null}
                 </div>
             ) : null}
@@ -348,7 +349,7 @@ function linked(text: string): ReactNode[] {
 
 /** Its buttons, one at a time: the pressed one works, and all of them where another window pressed one. Why not is said on the row. */
 function InlineOptions({ item, options, answering, onAnswer, inRow = false, inFoot = false }: { item: DeckItem; options: readonly { id: string; label: string }[]; answering: string | null; onAnswer: (optionId: string) => unknown; inRow?: boolean; inFoot?: boolean }) {
-    const looking = useOnlyLook() !== null, at = pressOfFeature({ kind: 'deck.answer', item, optionId: '' }), work = useHostWork(at.action, at.of), rests = useContext(RestsContext);
+    const looking = useOnlyLook() !== null, at = pressOfFeature({ kind: 'deck.answer', item, optionId: '' }), work = useHostWork(at.action, at.of), rests = useContext(RestsContext), held = useHeldWords();
     const busy = work.theirs || (work.on && !work.late), [pressed, setPressed] = useState<string | null>(null);
     useEffect(() => { if (!busy) setPressed(null); }, [busy]);
     if (looking || options.length === 0) return null;
@@ -362,6 +363,7 @@ function InlineOptions({ item, options, answering, onAnswer, inRow = false, inFo
                     data-approval-option={option.id}
                     loading={busy && (pressed === null || pressed === option.id)}
                     disabled={answering !== null || busy || rests}
+                    {...held}
                     onClick={() => { setPressed(option.id); work.start(() => onAnswer(option.id)); }}
                     className="rounded-md border border-[var(--border-2)] px-2.5 py-1 text-xs text-[var(--fg-2)] hover:bg-[var(--bg-2)] disabled:opacity-50"
                 >

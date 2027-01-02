@@ -263,7 +263,7 @@ export type TynnRelayState =
 export type TynnWorkstationState =
     | { readonly registered: true; readonly host: string; readonly workstationId: string; readonly relay?: TynnRelayState | undefined; /** People on its list who are not let in yet (Tynn #1117); absent = nobody, or not read yet. */ readonly notLetIn?: number | undefined }
     /** `removed`: taken off Tynn, and not put back by itself (Tynn #1293). */
-    | { readonly registered: false; readonly reason: string; readonly removed?: true | undefined; /** Tynn was not reached; `proxy` where the computer's own proxy setting is why. */ readonly unreached?: { readonly proxy: string | null } | undefined };
+    | { readonly registered: false; readonly reason: string; readonly removed?: true | undefined; /** Being added again, or that failed (Tynn #1790). */ readonly adding?: 'browser' | 'now' | 'failed' | undefined; /** The sign-in for it was not taken. */ readonly addingSaid?: string | undefined; /** Tynn was not reached; `proxy` where the computer's own proxy setting is why. */ readonly unreached?: { readonly proxy: string | null } | undefined };
 
 /** §6.9 as the Settings surface sees it. `lastSync` is the most recent config sync's four results. */
 export interface IntegrationsSection {
@@ -424,7 +424,7 @@ export interface FeatureData {
     /** What is kept beside the agents' chats on the machine Genie runs on, and the limit (Tynn #1526); absent/`null` = it cannot be read here. */
     readonly kept?: KeptView | null;
     /** What's New for the running version, once (Tynn #762); `null`/absent = nothing to show. */
-    readonly whatsNew?: { version: string; notes: string } | null;
+    readonly whatsNew?: import('../core/whats-new.js').WhatsNew | null;
     /** The running version (Tynn #763: the header shows it); absent/`null` = not known yet. */
     readonly version?: string | null;
     /** GENIE MAIL, the sidebar Inbox (Tynn #1135): Mailpit's unread count; `list`/`message`/`pictures` answer `mail.list`/`mail.read`/`mail.pictures`. Absent/`null` = no Genie Mail here. */
@@ -579,7 +579,8 @@ export type FeatureAction =
     | { kind: 'hangNotice.dismiss' }
     | { kind: 'rendererNotice.dismiss' }
     | { kind: 'hangNotice.stopAll' }
-    | { kind: 'whatsNew.close'; version: string }
+    /** `seen`: under the launcher, the build of each part that was shown (Tynn #1075). */
+    | { kind: 'whatsNew.close'; version: string; seen?: import('../core/whats-new.js').PartBuilds }
     | { kind: 'knowledge.search'; query: string }
     | { kind: 'knowledge.openAdd'; workspaceId?: string }
     | { kind: 'knowledge.cancelForm' }

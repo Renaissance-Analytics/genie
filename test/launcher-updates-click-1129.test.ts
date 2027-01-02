@@ -138,7 +138,8 @@ const onPage = (root: El) => log.filter((m) => { let n: Nd | null = m.node; whil
 /** A track's row, found by the name its title starts with (what a person reads); its Update button, if it has one. */
 const NAMES: Record<string, string> = { host: 'Host ', client: 'Genie client ', browser: 'Genie Browser ', launcher: 'Launcher ' };
 const rowOf = (p: ReturnType<typeof load>, track: string) => p.byId('ulist').children.find((r) => (r.querySelector('.row-title')?.textContent ?? '').startsWith(NAMES[track] as string)) as El | undefined;
-const buttonOf = (p: ReturnType<typeof load>, track: string) => rowOf(p, track)?.querySelector('BUTTON') ?? null;
+/** A long reason has a button of its own (Tynn #1833); this is the one that updates. */
+const buttonOf = (p: ReturnType<typeof load>, track: string) => rowOf(p, track)?.querySelector('.btn') ?? null;
 
 /**
  * A person's click, as the browser has it: pressed on `pressed`, then `between` (a redraw) while the button is down, then

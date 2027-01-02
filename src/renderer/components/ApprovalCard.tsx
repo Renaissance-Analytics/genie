@@ -11,6 +11,7 @@ import { drawnWhole, foldApproval, type ApprovalBlock } from '../../core/fold-ap
 import { isAlertUrl } from '../../core/security-notices.js';
 import { ApprovalsBehindContext } from '../approval-behind.js';
 import { useApprovalHold } from '../approval-hold.js';
+import { NOT_HELD, useHeldWords, type HeldWords } from '../card-read.js';
 import { useKeptWords } from '../kept-words.js';
 import { useOnlyLook } from '../only-look.js';
 import { useWeightFields, type CardWeights, type WeightFields } from '../request-weights.js';
@@ -135,7 +136,7 @@ export function ApprovalCard(props: ApprovalCardProps) {
     const { off, pressed } = useApprovalHold(props.heldAs ?? approvalKey(props.approval));
     const answered = (optionId: string, words: string): void => { pressed(); props.onAnswer(optionId, words); };
     const shown = looking ? { ...props, approval: { ...props.approval, options: props.approval.options.filter((o) => isAlertUrl(o.link)) }, noNote: true, onTrustWorkspace: undefined, refusal: null } : props;
-    return <ApprovalCardView {...shown} onAnswer={answered} off={off} note={note} onNote={setNote} trust={trust} onTrust={pressTrust} noteOpen={noteOpen} onOpenNote={() => setNoteOpen(true)} whole={whole} onWhole={(on) => { if (on) setSeen(lines); setWhole(on); }} seenAll={whole || seen === lines} fields={fields} mayWeigh={!looking && fields !== null && fields.may} />;
+    return <ApprovalCardView {...shown} onAnswer={answered} off={off} held={useHeldWords()} note={note} onNote={setNote} trust={trust} onTrust={pressTrust} noteOpen={noteOpen} onOpenNote={() => setNoteOpen(true)} whole={whole} onWhole={(on) => { if (on) setSeen(lines); setWhole(on); }} seenAll={whole || seen === lines} fields={fields} mayWeigh={!looking && fields !== null && fields.may} />;
 }
 
 /** From this many characters on, a card says how long the command is: more than its box shows at once (Tynn #1192). */
@@ -146,7 +147,7 @@ export function ApprovalText({ text, parts }: { text: string; parts?: readonly A
     return <>{(parts ?? visibleApprovalText(text)).map((part, i) => (part.named ? <span key={i} data-approval-named="" className="rounded bg-[var(--warning)]/15 px-0.5 font-semibold text-[var(--warning)]">{part.text}</span> : part.text))}</>;
 }
 
-export function ApprovalCardView({ approval, lines: given, fields = null, mayWeigh = false, answering, refusal = null, onAnswer, agentName, note, onNote, onTrustWorkspace, trust = 'idle', onTrust, flat = false, noNote = false, noteHint, compact = false, read, growsUp = false, bounded = false, keys = !flat && !compact, off = false, noteOpen = false, onOpenNote, whole = false, onWhole, seenAll = whole }: ApprovalCardProps & { fields?: WeightFields | null; mayWeigh?: boolean; /** All of it was on screen once. */ seenAll?: boolean; off?: boolean; note: string; onNote: (note: string) => void; trust?: CardTrustPhase; onTrust?: () => void; noteOpen?: boolean; onOpenNote?: () => void; whole?: boolean; onWhole?: (whole: boolean) => void }) {
+export function ApprovalCardView({ approval, lines: given, fields = null, mayWeigh = false, answering, refusal = null, onAnswer, agentName, note, onNote, onTrustWorkspace, trust = 'idle', onTrust, flat = false, noNote = false, noteHint, compact = false, read, growsUp = false, bounded = false, keys = !flat && !compact, off = false, held = NOT_HELD, noteOpen = false, onOpenNote, whole = false, onWhole, seenAll = whole }: ApprovalCardProps & { fields?: WeightFields | null; mayWeigh?: boolean; /** All of it was on screen once. */ seenAll?: boolean; off?: boolean; held?: HeldWords; note: string; onNote: (note: string) => void; trust?: CardTrustPhase; onTrust?: () => void; noteOpen?: boolean; onOpenNote?: () => void; whole?: boolean; onWhole?: (whole: boolean) => void }) {
     const command = approval.command && approval.command !== approval.question ? approval.command : null;
     // Said in the fields, so not in a line as well.
     const lines = fields ? given?.filter((l) => !l.weights) : given;
@@ -247,11 +248,11 @@ export function ApprovalCardView({ approval, lines: given, fields = null, mayWei
             ) : canTrust && typeof trust === 'object' ? (
                 <div data-approval-trust-failed="" role="alert" className="mb-2 flex flex-wrap items-center gap-2 text-xs text-[var(--danger)]">
                     <span>Couldn’t trust this workspace: {trust.failed}</span>
-                    <Button size="xs" type="button" icon="rotate-ccw" data-action="approval-trust-retry" disabled={off} onClick={onTrust}>Retry</Button>
+                    <Button size="xs" type="button" icon="rotate-ccw" data-action="approval-trust-retry" disabled={off} {...held} onClick={onTrust}>Retry</Button>
                 </div>
             ) : canTrust ? (
                 <div className="mb-2">
-                    <Button size="xs" type="button" icon="shield-check" data-action="approval-trust-workspace" loading={trust === 'pending'} disabled={off || trust === 'pending'} onClick={onTrust}>Trust this workspace</Button>
+                    <Button size="xs" type="button" icon="shield-check" data-action="approval-trust-workspace" loading={trust === 'pending'} disabled={off || trust === 'pending'} {...held} onClick={onTrust}>Trust this workspace</Button>
                 </div>
             ) : null}
 
@@ -282,6 +283,7 @@ export function ApprovalCardView({ approval, lines: given, fields = null, mayWei
                         // nothing and the second press would look ignored.
                         disabled={answering !== null || off || (holds !== null && option.tone === 'ok')}
                         title={option.tone === 'ok' ? holds ?? undefined : undefined}
+                        {...held}
                         loading={answering === option.id}
                         onClick={() => onAnswer(option.id, note)}
                         // What turns stands in the label's place, not beside it: the button stays as wide, and none beside it moves (Tynn #1332).

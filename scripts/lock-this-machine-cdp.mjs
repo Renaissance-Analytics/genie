@@ -170,7 +170,7 @@ try {
     await type(mine, '[data-remove-name]', 'Studio PC');
     await shot(mine, '04-remove');
     await click(mine, '[data-action="remove-confirm"]');
-    check(await has(mine, '[data-who-has-access="removed"]', 30_000) && /This computer is not on Tynn/.test(await text(mine, PAGE) ?? ''), '7b-off-tynn-and-said-so', await text(mine, PAGE));
+    check(await has(mine, '[data-who-has-access="removed"]', 30_000) && /This computer was removed from Tynn/.test(await text(mine, PAGE) ?? ''), '7b-off-tynn-and-said-so', await text(mine, PAGE));
     check(await until(() => !g.relay.hosts.has(HOST_WORKSTATION), 20_000), '7c-its-link-to-tynn-ended');
     await sleep(6_000); // its note goes by itself
     await shot(mine, '05-not-on-tynn');

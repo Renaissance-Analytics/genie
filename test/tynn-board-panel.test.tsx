@@ -66,7 +66,7 @@ describe('the columns', () => {
     });
 
     it('a column with no cards says so', () => {
-        expect(columnOf(html, 'accepted')).toMatch(/data-tynn-empty="accepted"[^>]*>No Slices</);
+        expect(columnOf(html, 'accepted')).toMatch(/data-tynn-empty="accepted"[^>]*>No Slice was accepted in the last 14 days</);
     });
 
     it('a counted column says it counts toward WIP; one that does not, does not', () => {
@@ -228,9 +228,11 @@ describe('the board\'s controls', () => {
         expect(render(ready(VIEW))).toMatch(/aria-label="Propose a Slice"[^>]*data-tynn-new="slice"/);
     });
 
-    it('a release the board is narrowed to is shown, and can be cleared', () => {
-        expect(render(ready(VIEW), { scope: { release: 'r1' } })).toMatch(/data-tynn-release-filter="r1"/);
-        expect(render(ready(VIEW))).not.toMatch(/data-tynn-release-filter=/);
+    it('a release the board is narrowed to is named in the picker, and can be edited', () => {
+        const field = (html: string) => /<input[^>]*role="combobox"[^>]*>/.exec(html)?.[0] ?? '', edit = (html: string) => /<button[^>]*data-tynn-release-edit=""[^>]*>/.exec(html)?.[0] ?? '';
+        const one = render(ready(VIEW), { scope: { release: 'r1' } }), all = render(ready(VIEW));
+        expect([field(all).includes('value="All releases"'), field(one).includes('value="All releases"')]).toEqual([true, false]);
+        expect([/ disabled=""/.test(edit(all)), / disabled=""/.test(edit(one))]).toEqual([true, false]);
     });
 
     it('read-only: no verbs, no Pull next, no New, no Assign — the board is still read', () => {

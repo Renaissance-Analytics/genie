@@ -1,5 +1,5 @@
 import { oneLine } from './guest-mail.js';
-import { COUNCIL_MAIL_NOTE, COUNCIL_SENDER } from './council-mail.js';
+import { COUNCIL_MAIL_NOTE, COUNCIL_SENDER, isCouncilSender } from './council-mail.js';
 import type { AgentRecord } from './identity.js';
 import { resolveAddress } from './inbox.js';
 import { isOsAgent } from './os-agent.js';
@@ -66,10 +66,19 @@ export function isAppSender(from: string): boolean {
 
 /**
  * Mail an app caused, for what limits apps: whether it starts a stopped agent, the wake cap, the backlog. A council's mail
- * is not (Tynn #866): it asks a member for a vote, so it wakes its agent as another agent's mail does.
+ * is not: Genie sends it, nothing limits how much of it is kept, and it has its own rule (`restsUntilWork`).
  */
 export function isAppCaused(from: string): boolean {
-    return isAppSender(from) && from !== COUNCIL_SENDER;
+    return isAppSender(from) && !isCouncilSender(from);
+}
+
+/**
+ * Mail that starts nothing (Tynn #1868): a council's. It waits for a turn the agent has for another reason and is read in
+ * it, so a vote asked of twelve agents starts none of them. What was decided on something one agent asked for is not: that
+ * agent may be waiting for it.
+ */
+export function restsUntilWork(from: string): boolean {
+    return from === COUNCIL_SENDER;
 }
 
 const KIND_WORD: Readonly<Record<AppSourceKind, string>> = { site: 'site', process: 'proc', script: 'script', genie: 'genie' };
@@ -319,7 +328,7 @@ export class AppTurnBudget {
 }
 
 /** What an app's mail says of itself to an agent: a council's is Genie's own and to be acted on (Tynn #866). */
-export function appNoteFor(from: string, label: string): string { return from === COUNCIL_SENDER ? COUNCIL_MAIL_NOTE : appMailNote(label); }
+export function appNoteFor(from: string, label: string): string { return isCouncilSender(from) ? COUNCIL_MAIL_NOTE : appMailNote(label); }
 
 /** The fixed note every app message carries to an agent. */
 export function appMailNote(label: string): string {
