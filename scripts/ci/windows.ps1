@@ -56,8 +56,8 @@ $Rows = @(
     'deps', 'electron-binary', 'file-questions',
     'unit-build', 'unit',
     'build', 'seed', 'no-pty', 'smoke', 'layout', 'app-stopped',
-    'local-door-break', 'local-door', 'host-late-ready', 'files-watch', 'chat-drafts', 'gapp-open', 'artboard', 'ui-lag', 'plan-popover', 'dashboard-table', 'dashboard-still', 'pinned', 'deck-card', 'toolchain-remove', 'toolchain-cli-found', 'toolchain-offers', 'dashboard-notices', 'compliance-journey', 'compliance-page', 'chat-long-lines', 'chat-end', 'chat-mail', 'tynn-board', 'chat-activity', 'ftq-survives-restart',
-    'trust-step', 'site-open-in-your-browser', 'accounts-popover', 'claude-accounts', 'codex-accounts', 'signed-out-says-so', 'account-cards-stay', 'usage-on-switch', 'limit-hold', 'account-switch-truth', 'title-bar-calm', 'panel-notices', 'sound-picker', 'sound-cues', 'esc-unsend', 'question-maximize', 'question-window-fills', 'file-at-line', 'kept-files', 'repo-files-foot', 'app-mcp', 'lived-in-pages', 'question-note-images', 'question-draft-kept', 'spawn-host', 'safe-mode', 'hang', 'renderer-crash', 'rebuilt-machine', 'cli-drain', 'move-workspace', 'move-cut',
+    'local-door-break', 'local-door', 'host-late-ready', 'files-watch', 'chat-drafts', 'gapp-open', 'artboard', 'ui-lag', 'plan-popover', 'dashboard-table', 'dashboard-still', 'pinned', 'deck-card', 'toolchain-remove', 'toolchain-cli-found', 'toolchain-offers', 'dashboard-notices', 'compliance-journey', 'compliance-page', 'deployment-tab', 'chat-long-lines', 'chat-end', 'chat-mail', 'tynn-board', 'tynn-slice-page', 'chat-activity', 'ftq-survives-restart',
+    'trust-step', 'site-open-in-your-browser', 'accounts-popover', 'claude-accounts', 'codex-accounts', 'signed-out-says-so', 'account-cards-stay', 'usage-on-switch', 'limit-hold', 'account-switch-truth', 'title-bar-calm', 'panel-notices', 'sound-picker', 'sound-cues', 'esc-unsend', 'question-maximize', 'question-window-fills', 'file-at-line', 'kept-files', 'repo-files-foot', 'app-mcp', 'lived-in-pages', 'calm-bar', 'question-note-images', 'question-draft-kept', 'spawn-host', 'safe-mode', 'hang', 'renderer-crash', 'rebuilt-machine', 'cli-drain', 'move-workspace', 'move-cut',
     'finished-call', 'agent-narrow', 'narrow-window', 'narrow-words', 'notices-narrow', 'notices-letters', 'approval-buttons', 'approval-request', 'dashboard-badge', 'own-errors', 'claude-tools', 'council-change', 'take-over-tynn', 'computer-load', 'tynn-tab',
     'package', 'sign-plan', 'packed-tree', 'update-metadata', 'package-fuse', 'packaged-launcher',
     'package-tracks', 'sign-plan-client', 'sign-plan-browser', 'sign-plan-host', 'sign-plan-launcher',
@@ -65,15 +65,18 @@ $Rows = @(
     'links',
     'installer-over',
     'installer-over-faults',
+    'full-disk-start',
     'logon',
     'launcher-unit',
-    'full-control', 'shared-listed', 'link-end-date', 'who-has-access', 'who-gets-in', 'add-again', 'contacts', 'only-look', 'title-bar-menus', 'remote-buttons-still', 'guest-sites', 'guest-mail', 'browser-workstation', 'browser-windows', 'remote-long-chat', 'message-stays', 'inbox-answers', 'account-key',
-    'actions-show', 'actions-everywhere', 'feature-actions', 'long-install', 'machine-pages', 'dashboard-buttons', 'workspace-buttons', 'add-workspace', 'inbox-buttons', 'git-address', 'inbox-narrow', 'browser-buttons', 'site-inside', 'files-buttons', 'agent-key-renew-guest', 'agent-keys-again', 'alerts-awake', 'mail-closed', 'machine-lock', 'lock-this-machine', 'cloud-never-locks',
+    'full-control', 'shared-listed', 'link-end-date', 'who-has-access', 'who-gets-in', 'add-again', 'contacts', 'only-look', 'title-bar-menus', 'remote-buttons-still', 'guest-sites', 'guest-mail', 'browser-workstation', 'browser-windows', 'remote-long-chat', 'message-stays', 'after-stop', 'terminal-waits', 'alerts-once', 'inbox-answers', 'account-key',
+    'actions-show', 'actions-everywhere', 'feature-actions', 'long-install', 'machine-pages', 'tynn-elsewhere', 'dashboard-buttons', 'workspace-buttons', 'add-workspace', 'inbox-buttons', 'git-address', 'inbox-narrow', 'browser-buttons', 'site-inside', 'files-buttons', 'agent-key-renew-guest', 'agent-keys-again', 'alerts-awake', 'mail-closed', 'machine-lock', 'lock-this-machine', 'cloud-never-locks',
     'client-only-update',
     'host-update',
     'host-update-rollback',
     'host-update-slow-tools',
     'host-update-rollback-hung',
+    'host-update-launcher-ends',
+    'host-update-fails',
     'launcher-self-update',
     'migrate-single-install',
     'version-skew'
@@ -86,7 +89,8 @@ $Rows = @(
 # toolchain-patch (Tynn #1237): a new PHP patch takes the older one's place while its sites are asked ten times a second.
 # mail-html (Tynn #1247): Mailpit's own Windows build is downloaded, and a picture comes from the public internet.
 # composer-page (Tynn #1396): Composer installed, updated and brought back from the real getcomposer.org, on php.net's newest 8.4.
-$OptInRows = @('php-live-shots', 'php-card-shots', 'toolchain-patch', 'composer-page', 'mail-html', 'full-disk-start')
+# node-missing (Tynn #1767): Node.js is installed from its vendor, from the line that says it is missing.
+$OptInRows = @('php-live-shots', 'php-card-shots', 'toolchain-patch', 'composer-page', 'mail-html', 'node-missing')
 
 if ($List) { $Rows | ForEach-Object { Write-Output $_ }; exit 0 }
 
@@ -478,16 +482,21 @@ function Row-dashboard-notices { Need-Build; Need-TestMachine; Run 'fetch-caddy'
 # Tynn #521: a person runs all four Compliance Flows, an agent starts one over MCP, and the warning holds the report of a
 # repo nobody can say is private until the person answers; a stand-in provider; screenshots.
 function Row-compliance-journey { Need-Build; Need-TestMachine; Run 'compliance-journey-cdp' { node scripts/compliance-journey-cdp.mjs } }
+# Tynn #883: a workspace's Deployment tab, its rules and the ways in; it fails when any part of the window failed to draw; screenshots.
+function Row-deployment-tab { Need-Build; Need-TestMachine; Run 'deployment-tab-cdp' { node scripts/deployment-tab-cdp.mjs } }
 # Tynn #1200: a workspace's Compliance tab, opened and answered as a person does.
 function Row-compliance-page { Need-Build; Need-TestMachine; Run 'compliance-page-cdp' { node scripts/compliance-page-cdp.mjs (Join-Path $Out 'compliance-page') } }
 # Tynn issue #784: a long message (a person's and an agent's) is never drawn outside the chat pane; code scrolls inside.
 function Row-chat-long-lines { Need-Build; Need-TestMachine; Run 'chat-long-lines-cdp' { node scripts/chat-long-lines-cdp.mjs } }
 function Row-chat-end { Need-Build; Need-TestMachine; Run 'chat-end-cdp' { node scripts/chat-end-cdp.mjs } }
 function Row-tynn-board { Need-Build; Need-TestMachine; Run 'tynn-board' { node scripts/ci/counted-row.mjs tynn-board node scripts/tynn-board-cdp.mjs (Join-Path $Out 'tynn-board') } }
+function Row-tynn-slice-page { Need-Build; Need-TestMachine; Run 'tynn-slice-page' { node scripts/ci/counted-row.mjs tynn-slice-page node scripts/tynn-slice-page-cdp.mjs (Join-Path $Out 'tynn-slice-page') } }
 function Row-chat-mail { Need-Build; Need-TestMachine; Run 'chat-mail-cdp' { node scripts/chat-mail-cdp.mjs } }
 function Row-chat-activity { Need-Build; Need-TestMachine; Run 'chat-activity-cdp' { node scripts/chat-activity-cdp.mjs } }
 function Row-php-live-shots { Need-Build; Need-TestMachine; Run 'php-live-shots-cdp' { node scripts/php-live-shots-cdp.mjs } }
 function Row-toolchain-patch { Need-Build; Need-TestMachine; Run 'fetch-caddy' { npx tsx scripts/fetch-caddy.ts }; Run 'toolchain-patch-cdp' { node scripts/toolchain-patch-cdp.mjs } }
+# Windows alone: elsewhere a Codex that is a script starts itself (Tynn #1767).
+function Row-node-missing { Need-Build; Need-TestMachine; Run 'node-missing-cdp' { node scripts/node-missing-cdp.mjs (Join-Path $Out 'node-missing') } }
 # Composer in the Toolchain (Tynn #1396), against the real getcomposer.org, on a PHP Genie's own installer brings (see scripts/ci/test-php.ts).
 function Row-composer-page {
     Need-Build; Need-TestMachine
@@ -547,6 +556,8 @@ function Row-kept-files { Need-Build; Need-TestMachine; Run 'kept-files-cdp' { n
 function Row-app-mcp { Need-Build; Need-TestMachine; Run 'app-mcp-cdp' { node scripts/app-mcp-cdp.mjs (Join-Path $Out 'app-mcp') } }
 function Row-repo-files-foot { Need-Build; Need-TestMachine; Run 'repo-files-foot-cdp' { node scripts/repo-files-foot-cdp.mjs } }
 function Row-lived-in-pages { Need-Build; Need-TestMachine; Run 'lived-in-pages' { node scripts/ci/counted-row.mjs lived-in-pages node scripts/lived-in-pages-cdp.mjs (Join-Path $Out 'lived-in-pages') } }
+# An agent's page has a calm bar, and what needs the person stands in the row under it (Tynn #1664).
+function Row-calm-bar { Need-Build; Need-TestMachine; Run 'calm-bar' { node scripts/ci/counted-row.mjs calm-bar node scripts/calm-bar-cdp.mjs (Join-Path $Out 'calm-bar') } }
 # Tynn #1105: an image pasted or dropped into a question's note reaches the asking agent's mail as an attachment.
 function Row-question-note-images { Need-Build; Need-TestMachine; Run 'question-note-images-cdp' { node scripts/question-note-images-cdp.mjs } }
 # Tynn #1250: an agent updates or withdraws its question while the person types in it, in its window and on the Dashboard.
@@ -582,7 +593,7 @@ function Row-finished-call { Need-Build; Need-TestMachine; Run 'finished-call' {
 function Row-agent-narrow { Need-Build; Need-TestMachine; Run 'agent-narrow' { node scripts/ci/counted-row.mjs 'agent-narrow' node scripts/agent-narrow-cdp.mjs (Join-Path $Out 'agent-narrow') } }
 function Row-narrow-window { Need-Build; Need-TestMachine; Run 'narrow-window' { node scripts/ci/counted-row.mjs 'narrow-window' node scripts/narrow-window-cdp.mjs (Join-Path $Out 'narrow-window') } }
 function Row-narrow-words { Need-Build; Need-TestMachine; Run 'narrow-words' { node scripts/ci/counted-row.mjs 'narrow-words' node scripts/ci/each-way.mjs 'queued,first-run,tabs,notice' scripts/narrow-words-cdp.mjs '{}' (Join-Path $Out 'narrow-words/{}') } }
-function Row-notices-narrow { Need-Build; Need-TestMachine; Run 'notices-narrow' { node scripts/ci/counted-row.mjs 'notices-narrow' node scripts/notices-narrow-cdp.mjs (Join-Path $Out 'notices-narrow') } }
+function Row-notices-narrow { Need-Build; Need-TestMachine; Run 'notices-narrow' { node scripts/ci/counted-row.mjs 'notices-narrow' node scripts/ci/each-way.mjs 'notices,form' scripts/notices-narrow-cdp.mjs '--{}' (Join-Path $Out 'notices-narrow/{}') } }
 function Row-notices-letters { Need-Build; Need-TestMachine; Run 'notices-letters' { node scripts/ci/counted-row.mjs 'notices-letters' node scripts/notices-letters-cdp.mjs (Join-Path $Out 'notices-letters') } }
 function Row-approval-buttons { Need-Build; Need-TestMachine; Run 'approval-buttons' { node scripts/ci/counted-row.mjs 'approval-buttons' node scripts/approval-buttons-cdp.mjs (Join-Path $Out 'approval-buttons') } }
 function Row-approval-request { Need-Build; Need-TestMachine; Run 'approval-request' { node scripts/ci/counted-row.mjs 'approval-request' node scripts/approval-request-cdp.mjs (Join-Path $Out 'approval-request') } }
@@ -614,6 +625,7 @@ function Row-browser-workstation { Two-Genies 'browser-workstation' 'scripts/bro
 function Row-browser-windows { Two-Genies 'browser-windows' 'scripts/browser-windows-cdp.mjs' }
 function Row-remote-long-chat { Two-Genies 'remote-long-chat' 'scripts/remote-long-chat-cdp.mjs' }
 function Row-message-stays { Two-Genies 'message-stays' 'scripts/message-stays-cdp.mjs' }
+function Row-after-stop { Two-Genies 'after-stop' 'scripts/after-stop-cdp.mjs' }
 function Row-inbox-answers { Two-Genies 'inbox-answers' 'scripts/inbox-answers-cdp.mjs' }
 function Row-account-key { Two-Genies 'account-key' 'scripts/account-key-cdp.mjs' }
 function Row-actions-show { Two-Genies 'actions-show' 'scripts/actions-show-cdp.mjs' }
@@ -621,11 +633,14 @@ function Row-actions-everywhere { Two-Genies 'actions-everywhere' 'scripts/actio
 function Row-feature-actions { Two-Genies 'feature-actions' 'scripts/feature-actions-cdp.mjs' }
 function Row-long-install { Two-Genies 'long-install' 'scripts/long-install-cdp.mjs' }
 function Row-machine-pages { Two-Genies 'machine-pages' 'scripts/machine-pages-cdp.mjs' }
+function Row-tynn-elsewhere { Two-Genies 'tynn-elsewhere' 'scripts/tynn-elsewhere-cdp.mjs' }
 function Row-dashboard-buttons { Two-Genies 'dashboard-buttons' 'scripts/dashboard-buttons-cdp.mjs' }
 function Row-workspace-buttons { Two-Genies 'workspace-buttons' 'scripts/workspace-buttons-cdp.mjs' }
 function Row-add-workspace { Two-Genies 'add-workspace' 'scripts/add-workspace-cdp.mjs' }
 function Row-inbox-buttons { Two-Genies 'inbox-buttons' 'scripts/inbox-buttons-cdp.mjs' }
+function Row-alerts-once { Two-Genies 'alerts-once' 'scripts/alerts-once-cdp.mjs' }
 function Row-inbox-narrow { Two-Genies 'inbox-narrow' 'scripts/inbox-narrow-cdp.mjs' }
+function Row-terminal-waits { Two-Genies 'terminal-waits' 'scripts/terminal-waits-cdp.mjs' }
 function Row-git-address { Two-Genies 'git-address' 'scripts/git-address-cdp.mjs' }
 function Row-browser-buttons { Two-Genies 'browser-buttons' 'scripts/browser-buttons-cdp.mjs' }
 function Row-files-buttons { Two-Genies 'files-buttons' 'scripts/files-buttons-cdp.mjs' }
@@ -743,6 +758,16 @@ function Row-host-update-slow-tools {
 function Row-host-update-rollback-hung {
     Need-Build; Need-Tracks; Need-TestMachine
     Invoke-LauncherUpdatesRow 'host-update-rollback-hung' @{ LAUNCHER_ROW_OUT = (Join-Path $Out 'host-update-rollback-hung'); LAUNCHER_ROW_KEY_DIR = $Setup; CDP_PORT = '9437'; LAUNCHER_ROW_DEADLINE_MS = '1620000' }
+}
+# The launcher ended as the host stops its agents for the update (Tynn #1146): one host in the end, everything back once.
+function Row-host-update-launcher-ends {
+    Need-Build; Need-Tracks; Need-TestMachine
+    Invoke-LauncherUpdatesRow 'host-update-launcher-ends' @{ LAUNCHER_ROW_OUT = (Join-Path $Out 'host-update-launcher-ends'); LAUNCHER_ROW_KEY_DIR = $Setup; CDP_PORT = '9443'; LAUNCHER_ROW_DEADLINE_MS = '1620000' }
+}
+# A launcher that refuses, then an update that fails with the launcher started again in between (Tynn #1146).
+function Row-host-update-fails {
+    Need-Build; Need-Tracks; Need-TestMachine
+    Invoke-LauncherUpdatesRow 'host-update-fails' @{ LAUNCHER_ROW_OUT = (Join-Path $Out 'host-update-fails'); LAUNCHER_ROW_KEY_DIR = $Setup; CDP_PORT = '9444'; LAUNCHER_ROW_DEADLINE_MS = '1620000' }
 }
 # VERSION SKEW (Tynn #1058 L8): the INSTALLED client NEW against the host OLD, then the client OLD against the host NEW,
 # each a real program from its own build folder, a turn streamed both ways in each (scripts/launcher-updates-row.mjs).
@@ -948,6 +973,7 @@ function Ceiling([string]$name) {
         { $_ -in 'plan-popover', 'ftq-survives-restart', 'question-window-fills', 'file-at-line', 'question-note-images', 'question-draft-kept', 'site-open-in-your-browser' } { return 480 }
         'kept-files' { return 600 }
         'lived-in-pages' { return 1680 }
+        'calm-bar' { return 2040 }
         'repo-files-foot' { return 660 }
         'app-mcp' { return 780 }
         'dashboard-table' { return 720 }
@@ -961,12 +987,15 @@ function Ceiling([string]$name) {
         'toolchain-cli-found' { return 1200 }
         'toolchain-offers' { return 1560 }
         { $_ -in 'dashboard-notices', 'mail-html' } { return 600 }
+        'node-missing' { return 1080 }
         'chat-long-lines' { return 480 }
         'chat-end' { return 480 }
         'chat-mail' { return 540 }
         'tynn-board' { return 840 }
+        'tynn-slice-page' { return 720 }
         'chat-activity' { return 900 }
         'compliance-journey' { return 540 }
+        'deployment-tab' { return 540 }
         'compliance-page' { return 540 }
         'php-live-shots' { return 1200 }
         { $_ -in 'toolchain-patch', 'composer-page' } { return 1800 }
@@ -999,15 +1028,15 @@ function Ceiling([string]$name) {
         'launcher-install' { return 900 }
         'client-no-host' { return 900 }
         'logon' { return 900 }
+        { $_ -in 'client-only-update', 'host-update', 'host-update-rollback', 'host-update-slow-tools', 'host-update-rollback-hung', 'host-update-launcher-ends', 'host-update-fails' } { return 1800 }
         'full-disk-start' { return 1200 }
-        { $_ -in 'client-only-update', 'host-update', 'host-update-rollback', 'host-update-slow-tools', 'host-update-rollback-hung' } { return 1800 }
         'launcher-self-update' { return 2400 }
         'migrate-single-install' { return 3300 }
         'version-skew' { return 2100 }
-        { $_ -in 'link-end-date', 'title-bar-menus', 'agent-key-renew-guest' } { return 720 }
+        { $_ -in 'link-end-date', 'title-bar-menus' } { return 720 }
         { $_ -in 'shared-listed', 'actions-show', 'agent-keys-again' } { return 840 }
-        { $_ -in 'who-has-access', 'add-again', 'contacts', 'browser-workstation', 'browser-windows', 'mail-closed', 'feature-actions', 'machine-pages', 'dashboard-buttons', 'alerts-awake' } { return 960 }
-        { $_ -in 'remote-long-chat', 'message-stays', 'inbox-answers', 'actions-everywhere', 'inbox-buttons', 'git-address', 'inbox-narrow', 'files-buttons' } { return 1020 }
+        { $_ -in 'who-has-access', 'add-again', 'contacts', 'browser-workstation', 'browser-windows', 'mail-closed', 'feature-actions', 'machine-pages', 'tynn-elsewhere', 'dashboard-buttons', 'alerts-awake', 'agent-key-renew-guest' } { return 960 }
+        { $_ -in 'remote-long-chat', 'message-stays', 'after-stop', 'terminal-waits', 'alerts-once', 'inbox-answers', 'actions-everywhere', 'inbox-buttons', 'git-address', 'inbox-narrow', 'files-buttons' } { return 1020 }
         { $_ -in 'guest-sites', 'guest-mail', 'lock-this-machine', 'cloud-never-locks', 'account-key', 'workspace-buttons' } { return 1080 }
         { $_ -in 'full-control', 'only-look', 'long-install', 'add-workspace', 'browser-buttons', 'site-inside' } { return 1200 }
         { $_ -in 'machine-lock', 'who-gets-in', 'remote-buttons-still' } { return 1320 }

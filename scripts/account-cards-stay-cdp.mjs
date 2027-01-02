@@ -238,6 +238,8 @@ try {
     const own = (used) => (x) => x.live === 'Signed in' && !x.reading && x.text.includes(`${used}%`);
     const nobody = (x) => x.live === 'Not signed in' && !x.reading && x.words.join() === 'Sign in again';
     const somebody = (x) => x.live === 'On another account now' && !x.reading;
+    /** In the panel the line says it, with why, and no badge says it a second time (Tynn #1738). */
+    const somebodyOnce = (x) => x.live === null && !x.reading && x.text.split('On another account').length === 2;
     const cannot = (x) => x.live === 'Signed in' && !x.reading && /organization/.test(x.text);
     const other = (sel) => page.call((s) => [...document.querySelectorAll(`${s} [data-accounts-others-list] section[data-account]`)].map((el) => el.getAttribute('data-account')).join(), sel);
     /** The line of a card says it in one line that fits, and Why opens the rest with a real click. */
@@ -299,8 +301,8 @@ try {
         check(`${P}4`, c !== null, 'nobody is signed in as Main', c ?? await a.read(inPanel(CLAUDE.main)));
         await shots(`${w}-panel-4-main-nobody`);
         main(0.5, 'somebody-else@example.invalid');
-        c = (await press(CLAUDE.main)) ? await now(CLAUDE.main, somebody) : null; says = await line(inPanel(CLAUDE.main));
-        check(`${P}5`, c !== null && says?.lines === 1 && !says.cut, 'somebody else is: the longest badge', { says, card: c });
+        c = (await press(CLAUDE.main)) ? await now(CLAUDE.main, somebodyOnce) : null; says = await line(inPanel(CLAUDE.main));
+        check(`${P}5`, c !== null && says?.lines === 1 && !says.cut, 'somebody else is: said once, on the line, and no badge beside it', { says, card: c });
         await shots(`${w}-panel-5-main-somebody-else`);
         // Gone again, with no press on this card (criterion 2): everything asked is over, and more than 20 s later Lab's read brings the look that finds it.
         const calls = () => { try { return readFileSync(join(claudeStub, 'calls.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; } };

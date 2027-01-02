@@ -1,5 +1,6 @@
 import { AUTONOMY_PERSON_ONLY } from '../core/agent-ops.js';
 import type { DeckItem } from '../core/deck.js';
+import { APPROVAL_GROUP_PREFIX, approvalGroupId } from '../core/deck-resolve.js';
 import type { Caller, McpCall } from './mcp-tools.js';
 
 /**
@@ -86,10 +87,8 @@ const GROUPED: Readonly<Record<string, { readonly asks: (n: number) => string; r
         from: 'Tynn',
     },
 };
-const GROUP_PREFIX = 'appr_group_';
 const grouped = (action: string): boolean => Object.hasOwn(GROUPED, action);
-/** The Deck id of a grouped action's one item. */
-export const approvalGroupId = (action: string): string => `${GROUP_PREFIX}${action}`;
+export { approvalGroupId };
 
 /**
  * ASKS THAT NEVER EXPIRE (Tynn #772; the owner, 2026-11-30: "why is it expiring?"). A Proof-of-Done sign waits until the
@@ -224,8 +223,8 @@ export class ApprovalQueue {
 
     resolve(id: string, choice: 'allow' | 'deny'): boolean {
         // A GROUP'S ANSWER is each of its requests' own answer, as if every one had been answered alone.
-        if (id.startsWith(GROUP_PREFIX)) {
-            const action = id.slice(GROUP_PREFIX.length);
+        if (id.startsWith(APPROVAL_GROUP_PREFIX)) {
+            const action = id.slice(APPROVAL_GROUP_PREFIX.length);
             if (!grouped(action)) return false;
             const members = [...this.#pending.values()].filter((p) => p.action === action);
             if (members.length === 0) return false;

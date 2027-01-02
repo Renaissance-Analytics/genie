@@ -19,7 +19,7 @@ import { ChatFlyout, type ChatThread } from '../src/renderer/components/ChatFlyo
  *
  * Now every stop code Genie can receive (Codex's `codexErrorInfo`, Claude Code's assistant `error`, ACP's `refusal` /
  * `max_tokens` / `max_turn_requests`) maps to what it means and what to do, from the provider's own docs; a code with
- * no documented meaning says so, and an unknown one shows the raw code plus "the provider gave no more detail". The red
+ * no documented meaning says so, and an unknown one says "the provider gave no more detail", with the code among the details. The red
  * stop line shows that sentence; the agent's NEXT turn starts with one short line naming the stop; and repeated stops
  * for the same reason are counted and shown.
  */
@@ -66,10 +66,11 @@ describe('the stop codes, in words', () => {
         expect(stop.words).toContain(stop.todo);
     });
 
-    it('an unknown code shows the raw code plus "the provider gave no more detail"', () => {
+    it('an unknown code says that its provider stopped it and "the provider gave no more detail"; the code is among the details (Tynn #1804)', () => {
         const stop = explainProviderStop('quantumFlux');
         expect(stop.documented).toBe(false);
-        expect(stop.words).toContain('quantumFlux');
+        expect(stop.words).not.toContain('quantumFlux');
+        expect(stop.providerDetails).toEqual([{ key: 'code', label: 'Code', value: 'quantumFlux' }]);
         expect(stop.words).toContain('the provider gave no more detail');
         // Never an own-property surprise: a code named like an Object member is still unknown (prism-acp G-96).
         expect(explainProviderStop('constructor').documented).toBe(false);

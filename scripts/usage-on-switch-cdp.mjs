@@ -266,12 +266,12 @@ try {
     check('U7d', (staysChat ?? '').includes(`stays on Main: ${WHY}`), 'the chat line says it stays, and why', staysChat);
     await shot('07-stays-header-and-chat');
 
-    // U9 (Tynn #1131): in a narrow window the header's account line stays on screen. Its words truncate (all of them in its
-    // tooltip) and its buttons wrap whole onto the next line: nothing ends past the agent page's right edge. The page code
+    // U9 (Tynn #1131): in a narrow window what an account asks stays on screen. It stands in the row over the work (Tynn #1664): its
+    // words give way, all of them in the tooltip, and its button is whole: nothing ends past the agent page's right edge. The page code
     // runs as a fixed function with its values as arguments (scripts/cdp-call.mjs).
     const measureBar = (runsOn) => {
         const box = (s) => { const e = document.querySelector(s); if (!e) return null; const b = e.getBoundingClientRect(); return { left: Math.round(b.left), right: Math.round(b.right), top: Math.round(b.top), width: Math.round(b.width) }; };
-        return { page: box('[data-surface="agent"]'), words: box(`[data-agent-runs-on="${runsOn}"]`), restart: box('[data-surface="agent"] [data-action="move-now"]'), more: box('[data-surface="agent"] [data-action="agent-more"]') };
+        return { page: box('[data-surface="agent"]'), words: document.querySelector(`[data-agent-runs-on="${runsOn}"]`) ? box('[data-agent-row] [data-row-says]') : null, restart: box('[data-surface="agent"] [data-action="move-now"]'), more: box('[data-surface="agent"] [data-action="agent-more"]') };
     };
     for (const width of [1000, 760]) {
         await page.send('Emulation.setDeviceMetricsOverride', { width, height: 760, deviceScaleFactor: 1, mobile: false });
@@ -302,7 +302,11 @@ try {
     check('U8e', Boolean(fresh) && !fresh.args.includes('--resume'), 'a NEW chat in Aux\'s own folder (no --resume)', fresh ? `${fresh.dir} ${fresh.args.join(' ')}` : JSON.stringify(calls().slice(-4)));
     const chatSays = (words) => maybe(words, () => call((sel, w) => (document.querySelector(sel)?.textContent ?? '').includes(w), CHAT, words), 30_000);
     check('U8f', await chatSays('atlas started a new chat. It starts with the last'), 'its chat says it is a new one, and what it starts with');
-    check('U8g', await chatSays('Context carried from Genie\'s record'), 'its first message carried what Genie recorded');
+    // That line opens to the exact text (Tynn #1244: one line, not a second one for what was carried), and it is what Claude Code was sent.
+    const carriedText = (sel) => [...(document.querySelector(sel)?.querySelectorAll('[data-chat-carried]') ?? [])].find((e) => e.querySelector('summary')?.textContent.includes('started a new chat'))?.querySelector('pre')?.textContent ?? null;
+    const sentFirst = () => said().find((s) => s.dir === auxDir && s.text.includes('U1084 fresh start'))?.text ?? null;
+    const carriedIn = await maybe('what it carried', async () => { const whole = await call(carriedText, CHAT); return whole?.startsWith('Conversation so far, from Genie\'s record:') && sentFirst()?.includes(whole) ? whole : null; }, 30_000);
+    check('U8g', carriedIn !== null, 'its first message carried what Genie recorded, and the line opens to that text', carriedIn?.slice(0, 120) ?? { line: (await call(carriedText, CHAT))?.slice(0, 300) ?? null, sent: sentFirst()?.slice(0, 300) ?? null });
     await shot('09-fresh-on-aux');
 
     // U12 (Tynn #1404): the Stream draws each row once, as many as it counts, and where it says Following live its newest row is in view.

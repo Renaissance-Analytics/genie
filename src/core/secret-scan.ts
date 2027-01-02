@@ -41,7 +41,8 @@ const SECRET_WORD = /^(?:KEYS?|SECRETS?|TOKENS?|PASS|PWD|CREDENTIALS?|AUTH|AUTHO
 /** Two words written as one (`DBPASS`, `SSHKEY`), and the ordinary words that end the same. */
 const ENDS_IN_ONE = /(?:PASS|KEYS?)\d*$/;
 const NO_SECRET = /^(?:.*(?:COMPASS|BYPASS|TRESPASS|SURPASS|OVERPASS|UNDERPASS)|(?:MON|DON|TUR|HOC|JOC|HOT|SHORTCUT|WHIS)KEYS?)\d*$/;
-const secretName = (name: string): boolean => name.replace(/([a-z\d])([A-Z])/g, '$1_$2').toUpperCase().split(/[^A-Z\d]+/).some((word) => SECRET_WORD.test(word) || (ENDS_IN_ONE.test(word) && !NO_SECRET.test(word)));
+/** The one list of such names: what a deployment's card hides goes by it too. */
+export const secretName = (name: string): boolean => name.replace(/([a-z\d])([A-Z])/g, '$1_$2').toUpperCase().split(/[^A-Z\d]+/).some((word) => SECRET_WORD.test(word) || (ENDS_IN_ONE.test(word) && !NO_SECRET.test(word)));
 /** What people put where a secret goes and is none; refusing the word "password" would refuse talking about them. */
 const PLACEHOLDERS = new Set(['password', 'secret', 'changeme', 'default', 'laravel', 'postgres', 'example', 'homestead', 'public', 'private', 'localhost', 'null', 'false']);
 const plain = (value: string): boolean => PLACEHOLDERS.has(value.toLowerCase());

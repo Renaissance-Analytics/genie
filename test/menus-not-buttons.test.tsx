@@ -139,10 +139,10 @@ describe('the agent view tabs and its settings sub-tabs are react-fancy Tabs', (
     });
 });
 
-describe('the agent’s own views are react-fancy Tabs in the bar, and there are no crumbs', () => {
+describe('the agent’s own views are react-fancy Tabs in the row over its work, and there are no crumbs', () => {
     /*
      * The crumbs ("Tynn.ai / atlas") went with the one bar (the owner on beta.64: no row duplicating the tab's name); the
-     * agent's Stream/Changes/Shells/Settings are a segmented control at the bar's right end: still a menu, so still Tabs.
+     * agent's Stream/Changes/Shells/Settings are a segmented control in the row under the bar: still a menu, so still Tabs.
      */
     const session = { running: true, turnState: 'idle', startedAt: 1, pendingApproval: null, failure: null, contextUsed: null, contextSize: null, lastDelivery: null, collaborators: null, commsAgeSeconds: null, plan: null } as unknown as LiveSession;
     const html = renderToStaticMarkup(
@@ -151,7 +151,7 @@ describe('the agent’s own views are react-fancy Tabs in the bar, and there are
     );
 
     it('each view is a react-fancy tab (role="tab", not a Button), named; the one on screen is selected', () => {
-        const views = html.slice(html.indexOf('data-agent-subviews'), html.indexOf('data-bar-actions'));
+        const views = html.slice(html.indexOf('data-agent-subviews'), html.indexOf('data-view-body'));
         for (const t of ['stream', 'changes', 'shells', 'settings']) {
             const tab = control(views, `data-tab="${t}"`)!;
             expect(tab, t).toMatchObject({ tag: 'button', tab: true });

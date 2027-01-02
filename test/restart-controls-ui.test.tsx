@@ -1,10 +1,13 @@
+// @vitest-environment happy-dom
 import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { agentOpsMenu } from '../src/core/agent-ops-menu.js';
 import { runControls } from '../src/core/agent-settings-view.js';
 import { headerActions } from '../src/core/agent-view.js';
 import type { LiveSession } from '../src/core/roster.js';
+import { pageWithMenu } from './helpers/agent-page.js';
 import { AgentView, type AgentOpsProps } from '../src/renderer/components/AgentView.js';
 import { ChatFlyout, type ChatThread } from '../src/renderer/components/ChatFlyout.js';
 import { control } from './helpers/control-markup.js';
@@ -16,8 +19,8 @@ import { fancyPaint, paintOf } from './helpers/fancy-paint.js';
  * restart it called always refused), "Restart gracefully" in the ⋯ menu and again in Settings → Run, and "Restart and
  * resume" in the process-ended block; the chat had a "Restart <agent> and send" on every undelivered message. Now:
  *
- * - the Agent view's header carries ONE `Restart` whenever the agent has a session (running, idle, Broken), and `Start`
- *   when it has none — both the same action (`agents.restart(id, 'graceful')`, main/agent-ops-host.ts);
+ * - the Agent view has ONE `Restart` whenever the agent has a session: in its ⋯ menu, and Broken in the row that says so; and `Start`
+ *   there when it has none — both the same action (`agents.restart(id, 'graceful')`, main/agent-ops-host.ts);
  * - "Restart fresh" stays in the ⋯ menu and Settings → Run: a different operation (it drops the conversation);
  * - the process-ended block says what ended and offers Open terminal and Copy log — its Restart is the header's;
  * - the chat carries ONE `Restart`, on its latest undelivered message: the restart delivers every owed message, in order.
@@ -36,8 +39,8 @@ const STATES: ReadonlyArray<{ name: string; session: LiveSession | null; control
     { name: 'stopped / never started', session: null, control: 'start' },
 ];
 const ops: AgentOpsProps = { mode: 'manual', accessScope: 'self', budgetUsd: null, deletePreview: null, diagnosis: null, lastOutcome: null, onRestart: () => {}, onSwitchDriver: () => {}, onDiagnose: () => {}, onPreviewDelete: () => {}, onConfirmDelete: () => {}, onCancelDelete: () => {}, onSetMode: () => {}, onSetAccessScope: () => {}, onSetBudget: () => {} } as unknown as AgentOpsProps;
-const render = (s: LiveSession | null, tab: 'stream' | 'settings' = 'stream') =>
-    renderToStaticMarkup(<AgentView agent={agent} session={s} rows={[]} tab={tab} lanes={null} at={null} selectedId={null} turns={3} cost={null} onNavigate={() => {}} onSelect={() => {}} onStart={() => {}} onStop={() => {}} onTakeOver={() => {}} now={() => 2_000} workspace={{ id: 'tynn', name: 'Tynn.ai', path: '/w/tynn' }} log={['last words']} ops={ops} />);
+const page = (s: LiveSession | null, tab: 'stream' | 'settings' = 'stream', more: object = {}) =>
+    pageWithMenu(<AgentView {...more} agent={agent} session={s} rows={[]} tab={tab} lanes={null} at={null} selectedId={null} turns={3} cost={null} onNavigate={() => {}} onSelect={() => {}} onStart={() => {}} onStop={() => {}} onTakeOver={() => {}} now={() => 2_000} workspace={{ id: 'tynn', name: 'Tynn.ai', path: '/w/tynn' }} log={['last words']} ops={ops} />);
 const count = (html: string, re: RegExp) => (html.match(re) ?? []).length;
 
 describe('the Agent view: one Restart (or Start) in every state', () => {
@@ -46,27 +49,37 @@ describe('the Agent view: one Restart (or Start) in every state', () => {
             const actions = headerActions(s.session, 'declared');
             expect({ restart: actions.restart, start: actions.start }).toEqual({ restart: s.control === 'restart', start: s.control === 'start' });
             for (const tab of ['stream', 'settings'] as const) {
-                const html = render(s.session, tab);
-                expect(count(html, /data-action="restart"/g)).toBe(s.control === 'restart' ? 1 : 0);
-                expect(count(html, /data-action="start"/g)).toBe(s.control === 'start' ? 1 : 0);
+                const { html: all, menu } = page(s.session, tab), inRow = count(all, /data-action="restart"/g), inMenu = count(menu, /data-menu-item="restart"/g);
+                expect(inRow + inMenu).toBe(s.control === 'restart' ? 1 : 0);
+                // Broken, it is in sight with no menu to open.
+                expect(inRow).toBe(actions.openTerminal ? 1 : 0);
+                expect(count(all, /data-action="start"/g)).toBe(s.control === 'start' ? 1 : 0);
                 // The duplicates that are gone: the menu's and Run's "Restart gracefully", the process-ended block's own.
-                expect(html).not.toContain('restart-graceful');
-                expect(html).not.toContain('restart-resume');
-            }
-            // Named `Restart` — the one word every surface uses; an icon in the one bar (the owner on beta.64), the word its name.
-            if (s.control === 'restart') {
-                const restart = control(render(s.session), 'data-action="restart"');
-                expect(restart).toMatchObject({ tag: 'button', fancy: true, text: '' });
-                expect(restart!.open).toContain('aria-label="Restart"');
+                expect(all + menu).not.toContain('restart-graceful');
+                expect(all + menu).not.toContain('restart-resume');
             }
         });
     }
 
     it('Restart of a Broken agent has the colour of Genie’s main buttons, and nothing over it (Tynn #1720)', () => {
-        const paint = (name: string) => paintOf(control(render(STATES.find((s) => s.name === name)!.session), 'data-action="restart"')!.open);
-        expect(paint('Broken')).toEqual(fancyPaint('blue', 'xs'));
-        // CONTROL: beside an agent that runs it is one quiet icon among the others.
-        expect(paint('idle').filter((c) => /^bg-(?!transparent)/.test(c))).toEqual([]);
+        const seen = (name: string) => page(STATES.find((s) => s.name === name)!.session);
+        expect(paintOf(control(seen('Broken').html, 'data-action="restart"')!.open)).toEqual(fancyPaint('blue', 'xs'));
+        // CONTROL: of an agent that runs it is one line of the menu, and no button in sight.
+        expect(control(seen('idle').html, 'data-action="restart"')).toBeNull();
+        expect(seen('idle').menu).toContain('data-menu-item="restart"');
+    });
+
+    it.each([
+        ['its card has the answer', { onFixStart: async () => ({ ok: true as const }) }, 'plain'],
+        ['CONTROL: this window may not press it', { onFixStart: async () => ({ ok: true as const }), startInstead: 'Ask who has full control.' }, 'blue'],
+        ['CONTROL: the card has no button here', {}, 'blue'],
+    ] as const)('one main button (Tynn #1664): a failed start, and %s: Restart is %s there', (_what, more, colour) => {
+        const start = { cause: 'unknown' as const, words: 'Claude Code loaded a plugin that is not let in.', said: [], ended: null, without: 'plugin' as const };
+        const failed = session({ running: false, turnState: 'failed', failure: { reason: start.words, fixes: ['Restart'], start } as never });
+        const { html } = page(failed, 'stream', more), blue = fancyPaint('blue', 'xs'), restart = paintOf(control(html, 'data-action="restart"')!.open);
+        const answer = control(html, 'data-action="start-fix"');
+        if (colour === 'plain') { expect(paintOf(answer!.open)).toEqual(blue); expect(restart.filter((c) => /blue/.test(c))).toEqual([]); }
+        else { expect(answer).toBeNull(); expect(restart).toEqual(blue); }
     });
 
     it('the operations menu and Settings → Run keep only the different operation: Restart fresh', () => {
@@ -99,7 +112,7 @@ describe('the chat: one Send all now for every undelivered message (Tynn #702; t
 });
 
 describe('every Start and Restart control in the window calls the ONE restart', () => {
-    const app = readFileSync(new URL('../src/renderer/App.tsx', import.meta.url), 'utf8');
+    const app = readFileSync(join(__dirname, '..', 'src', 'renderer', 'App.tsx'), 'utf8');
     it('no Start or Restart control starts an agent another way (`openAgent` was Start, the Dashboard lane, the phone and the chat)', () => {
         // Red on main: five calls — four controls whose `openAgent` did nothing for an agent whose run had ended. The one
         // left is NAVIGATION (opening an agent starts or reattaches it, and never restarts a Broken one you came to read).

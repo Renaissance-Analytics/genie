@@ -22,6 +22,7 @@ function findAll(node: ReactNode, match: (p: Props) => boolean, out: Props[] = [
     return out;
 }
 const noop = (): void => {};
+const OWNERS_ONLY = 'Only the owner of this computer can change this.';
 const onDisk = importedAgents({ files: [{ folder: 'bolt' }], configs: { bolt: { purpose: 'b', provider: 'codex' } }, registered: [] });
 const base: AgentRosterViewProps = { workspaceId: 'acme', registered: [{ id: 'agent_a', name: 'atlas', provider: 'claude' }], onDisk, error: null, onMount: noop, onUnmount: noop, onSettleLeaving: noop, onRestore: noop };
 const html = (over: Partial<AgentRosterViewProps>): string => renderToStaticMarkup(<AgentRosterView {...base} {...over} />);
@@ -47,6 +48,17 @@ describe('one deleted here that is not archived yet', () => {
         expect(markup).toContain('Archiving…');
         expect(actions(markup)).toEqual([]);
     });
+    it('a window that may not archive in Tynn does not stop it either: it reads what waits, and whose it is to change (Tynn #1832)', () => {
+        for (const state of ['used-again', 'no-answer', 'not-allowed'] as const) {
+            const markup = html({ leaving: [leaves(state)], canArchive: false });
+            expect(markup).toContain(`data-leaving-state="${state}"`);
+            expect(actions(markup), state).toEqual([]);
+            expect(markup.split(OWNERS_ONLY), state).toHaveLength(2);
+            expect(html({ leaving: [leaves(state)] }), 'CONTROL').not.toContain(OWNERS_ONLY);
+        }
+        // One being archived this moment has nothing to press for anybody.
+        expect(html({ leaving: [leaves('sending')], canArchive: false })).not.toContain(OWNERS_ONLY);
+    });
     it('its press names it and the choice', () => {
         const did: string[] = [];
         const ui = AgentRosterView({ ...base, leaving: [leaves('used-again')], onSettleLeaving: (id, choice) => did.push(`${id}:${choice}`) });
@@ -64,6 +76,15 @@ describe('one deleted here that is not archived yet', () => {
 });
 
 describe('those archived in Tynn', () => {
+    it('one whose files are here says so to everybody; who may not restore it reads whose it is (Tynn #1832)', () => {
+        const bolt: ArchivedAgent = { remoteId: 'remote-8', name: 'bolt', provider: 'codex' }, { onRestore: _none, ...others } = base;
+        const said = renderToStaticMarkup(<AgentRosterView {...others} archived={[bolt]} canArchive={false} />);
+        expect(said).toContain('Archived in Tynn, for everyone.');
+        expect(said).toContain(OWNERS_ONLY);
+        expect(said).not.toContain('data-action="restore-agent"');
+        const may = html({ archived: [bolt] });
+        expect([may.includes('data-action="restore-agent"'), may.includes(OWNERS_ONLY)], 'CONTROL').toEqual([true, false]);
+    });
     it('are folded away under the list, each with Restore; with none there is no fold', () => {
         const markup = html({ archived: [cobalt] });
         expect(markup).toMatch(/<details data-archived-agents=""[^>]*><summary[^>]*>Archived \(1\)<\/summary>/);
@@ -115,5 +136,11 @@ describe('the question', () => {
         expect(here).toContain('Delete atlas on this computer');
         expect(here).not.toContain('data-delete-note');
         expect(form({ outcome: 'unmount' })).toContain('Unmount atlas from Genie');
+    });
+    it('one that stays in Tynn: on this computer, and its files are not said to go (Tynn #1832)', () => {
+        const stays = renderToStaticMarkup(<RemoveAgentForm agentId="agent_a" agentName="atlas" running plan={{ outcome: 'delete', inTynn: true, note: 'It stays in Tynn.', removes: [], keeps: [], external: [] }} onConfirm={noop} onCancel={noop} />);
+        expect(stays).toContain('Delete atlas on this computer');
+        expect(stays).toContain('It stays in Tynn.');
+        expect(stays).not.toContain('files do not');
     });
 });

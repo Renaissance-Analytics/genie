@@ -124,6 +124,8 @@ export function agentSyncQueue(ports: AgentSyncPorts) {
     const due = new Map<string, 'idle' | 'stopped'>();
     const askedAt = new Map<string, number>();
     const putting = new Map<string, Promise<unknown>>();
+    /** Whose narrower value is being written down here: until it is, the page does not say that it is in use. */
+    const narrowing = new Set<string>();
     let timer: (() => void) | null = null;
     let failures = 0;
     /** Tynn was asked what it has and did not say: the next try asks for that too, not only for what waits here. */
@@ -306,8 +308,10 @@ export function agentSyncQueue(ports: AgentSyncPorts) {
                 const { next, narrower } = reconciled(observed(e, valuesOf(agent, (e.seen.purpose ?? null) as string | null), keptOf(agent), true), heldValues(remote), agent);
                 set(next);
                 if (narrower) {
+                    narrowing.add(key);
                     try { await ports.applyNarrower(e.agentId, narrower); set(narrowed(all[key]!)); log(`agent=${e.agentId} narrower applied ${Object.keys(narrower).join(',')}`); }
                     catch (error) { log(`agent=${e.agentId} narrower not applied code=${said(error)}`); set({ clash: Object.fromEntries(Object.entries(next.clash).map(([k, c]) => [k, c?.applied ? {} : c])) }); }
+                    finally { narrowing.delete(key); }
                 }
                 if (ports.arrive && n.numbered) { await whose(key, remote, user); await take(key); }
                 const keys = sendable(key, all[key]!);
@@ -441,7 +445,7 @@ export function agentSyncQueue(ports: AgentSyncPorts) {
         if (outcome === 'gone' || outcome === 'archived') return { state: outcome };
         const pending = pendingKeys(e).length > 0;
         if (outcome === 'not-allowed') return pending ? { state: 'not-allowed' } : null;
-        const lines = linesOf(e), refused = refusedOf(key, e);
+        const lines = linesOf(e).map(({ applied, ...line }) => (applied && !narrowing.has(key) ? { ...line, applied } : line)), refused = refusedOf(key, e);
         const more = { ...(lines.length > 0 ? { lines } : {}), ...(refused.length > 0 ? { refused } : {}), ...comes(key) };
         if (lines.length > 0) return { state: 'clash', ...more };
         if (refused.length > 0) return { state: 'refused', ...more };

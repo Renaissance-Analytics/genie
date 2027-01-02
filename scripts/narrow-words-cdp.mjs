@@ -197,9 +197,9 @@ try {
         /** The strip as it is drawn: every tab and whether it is wholly in view, the one on screen, and what the button says. */
         const strip = () => page.evaluate(() => {
             const bar = document.querySelector('[data-surface="agent"] [data-top-bar], [data-top-bar]'), room = bar.querySelector('[data-bar-tabs]').getBoundingClientRect(), list = bar.querySelector('[role="tablist"]'), view = list.getBoundingClientRect(), more = bar.querySelector('[data-action="more-tabs"]');
-            const tabs = [...list.querySelectorAll('[data-workspace-tab]')].map((el) => { const b = el.getBoundingClientRect(); return { tab: el.getAttribute('data-workspace-tab'), on: el.getAttribute('aria-selected') === 'true', whole: b.left >= view.left - 1 && b.right <= view.right + 1 }; });
+            const tabs = [...list.querySelectorAll('[data-workspace-tab]')].map((el) => { const b = el.getBoundingClientRect(); return { tab: el.getAttribute('data-workspace-tab'), on: el.getAttribute('aria-selected') === 'true', whole: !el.hasAttribute('data-not-drawn') && b.left >= view.left - 1 && b.right <= view.right + 1 }; });
             const m = more?.getBoundingClientRect();
-            return { tabs: tabs.length, on: tabs.find((t) => t.on) ?? null, away: tabs.filter((t) => !t.whole).map((t) => t.tab), says: more?.getAttribute('aria-label') ?? null, button: m ? m.width > 0 && m.left >= view.right - 1 && m.right <= room.right + 1 : null, scrollbar: list.offsetHeight - list.clientHeight > 2 };
+            return { tabs: tabs.length, on: tabs.find((t) => t.on) ?? null, away: tabs.filter((t) => !t.whole).map((t) => t.tab), says: more?.getAttribute('aria-label') ?? null, button: m ? m.width > 0 && m.left >= Math.max(...[...list.querySelectorAll('[data-workspace-tab]:not([data-not-drawn])')].map((el) => el.getBoundingClientRect().right)) - 1 && m.right <= room.right + 1 : null, scrollbar: list.offsetHeight - list.clientHeight > 2 };
         });
         const menu = () => page.evaluate(() => [...document.querySelectorAll('[data-hidden-tab]')].map((el) => { const b = el.getBoundingClientRect(); return { tab: el.getAttribute('data-hidden-tab'), words: el.innerText.replace(/\s+/g, ' ').trim(), seen: b.width > 0 && b.left >= 0 && b.right <= window.innerWidth && b.top >= 0 && b.bottom <= window.innerHeight }; }));
         for (const [width, height] of [[1024, 768], [1440, 900], [1920, 1080]]) {
@@ -209,8 +209,10 @@ try {
             const now = await strip();
             check(`${width}-the-agents-tab-is-in-view`, now.tabs >= 13 && now.on.whole && !now.scrollbar, 'the tab on screen is wholly in view, with no scrollbar', now);
             check(`${width}-the-strip-says-there-is-more`, now.away.length === 0 ? now.says === null : now.button === true && now.says?.startsWith(`${now.away.length} more tab`), 'how many tabs are out of view, or no button when none is', now);
-            check(`${width}-CONTROL-some-are-out-of-view`, now.away.length > 0, 'eight agents do not fit here', now.away);
             await shot(`tabs-${width}`);
+            // With the agent's own controls in one menu (Tynn #1664) all of them fit at 1920, and there is nothing to list.
+            if (width === 1920) { check('1920-all-are-in-view', now.away.length === 0 && now.says === null, 'eight agents fit here, and no button says there is more', now); continue; }
+            check(`${width}-CONTROL-some-are-out-of-view`, now.away.length > 0, 'eight agents do not fit here', now.away);
             await press('[data-action="more-tabs"]');
             await until('the menu', async () => (await menu()).length > 0); await sleep(300);
             const listed = await menu();

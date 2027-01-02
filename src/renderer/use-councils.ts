@@ -90,8 +90,8 @@ export function useCouncils(bridge: CouncilsBridge | undefined, council: string 
         forget: () => setRefused(null) };
 }
 
-/** THE ASK FROM THE PHONE'S COUNCILS PAGE: in that agent's box when it opens, once. Opened again later, its box is its own. */
-export function useAskOnce(): { ask(agentId: string): void; draftFor(agentId: string): string | undefined; taken(): void } {
-    const [askedFor, setAskedFor] = useState<string | null>(null);
-    return { ask: setAskedFor, draftFor: (agentId) => (askedFor === agentId ? ASK_FOR_COUNCIL.text : undefined), taken: () => setAskedFor(null) };
+/** AN ASK FROM ANOTHER PAGE OF THE PHONE, a council's when nothing else is said: in that agent's box when it opens, once. Opened again later, its box is its own. */
+export function useAskOnce(): { ask(agentId: string, text?: string): void; draftFor(agentId: string): string | undefined; taken(): void } {
+    const [askedFor, setAskedFor] = useState<{ readonly agentId: string; readonly text: string } | null>(null);
+    return { ask: (agentId, text = ASK_FOR_COUNCIL.text) => setAskedFor({ agentId, text }), draftFor: (agentId) => (askedFor?.agentId === agentId ? askedFor.text : undefined), taken: () => setAskedFor(null) };
 }

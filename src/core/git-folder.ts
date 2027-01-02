@@ -6,8 +6,11 @@
  */
 const IGNORED_CHARS = /[\u200c-\u200f\u202a-\u202e\u2060-\u2064\u206a-\u206f\ufeff]/g;
 
+/** One part of a path, as the most forgiving file system reads it. */
+export const plainName = (segment: string): string => segment.replace(IGNORED_CHARS, '').split(':')[0]!.replace(/[. ]+$/, '').toLowerCase();
+
 function isGitName(segment: string): boolean {
-    const name = segment.replace(IGNORED_CHARS, '').split(':')[0]!.replace(/[. ]+$/, '').toLowerCase();
+    const name = plainName(segment);
     return name === '.git' || /^git~\d+$/.test(name);
 }
 

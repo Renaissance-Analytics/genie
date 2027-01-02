@@ -1,9 +1,12 @@
 import type { AgentId } from '../core/identity.js';
 import type { Registry } from './registry.js';
 import type { EngineHostOptions } from './session-engine-server.js';
+import type { SessionHost } from './session-host.js';
+
+type HostOptions = ConstructorParameters<typeof SessionHost>[0];
 
 /** What a session tells that belongs on its agent's record: read when the agent is started again. */
-export type SessionTells = Pick<EngineHostOptions, 'onThreadId' | 'onCarryOverSent' | 'onRedockSent' | 'markGenieWords' | 'onPlan' | 'onTurnNumbered'>;
+export type SessionTells = Pick<EngineHostOptions, 'onThreadId' | 'onCarryOverSent' | 'onRedockSent' | 'markGenieWords' | 'onPlan' | 'onTurnNumbered'> & Required<Pick<HostOptions, 'onProviderStop'>>;
 
 /**
  * WHAT A SESSION TELLS IS WRITTEN BY GENIE-HOST, AND BY IT ALONE (Tynn #1685): its conversation, its last turn, its plan and what
@@ -45,6 +48,7 @@ export class SessionRecord {
         markGenieWords: (id) => { this.#write(id, 'that Genie’s own words were sent', (agents) => agents.markGenieWords(id)); },
         onPlan: (id, steps) => { this.#write(id, 'the plan', (agents) => agents.setPlan(id, steps)); },
         onTurnNumbered: (id, n) => { this.#write(id, 'the last turn', (agents) => agents.setLastTurn(id, n)); },
+        onProviderStop: (id, stops) => { this.#write(id, 'that its provider stopped a turn', (agents) => agents.setProviderStop(id, stops)); },
     };
 
     #write(id: AgentId, what: string, how: (agents: Registry) => Promise<unknown>): void {

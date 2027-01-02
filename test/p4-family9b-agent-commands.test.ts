@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type LocalFramePort } from '../src/core/local-frame.js';
 import { Baton, PairingPins } from '../src/core/remote.js';
-import { inMemoryPair, parseMessage, type ServerConnection, type WireMessage } from '../src/core/remote-protocol.js';
+import { inMemoryPair, OWNERS_ACT, parseMessage, type ServerConnection, type WireMessage } from '../src/core/remote-protocol.js';
 import { buildHostApi } from '../src/main/host-api.js';
 import { DeviceStore } from '../src/main/remote-devices.js';
 import { RemoteHost, type HostApi } from '../src/main/remote-host.js';
@@ -136,7 +136,7 @@ describe('a refusal lands where the IPC path put it', () => {
         const api = buildHostApi(deps);
         expect(await api.invoke('answerApproval', ['nope', 'allow'])).toEqual({ ok: false, reason: 'Genie does not know this agent' });
         expect(await api.invoke('answerApproval', ['agent_a', 7])).toEqual({ ok: false, reason: 'no option was chosen' });
-        expect(await api.invoke('addAgent', [null, {}])).toEqual({ ok: false, reason: 'no workspace named' });
+        expect(await api.invoke('addAgent', [null, {}], OWNERS_ACT)).toEqual({ ok: false, reason: 'no workspace named' });
     });
 });
 

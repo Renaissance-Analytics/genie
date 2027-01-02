@@ -61,11 +61,11 @@ const start = async (more: Partial<HostMcpPorts>): Promise<HostMcp> => {
 describe('checkIssues handled, as an agent calls it', () => {
     const FILE = () => join(dir, 'security-notices.json');
     const bookOf = () => new SecurityNoticeBook({ load: () => (existsSync(FILE()) ? JSON.parse(readFileSync(FILE(), 'utf8')) : null), save: (file) => { writeFileSync(FILE(), JSON.stringify(file)); } });
-    const alert = (n: number) => securityAlertOf({ kind: 'dependabot', key: `acme/app:dependabot:${n}`, number: n, title: `Unsafe parser ${n}`, url: `https://github.com/acme/app/security/dependabot/${n}`, updatedAt: 't', owner: 'acme', repo: 'acme/app', severity: 'high' } as never, Date.now());
+    const alert = (n: number) => securityAlertOf({ kind: 'dependabot', key: `acme/app:dependabot:${n}`, number: n, title: `Unsafe parser ${n}`, url: `https://github.com/acme/app/security/dependabot/${n}`, updatedAt: 't', owner: 'acme', repo: 'acme/app', severity: 'high' } as never, Date.now(), 'acme');
     const hosted = async () => {
         const book = bookOf(); book.add([alert(1), alert(2)]);
-        const alerts = new SecurityAlertsHost({ book, read: async () => { throw new Error('not signed in'); }, every: () => () => {} });
-        const served = await start({ securityNotices: { handled: (_w, ref, mark) => alerts.handled(ref, { ...mark, at: Date.now() }) } });
+        const alerts = new SecurityAlertsHost({ book, projectOf: (id) => (id === 'ws' ? 'acme' : null), read: async () => { throw new Error('not signed in'); }, every: () => () => {} });
+        const served = await start({ securityNotices: { handled: (workspaceId, ref, mark, agentId) => alerts.handled(ref, { ...mark, at: Date.now() }, { workspaceId, agentId }) } });
         const tool = served.registrations().find((r) => r.definition.name === 'checkIssues')!;
         const say = async (args: JsonObject) => JSON.parse((await tool.handler({ terminalId: 't', action: 'handled', ...args }, { server: 'genie', tool: 'checkIssues', headers: {} })).text) as Record<string, unknown>;
         return { book, say };
@@ -99,7 +99,7 @@ describe('what the host hands over for the tools', () => {
     };
     /** A host that has everything: none of it is used here. */
     const inert: unknown = new Proxy(() => inert, { get: (_of, key) => (typeof key === 'symbol' || key === 'then' ? undefined : inert) });
-    const EVERYTHING = ['processes', 'flows', 'playwright', 'councils', 'pins', 'compliance', 'computerLoad', 'openedBy', 'mail', 'issueWatch', 'securityNotices', 'crossStation', 'hosting', 'workspaceTrusted', 'workspaceTrustedNow', 'openInBrowser', 'serviceExec', 'terminals', 'terminalEnv', 'agentMcp'] as const satisfies ReadonlyArray<keyof HostMcpPorts>;
+    const EVERYTHING = ['processes', 'flows', 'playwright', 'councils', 'pins', 'compliance', 'deploy', 'computerLoad', 'openedBy', 'mail', 'issueWatch', 'securityNotices', 'crossStation', 'hosting', 'workspaceTrusted', 'workspaceTrustedNow', 'openInBrowser', 'serviceExec', 'terminals', 'terminalEnv', 'terminalAsks', 'agentHomes', 'agentMcp'] as const satisfies ReadonlyArray<keyof HostMcpPorts>;
 
     it('each part of it is taken by the step between, and each part Genie’s own tools know of reaches them', async () => {
         await start(Object.fromEntries(EVERYTHING.map((name) => [name, inert])) as Partial<HostMcpPorts>);

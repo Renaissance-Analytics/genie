@@ -2,6 +2,7 @@ import { CROSS_STATION_METHODS } from './cross-station.js';
 import { GUEST_MAIL_METHODS } from './guest-mail.js';
 import { BLOB_METHODS } from './local-blobs.js';
 import { webPage } from './machine-lock.js';
+import { SHOW_TERMINAL_OPTION } from './terminal-surface.js';
 import { LOCAL_TERMINAL_METHODS, type LocalTerminalMethod } from './local-terminals.js';
 import { LOCAL_CONTENT_METHODS } from './local-content.js';
 import { FILES_WATCH_METHODS } from './local-files-watch.js';
@@ -73,6 +74,13 @@ export type CouncilsMethod = (typeof COUNCILS_METHODS)[number];
  */
 export const COMPLIANCE_METHODS = ['compliance.scope', 'compliance.record', 'compliance.answer', 'compliance.reviews', 'compliance.report', 'compliance.guides', 'compliance.run', 'compliance.stop'] as const;
 export type ComplianceMethod = (typeof COMPLIANCE_METHODS)[number];
+
+/**
+ * DEPLOYMENT (Tynn #883): a workspace's places and how each is; what they cost, their logs and the record, for who may see the whole host;
+ * what a provider is asked before there is a plan, and what the person does, with full control of the host (main/deploy-protocol.ts).
+ */
+export const DEPLOY_METHODS = ['deploy.page', 'deploy.place', 'deploy.costs', 'deploy.logs', 'deploy.record', 'deploy.ask', 'deploy.act'] as const;
+export type DeployMethod = (typeof DEPLOY_METHODS)[number];
 
 /**
  * WHO HAS ACCESS TO THIS MACHINE (Tynn #1292): Settings > Network > Who has access, and nothing else, asks these. Every one is
@@ -314,6 +322,7 @@ export const REMOTE_METHODS = [
     ...PINS_METHODS,
     ...MODEL_SERVERS_METHODS,
     ...COMPLIANCE_METHODS,
+    ...DEPLOY_METHODS,
     ...ACCESS_METHODS,
     ...CONTACTS_METHODS,
 ] as const;
@@ -383,6 +392,8 @@ export const LOCAL_EVENTS = { updates: 'local-updates', activity: 'local-activit
     modelServers: 'local-model-servers',
     // That a review of a workspace started, went on or ended (Tynn #520): the window that shows it reads it again.
     compliance: 'local-compliance',
+    // That something of a workspace's deployments changed (Tynn #883): the window that shows them reads them again.
+    deploy: 'local-deploy',
     // That the contacts of this machine changed (Tynn #1555): its own window reads them again.
     contacts: 'local-contacts' } as const;
 
@@ -402,6 +413,12 @@ export const ACCOUNTS_EVENT = 'accounts';
 /** That a review of `workspaceId` started, went on or ended (Tynn #520), to another machine's window or a phone. A signal: what is so now is read. */
 export const COMPLIANCE_EVENT = 'compliance';
 export interface ComplianceEvent { readonly workspaceId: string }
+
+/** A signal of what the Tynn tab shows (Tynn #1832), to the window of another computer that follows that kind and workspace; this machine's windows hear LOCAL_EVENTS.tynn. */
+export const TYNN_EVENT = 'tynn';
+/** That something of `workspaceId`'s deployments changed (Tynn #883), to another machine's window or a phone. A signal: what is so now is read. */
+export const DEPLOY_EVENT = 'deploy';
+export interface DeployEvent { readonly workspaceId: string }
 
 /** What another window on an agent is typing (Tynn #730), to a remote connection; this machine's windows hear LOCAL_EVENTS.typing. */
 export const TYPING_EVENT = 'agent-typing';
@@ -519,8 +536,8 @@ const CAPABILITIES: Readonly<Record<RemoteMethod, RemoteCapability>> = {
     'workspaces.tynnIssueAction': 'write',
     // The Home's Details save (genie#1295 H1) writes on Tynn.
     'workspaces.tynnPageAction': 'write',
-    'workspaces.tynnBoardChanges': 'local',
-    'workspaces.tynnIssueChanges': 'local',
+    'workspaces.tynnBoardChanges': 'read',
+    'workspaces.tynnIssueChanges': 'read',
     'workspaces.addRepo': 'write',
     'workspaces.removeRepo': 'write',
     'workspaces.removeRepoLock': 'write',
@@ -653,6 +670,14 @@ const CAPABILITIES: Readonly<Record<RemoteMethod, RemoteCapability>> = {
     'compliance.guides': 'read',
     'compliance.run': 'write',
     'compliance.stop': 'write',
+    // Deployment (Tynn #883): how it is, is a read; asking a provider with the person's sign-in, and all that is done, a write with full control.
+    'deploy.page': 'read',
+    'deploy.place': 'read',
+    'deploy.costs': 'read',
+    'deploy.logs': 'read',
+    'deploy.record': 'read',
+    'deploy.ask': 'write',
+    'deploy.act': 'write',
     ...Object.fromEntries(CONTACTS_METHODS.map(method => [method, 'local'])) as Record<ContactsMethod, 'local'>,
     'access.read': 'local',
     'access.newLink': 'local',
@@ -680,7 +705,7 @@ export function capabilityOf(method: RemoteMethod): RemoteCapability {
 /** Methods whose FIRST argument is an agent id — what a guest's workspace scope is checked against. */
 export const AGENT_SCOPED_METHODS: readonly RemoteMethod[] = ['agentDetail', 'openAgent', 'stopAgent', 'cancelTurn', 'stopToolCall', 'resumeLimit', 'providerLogin', 'prompt', 'resolvePrompt', 'answerApproval', 'takeOver', 'agents.toolOutput', 'agents.attachment', 'agents.gone', 'agents.olderMessages', 'agents.typing', 'agents.restart', 'agents.repairClaudeConfig', 'agents.switchOffCodexEntry', 'agents.putBackCodexEntry', 'agents.previewDelete', 'agents.delete', 'agents.switchDriver', 'agents.setBudget', 'agents.setAppWakeCap', 'agents.setMode', 'agents.setAccessScope', 'agents.setAccessAgents', 'agents.setAutoApprove', 'agents.setManageTabs', 'agents.setDrivePages', 'agents.setMcpServer', 'agents.setAppMcp', 'agents.appMcp', 'agents.setSkill', 'agents.setIssueWatch', 'agents.setPermissions', 'agents.setModel', 'agents.models', 'agents.renewTynnKey', 'agents.settleTynnSync', 'agents.diagnose'];
 /** Methods whose FIRST argument is a workspace id. */
-export const WORKSPACE_SCOPED_METHODS: readonly RemoteMethod[] = [...COMPLIANCE_METHODS, 'workspaces.savePreview', 'workspaces.save', 'workspaces.cloneOffers', 'workspaces.applyOffer', 'workspaces.setMcpServer', 'addAgent', 'activity', 'terminals.open', 'terminals.scratch', 'terminals.attach', 'terminals.list', 'workspaces.hibernate', 'workspaces.wake', 'workspaces.remove', 'workspaces.listRepos', 'workspaces.addRepo', 'workspaces.removeRepo', 'workspaces.removeRepoLock', 'workspaces.settings', 'workspaces.setSetting', 'workspaces.resetSetting', 'workspaces.setGoverns', 'workspaces.setDefaultAgent', 'workspaces.setColor', 'workspaces.commitsSince', 'workspaces.locateRepo', 'workspaces.relocate', 'workspaces.movePreview', 'workspaces.move', 'workspaces.moveStatus', 'workspaces.moveCancel', 'workspaces.tynnBoard', 'workspaces.tynnBoardAction', 'workspaces.tynnIssues', 'workspaces.tynnIssueAction', 'workspaces.tynnPage', 'workspaces.tynnPageAction', 'files.children', 'files.open', 'files.readMedia', 'files.upload', 'files.openExternal', 'files.reveal'];
+export const WORKSPACE_SCOPED_METHODS: readonly RemoteMethod[] = [...COMPLIANCE_METHODS, 'deploy.page', 'deploy.place', 'workspaces.savePreview', 'workspaces.save', 'workspaces.cloneOffers', 'workspaces.applyOffer', 'workspaces.setMcpServer', 'addAgent', 'activity', 'terminals.open', 'terminals.scratch', 'terminals.attach', 'terminals.list', 'workspaces.hibernate', 'workspaces.wake', 'workspaces.remove', 'workspaces.listRepos', 'workspaces.addRepo', 'workspaces.removeRepo', 'workspaces.removeRepoLock', 'workspaces.settings', 'workspaces.setSetting', 'workspaces.resetSetting', 'workspaces.setGoverns', 'workspaces.setDefaultAgent', 'workspaces.setColor', 'workspaces.commitsSince', 'workspaces.locateRepo', 'workspaces.relocate', 'workspaces.movePreview', 'workspaces.move', 'workspaces.moveStatus', 'workspaces.moveCancel', 'workspaces.tynnBoard', 'workspaces.tynnBoardAction', 'workspaces.tynnIssues', 'workspaces.tynnIssueAction', 'workspaces.tynnPage', 'workspaces.tynnPageAction', 'workspaces.tynnBoardChanges', 'workspaces.tynnIssueChanges', 'files.children', 'files.open', 'files.readMedia', 'files.upload', 'files.openExternal', 'files.reveal'];
 
 export type AuthRequest =
     | { kind: 'pin'; code: string; label?: string }
@@ -754,6 +779,11 @@ export interface CallContext {
 
 /** A call nobody vouched for: no owner, reads only, and a workspace id no workspace has (`null` would be the whole host). */
 export const RESTRICTED_CALL_CONTEXT: CallContext = Object.freeze({ connectionId: '', origin: 'relay', profile: 'mobile', isOwner: false, workspaceId: '', readonly: true, label: 'an unidentified caller' });
+
+/** What the owner of this computer decided, done by genie-host itself (an agent they approved on a card): as by their own hand. */
+export const OWNERS_ACT: CallContext = Object.freeze({ connectionId: '', origin: 'local-window', profile: 'desktop', isOwner: true, workspaceId: null, readonly: false, label: 'the owner of this computer' });
+/** What an agent asked for, whoever said yes to it: never the owner's own hand (Tynn #1832). */
+export const agentsAct = (workspaceId: string): CallContext => ({ ...RESTRICTED_CALL_CONTEXT, workspaceId, label: 'an agent' });
 
 /**
  * A context that crossed from genie-host to a window. Only a remote caller is ever forwarded, so one claiming this
@@ -900,6 +930,12 @@ export function remoteBadge(host: string): string {
 /** What the workstation's signal strip reads to a guest of one workspace: nothing of the workstation's (Tynn #688). */
 const QUIET_SIGNALS = Object.freeze({ flowsRunning: 0, uncollectedMail: 0, githubBlocked: false, osAgentWorking: false });
 
+/** A guest answers their agents' questions only (main/remote-host.ts): a terminal that waits is shown, and its Done is not offered (Tynn #1821). */
+function forGuest<D extends object>(item: D): D {
+    const { terminal, answer } = item as { terminal?: unknown; answer?: { kind?: unknown; options?: readonly { id: string }[] } };
+    return terminal === undefined || answer?.kind !== 'inline' ? item : { ...item, answer: { ...answer, options: answer.options?.filter((o) => o.id === SHOW_TERMINAL_OPTION) } };
+}
+
 /**
  * What a guest with a share link to one workspace sees of the estate. ALLOW-LIST (Tynn #688): its workspace's agents,
  * workspace, hibernated row and Deck items, a quiet signal strip and the workstation's name — never the Genie OS agent,
@@ -915,7 +951,7 @@ export function filterSnapshotForWorkspace<T extends { agents?: readonly { works
             // Not where it stands among them all: that counts the others.
             hibernatedWorkspaces: s.hibernatedWorkspaces.filter((w) => w.id === workspaceId).map((w) => Object.fromEntries(Object.entries(w).filter(([key]) => key !== 'place'))),
         } : {}),
-        ...(s.deckItems !== undefined ? { deckItems: s.deckItems === null ? null : s.deckItems.filter((d) => d.workspaceId === workspaceId) } : {}),
+        ...(s.deckItems !== undefined ? { deckItems: s.deckItems === null ? null : s.deckItems.filter((d) => d.workspaceId === workspaceId).map(forGuest) } : {}),
         ...(s.signals !== undefined ? { signals: { ...QUIET_SIGNALS } } : {}),
         ...(s.workstation !== undefined ? { workstation: s.workstation } : {}),
     } as unknown as T;

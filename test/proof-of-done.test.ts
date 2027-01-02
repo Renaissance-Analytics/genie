@@ -1,7 +1,7 @@
 import { createHash, createPublicKey, verify } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { canonicalize } from '../src/core/jcs.js';
 import type { KeychainRead, KeychainResult, SecretName } from '../src/main/keychain.js';
 import { POD_KEY_SECRET, ProofOfDone, podKeyId, type PodPorts, type PendingNote } from '../src/main/proof-of-done.js';
@@ -262,6 +262,14 @@ describe('the git note', () => {
         await r.pod.idle();
         expect(r.gitCalls.filter((g) => g.args[0] === 'notes')).toHaveLength(notesBefore);
         expect(r.retry()).toEqual([]);
+    });
+
+    it('is there for the next start when Genie ends while git still writes it', async () => {
+        const { r } = await asTheHost((k) => ({ pending: [item({ host_key_id: k })], gitHas: () => true }));
+        const git = r.ports.git; let begun = false;
+        const pod = new ProofOfDone({ ...r.ports, git: (cwd, args) => { if (args[0] !== 'notes') return git(cwd, args); begun = true; return new Promise(() => {}); } });
+        void pod.tick(); await vi.waitFor(() => { expect(begun).toBe(true); });
+        expect(r.retry().map((n) => n.sha).sort()).toEqual(['a'.repeat(40), 'b'.repeat(40)]);
     });
 
     it('never passes a non-hex commit to git', async () => {

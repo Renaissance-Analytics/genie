@@ -1,3 +1,4 @@
+import { liftedByYes } from './withheld.js';
 import type { FileStatus, SaveChoices, SavePreview } from './workspace-save.js';
 
 /**
@@ -23,6 +24,8 @@ export interface SaveDialogView {
     readonly loading: boolean;
     readonly refusal: { reason: string; fields: readonly { path: string; reason: string }[] } | null;
     readonly warning: string | null;
+    /** Whether what is said there is for want of the person's yes to the workspace: the button for it stands below. */
+    readonly lifted: boolean;
     readonly info: string | null;
     readonly files: readonly { path: string; label: string; status: FileStatus; words: string }[];
     /** What was rewritten for the repo on the way (a path made relative, a port made the placeholder). */
@@ -78,16 +81,18 @@ export function saveDialogView(input: SaveDialogInput): SaveDialogView {
     const done = saved === null ? null
         : saved.length === 1 ? 'Saved 1 file. It is an ordinary change in git: review and commit it.'
         : `Saved ${saved.length} files. They are ordinary changes in git: review and commit them.`;
-    const empty = { loading: false, refusal: null, warning: null, info: null, files: [], notes: [], incoming: [], conflicts: [], canSave: false, saveLabel: busy ? 'Saving…' : 'Save', note: null, error, done } satisfies SaveDialogView;
+    const empty = { loading: false, refusal: null, warning: null, lifted: false, info: null, files: [], notes: [], incoming: [], conflicts: [], canSave: false, saveLabel: busy ? 'Saving…' : 'Save', note: null, error, done } satisfies SaveDialogView;
     if (preview === null) return { ...empty, loading: error === null };
 
     const upstream = preview.upstream;
     const warning = upstream.fetched ? null : `Could not check for your teammates' changes${upstream.reason ? ` (${upstream.reason})` : ''}. You can still save; what is shown is what was last fetched.`;
     const info = upstream.fetched && upstream.ref === null ? "This branch has no upstream, so teammates' changes are not shown." : null;
 
+    const lifted = (upstream.reason !== undefined && liftedByYes(upstream.reason)) || (!preview.plan.ok && liftedByYes(preview.plan.reason.replace(/^Nothing was saved[.] /, '')));
+
     if (!preview.plan.ok) {
         const plan = preview.plan;
-        return { ...empty, refusal: { reason: plan.reason, fields: plan.violations.map((v) => ({ path: v.path, reason: v.reason })) }, warning, info, note: 'Nothing can be saved until this is fixed.' };
+        return { ...empty, lifted, refusal: { reason: plan.reason, fields: plan.violations.map((v) => ({ path: v.path, reason: v.reason })) }, warning, info, note: 'Nothing can be saved until this is fixed.' };
     }
 
     const files = preview.files.map((f) => ({ path: f.path, label: fileLabel(f.path), status: f.status, words: WORDS[f.status] }));
@@ -96,5 +101,5 @@ export function saveDialogView(input: SaveDialogInput): SaveDialogView {
     const open = conflicts.filter((c) => c.choice === null).length;
     const nothing = files.every((f) => f.status === 'unchanged') && incoming.length === 0 && conflicts.length === 0;
     const note = open > 0 ? `Choose yours or theirs for ${open} ${plural(open, 'conflict', 'conflicts')} before saving.` : nothing ? 'Nothing to save: the repo already matches.' : null;
-    return { ...empty, refusal: null, warning, info, files, notes: preview.plan.notes ?? [], incoming, conflicts, canSave: !busy && saved === null && open === 0 && !nothing, note };
+    return { ...empty, refusal: null, warning, lifted, info, files, notes: preview.plan.notes ?? [], incoming, conflicts, canSave: !busy && saved === null && open === 0 && !nothing, note };
 }

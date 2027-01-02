@@ -218,6 +218,12 @@ const textOf = (selector) => ev((sel) => document.querySelector(sel)?.textConten
 const seen = (selector, ms = 20_000) => until(selector, () => has(selector), ms);
 /** Whether that text is on the page, once it is. */
 const says = (selector, want, ms = 20_000) => until(`${selector} to say ${want}`, async () => (await textOf(selector))?.includes(want), ms);
+/** As a person does: a card is read down before it is answered; until then its answers are held (Tynn #1744). */
+const readDown = async (card) => {
+    const on = `${card} [data-action="card-read-on"]`;
+    await sleep(400);
+    for (let i = 0; i < 30 && await has(on); i += 1) { await press(on); await sleep(150); }
+};
 /** Where a mouse would press it: scrolled to, and nothing on top of it there. `under`: what is. */
 const spot = (selector) => ev((sel) => {
     const b = document.querySelector(sel);
@@ -493,6 +499,9 @@ try {
     await goTo('genie://dashboard');
     const card = '[data-approval-toast^="council_ask:"]';
     if (!(await seen(card, 30_000))) await press('[data-toast-more]');
+    // Another card is open; this one is a line over it (Tynn #1744).
+    const asLine = '[data-toast-line^="council_ask:"]';
+    if (await has(asLine)) { await press(asLine); await sleep(300); }
     const short = await textOf(card);
     check(['own vote weighs 3', 'alone could approve', 'Show all'].every((w) => short?.includes(w)), '5f-folded-it-still-says-what-is-unusual', short?.slice(0, 500));
     await shot('9-an-agent-asks-for-a-council-folded');
@@ -501,6 +510,7 @@ try {
     const cardSays = await textOf(card);
     check(['Error codes', 'own vote weighs 3', 'alone could approve', 'Time to vote', 'Second check of you'].every((w) => cardSays?.includes(w)), '5f-the-card-says-all-of-it-and-what-is-unusual', cardSays?.slice(0, 500));
     await shot('9-an-agent-asks-for-a-council');
+    await readDown(card);
     check(await press(`${card} [data-approval-option="approve"]`) && Boolean(await until('it to be made', async () => (await ev(`window.genieTest.councils.overview()`)).councils.some((c) => c.name === 'Error codes' && c.members.some((m) => m.name === 'planner' && m.weight === 3)))), '5g-approve-makes-exactly-that');
     check(!(await waitingHere()).some((id) => id.startsWith('council_ask:')), '5h-and-the-card-is-gone');
 
@@ -519,6 +529,8 @@ try {
     await until('its card to wait', async () => (await waitingHere()).some((id) => id.includes('member/')), 45_000);
     await sleep(600);
     if (!(await has(toast))) await press('[data-toast-more]');
+    const suspendedLine = '[data-toast-line^="council_"][data-toast-line*="member/"]';
+    if (await has(suspendedLine)) { await press(suspendedLine); await sleep(300); }
     check(await press(`${toast} [data-toast-open]`) && Boolean(await says('[data-council-says="suspended"]', 'builder')), '7-open-on-its-card-leads-to-the-council', await ev(`window.location.hash`));
     if (await has('[data-toast-fewer]')) { await press('[data-toast-fewer]'); await sleep(300); }
     check((await ev(`document.querySelectorAll('[data-council-says="suspended"] button').length`)) === 1, '7a-one-action-ends-it', await textOf('[data-council-says="suspended"]'));

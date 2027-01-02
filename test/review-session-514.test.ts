@@ -205,7 +205,7 @@ describe('one session per run', () => {
     it('whatever goes wrong ends it, at once, and the step says what it was', async () => {
         const wrong: [string, (g: ReturnType<typeof setup>, cli: Cli) => void, RegExp, boolean?][] = [
             ['the turn failed', (_g, cli) => ends(cli, { isError: true, stopReason: 'error', failure: { reason: 'usage limit' } }), /failed: usage limit/],
-            ['the turn was cut', (_g, cli) => ends(cli, { stopReason: 'max_tokens' }), /failed: max_tokens/],
+            ['the turn was cut', (_g, cli) => ends(cli, { stopReason: 'max_tokens' }), /failed: its reply was cut/],
             ['the CLI left', (_g, cli) => cli.events.onExit!(1, null), /ended by itself/],
             ['the CLI cannot be spoken to', (_g, cli) => cli.events.onProtocolError!('bad frame'), /failed: bad frame/],
             ['it has an MCP server', (_g, cli) => cli.events.onUpdate!({ sessionUpdate: 'x', _meta: { [META_MCP_SERVERS]: [{ name: 'genie', status: 'connected', toolCount: 4 }] } }), /MCP server \(genie\)/, true],

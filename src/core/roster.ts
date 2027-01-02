@@ -9,7 +9,7 @@ import type { StartFailure } from './claude-start-failure.js';
 import type { AgentRecord, PlanStepRecord } from './identity.js';
 import type { OverloadRetryState, TurnState } from './session.js';
 import type { ProviderExtensions } from './provider-commands.js';
-import type { ProviderStopState } from './provider-stops.js';
+import { afterStopOf, failureWords, type ProviderStopState } from './provider-stops.js';
 import { isSleeping } from './agent-status.js';
 import type { NotSaved } from './not-saved.js';
 import type { RunningCall, StalledTurn } from './hung-call.js';
@@ -238,7 +238,8 @@ export function agentRowFor(
     const state: AgentRow['state'] =
         session === null ? 'stopped'
         : session.pendingApproval !== null ? 'waiting'
-        : session.failure !== null ? 'broken'
+        // Stopped by its provider, and it goes on with its next message (Tynn #1804): nothing for a person to put right.
+        : session.failure !== null && session.providerStop?.next !== 'goes-on' ? 'broken'
         // ENDED AS STALLED (Tynn #855): never Working, never a quiet Idle either.
         : session.stalled != null && session.turnState !== 'working' ? 'broken'
         // Between the two processes of an account move (Tynn #1248): not stopped, it comes up by itself.
@@ -266,7 +267,7 @@ export function agentRowFor(
         duration: state === 'working' ? durationOf(session?.startedAt ?? null, now) : null,
         ...(state === 'working' && session?.compactingSince != null ? { compacting: durationOf(session.compactingSince, now) } : {}),
         ask: session?.pendingApproval?.question ?? null,
-        reason: session?.failure?.reason ?? null,
+        reason: session?.failure && session.providerStop?.next === 'waits' ? 'its provider stopped it twice in a row' : session?.failure ? failureWords(session.failure.reason, session.providerStop) : null,
         fixes: session?.failure?.fixes ?? [],
         ...(session?.failure?.reasonComing ? { reasonComing: true as const } : {}),
         step: session?.plan ? `${session.plan.step}/${session.plan.of}` : null,
@@ -277,6 +278,7 @@ export function agentRowFor(
         asked: session?.asked ?? null,
         tool: session?.tool ?? null,
         stalled: session?.stalled ?? null,
+        ...((next) => (next ? { afterStop: next } : {}))(afterStopOf(record, session)),
         // Byte activity, and only for an observed agent. A declared one reports a plan, so
         // there is nothing to measure and nothing to draw.
         activity: null,

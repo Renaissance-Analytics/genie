@@ -236,8 +236,10 @@ try {
         await until('its answer', () => page.evaluate(() => window.__changed > 0 && /Genie still could not make the copy[.]/.test(document.body.textContent)), 20_000).catch(() => null);
         await sleep(1_000);
         return page.evaluate((id) => {
-            const card = document.querySelector(`[data-notice-toast="${id}"]`), said = [...(card?.querySelectorAll('*') ?? [])].filter((el) => el.textContent.includes('Genie still could not make the copy')).at(-1), r = said?.getBoundingClientRect(), c = card?.getBoundingClientRect();
-            return { changed: window.__changed > 0, says: said?.textContent.trim() ?? null, inSight: Boolean(r) && r.height > 0 && r.top >= c.top && r.bottom <= c.bottom + 1 && c.bottom <= innerHeight, details: card?.querySelector('[data-action="deck-expand"]')?.textContent.trim() ?? null };
+            const card = document.querySelector(`[data-notice-toast="${id}"]`), said = [...(card?.querySelectorAll('*') ?? [])].filter((el) => el.textContent.includes('Genie still could not make the copy')).at(-1), r = said?.getBoundingClientRect(), column = card?.closest('[data-toast-column]')?.getBoundingClientRect();
+            // The card may be higher than its room: what counts is that the whole sentence is in the card's column and nothing lies over it.
+            const free = [0.1, 0.5, 0.9].every((part) => { const hit = r && document.elementFromPoint(r.left + Math.min(r.width, 200) * part, r.top + r.height / 2); return Boolean(hit) && (hit === said || said.contains(hit)); });
+            return { changed: window.__changed > 0, says: said?.textContent.trim() ?? null, inSight: Boolean(r && column) && r.height > 0 && free && r.top >= column.top && r.bottom <= column.bottom && column.top >= 0 && column.bottom <= innerHeight, at: r && column ? [r.top, r.bottom, column.top, column.bottom].map(Math.round) : null, details: card?.querySelector('[data-action="deck-expand"]')?.textContent.trim() ?? null };
         }, copy.id);
     };
     const STILL = 'Genie still could not make the copy. The error is in this item.';

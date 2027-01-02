@@ -25,7 +25,7 @@ export function HostMenu({ asks, children }: { asks: readonly HostAsk[]; childre
 }
 
 /** One item of it: off while the same is under way. */
-export function HostItem({ action, of, during, run, danger = false, children }: HostAsk & { run: (theirs: Theirs) => unknown; danger?: boolean | undefined; children: ReactNode }) {
+export function HostItem({ action, of, during, run, underWay = false, danger = false, children }: HostAsk & { /** The host's own page says it is under way. */ underWay?: boolean | undefined; run: (theirs: Theirs) => unknown; danger?: boolean | undefined; children: ReactNode }) {
     const asked = useHostWork(action, of, during);
-    return <Dropdown.Item {...(danger ? { danger: true } : {})} disabled={asked.theirs || (asked.on && !asked.late)} onClick={() => { asked.start(run); }}>{children}</Dropdown.Item>;
+    return <Dropdown.Item {...(danger ? { danger: true } : {})} disabled={underWay || asked.theirs || (asked.on && !asked.late)} onClick={() => { asked.start(run); }}>{children}</Dropdown.Item>;
 }

@@ -1,3 +1,5 @@
+import { PUSH_WAITS } from '../src/core/withheld.js';
+import { setGitReadPolicy, trustAwarePolicy } from '../src/main/git-read-policy.js';
 import { execFile } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -241,6 +243,24 @@ describe('partial success: the workspace exists and is registered whatever GitHu
         expect(published.problems.map((p) => p.step)).toEqual(['push']);
         // git's own stderr, not a bare exit code — read with the URL taken out, so the URL in Genie's sentence cannot pass it.
         expect(published.problems[0]!.message.split(nowhere).join('<url>')).toMatch(/fatal:|does not appear to be a git repository|Could not read from remote/i);
+    }, 60_000);
+
+    it('a folder as the address: the first push waits for the yes and says so, the address is kept, and the next push after the yes goes there', async () => {
+        const f: Fakes = { created: [], tynnCalls: [] };
+        const remote = await bare('beside.agi.git');
+        let yes = false;
+        setGitReadPolicy(trustAwarePolicy(() => yes));
+        try {
+            const r = await createWorkspace(ops(remotePorts(f)), 'beside', parent, { kind: 'paste', url: remote });
+            expect(r).toMatchObject({ ok: true, id: 'beside', published: { remote, pushed: false } });
+            const ws = (r as { path: string }).path;
+            expect((r as unknown as { published: { problems: unknown[] } }).published.problems).toEqual([{ step: 'push', message: `${PUSH_WAITS} The workspace is on this machine and keeps ${remote} as its origin.` }]);
+            expect(await git(ws, 'remote', 'get-url', 'origin')).toBe(remote);
+            expect(await bareMain(remote)).toBeNull();
+            yes = true;
+            await gitPushMain(ws);
+            expect(await bareMain(remote)).toBe(await git(ws, 'rev-parse', 'HEAD'));
+        } finally { setGitReadPolicy(null); }
     }, 60_000);
 });
 

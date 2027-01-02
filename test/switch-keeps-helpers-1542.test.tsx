@@ -519,12 +519,13 @@ describe('the words', () => {
         expect(holdWords({ helpers: 1, commands: 2, until: null })).toBe('when its helper and its 2 commands are done');
         expect(accountLine({ label: 'Account 1', movesTo: 'Account 2', holds })).toMatchObject({ words: 'Switching to Account 2 when its 3 helpers are done', warn: false });
     });
-    it('are in the header and in the chat with "Move now", and gone once it has moved', () => {
+    it('are on the page and in the chat, there with "Move now", and gone once it has moved', () => {
         const held = session({ ...ON, movesTo: { ...TO, holds } }), there = session(TO);
         for (const html of [header(held), chatOf(held).html]) {
             expect(html).toContain('Switching to Account 2 when its 3 helpers are done');
-            expect(html).toMatch(/data-action="move-held"[^]*?Move now/);
         }
+        // On the page it is the first entry of the ⋯ menu (Tynn #1664): test/agent-view-narrow-1297.test.tsx opens and presses it.
+        expect(chatOf(held).html).toMatch(/data-action="move-held"[^]*?Move now/);
         expect(accountWords(chatOf(held).line)?.words).toBe('Switching to Account 2 when its 3 helpers are done');
         for (const html of [header(there), chatOf(there).html]) expect(html).not.toMatch(/move-held|Switching to/);
     });

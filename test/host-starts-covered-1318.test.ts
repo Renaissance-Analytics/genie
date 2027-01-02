@@ -117,8 +117,9 @@ describe('every file of Genie’s the host starts is in its identity', () => {
 
     // The host's own program again, with something else to do: who does that is looked at too. Today: the updater's helper and
     // the process check, which run the install's program; and the plugins' and providers' programs, which are not Genie's files.
+    // git-read-policy.ts starts nothing: it only names the program's path.
     it('nobody new starts the host’s own program', () => {
         const users = [...sources].filter(([, text]) => text.split('\n').some((line) => /process\.execPath/.test(line) && !/^\s*(?:\*|\/\/|\/\*)/.test(line))).map(([file]) => file).sort();
-        expect(users).toEqual(['src/main/codex-review.ts', 'src/main/genie-host.ts', 'src/main/plugin-runner.ts', 'src/main/prism-supervisor.ts', 'src/main/review-session.ts', 'src/main/session-host.ts']);
+        expect(users).toEqual(['src/main/codex-review.ts', 'src/main/genie-host.ts', 'src/main/git-read-policy.ts', 'src/main/plugin-runner.ts', 'src/main/prism-supervisor.ts', 'src/main/review-session.ts', 'src/main/session-host.ts']);
     });
 });

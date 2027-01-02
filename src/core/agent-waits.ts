@@ -115,15 +115,17 @@ export function waitsOf(me: string, pairs: MailPairs, steps: readonly PlanStepRe
 }
 export const planKey = (me: string, on: string, since: number): string => `${me} ${on} ${since}`;
 
-export type OverWhy = 'rest' | 'failed' | 'held' | 'signed-out' | 'stopped' | 'gone' | 'asleep' | 'unread' | 'circle';
+export type OverWhy = 'rest' | 'failed' | 'provider-stopped' | 'provider-waits' | 'held' | 'signed-out' | 'stopped' | 'gone' | 'asleep' | 'unread' | 'circle';
 /** How the other one stands, as the host sees it by itself. */
 export type HelperAt = 'works' | 'asks' | 'rests' | Exclude<OverWhy, 'rest' | 'unread' | 'circle'>;
 const FOR_GOOD: readonly HelperAt[] = ['held', 'signed-out', 'gone', 'asleep'];
 
 const list = (names: readonly string[]): string => (names.length < 2 ? names[0] ?? '' : `${names.slice(0, -1).join(', ')} and ${names.at(-1)!}`);
-const WHY: Record<OverWhy, (b: string) => string> = {
+export const WHY_OVER_WORDS: Record<OverWhy, (b: string) => string> = {
     rest: (b) => `${b} has stopped working and has not answered you.`,
     failed: (b) => `${b} has not answered you: its last turn failed.`,
+    'provider-stopped': (b) => `${b} has not answered you: its turn was stopped by its provider. It goes on with the next message it gets, without what was stopped.`,
+    'provider-waits': (b) => `${b} has not answered you: it was stopped by its provider twice in a row, and waits for the person.`,
     held: (b) => `${b} has not answered you: it is held at its account's limit.`,
     'signed-out': (b) => `${b} has not answered you: it is signed out of its provider.`,
     stopped: (b) => `${b} has not answered you: the person stopped it.`,
@@ -134,7 +136,7 @@ const WHY: Record<OverWhy, (b: string) => string> = {
 };
 /** What the waiting agent is told: who, why, and what it can do. */
 export function overText(ended: readonly { readonly name: string; readonly why: OverWhy; readonly circle?: readonly string[] | undefined }[]): string {
-    const lines = ended.map((e) => WHY[e.why](e.why === 'circle' ? (e.circle ?? [e.name]).join(', ') : e.name));
+    const lines = ended.map((e) => WHY_OVER_WORDS[e.why](e.why === 'circle' ? (e.circle ?? [e.name]).join(', ') : e.name));
     const there = ended.filter((e) => e.why !== 'gone').map((e) => e.name);
     return `${lines.join(' ')} You can ${there.length > 0 ? `write to ${list(there)}, ` : ''}go on alone, or ask the person with ForceTheQuestion.`;
 }

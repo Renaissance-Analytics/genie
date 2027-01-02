@@ -23,8 +23,8 @@ const live = (tasks: readonly Record<string, unknown>[], at: number) =>
 
 const agent = { id: 'a1', name: 'sable', provider: 'claude', fidelity: 'declared' as const, cwd: '/w/tynn', instructions: null };
 const working = { running: true, turnState: 'working', startedAt: 1, pendingApproval: null, failure: null, contextUsed: null, contextSize: null, lastDelivery: null, collaborators: null, commsAgeSeconds: null, plan: null } as LiveSession;
-const view = (rows: TimedEvent[], tab: 'stream' | 'shells') =>
-    renderToStaticMarkup(<AgentView agent={agent} session={working} rows={rows} tab={tab} lanes={null} at={null} selectedId={null} turns={1} cost={null} onNavigate={() => {}} onSelect={() => {}} now={() => 2_000} workspace={{ id: 'tynn', name: 'Tynn.ai', path: '/w/tynn' }} />);
+const view = (rows: TimedEvent[], tab: 'stream' | 'shells', session = working) =>
+    renderToStaticMarkup(<AgentView agent={agent} session={session} rows={rows} tab={tab} lanes={null} at={null} selectedId={null} turns={1} cost={null} onNavigate={() => {}} onSelect={() => {}} now={() => 2_000} workspace={{ id: 'tynn', name: 'Tynn.ai', path: '/w/tynn' }} />);
 
 describe('the Shells tab', () => {
     const twoRunning = [
@@ -39,6 +39,13 @@ describe('the Shells tab', () => {
         const tabs = [...html.matchAll(/data-tab="([a-z]+)"/g)].map((m) => m[1]);
         expect(tabs).toEqual(['stream', 'changes', 'shells', 'settings']);
         expect(html.match(/data-shells-count="2"/g) ?? []).toHaveLength(1);
+    });
+
+    it('its room is there with and without a number, and an agent that is stopped has none running (Tynn #1664)', () => {
+        const room = 'w-[18px] text-left font-mono';
+        expect(view(twoRunning, 'stream')).toContain(room);
+        expect(view([], 'stream')).toContain(room);
+        expect(view(twoRunning, 'stream', { ...working, running: false } as LiveSession)).not.toContain('data-shells-count');
     });
 
     it('no count when nothing runs (the positive control above is the same view with two)', () => {

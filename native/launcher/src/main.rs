@@ -345,6 +345,8 @@ fn cmd_logon(roots: Roots) -> ExitCode {
         return ExitCode::SUCCESS;
     }
     let served = control::serve_then(roots, None, move |ctx| {
+        // What was open before this logon does not open by itself: the person's setting says whether a window does.
+        ctx.updates.windows_at_update.store(0, std::sync::atomic::Ordering::SeqCst);
         let roots = &ctx.roots;
         let has_host = genie_launcher::state::read(&roots.state_file()).ok().and_then(|s| s.track("host").and_then(|t| t.current.clone())).is_some();
         if plan.start_host && has_host {

@@ -67,6 +67,22 @@ const bridge: PreloadBridge = {
     // A known remote host in its own window (Tynn #819).
     remoteWindows: {
         open: (url, name) => ipcRenderer.invoke('genie:remote-open-window', url, name) as Promise<void>,
+        // Whose notice was pressed, for the main window's card: asked at the start, and each time one is (Tynn #1817).
+        onAskPressed: (listener) => {
+            const look = (): void => { void (ipcRenderer.invoke('genie:ask-pressed') as Promise<string | null>).then((id) => { if (id !== null) listener(id); }, () => undefined); };
+            ipcRenderer.on('genie:ask-pressed', look);
+            look();
+            return () => ipcRenderer.removeListener('genie:ask-pressed', look);
+        },
+        // The person pressed this window's notice on the desktop (Tynn #1817).
+        toFront: () => ipcRenderer.invoke('genie:remote-window-front') as Promise<void>,
+        waitsNotice: (id, title, body) => ipcRenderer.send('genie:waits-notice', id, title, body),
+        waitsNoticeOff: (id) => ipcRenderer.send('genie:waits-notice-off', id),
+        onWaitsPressed: (listener) => {
+            const heard = (_event: unknown, id: unknown): void => { if (typeof id === 'string') listener(id); };
+            ipcRenderer.on('genie:waits-pressed', heard);
+            return () => ipcRenderer.removeListener('genie:waits-pressed', heard);
+        },
         // Take over from another machine (Tynn #529 part A): this machine's Take Over window on that host's terminal.
         openTakeOver: (url, terminalId, ticket, name, route) => ipcRenderer.invoke('genie:remote-takeover-open', url, terminalId, ticket, name, route) as Promise<{ ok: true } | { ok: false; reason: string }>,
         takeOverTicket: () => ipcRenderer.invoke('genie:takeover-ticket') as Promise<string | null>,
@@ -208,6 +224,7 @@ const bridge: PreloadBridge = {
         number: () => ipcRenderer.invoke('genie:window-number') as Promise<string | null>,
     },
     oneNotice: (at, inFront, since) => ipcRenderer.invoke('genie:one-notice', at, inFront, since) as Promise<boolean>,
+    oneAlert: (ask) => ipcRenderer.invoke('genie:one-alert', ask) as Promise<boolean>,
     // This window's own track build (main/main.ts createWindow); null when no launcher started it.
     clientBuild: process.argv.find((a) => a.startsWith('--genie-client-build='))?.slice('--genie-client-build='.length) ?? null,
 

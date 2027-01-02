@@ -34,7 +34,7 @@ async function drawn(chat: ReactElement): Promise<{ html: string; told: readonly
     const html = host.innerHTML;
     // What each entry says when it is pointed at or reached with the keyboard (Tynn #1802): a delivered one that it was.
     const told: string[] = [];
-    for (const entry of host.querySelectorAll<HTMLElement>('[data-mail-entry] :is([data-open-mail], [tabindex="0"])')) {
+    for (const entry of host.querySelectorAll<HTMLElement>('[data-mail-entry] :is([data-open-mail], [data-action="mail-entry"])')) {
         await act(async () => { entry.focus(); await new Promise((done) => setTimeout(done, 300)); });
         told.push(document.querySelector('[role="tooltip"]')?.textContent ?? '');
         await act(async () => { entry.blur(); });
@@ -135,7 +135,7 @@ describe('Tynn672/6318: the recipient card is its notification, with two receipt
         const { html, told } = await render();
         expect(cards(html)).toHaveLength(1);
         expect(html).toContain(`data-mail-entry="${mail.id}"`);
-        expect(told, 'the row cannot be opened here, and is reached with the keyboard all the same').toEqual([expect.stringContaining('Delivered.')]);
+        expect(told, 'there is no AgentInbox to open it in here, and it is reached with the keyboard all the same').toEqual([expect.stringContaining('Delivered.')]);
         expect(html).not.toContain('data-chat-read=');
     });
 });

@@ -16,6 +16,8 @@ import { MailCopier, type MailCopyPorts, type MailCopyStop } from './mail-copy.j
 import { MailDamaged, MailDb, setMailAside, whyClosed } from './mail-db.js';
 import { forgetMailLost, readMailLost } from './mail-lost.js';
 import { runtimeDir } from './paths.js';
+import { mainHomes, type AgentHomes } from './placed-file.js';
+import { alreadyThere, savePlaced } from './saved-attachment.js';
 import { readJson, writeJsonAtomic } from './store.js';
 import { confineRead, confineWrite } from './workspace-confine.js';
 
@@ -780,12 +782,15 @@ export class InboxStore {
      * Write an attachment to `dest`, inside the agent's `workspaceRoot` (genie#1347: relative to it, and refused when it
      * leads out of it, links followed). Refuses an executable name and, without `overwrite`, an existing file. An agent
      * without a root is refused: there is no unconfined save for an agent.
+     *
+     * Nor is it saved where something is started or configured from (Tynn #1835, saved-attachment.ts), unless it is the person's own
+     * save, or one by an agent that is asked nothing about its writes (`unasked`). `homes`: the folders of every account of this Genie.
      */
     async saveAttachment(
         participant: Participant,
         attachmentId: string,
         dest: string,
-        options: { overwrite?: boolean; workspaceRoot?: string } = {},
+        options: { overwrite?: boolean; workspaceRoot?: string; unasked?: boolean; homes?: AgentHomes } = {},
     ): Promise<string> {
         const { attachment } = this.#attachmentFor(participant, attachmentId);
         if (participant !== HUMAN && !options.workspaceRoot) {
@@ -796,7 +801,12 @@ export class InboxStore {
             throw new Error(`${basename(target)} is a natively executable name and is refused at the receiving end`);
         }
         if (!options.overwrite && (await exists(target))) {
-            throw new Error(`${dest} exists; pass overwrite to replace it`);
+            throw alreadyThere(dest);
+        }
+        if (participant !== HUMAN && options.unasked !== true) {
+            const bytes = await readFile(join(this.attachmentsDir, attachment.sha256));
+            await savePlaced({ root: options.workspaceRoot!, given: dest, target, bytes, overwrite: options.overwrite === true, homes: options.homes ?? mainHomes() });
+            return target;
         }
         await mkdir(dirname(target), { recursive: true });
         // EXCL without overwrite: a file (or link) that appeared since the check is not replaced.

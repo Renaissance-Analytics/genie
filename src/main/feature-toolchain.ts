@@ -1134,5 +1134,7 @@ export async function applyToolchainCoreFeatureAction(services: ToolchainFeature
     if (update !== null) next.toolchainRefusals = (next.toolchainRefusals ?? []).map((r) => (r.tool === update.tool && r.version === update.version ? { ...r, replaces: update.replaces } : r));
     const changed = rowsChangedBy(action);
     if (changed.length > 0) await reprobeRows(next, ports.toolchain, changed);
+    // An agent CLI that is a script could not run without it (Tynn #1767).
+    if (action.kind === 'toolchain.installNode' && installed !== null) await reprobeRows(next, ports.toolchain, (next.toolStatuses ?? []).filter((t) => t.tone === 'broken' && Object.hasOwn(CLI_PROVIDER, t.tool)).map((t) => t.tool));
     return true;
 }

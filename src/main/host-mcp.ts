@@ -56,6 +56,8 @@ export interface HostMcpPorts {
     readonly agentMcp?: import('./genie-tool-deps.js').GenieToolParts['agentMcp'];
     /** The agent the person already approved in Tynn (Tynn #1180). Absent = the person is asked in the Deck, always. */
     readonly approvedInTynn?: import('./mcp-tools-agents.js').AgentToolsDeps['approvedInTynn'];
+    /** Why an agent of this name cannot be asked for while it waits to be archived in Tynn (Tynn #1832), or null. */
+    readonly nameWaits?: import('./mcp-tools-agents.js').AgentToolsDeps['nameWaits'];
     /** The host's own registry (P3.2): a workspace's path, its default agent, the address slugs. */
     readonly registry: Pick<import('./host-registry.js').HostRegistry, 'workspace' | 'workspaceSlugs' | 'defaultAgentOf' | 'setNames'> & Partial<Pick<import('./host-registry.js').HostRegistry, 'mailRefusal'>>;
     readonly probe: (agentId: AgentId) => Parameters<typeof livenessOf>[0];
@@ -74,6 +76,8 @@ export interface HostMcpPorts {
     readonly pins?: import('./mcp-tools-pin.js').PinsForAgents;
     /** This host's compliance answers, for the `compliance` tool (Tynn #512). Absent = no such tool. */
     readonly compliance?: import('./mcp-tools-compliance.js').ComplianceForAgents;
+    /** This host's deployments, for the `deploy` tool (Tynn #875). Absent = no such tool. */
+    readonly deploy?: import('./mcp-tools-deploy.js').DeployForAgents;
     /** What uses this computer, for the `computerLoad` tool (Tynn #1439). Absent = no such tool. */
     readonly computerLoad?: import('./mcp-tools-computer-load.js').ComputerLoadPort;
     /** An agent opened that terminal (Tynn #1439): what runs in it is the agent's. */
@@ -100,6 +104,8 @@ export interface HostMcpPorts {
     readonly hosting?: import('./hosting-actions.js').HostingServices;
     /** A workspace's trust verdict as last read (Tynn #753): `sites` and `services` act only in a trusted one. Absent = none is. */
     readonly workspaceTrusted?: (workspaceId: string) => boolean;
+    /** The folders of every account of this Genie, for where an attachment is saved (Tynn #1835). */
+    readonly agentHomes?: import('./mcp-tools.js').GenieToolsDeps['agentHomes'];
     /** The verdict read now (Tynn #364), for the agents' `playwright install`. Absent = `workspaceTrusted`. */
     readonly workspaceTrustedNow?: (workspaceId: string) => Promise<boolean>;
     /** This host's own browser, for an agent's `sites open` (Tynn #1046 D2): in the background, the workspace pulsed. Absent = none. */
@@ -108,12 +114,14 @@ export interface HostMcpPorts {
     readonly serviceExec?: import('./mcp-tools-hosting.js').ServiceExec;
     /** The terminals `manageTerminals` acts on (P3.3e): the host's own. Absent = the tool is the window's. */
     readonly terminals?: import('./mcp-tools-more.js').TerminalsPort;
+    /** Keeps which of them wait for the person (Tynn #1821). */
+    readonly terminalAsks?: Pick<import('./terminal-asks.js').TerminalAsks, 'opened'>;
     /** A shell an agent opens: the workspace's service variables and Genie's endpoint. */
     readonly terminalEnv?: (workspaceId: string) => Readonly<Record<string, string>>;
     /** openFileForUser with no window: shown when the next window connects. */
     readonly openFileLater: (call: ForwardedToolCall) => void;
     /** A tool's moment for the window: a glow, a thumbs-up, an action signal. Dropped with no window. */
-    readonly signal: (signal: { kind: 'glow'; terminalId: string } | { kind: 'terminal-needs-you'; workspaceId: string; terminalId: string; agentName: string; reason: string; forPerson?: true } | { kind: 'action'; agentId: string; action: string; tool?: string; reason?: string; context?: string }) => void;
+    readonly signal: (signal: { kind: 'glow'; terminalId: string } | { kind: 'action'; agentId: string; action: string; tool?: string; reason?: string; context?: string }) => void;
     /** The agent's calls while forwarded to the window (shared with the stores' approval gate, genie#1360). */
     readonly forwardedCalls?: Map<string, import('./mcp-tools.js').McpCall>;
     /** Where the endpoint is remembered (`<genieHome>/mcp-endpoint.json`). */
@@ -203,12 +211,8 @@ export function startHostMcp(ports: HostMcpPorts): HostMcp {
             openFile: unavailable('openFileForUser'),
             terminals: ports.terminals ?? { list: unavailable('manageTerminals'), open: unavailable('manageTerminals'), write: unavailable('manageTerminals'), scrollback: unavailable('manageTerminals'), finished: unavailable('manageTerminals'), scrollbackCap: 1_000_000 },
             ...(ports.terminalEnv ? { terminalEnv: ports.terminalEnv } : {}),
-            // A terminal that needs the person (Tynn #722): a Show terminal notice in the window they use; nothing without one.
-            surfaceTerminal: (request) => {
-                if (!ports.window.connected()) return false;
-                ports.signal({ kind: 'terminal-needs-you', ...request });
-                return true;
-            },
+            // A terminal that waits for the person (Tynn #722, #1821): on its agent's row, whether a window is open now or not.
+            ...(ports.terminalAsks ? { terminalAsks: (terminal) => { ports.terminalAsks!.opened(terminal); return ports.window.connected(); } } : {}),
             plugins: ports.plugins ?? { tools: () => [], guard: () => null, run: unavailable('a plugin tool') },
             ...(ports.processes ? { processes: ports.processes } : {}),
             ...(ports.flows ? { flows: ports.flows } : {}),
@@ -220,13 +224,15 @@ export function startHostMcp(ports: HostMcpPorts): HostMcp {
             ...(ports.computerLoad ? { computerLoad: ports.computerLoad } : {}),
             ...(ports.openedBy ? { openedBy: ports.openedBy } : {}),
             ...(ports.compliance ? { compliance: ports.compliance, log: ports.log } : {}),
+            ...(ports.deploy ? { deploy: ports.deploy, log: ports.log } : {}),
             ...(ports.hosting ? { hosting: ports.hosting } : {}),
             ...(ports.workspaceTrusted ? { workspaceTrusted: ports.workspaceTrusted } : {}),
+            ...(ports.agentHomes ? { agentHomes: ports.agentHomes } : {}),
             ...(ports.workspaceTrustedNow ? { workspaceTrustedNow: ports.workspaceTrustedNow } : {}),
             ...(ports.openInBrowser ? { openInBrowser: ports.openInBrowser } : {}),
             ...(ports.serviceExec ? { serviceExec: ports.serviceExec } : {}),
             // createAgent runs HERE (Tynn #1015): the person approves in the host's queue, the host's Add agent makes it.
-            agents: { defaultAgentOf: (ws) => ports.registry.defaultAgentOf(ws), create: ports.createAgent ?? noCreate, ...(ports.approvedInTynn ? { approvedInTynn: ports.approvedInTynn } : {}) },
+            agents: { defaultAgentOf: (ws) => ports.registry.defaultAgentOf(ws), create: ports.createAgent ?? noCreate, ...(ports.nameWaits ? { nameWaits: ports.nameWaits } : {}), ...(ports.approvedInTynn ? { approvedInTynn: ports.approvedInTynn } : {}) },
             workspaceTabs: { write: unavailable('workspaceTabs'), sites: unavailable('workspaceTabs') },
             pages: { open: unavailable('pages') },
         }));

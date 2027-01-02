@@ -125,9 +125,13 @@ export interface GenieToolsDeps {
     };
     /** The security alerts Genie raised (Tynn #1118). Absent = none kept here. */
     readonly securityNotices?: {
-        /** An agent's word on one: shown beside it; only GitHub closes it. `false` = no alert here by that ref; `ambiguous` = more than one. */
-        handled(workspaceId: string, ref: string, mark: { by: string; verb: string; note: string }): boolean | 'ambiguous';
+        /** An agent's word on one: shown beside it; only GitHub closes it. `false` = the workspace has no alert here by that ref (Tynn #1762); `ambiguous` = more than one. */
+        handled(workspaceId: string, ref: string, mark: { by: string; verb: string; note: string }, agentId: string): boolean | 'ambiguous';
     };
+    /** Whether that agent's own writes are asked about by nobody: its attachments are saved as it says (Tynn #1835). Absent = none is such an agent. */
+    readonly writesUnasked?: (agentId: string) => boolean;
+    /** The folders of every account of this Genie; the main accounts' when absent. */
+    readonly agentHomes?: () => import('./placed-file.js').AgentHomes;
     /** A workspace's folder (the registry's), for the ArtBoard a decided question writes to (Tynn #835). Absent = the folder an asking agent was seen in. */
     readonly workspacePath?: (workspaceId: string) => string | null;
     /**
@@ -204,6 +208,7 @@ export function genieTools(deps: GenieToolsDeps): Registration[] {
                 workspacePath: caller.workspacePath,
                 workspaceId: caller.workspaceId,
                 ...(handoff === undefined ? {} : { handoff }),
+                ...(caller.kind === undefined ? {} : { noAgent: { homes: deps.agentHomes?.() } }),
             });
             // Genie 1's count line on every imDone (Tynn #806), "so an agent that just finished can immediately flag a new
             // Dependabot alert" — and all a count-only agent hears. A workspace linked to no Tynn project gets no line.
@@ -235,9 +240,9 @@ export function genieTools(deps: GenieToolsDeps): Registration[] {
                 const verb = (['dismissed', 'fixed', 'handled', NEEDS_PERSON] as const).find((v) => v === args.outcome) ?? 'handled';
                 const note = (str(args.note) ?? '').trim().slice(0, 300);
                 if (verb === NEEDS_PERSON && note === '') return ok({ ok: false, reason: 'say why the person is needed: note, in one line they can act on' });
-                const known = deps.securityNotices.handled(caller.workspaceId, ref, { by: caller.agentName, verb, note });
+                const known = deps.securityNotices.handled(caller.workspaceId, ref, { by: caller.agentName, verb, note }, caller.agentId);
                 if (known === 'ambiguous') return ok({ ok: false, reason: `more than one open alert is ${ref}: name it by its url instead, as checkIssues lists it` });
-                if (!known) return ok({ ok: false, reason: `no security alert ${ref} is kept here (only alerts that arrived while Genie ran are)` });
+                if (!known) return ok({ ok: false, reason: `no security alert ${ref} of this workspace is kept here (only alerts that arrived while Genie ran are, and an agent answers for its own workspace’s)` });
                 // Its word is recorded, and does NOT close it: GitHub does (re-read now).
                 return ok({
                     ok: true,
@@ -409,7 +414,12 @@ export function genieTools(deps: GenieToolsDeps): Registration[] {
                     const attachmentId = str(args.attachmentId);
                     const path = str(args.path);
                     if (!attachmentId || !path) return err('saveAttachment needs `attachmentId` and `path`');
-                    const saved = await deps.inbox.saveAttachment(caller.agentId, attachmentId, path, { overwrite: args.overwrite === true, workspaceRoot: caller.workspacePath });
+                    const saved = await deps.inbox.saveAttachment(caller.agentId, attachmentId, path, {
+                        overwrite: args.overwrite === true,
+                        workspaceRoot: caller.workspacePath,
+                        unasked: caller.kind === undefined && deps.writesUnasked?.(caller.agentId) === true,
+                        ...(deps.agentHomes ? { homes: deps.agentHomes() } : {}),
+                    });
                     return ok({ ok: true, path: saved });
                 }
                 default:
@@ -549,7 +559,7 @@ export const AGENTINBOX_TOOL: BuiltinTool = declareBuiltinTool(
             acknowledge: { type: 'boolean' },
             limit: { type: 'number' },
             attachmentId: { type: 'string' },
-            path: { type: 'string', description: 'saveAttachment: where to write it, inside YOUR OWN workspace (relative to it, or absolute within it). Outside it is refused.' },
+            path: { type: 'string', description: 'saveAttachment: where to write it, inside YOUR OWN workspace (relative to it, or absolute within it). Outside it is refused. A flow, and an agent whose tool setting is not “all tools”, save nothing where something is started or configured from (Git’s own folder, an agent’s settings, skills or plugins, or a file those name).' },
             overwrite: { type: 'boolean' },
         },
         required: ['action'],

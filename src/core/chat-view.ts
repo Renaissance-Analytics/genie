@@ -1,7 +1,7 @@
 import { keyRefusedWords } from './account-key.js';
 import { restartingWords, type MoveAfter } from './account-move.js';
 import type { MoveHold } from './move-hold.js';
-import { limitTitle, limitWords } from './limit-words.js';
+import { limitShort, limitTitle, limitWords } from './limit-words.js';
 import { chatPlanView, type ChatPlanView } from './chat-plan.js';
 import { planSteps } from './agent-view.js';
 import type { TimeInText } from './timed-text.js';
@@ -10,7 +10,7 @@ import { stalledWords } from './hung-call.js';
 import { comingStatus, type AgentRow, type Fidelity } from './dashboard-view.js';
 import type { ComingAgent } from './restore-states.js';
 import type { LiveSession } from './roster.js';
-import type { ProviderStopState } from './provider-stops.js';
+import { AFTER_STOP_SHORT, AFTER_STOP_WORDS, failureWords, type ProviderStopState } from './provider-stops.js';
 import type { StartFailure } from './claude-start-failure.js';
 import { GOES_ON } from './bring-back.js';
 import { toolsBackWords } from './mcp-wait.js';
@@ -29,6 +29,7 @@ import { outsideSender } from './outside-comms.js';
 import { continuesReply, joinThoughts } from './whole-replies.js';
 import { unaskedNothing } from './no-reply.js';
 import type { HelperEnd } from './helpers.js';
+import { isDeployCall, readRefusal, refusalLines, type DeployRefusal } from './deploy-refusal.js';
 
 /**
  * THE CHAT FLYOUT'S THREAD, derived — no React in sight.
@@ -140,6 +141,8 @@ export interface ChatMessage {
     switchedOff?: string;
     /** A helper finished or failed (Tynn #1426): which one, and the start of its report. */
     helper?: HelperEnd;
+    /** The person's own rules kept a deployment from the agent (Tynn #883): a card with the way to it. */
+    refusal?: DeployRefusal;
     /** The names of the files sent with it (your message only); absent when there were none. */
     attachments?: readonly string[];
     /** Put back from that provider's own file, by the provider's name: this chat was not being saved when it was said (Tynn #1251). */
@@ -195,6 +198,7 @@ export type ProviderStopView = ProviderStopState;
 function providerStopView(stop: ProviderStopState): ProviderStopView {
     return {
         code: stop.code, words: stop.words, count: stop.count,
+        ...(stop.next ? { next: stop.next } : {}),
         ...(stop.providerMessage ? { providerMessage: stop.providerMessage } : {}),
         ...(stop.providerDetails && stop.providerDetails.length > 0 ? { providerDetails: stop.providerDetails } : {}),
     };
@@ -205,6 +209,10 @@ export interface ChatContext {
     tone: 'ok' | 'warn' | 'bad' | 'muted' | 'cool';
     /** The hover: the full date and time a rate-limit hold resumes. Absent = no hover. */
     title?: string;
+    /** The state alone, where `text` gives a reason that can be long: what a header says. A card under it has the whole (Tynn #1664). */
+    short?: string;
+    /** The same where `text` is the whole of it: a header says these few words, and there is no card (Tynn #1664). */
+    brief?: string;
     /** Held by its provider's limit: until when, in the words `text` has after "Paused" (Tynn #1761). Absent = not held. */
     held?: string;
     /** `Working · Plan n/m`: the plan's open items, listed when the line is hovered (Tynn #703). Absent = no plan to list. */
@@ -283,26 +291,28 @@ export function chatContext(detail: ChatDetail, coming?: ComingAgent | null): Ch
     // The row can lag the session: an agent that runs is not about to start.
     if (coming && s?.running !== true) {
         const { word, detail: words, tone } = comingStatus(coming).cell;
-        return { text: `${word} · ${words}`, tone, title: words };
+        return { text: `${word} · ${words}`, tone, title: words, ...(tone === 'bad' ? { short: word } : {}) };
     }
     if (!s) return { text: 'Not started', tone: 'muted' };
-    if (s.accountPaused) return { text: `Account paused · ${s.accountPaused.words}`, tone: 'bad' };
+    if (s.accountPaused) return { text: `Account paused · ${s.accountPaused.words}`, short: 'Account paused', tone: 'bad' };
     // CLAUDE CODE DID NOT START (Tynn #1218): its card says why and has the one button, signed out or not.
-    if (s.failure?.start) return { text: `Broken · ${s.failure.start.words}`, tone: 'bad', start: s.failure.start };
-    if (s.signedOut) return { text: 'Signed out · log in to continue', tone: 'warn' };
-    if (s.keyRefused) return { text: keyRefusedWords(s.keyRefused.label), tone: 'warn' };
+    if (s.failure?.start) return { text: `Broken · ${s.failure.start.words}`, short: 'Broken', tone: 'bad', start: s.failure.start };
+    if (s.signedOut) return { text: 'Signed out · log in to continue', brief: 'Signed out', tone: 'warn' };
+    if (s.keyRefused) return { text: keyRefusedWords(s.keyRefused.label), short: 'API key refused', tone: 'warn' };
     if (s.pendingApproval !== null) return { text: 'Parked · waiting on you', tone: 'warn' };
     // Held for its provider's limit (Tynn #794): until when, never Idle.
     const held = limitWords(s.limit);
-    if (held) { const title = limitTitle(s.limit); return { text: `Paused · ${held}`, tone: 'warn', held, ...(title ? { title } : {}) }; }
+    if (held) { const title = limitTitle(s.limit), few = limitShort(s.limit)!; return { text: `Paused · ${held}`, tone: 'warn', held, ...(s.limit?.state === 'needs-person' && s.limit.message ? { short: few } : { brief: few }), ...(title ? { title } : {}) }; }
     // AN OVERLOADED PROVIDER IS WAITED OUT (Tynn #1060): the retry's count-down, and Stop beside it.
-    if (s.overloadRetry) return { text: overloadRetryWords(s.overloadRetry.at, Date.now()), tone: 'warn', retryAt: s.overloadRetry.at, title: `Try ${s.overloadRetry.attempt} of ${s.overloadRetry.of} (${s.overloadRetry.reason})` };
+    if (s.overloadRetry) return { text: overloadRetryWords(s.overloadRetry.at, Date.now()), tone: 'warn', retryAt: s.overloadRetry.at, title: `Try ${s.overloadRetry.attempt} of ${s.overloadRetry.of}: ${failureWords(s.overloadRetry.reason)}` };
     // ENDED AS STALLED (Tynn #855): the line says so, with how long it was silent.
     if (s.stalled && s.turnState !== 'working') return { text: stalledWords(s.stalled), tone: 'bad' };
+    // STOPPED BY ITS PROVIDER, AND IT GOES ON (Tynn #1804): said where a failure is, and no fault.
+    if (s.providerStop?.next === 'goes-on' && s.turnState !== 'working') return { text: AFTER_STOP_WORDS['goes-on'], short: AFTER_STOP_SHORT['goes-on'], tone: 'warn', stop: providerStopView(s.providerStop) };
     if (s.failure !== null) {
         // A failure the PROVIDER's stop explains (Tynn #859): the red line says what it means and how often, not the bare code.
         const stop = s.providerStop && s.providerStop.code === s.failure.reason ? s.providerStop : null;
-        return { text: `Broken · ${s.failure.reason}`, tone: 'bad', ...(stop ? { stop: providerStopView(stop) } : {}), ...(s.failure.note ? { note: s.failure.note } : {}) };
+        return { text: stop?.next === 'waits' ? AFTER_STOP_WORDS.waits : `Broken · ${failureWords(s.failure.reason, stop)}`, short: stop?.next === 'waits' ? AFTER_STOP_SHORT.waits : 'Broken', tone: 'bad', ...(stop ? { stop: providerStopView(stop) } : {}), ...(s.failure.note ? { note: s.failure.note } : {}) };
     }
     // COMING UP (q_04ce323c): its first message waits for the start, and the line says why.
     // A move to another account (Tynn #1248): between its two processes it is coming up, not stopped.
@@ -417,6 +427,8 @@ export function chatMessages(detail: ChatDetail, _rows: readonly AgentRow[] = []
     let previous: StreamEvent | undefined;
     // The agent's reply newest in this turn: a row that continues it puts its whole text there (Tynn #1235, core/whole-replies.ts).
     let reply = -1;
+    // The calls of the `deploy` tool that have no answer yet: only what one of them answers is read (Tynn #883).
+    const deploys = new Set<string>();
     // What Genie asked of the agent in the turn that runs (Tynn #1119): the answer to it is Genie's, and goes into the same closed line.
     let asked: { readonly at: number; readonly parts: string[]; reply: string | null } | null = null;
     // The agent's last sign of life: any row that is not the person's own message (Tynn #699).
@@ -490,6 +502,12 @@ export function chatMessages(detail: ChatDetail, _rows: readonly AgentRow[] = []
             continue;
         }
         lastWasThink = false;
+        if (e.kind === 'tool') {
+            if (isDeployCall(e)) deploys.add(e.toolCallId);
+            const refusal = deploys.has(e.toolCallId) ? readRefusal(e.output) : null;
+            if (refusal !== null) { deploys.delete(e.toolCallId); out.push({ id: row.id, who: 'system', from: '', text: refusalLines(refusal).why, delivered: true, at: row.at, refusal }); }
+            continue;
+        }
         if (e.kind === 'turn') reply = -1;
         if (e.kind !== 'message' || nothing.has(row.id)) continue;
         if (reply >= 0 && continuesReply(e, out[reply]!.text)) {

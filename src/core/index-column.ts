@@ -10,7 +10,7 @@ import type { IndexLive, IndexSection } from './agent-index.js';
 export const INDEX_COLLAPSED_KEY = 'genie.index.collapsed';
 /** The column whole, and as its numbers, in px (the classes in AgentView.tsx). */
 export const INDEX_FULL_WIDTH = 216;
-export const INDEX_NUMBERS_WIDTH = 52;
+export const INDEX_NUMBERS_WIDTH = 48;
 
 type FlagStorage = Pick<Storage, 'getItem' | 'setItem'>;
 

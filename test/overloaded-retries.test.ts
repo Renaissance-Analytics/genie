@@ -58,7 +58,7 @@ describe('an overloaded turn', () => {
         expect(session.turnState).not.toBe('failed');
         expect(session.failure).toBeNull();
         expect(timers.map((t) => t.ms)).toEqual([OVERLOAD_RETRY_MS[0]]);
-        expect((await notices())[0]!.message).toMatch(/overloaded \(serverOverloaded\).*retries in 30 s/);
+        expect((await notices())[0]!.message).toMatch(/overloaded[.] Genie retries in 30 s/);
         timers[0]!.fire();
         // prism-acp 0.48.0 (Tynn #1060): the failed prompt is sent again, not "continue"; no resumable claim = tried once.
         expect(prompts).toEqual(['build it', 'build it']);

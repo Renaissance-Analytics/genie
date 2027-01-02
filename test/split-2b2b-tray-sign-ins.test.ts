@@ -65,13 +65,13 @@ describe('logins.provider: the tray’s Log in, a sign-in like the others', () =
             },
         } as unknown as HostApiDeps);
         const ctx: CallContext = { connectionId: 'rc_tray', origin: 'local-window', profile: 'desktop', isOwner: true, workspaceId: null, readonly: false, label: TRAY };
-        expect(await api.invoke('logins.provider' as RemoteMethod, ['claude'], ctx)).toEqual({ ok: true, terminalId: 't1', route: 'login/claude/t1' });
+        expect(await api.invoke('logins.provider', ['claude'], ctx)).toEqual({ ok: true, terminalId: 't1', route: 'login/claude/t1' });
         expect(asked).toEqual([['claude', ctx]]);
     });
 
     it('CONTROL: with no sign-ins port the host says it cannot, in words', async () => {
         const api = buildHostApi({ features: {}, workspaceOps: {}, agentOps: {}, updates: null } as unknown as HostApiDeps);
-        expect(await api.invoke('logins.provider' as RemoteMethod, ['claude'])).toEqual({ ok: false, reason: 'this host cannot start a sign-in' });
+        expect(await api.invoke('logins.provider', ['claude'])).toEqual({ ok: false, reason: 'this host cannot start a sign-in' });
     });
 });
 

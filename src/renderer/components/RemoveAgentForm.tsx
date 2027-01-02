@@ -56,7 +56,7 @@ export function RemoveAgentForm({ agentId, agentName, running, plan, onConfirm, 
                     <span>
                         Ask for a handoff first
                         <span className="block text-[var(--fg-4)]">
-                            {deletes
+                            {deletes && !plan.inTynn
                                 ? 'It writes what it was doing to .ai/handoff/ before stopping. That note survives even though its .agents/ files do not. Without one, whatever it had in flight is lost.'
                                 : 'It writes what it was doing to .ai/handoff/ before stopping, so the next run picks up where it left off. Without one, whatever it had in flight is lost.'}
                         </span>

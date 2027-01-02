@@ -809,7 +809,9 @@ describe('the wiring (source)', () => {
 
     it('Genie: Disconnect says the machine is left; New browser window is in the command window', () => {
         const app = src('src/renderer/App.tsx');
-        expect(app).toMatch(/disconnect: \(\) => \{ const left = last\.current\?\.url \?\? bound;[^\n]*client\?\.close\(\);[^\n]*link\?\.leave\?\.\(left\)/);
+        expect(app).toMatch(/disconnect: \(\) => \{ const left = last\.current\?\.url \?\? bound;[^\n]*standBy\(false\);[^\n]*link\?\.leave\?\.\(left\)/);
+        // What takes the place of the connection that was there closes it.
+        expect(app).toMatch(/const standBy = [^\n]*\n\s*const before = standing\.current,[^\n]*\n\s*standing\.current = mine;\s*before\?\.close\(\);/);
         expect(app).toMatch(/\{ id: 'new-browser-window', label: 'New browser window', run: \(\) => \{ void resolvedBridge\.browserWindow\?\.open\(undefined, undefined, true\); \} \}/);
         expect(src('src/main/main.ts')).toMatch(/openLocalBrowser\(at, 'user-gesture', anchor, newWindow === true\)/);
     });

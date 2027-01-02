@@ -4,6 +4,7 @@ import type { AccountsActResult } from '../core/account-settings.js';
 import { coverKey, maskKeys } from '../core/account-key.js';
 import { withoutSignIn, type AccountRecord } from '../core/accounts.js';
 import type { CliReading } from '../core/cli-readings.js';
+import { failureWords } from '../core/provider-stops.js';
 import { MODEL_FAMILIES, type CloudPlace, type CloudTestState } from '../core/cloud-accounts.js';
 import { MODEL_META } from '../core/stream-event.js';
 import { USAGE_END_MS, USAGE_PROBE_PROMPT } from './claude-usage-read.js';
@@ -84,7 +85,7 @@ export function testCloudAccount(options: CloudTestOptions): Promise<CloudTestRe
                 onTurnEnd: (outcome: TurnOutcome) => {
                     if (!outcome.isError) { finish({ ok: true, model }, USAGE_END_MS); return; }
                     // The provider's own words when it gave any: a model it does not know is named there.
-                    failed(`The test turn on ${label} failed: ${said.trim() || outcome.failure?.reason || outcome.raw || 'no reason was given'}`, outcome.failure?.kind === 'auth');
+                    failed(`The test turn on ${label} failed: ${said.trim() || failureWords(outcome.failure?.reason || outcome.raw || 'no reason was given')}`, outcome.failure?.kind === 'auth');
                 },
                 onExit: () => failed('Claude Code ended before it answered.'),
                 onProtocolError: (problem: string) => failed(`Claude Code could not be asked: ${problem}`),

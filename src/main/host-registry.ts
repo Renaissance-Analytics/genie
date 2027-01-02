@@ -8,6 +8,7 @@ import { tynnProjectIdOf } from '../core/issue-watch.js';
 import { isOsAgent } from '../core/os-agent.js';
 import { workspaceNameFor } from './workspace-names.js';
 import { folderName } from '../core/workspace-name.js';
+import { workspaceLabel } from '../core/workspace-label.js';
 import { WorkspaceMailVisibility, hibernatedRecipientRefusal, resolveAddress as resolveMailAddress } from '../core/inbox.js';
 import type { Store, WorkspaceRecord } from './store.js';
 
@@ -175,6 +176,9 @@ export class HostRegistry {
     #named(): { id: string; path: string; name: string; asleep: boolean }[] {
         return this.#workspaces.map((w) => ({ id: w.id, path: w.path, asleep: w.asleep === true, name: w.asleep === true ? w.hibernatedName ?? this.#names.get(w.id) ?? folderName(w.path) : this.#names.get(w.id) ?? workspaceNameFor(w.path) }));
     }
+
+    /** A workspace as the sidebar names it; the id only for one this host does not have. */
+    nameOf(id: string): string { return workspaceLabel(this.#named(), id); }
 
     workspace(id: string): WorkspaceRecord | null {
         return this.#workspaces.find((w) => w.id === id) ?? null;

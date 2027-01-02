@@ -116,7 +116,7 @@ describe('who may open one: the workspace’s guest its own; the home one with f
         const devices = await DeviceStore.open(home, { now: Date.now, random: () => 'tok' });
         const s = fakeScratch();
         const inner = buildHostApi({ features: {}, workspaceOps: {}, agentOps: {}, updates: null, scratchTerminals: s.scratchTerminals } as unknown as HostApiDeps);
-        const api: HostApi = { invoke: (m: RemoteMethod, a: unknown[], ctx?: CallContext) => inner.invoke(m, a, ctx), onEvent: () => () => {}, workspaceOfAgent: () => 'ws_a' } as unknown as HostApi;
+        const api: HostApi = { invoke: (m: RemoteMethod, a: unknown[], ctx?: CallContext) => inner.invoke(m, a, ctx!), onEvent: () => () => {}, workspaceOfAgent: () => 'ws_a' } as unknown as HostApi;
         let accept: (c: ReturnType<typeof inMemoryPair>['server']) => void = () => {};
         new RemoteHost({ api, hostName: 'alphar', baton: new Baton(), devices, pins: new PairingPins({ now: Date.now, random: () => 0.482913 }), confirm: allowEveryPairing,
             transport: { onConnection: (l) => { accept = l; return () => {}; } } });

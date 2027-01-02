@@ -267,9 +267,9 @@ describe('hibernate, wake, start refusal', () => {
     it('while asleep a start is refused by name; wake clears it; an unknown workspace is refused', async () => {
         const f = fakes({ running: [] });
         await hibernateWorkspace(f.ports, 'tynn', { handoffWaitMs: 100, pollMs: 50 });
-        expect(startRefusal(f.ports, rec('agent_a', 'tynn', 'atlas'))).toBe('tynn is hibernating; wake it before starting atlas');
+        expect(startRefusal({ ...f.ports, registry: { ...f.ports.registry, nameOf: () => 'Riverside' } }, rec('agent_a', 'tynn', 'atlas'))).toBe('Riverside is hibernating; wake it before starting atlas');
         expect(await wakeWorkspace(f.ports, 'tynn')).toEqual({ ok: true });
-        expect(startRefusal(f.ports, rec('agent_a', 'tynn', 'atlas'))).toBeNull();
+        expect(startRefusal({ ...f.ports, registry: { ...f.ports.registry, nameOf: () => 'Riverside' } }, rec('agent_a', 'tynn', 'atlas'))).toBeNull();
         expect(await hibernateWorkspace(f.ports, 'nope', { handoffWaitMs: 1, pollMs: 1 })).toEqual({ ok: false, reason: 'no workspace nope' });
     });
 });

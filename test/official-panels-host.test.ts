@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { artboardRead, artboardReview, repoCall, workspaceRepos } from '../src/main/official-panels-host.js';
+import { artboardRead, artboardReview, repoCall, panelRepos } from '../src/main/official-panels-host.js';
 
 /**
  * WHAT THE OFFICIAL PANELS ASK OF THE HOST, BY WORKSPACE (beta.33 item 14). The renderer names a workspace, never a host path;
@@ -24,7 +24,7 @@ describe('the official panels\' host calls', () => {
         await mkdir(join(root, 'repos', 'app'), { recursive: true });
         await run('git', ['init', '--quiet', join(root, 'repos', 'app')]);
         await writeFile(join(root, 'project.json'), JSON.stringify({ repos: [{ name: 'App', slug: 'app', path: 'repos/app' }, { name: 'Gone', slug: 'gone', path: 'repos/gone' }, { name: 'Host', slug: 'host', path: '.' }] }));
-        const repos = await workspaceRepos(root);
+        const repos = await panelRepos(root);
         expect(repos.map((r) => r.rel)).toEqual(['', 'repos/app']);
         expect(repos[1]).toEqual({ rel: 'repos/app', name: 'App' });
         expect(await repoCall(deps(), 'list', 'tynn', '')).toMatchObject({ ok: true, value: repos });

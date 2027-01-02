@@ -102,7 +102,8 @@ async function pictures(own, p, name) {
 
 try {
     const g = live = await twoGenies({
-        out: OUT, say, grant: { cap: 'control', scope: ['host:all'] }, tynn: answers,
+        // The other computer is its owner's too: a key is made in their name (Tynn #1832).
+        out: OUT, say, grant: { cap: 'control', scope: ['host:all'], src: 'owner', sub: 'user-host', name: 'Studio Person', src_ws: 'ws_sample_viewer' }, tynn: answers,
         host: {
             agents: AGENTS,
             seed: ({ temp, workspace }) => {
@@ -135,8 +136,8 @@ try {
     check(tynn.minted === 4, '4-nothing-was-made-by-itself', String(tynn.minted));
     await pictures(here, here, 'here');
 
-    // ANOTHER COMPUTER THAT CONTROLS THIS ONE.
-    const remote = await g.connect();
+    // ANOTHER COMPUTER OF THE SAME PERSON: nobody here is asked to let it in.
+    const remote = await g.dial();
     await closeWhatsNew((e) => remote.evaluate(e));
     await dashboard(remote);
     const there = await lineIs(remote, (s) => s.button === 'Make new keys');

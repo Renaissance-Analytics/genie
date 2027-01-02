@@ -559,15 +559,16 @@ describe('the panel and Settings', () => {
     const outOf = (more: Partial<ClaudeAccountLive> = {}): ClaudeAccountLive => ({ signedIn: false, method: 'none', billing: 'unknown', email: null, org: null, plan: null, loginExpiresAt: null, directoryMatched: true, check: { state: 'signedOut', differences: [] }, ...more });
     const FAILED = { state: 'failed' as const, code: USAGE_FAILURE.homeOtherAccount, reason: 'said', at: NOW };
 
-    it.each(['claude', 'codex'] as const)('%s: the main folder is somebody else\'s: a badge that agrees with the line under it, and Sign in again, active or not, in the panel and in Settings', async (provider) => {
+    it.each(['claude', 'codex'] as const)('%s: the main folder is somebody else\'s: the panel says it once, in the line under the figures, Settings in a badge that agrees with it, and both offer Sign in again, active or not', async (provider) => {
         const known = [A, B].map((id, i) => ({ id, provider, label: ['Main', 'Aux'][i]!, identity: { email: `${i}@example.invalid`, plan: null } }));
         const snapshot: AccountsSnapshot = { offers: [], providers: accountsView(known, [], { [provider]: A }, { [A]: outOf({ elsewhere: true }), [B]: outOf({ elsewhere: true }) }, { usage: { [A]: FAILED, [B]: FAILED } }) };
         act(() => root.render(<><AccountsChip view={snapshot.providers[0]!} offer={null} now={NOW} onAccountsAct={async () => ({ ok: true })} onSwitch={() => {}} /><AccountsSettings snapshot={snapshot} offerWindows="both" onSetOfferWindows={() => {}} onAct={async () => ({ ok: true })} now={NOW} /></>));
         await press(host.querySelector(`[data-account-chip="${provider}"]`));
         for (const id of [A, B]) {
             const card = document.querySelector(`[data-account-popover="${provider}"] [data-account="${id}"]`), row = host.querySelector(`[data-settings-account="${id}"]`);
-            expect([badge(card), buttons(card), badge(row), buttons(row)]).toEqual(['On another account now', ['Sign in again'], 'On another account now', ['Sign in again']]);
+            expect([badge(card), buttons(card), badge(row), buttons(row)]).toEqual([undefined, ['Sign in again'], 'On another account now', ['Sign in again']]);
             expect(card!.textContent).toMatch(/is on another account now, so this one can't be read[.]/);
+            expect(card!.textContent!.match(/on another account now/gi)).toHaveLength(1);
             expect(card!.textContent).not.toMatch(/Signed in|Switch to this account/);
         }
     });

@@ -1,4 +1,5 @@
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
+import { AGENT_SETTINGS_WORDS, namesStartedPlace } from './agent-settings-place.js';
 import { namesGitFolder } from './git-folder.js';
 
 /**
@@ -104,14 +105,17 @@ export type FileMovePlan = { ok: true; dest: string | null } | { ok: false; reas
  * Where `from` lands when moved into `toFolder` (relative to the workspace `root`): both inside the workspace, the
  * name kept, never overwriting (`name (2).ext`, `name (3).ext`, …). A file already in that folder is left where it is
  * (`dest: null`) — the move's own arrival is an addition too, and must not move it again. Never into Git's own folder, nor a
- * file called `.git` (it would point Git at another folder). By name only: what is on disk is main/flow-file-move.ts's check.
+ * file called `.git` (it would point Git at another folder), nor where something is started or configured from
+ * (agent-settings-place.ts). By name only: what is on disk is main/placed-file.ts's check.
  */
 export function planFileMove(root: string, from: string, toFolder: string, exists: (path: string) => boolean): FileMovePlan {
     const source = resolve(root, from);
     if (!inside(root, source) || source === resolve(root)) return { ok: false, reason: `${from} is outside the workspace ${root}; nothing was moved` };
     const folder = resolve(root, toFolder);
     if (!inside(root, folder)) return { ok: false, reason: `the folder ${toFolder} is outside the workspace ${root}; nothing was moved` };
-    if (namesGitFolder(relative(root, folder)) || namesGitFolder(basename(source))) return { ok: false, reason: `${toFolder}/${basename(source)} is Git’s own; Genie moves no file there. Nothing was moved` };
+    if (namesGitFolder(relative(root, folder)) || namesGitFolder(basename(source))) return { ok: false, reason: `${toFolder}/${basename(source)} is Git’s own; Genie moves no file there. Choose another folder of the workspace. Nothing was moved` };
+    if (namesStartedPlace(basename(source))) return { ok: false, reason: `${basename(source)}: ${AGENT_SETTINGS_WORDS}, in whatever folder it is, so Genie does not move it. Choose another file. Nothing was moved` };
+    if (namesStartedPlace(join(relative(root, folder), basename(source)))) return { ok: false, reason: `${toFolder}/${basename(source)}: ${AGENT_SETTINGS_WORDS}, so Genie moves no file there. Choose another folder of the workspace. Nothing was moved` };
     if (dirname(source) === folder) return { ok: true, dest: null };
     const ext = extname(source);
     const stem = basename(source, ext);

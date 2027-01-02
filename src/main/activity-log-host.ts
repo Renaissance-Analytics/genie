@@ -27,6 +27,7 @@ import { ACTIVITY_LOG_METHODS, RESTRICTED_CALL_CONTEXT, type ActivityLogMethod, 
 import { cueOfAction, cueOfAlert, cueWanted, type CueAction, type CueAgent, type CueKind, type NewCue, type SoundCue } from '../core/sound-cues.js';
 import { readThingSignal } from '../core/thing-sounds.js';
 import { COMPLIANCE_DECK_PREFIX } from '../core/compliance/consent.js';
+import { isTynnCard, tynnUse } from '../core/owners-tynn.js';
 import { firstTynnDeckId, TYNN_APPROVAL_DECK_PREFIX } from '../core/tynn-approvals.js';
 import { toolchainSecurityAlerts } from '../core/toolchain-alerts.js';
 import type { ToolStatus } from '../core/toolchain.js';
@@ -204,7 +205,10 @@ export interface ActivityLogPort {
 export function activityLogPortOf(store: Pick<ActivityLogStore, 'see' | 'clear' | 'cuesFor'>, probe?: (input: unknown) => boolean): ActivityLogPort {
     const who = (context: CallContext | undefined) => { const c = context ?? RESTRICTED_CALL_CONTEXT; return { person: activityPersonOf(c), scope: c.workspaceId }; };
     return {
-        list: (context) => { const w = who(context); return store.cuesFor(w.person, w.scope); },
+        list: (context) => {
+            const w = who(context), cues = store.cuesFor(w.person, w.scope);
+            return tynnUse(context ?? RESTRICTED_CALL_CONTEXT) === 'none' ? cues.filter((c) => !isTynnCard(c.id.replace(/^deck:/, ''))) : cues;
+        },
         see: (what, context) => { const w = who(context); return store.see(w.person, what, w.scope); },
         clear: (ids, context) => { const w = who(context); return store.clear(w.person, ids, w.scope); },
         ...(probe ? { probe: (input: unknown, context?: CallContext) => context?.origin === 'local-window' && probe(input) } : {}),

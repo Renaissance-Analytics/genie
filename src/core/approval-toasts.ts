@@ -44,12 +44,6 @@ export const TIGHT_WIDTH = 640;
 export const TIGHT_HEIGHT = 560;
 /** Of the page column, in px. One that was not measured is taken to be large enough. */
 export const toastsTight = (width: number, height: number): boolean => width > 0 && height > 0 && (width < TIGHT_WIDTH || height < TIGHT_HEIGHT);
-/**
- * The most a card is high: what the column may take, less the lines over it (components/ToastColumn.tsx). What is in it scrolls; its buttons do not.
- * One that says what it needs at the least (`--card-least`, renderer/card-least.ts) gets that, and the column scrolls.
- */
-export const CARD_HEIGHT = 'max-h-[max(calc(var(--toast-room,100vh)-var(--toast-lines,0px)),var(--card-least,0px))]';
-
 /** An approval the toasts carry. */
 export function isApprovalToast(item: DeckItem): boolean {
     return item.source === 'agent-question'
@@ -66,10 +60,15 @@ const toastable = (items: readonly DeckItem[]): DeckItem[] => deckBand(items).fi
 /**
  * THE ONE RULE for every toast stack in the left column (approvals and Genie's own alerts): `limit` are drawn, the rest are
  * "+N more", and an expansion draws them all. An expansion over a stack that fits is nothing.
+ *
+ * `always` are drawn whatever the limit (Tynn #1744): the card that is open, which nothing takes from under the mouse, and what is more urgent
+ * than it. They count towards the limit, and the order stays the list's.
  */
-export function limitStack<T>(items: readonly T[], expanded: boolean, limit = TOAST_LIMIT): { shown: readonly T[]; more: number; expanded: boolean } {
-    const open = expanded && items.length > limit;
-    const shown = open ? items : items.slice(0, limit);
+export function limitStack<T>(items: readonly T[], expanded: boolean, limit = TOAST_LIMIT, always: (item: T) => boolean = () => false): { shown: readonly T[]; more: number; expanded: boolean } {
+    const drawn = new Set(items.filter(always));
+    for (const item of items) if (drawn.size < limit) drawn.add(item);
+    const open = expanded && items.length > drawn.size;
+    const shown = open ? items : items.filter((item) => drawn.has(item));
     return { shown, more: items.length - shown.length, expanded: open };
 }
 
@@ -122,9 +121,9 @@ export interface ToastStackView {
     readonly expanded: boolean;
 }
 
-export function toastView(state: ToastState, items: readonly DeckItem[]): ToastStackView {
+export function toastView(state: ToastState, items: readonly DeckItem[], always?: (item: DeckItem) => boolean): ToastStackView {
     const all = toastable(items).filter((i) => !state.held.includes(i.id));
-    const { shown, more, expanded } = limitStack(all, state.expanded, APPROVAL_LIMIT);
+    const { shown, more, expanded } = limitStack(all, state.expanded, APPROVAL_LIMIT, always);
     return { shown, ids: all.map((i) => i.id), more, total: all.length, expanded };
 }
 

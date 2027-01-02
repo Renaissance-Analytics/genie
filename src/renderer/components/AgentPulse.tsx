@@ -1,13 +1,13 @@
 import { Chart } from '@particle-academy/react-fancy';
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { PULSE_SLOTS, agentPulse, pulseTickMs, type PulseMarkerKind } from '../../core/agent-pulse.js';
 import type { TimedEvent } from '../../core/stream-view.js';
 
 /**
- * THE AGENT PULSE (beta.64): the last minute of the agent's work, in the agent view's tab row. The model and why it
- * is cheap are in `core/agent-pulse.ts`; this draws it.
+ * THE AGENT PULSE (beta.64): the last minute of the agent's work, in the row over it. The model and why it is cheap are in
+ * `core/agent-pulse.ts`; this draws it.
  *
- * The slot is ALWAYS 120 x 20, drawn or not, so the tab row never moves when an agent starts or stops. The redraw
+ * It is as wide as its place and 20 px high, drawn or not, so nothing moves when an agent starts or stops; a flat line when quiet. The redraw
  * clock is `pulseTickMs`'s decision: none for an idle agent with a quiet minute, none while the window is hidden.
  */
 
@@ -44,15 +44,28 @@ export function AgentPulse({ rows, working, now }: AgentPulseProps) {
         return () => document.removeEventListener('visibilitychange', onVisible);
     }, []);
 
+    // Before it is measured, as wide as it once always was.
+    const at = useRef<HTMLSpanElement | null>(null), [width, setWidth] = useState(120);
+    useLayoutEffect(() => {
+        const el = at.current;
+        if (!el || typeof ResizeObserver === 'undefined') return undefined;
+        const measure = (): void => { const w = Math.floor(el.getBoundingClientRect().width); if (w > 0) setWidth(w); };
+        measure();
+        const sized = new ResizeObserver(measure);
+        sized.observe(el);
+        return () => sized.disconnect();
+    }, []);
+
     const total = pulse.counts.reduce((a, b) => a + b, 0);
     const state = working ? 'working' : pulse.quiet ? 'quiet' : 'idle';
     return (
         <span
+            ref={at}
             data-agent-pulse={state}
             title={pulse.quiet ? 'Nothing in the last minute' : `${total} in the last minute`}
-            className={`relative inline-flex w-[120px] h-5 shrink-0 items-center ${working ? 'text-[var(--success)]' : 'text-[var(--fg-4)]'}`}
+            className={`relative flex h-5 min-w-0 flex-1 items-center overflow-hidden ${working ? 'text-[var(--success)]' : 'text-[var(--fg-4)]'}`}
         >
-            {pulse.quiet ? null : <Chart.Sparkline data={[...pulse.counts]} width={120} height={20} min={0} color="currentColor" />}
+            {pulse.quiet ? <span className="h-px w-full bg-[var(--border-2)]" /> : <Chart.Sparkline data={[...pulse.counts]} width={width} height={20} min={0} color="currentColor" />}
             {pulse.markers.map((m) => (
                 <i
                     key={`${m.slot}:${m.kind}`}

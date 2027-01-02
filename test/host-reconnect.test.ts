@@ -3,13 +3,15 @@ import { describe, expect, it } from 'vitest';
 import { HOST_MIN_BUILD } from '../src/core/host-version.js';
 import { relayConnectView } from '../src/core/relay-connect.js';
 import { inMemoryPair, type ClientTransport } from '../src/core/remote-protocol.js';
-import { hostReconnect, type HostHold } from '../src/renderer/host-reconnect.js';
+import { reconnectDelay } from '../src/core/mobile.js';
+import { hostReconnect, HOLDS_MS, HOST_GIVE_UP_MS, type HostHold } from '../src/renderer/host-reconnect.js';
 import { connectRemote, type RemoteClient } from '../src/renderer/remote-bridge.js';
+import { redialer } from '../src/renderer/remote-redial.js';
 
 /*
  * A DRONE THAT RESTARTS IS RECONNECTED BY ITSELF (Tynn #651; the owner, 2026-11-12: "updating drone machines need to
  * reconnect after they upgrade"). A Tynn workstation's window said the drop with Retry and stayed there, so a Pilot whose
- * drone upgraded needed a click. The window keeps the connection's intent: "aion is restarting, reconnecting…", dials
+ * drone upgraded needed a click. The window keeps the connection's intent: "The connection to aion was lost. Connecting again…", dials
  * again with backoff, and resumes when aion's new Genie answers. Past ~5 min it shows the failure with Retry. A drone that
  * comes back on a build still too old says so, and is dialled again until it has been updated.
  */
@@ -20,7 +22,7 @@ import { connectRemote, type RemoteClient } from '../src/renderer/remote-bridge.
  * Two things it must get right (the first VM run of #1888 failed on both, in this clock, not in the code under test):
  * - What is already in flight settles BEFORE the time moves. A drop the in-memory pair delivers on the microtask queue
  *   happened "now"; with the clock jumped first it was heard at the end of the advance, so `dropped()` stamped its start
- *   4 min late (no give-up at 6 min) and scheduled its first dial past the end (still `restarting`, never `skew`).
+ *   4 min late (no give-up at 6 min) and scheduled its first dial past the end (still `lost`, never `skew`).
  * - Settling uses setImmediate, not setTimeout(0): Windows clamps a 0 ms timer to its ~15.6 ms tick, so 20 of them per
  *   fired timer took the two-hour backoff test past vitest's 5 s. Everything the fakes do is microtasks, which one
  *   macrotask turn drains; a few turns are margin.
@@ -96,7 +98,7 @@ function pilotWindow(machine: ReturnType<typeof droneMachine>, clock: ReturnType
 }
 
 describe('a connected Pilot whose drone restarts on a newer build', () => {
-    it('says it is restarting, dials again with backoff, and resumes with no click', async () => {
+    it('says the connection was lost, dials again with backoff, and resumes with no click', async () => {
         const clock = manualClock();
         const machine = droneMachine();
         const pilot = pilotWindow(machine, clock);
@@ -104,14 +106,14 @@ describe('a connected Pilot whose drone restarts on a newer build', () => {
 
         machine.stop();
         await clock.advance(0);
-        expect(pilot.holds.at(-1)).toBe('restarting');
+        expect(pilot.holds.at(-1)).toBe('lost');
         expect(pilot.client()!.state().connected).toBe(false);
 
         // Down for a minute: every dial fails, the hold stays, nothing asks for Retry.
         await clock.advance(60_000);
         const triedWhileDown = machine.dials();
         expect(triedWhileDown).toBeGreaterThan(2);
-        expect(pilot.holds.at(-1)).toBe('restarting');
+        expect(pilot.holds.at(-1)).toBe('lost');
 
         // Its new Genie answers: connected again within 30 s, the hold lifted.
         machine.start('2.0.0-beta.62+def');
@@ -146,7 +148,7 @@ describe('a connected Pilot whose drone restarts on a newer build', () => {
         expect(await pilot.dial()).toBe('connected');
         machine.stop();
         await clock.advance(4 * 60_000);
-        expect(pilot.holds.at(-1)).toBe('restarting');
+        expect(pilot.holds.at(-1)).toBe('lost');
         expect(pilot.gaveUp()).toBe(0);
         await clock.advance(2 * 60_000);
         expect(pilot.holds.at(-1)).toBeNull();
@@ -222,7 +224,7 @@ describe('a machine whose way in is over (Tynn #1320)', () => {
         const keep = hostReconnect({ dial: async () => { dials += 1; return dials < 3 ? 'failed' : 'over'; }, schedule: clock.schedule, now: clock.now, onHold: (h) => holds.push(h), onGiveUp: () => { gaveUp += 1; } });
         keep.dropped();
         await clock.advance(10 * 60_000);
-        expect([dials, holds, clock.pending(), gaveUp]).toEqual([3, ['restarting', null], 0, 0]);
+        expect([dials, holds, clock.pending(), gaveUp]).toEqual([3, ['lost', null], 0, 0]);
         // Retry still asks once: the person may hold a new link by then.
         keep.retryNow();
         await clock.advance(10 * 60_000);
@@ -319,15 +321,157 @@ describe('Tynn took the access back (Tynn #1587)', () => {
     });
 });
 
+/**
+ * THE CONNECTION IS LOST JUST AS IT CAME BACK (Tynn #1736). The dial says "connected" first, and the loss comes after it, as in a window.
+ * A connection is good only once it has held (`HOLDS_MS`): one lost before that goes on where the tries stood, with their waiting time
+ * and their five minutes, or a machine that lets in and drops is dialled about every half second for ever, and each dial asks Tynn.
+ */
+describe('a connection lost soon after its dial said that it connected (Tynn #1736)', () => {
+    /** Each dial brings a connection; the first `lost` of them are lost `held` after it, in the way `how` tells. */
+    const flaky = (lost: number, how: (keep: ReturnType<typeof hostReconnect>) => void, held = 50) => {
+        const clock = manualClock(), holds: HostHold[] = [], at: number[] = [];
+        let gaveUp = 0;
+        const keep = hostReconnect({
+            dial: async () => { at.push(clock.now()); if (at.length <= lost) clock.schedule(held, () => how(keep)); return 'connected'; },
+            schedule: clock.schedule, now: clock.now, onHold: (h) => holds.push(h), onGiveUp: () => { gaveUp += 1; },
+        });
+        return { clock, holds, keep, at, dials: () => at.length, gaveUp: () => gaveUp, waits: () => at.slice(1).map((t, i) => t - at[i]! - held) };
+    };
+    it('after a drop: it is dialled again, and not once more when that one holds', async () => {
+        const c = flaky(1, (k) => k.dropped());
+        c.keep.dropped();
+        await c.clock.advance(120_000);
+        expect([c.at, c.holds, c.clock.pending()]).toEqual([[500, 1_550], ['lost', null, 'lost', null], 0]);
+    });
+    it('again and again: slower each time, and given up five minutes after the first', async () => {
+        const c = flaky(Infinity, (k) => k.dropped());
+        c.keep.dropped();
+        await c.clock.advance(60 * 60_000);
+        expect(c.waits().slice(0, 6)).toEqual([1_000, 2_000, 4_000, 8_000, 15_000, 15_000]);
+        // A try is planned only while the five minutes last, and the last one planned is still made: the loss before it came within them, the one after it did not.
+        expect(c.at.at(-2)! + 50).toBeLessThan(HOST_GIVE_UP_MS);
+        expect(c.at.at(-1)! + 50).toBeGreaterThanOrEqual(HOST_GIVE_UP_MS);
+        expect([c.holds.at(-1), c.gaveUp(), c.clock.pending()]).toEqual([null, 1, 0]);
+    });
+    it('one that held: the tries and the five minutes start over', async () => {
+        const c = flaky(20, (k) => k.dropped(), HOLDS_MS);
+        c.keep.dropped();
+        await c.clock.advance(60 * 60_000);
+        expect(new Set(c.waits())).toEqual(new Set([500]));
+        expect([c.dials(), c.gaveUp()]).toEqual([21, 0]);
+    });
+    it('after an end with a reason: the same', async () => {
+        const c = flaky(3, (k) => k.ended());
+        c.keep.ended();
+        await c.clock.advance(60_000);
+        expect([c.waits(), c.holds.at(-2)]).toEqual([[1_000, 2_000, 4_000], 'ended']);
+    });
+    it('after an end with a reason, again and again: given up five minutes after the first connection that did not hold', async () => {
+        const c = flaky(Infinity, (k) => k.ended()), first = 550;
+        c.keep.ended();
+        await c.clock.advance(60 * 60_000);
+        expect(c.waits().slice(0, 6)).toEqual([1_000, 2_000, 4_000, 8_000, 15_000, 15_000]);
+        expect(c.at.at(-2)! + 50).toBeLessThan(first + HOST_GIVE_UP_MS);
+        expect(c.at.at(-1)! + 50).toBeGreaterThanOrEqual(first + HOST_GIVE_UP_MS);
+        expect([c.holds.at(-1), c.gaveUp(), c.clock.pending()]).toEqual([null, 1, 0]);
+    });
+    it('each loss says its own reason', async () => {
+        const c = flaky(1, (k) => k.ended());
+        c.keep.dropped();
+        await c.clock.advance(60_000);
+        expect([c.waits(), c.holds]).toEqual([[1_000], ['lost', null, 'ended', null]]);
+    });
+    it('after hours on an older Genie, its update let the window in and dropped it: the five minutes count from there', async () => {
+        const clock = manualClock(), at: number[] = [];
+        let old = true, gaveUp = 0;
+        const keep = hostReconnect({ dial: async () => { if (old) return 'skew'; at.push(clock.now()); clock.schedule(50, () => keep.dropped()); return 'connected'; }, schedule: clock.schedule, now: clock.now, onHold: () => {}, onGiveUp: () => { gaveUp += 1; } });
+        keep.skewed();
+        await clock.advance(3 * 60 * 60_000);
+        old = false;
+        await clock.advance(4 * 60_000 + 5 * 60_000);
+        expect(at.length).toBeGreaterThan(5);
+        await clock.advance(10 * 60_000);
+        expect(gaveUp).toBe(1);
+    });
+    it('the person presses Retry: the waiting starts over', async () => {
+        const c = flaky(Infinity, (k) => k.dropped());
+        c.keep.dropped();
+        await c.clock.advance(60_000);
+        const before = c.dials();
+        c.keep.retryNow();
+        await c.clock.advance(3_000);
+        expect(c.waits().slice(before, before + 2)).toEqual([500, 1_000]);
+    });
+    it('somebody else brought the connection: the run is over, and its next try never comes', async () => {
+        const clock = manualClock(), holds: HostHold[] = [];
+        let dials = 0;
+        const keep = hostReconnect({ dial: async () => { dials += 1; return 'failed'; }, schedule: clock.schedule, now: clock.now, onHold: (h) => holds.push(h) });
+        keep.dropped();
+        await clock.advance(10_000);
+        const before = dials;
+        keep.up();
+        await clock.advance(60 * 60_000);
+        expect([dials, holds, clock.pending()]).toEqual([before, ['lost', null], 0]);
+    });
+    it('GUARD, so before as well: a way in that asking again gave and that is taken back at once is not asked about a second time (Tynn #1587)', async () => {
+        const c = flaky(Infinity, (k) => k.accessChanged());
+        c.keep.accessChanged();
+        await c.clock.advance(60 * 60_000);
+        expect([c.dials(), c.holds.at(-1), c.clock.pending()]).toEqual([1, null, 0]);
+    });
+    it('GUARD, so before as well: Disconnect and a closed window end it, also just then', async () => {
+        for (const leave of ['cancel', 'stop'] as const) {
+            const c = flaky(1, (k) => { k.dropped(); k[leave](); });
+            c.keep.dropped();
+            await c.clock.advance(60 * 60_000);
+            expect([leave, c.dials(), c.clock.pending()]).toEqual([leave, 1, 0]);
+        }
+    });
+});
+describe('the same for a machine reached without Tynn (remote-redial.ts)', () => {
+    const redials = (dial: (n: number, keep: ReturnType<typeof redialer>) => boolean) => {
+        const clock = manualClock(), at: number[] = [], lifted: number[] = [];
+        const keep: ReturnType<typeof redialer> = redialer({ dial: async () => { at.push(clock.now()); return dial(at.length, keep); }, schedule: clock.schedule, now: clock.now, delay: reconnectDelay, onLift: () => { lifted.push(clock.now()); } });
+        return { clock, at, lifted, keep, waits: () => at.slice(1).map((t, i) => t - at[i]! - 50) };
+    };
+    it('let in and dropped again and again: slower each time, and after five minutes the form is there', async () => {
+        const c = redials((_n, keep) => { c.clock.schedule(50, () => keep.dropped()); return true; });
+        c.keep.dropped();
+        await c.clock.advance(4 * 60_000);
+        expect(c.waits().slice(0, 6)).toEqual([1_000, 2_000, 4_000, 8_000, 15_000, 15_000]);
+        await c.clock.advance(2 * 60_000);
+        const dials = c.at.length, lifts = c.lifted.length;
+        expect(c.lifted.at(-1)!).toBeGreaterThanOrEqual(5 * 60_000);
+        await c.clock.advance(60_000);
+        expect(c.at.length, 'a machine that comes back late is found').toBeGreaterThan(dials);
+        expect(c.lifted.length).toBeGreaterThan(lifts);
+    });
+    it('somebody else brought the connection, or the person disconnected: its next try never comes; a later drop is dialled', async () => {
+        for (const how of ['up', 'cancel'] as const) {
+            const c = redials((n) => n > 4);
+            c.keep.dropped();
+            await c.clock.advance(5_000);
+            const before = c.at.length;
+            c.keep[how]();
+            await c.clock.advance(60 * 60_000);
+            expect([how, c.at.length, c.clock.pending(), c.lifted.length]).toEqual([how, before, 0, 1]);
+            c.keep.dropped();
+            await c.clock.advance(60_000);
+            expect(c.at.length, 'CONTROL').toBeGreaterThan(before);
+        }
+    });
+});
+
 describe('the connect screen while it reconnects', () => {
     it('says that the access changed while it asks Tynn again, with the step it is at, and speaks of no restart', () => {
         const view = relayConnectView('aion', { kind: 'reconnecting', because: 'access', step: 'relay' });
         expect([view.notice, view.problem]).toEqual(['Your access changed, connecting again…', null]);
         expect(view.steps.map((s) => s.status)).toEqual(['done', 'working', 'waiting']);
     });
-    it('says the drone is restarting and reconnecting, with no failure and no Retry', () => {
+    it('says that the connection was lost and is made again, with no failure and no Retry; that it restarts only where that is known', () => {
         const view = relayConnectView('aion', { kind: 'reconnecting' });
-        expect(view.notice).toBe('aion is restarting, reconnecting…');
+        expect(view.notice).toBe('The connection to aion was lost. Connecting again…');
+        expect(relayConnectView('aion', { kind: 'reconnecting', restarts: true }).notice).toBe('aion is restarting, reconnecting…');
         expect(view.problem).toBeNull();
         expect(view.steps.some((s) => s.status === 'failed')).toBe(false);
     });

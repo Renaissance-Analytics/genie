@@ -5,7 +5,6 @@ import type { TynnPageActionInput, TynnPageState } from '../../core/tynn-pages.j
 import {
     editableKeys,
     effectiveRows,
-    formatRuleValue,
     overridableKeys,
     overrideSelectBody,
     proposalIsForOwn,
@@ -13,6 +12,7 @@ import {
     proposalRejectBody,
     ruleLabel,
     rulesEditBody,
+    ruleWords,
     type RuleKeyDef,
     type RuleProposal,
     type RulesAgent,
@@ -23,6 +23,7 @@ import {
 } from '../../core/tynn-rules.js';
 import { momentDay } from '../day.js';
 import { NewerValue, sentFrom, sentOn, useFormHere, useKeptOvers, useSavedOnce } from '../kept-forms.js';
+import { ReleaseSignersInput } from './ReleaseSignersInput.js';
 import { inputClass, SendButton, WordButton } from './TynnBoardForms.js';
 
 /**
@@ -95,7 +96,7 @@ function Proposal({ p, view, busy, onAction }: { p: RuleProposal; view: RulesOwn
     };
     const nowOf = (key: string) => {
         const n = proposalNow(view, p, key);
-        return n ? <>{' · '}<span data-proposal-now="" className="font-medium text-[var(--warning)]">{`now ${formatRuleValue(n.now)}`}</span></> : null;
+        return n ? <>{' · '}<span data-proposal-now="" className="font-medium text-[var(--warning)]">{`now ${ruleWords(view, key, n.now)}`}</span></> : null;
     };
     return (
         <div data-rule-proposal={p.id} className="flex flex-col gap-1.5 rounded-lg border border-[var(--border-1)] p-2.5">
@@ -108,7 +109,7 @@ function Proposal({ p, view, busy, onAction }: { p: RuleProposal; view: RulesOwn
             <ul className="flex flex-col gap-0.5">
                 {p.changes.map((c) => (
                     <li key={c.key} data-proposal-change={c.key} className="text-[12px] text-[var(--fg-2)]">
-                        <span className="text-[var(--fg-1)]">{ruleLabel(view.catalogue, c.key)}</span>{`: ${formatRuleValue(c.from)} → ${formatRuleValue(c.to)}`}
+                        <span className="text-[var(--fg-1)]">{ruleLabel(view.catalogue, c.key)}</span>{`: ${ruleWords(view, c.key, c.from)} → ${ruleWords(view, c.key, c.to)}`}
                         {nowOf(c.key)}
                     </li>
                 ))}
@@ -144,6 +145,7 @@ function Proposal({ p, view, busy, onAction }: { p: RuleProposal; view: RulesOwn
 /** A value as an input holds it: '' for unset, 'true'/'false' for a switch, a list for states. */
 const asInput = (def: RuleKeyDef, v: RuleValue | undefined): string | string[] => {
     if (def.type === 'states') return Array.isArray(v) ? [...v] : [];
+    if (Array.isArray(v)) return [...v];
     if (v === null || v === undefined) return '';
     return typeof v === 'boolean' ? String(v) : String(v);
 };
@@ -172,13 +174,13 @@ function RuleInput({ def, value, onChange }: { def: RuleKeyDef; value: string | 
     );
 }
 
-function RulesetForm({ of, keys, rules, revision, makesOwn, busy, onSave, onClose }: {
-    of: string; keys: readonly RuleKeyDef[]; rules: Readonly<Record<string, RuleValue>>; revision: number; makesOwn: boolean; busy: boolean;
+function RulesetForm({ of, view, repository, keys, rules, revision, makesOwn, busy, onSave, onClose }: {
+    of: string; view: RulesOwnerView; repository: { readonly id: string; readonly name: string } | null; keys: readonly RuleKeyDef[]; rules: Readonly<Record<string, RuleValue>>; revision: number; makesOwn: boolean; busy: boolean;
     onSave: (body: Record<string, unknown>) => void; onClose: () => void;
 }) {
     const form = useFormHere('ruleset', of);
     const initial: Record<string, string | string[]> = Object.fromEntries(keys.map((k) => [k.key, asInput(k, rules[k.key])]));
-    const over = useKeptOvers<string | readonly string[]>(form, initial);
+    const over = useKeptOvers<string | readonly string[]>(form, initial, (name) => keys.some((k) => k.key === name && k.agents === true));
     const [reason, setReason] = form.field('why it changes', '');
     const [error, setError] = useState<string | null>(null);
     const save = (e: React.FormEvent) => {
@@ -191,9 +193,19 @@ function RulesetForm({ of, keys, rules, revision, makesOwn, busy, onSave, onClos
         onSave(sentFrom(form, built.body));
     };
     return (
-        <form data-rules-form={of} onSubmit={save} className="flex flex-col gap-2 rounded border border-[var(--border-1)] bg-[var(--bg-2)] p-2">
-            <div className="grid grid-cols-[minmax(140px,max-content)_1fr] items-center gap-x-3 gap-y-1.5">
-                {keys.map((k) => (
+        <form data-rules-form={of} onSubmit={save} className="@container flex flex-col gap-2 rounded border border-[var(--border-1)] bg-[var(--bg-2)] p-2">
+            <div className="grid grid-cols-[minmax(0,1fr)] items-center gap-x-3 gap-y-1.5 @sm:grid-cols-[minmax(140px,max-content)_1fr]">
+                {keys.map((k) => k.type === 'signers' && (k.agents || !['', ...k.values].includes(over(k.key).value as string)) ? (
+                    <div key={k.key} className="contents">
+                        <span className="self-start pt-1 text-[12px] text-[var(--fg-2)]" title={k.note ?? undefined}>{k.label}</span>
+                        <div className="flex min-w-0 flex-col gap-1">
+                            {k.agents && view.signers && repository ? <ReleaseSignersInput label={k.label} view={view} signers={view.signers} repository={repository} stored={initial[k.key]!} value={over(k.key).value} onChange={(v) => over(k.key).put(v)} />
+                                // Said and left as it is: this page cannot offer who can be named here.
+                                : <span data-rule-signers={k.key} className="text-[12px] text-[var(--fg-1)]">{`${ruleWords(view, k.key, over(k.key).value)}. Change it in Tynn.`}</span>}
+                            <NewerValue over={over(k.key)} words={(v) => ruleWords(view, k.key, v)} />
+                        </div>
+                    </div>
+                ) : (
                     <label key={k.key} className="contents">
                         <span className="text-[12px] text-[var(--fg-2)]" title={k.note ?? undefined}>{k.label}</span>
                         <span className="flex min-w-0 flex-col gap-1"><RuleInput def={k} value={over(k.key).value as string | string[]} onChange={(v) => over(k.key).put(v)} /><NewerValue over={over(k.key)} /></span>
@@ -212,13 +224,13 @@ function RulesetForm({ of, keys, rules, revision, makesOwn, busy, onSave, onClos
 }
 
 /** A ruleset's values, one line a rule. */
-function RuleValues({ keys, rules }: { keys: readonly RuleKeyDef[]; rules: Readonly<Record<string, RuleValue>> }) {
+function RuleValues({ view, keys, rules }: { view: RulesOwnerView; keys: readonly RuleKeyDef[]; rules: Readonly<Record<string, RuleValue>> }) {
     return (
         <dl className="grid grid-cols-[minmax(140px,max-content)_1fr] gap-x-3 gap-y-0.5">
             {keys.map((k) => (
                 <div key={k.key} data-rule-value={k.key} className="contents">
                     <dt className="text-[12px] text-[var(--fg-3)]" title={k.note ?? undefined}>{k.label}</dt>
-                    <dd className={`text-[12px] ${rules[k.key] === undefined || rules[k.key] === null ? 'text-[var(--fg-3)]' : 'text-[var(--fg-1)]'}`}>{formatRuleValue(rules[k.key])}</dd>
+                    <dd className={`text-[12px] ${rules[k.key] === undefined || rules[k.key] === null ? 'text-[var(--fg-3)]' : 'text-[var(--fg-1)]'}`}>{ruleWords(view, k.key, rules[k.key])}</dd>
                 </div>
             ))}
         </dl>
@@ -243,10 +255,10 @@ function RulesetCard({ kind, id, name, sub, keys, view, set, makesOwn = false, o
                 {view.canManage && !editing ? <span className="ml-auto"><WordButton icon="pencil" label={`Edit ${name}'s rules`} word="Edit" onClick={() => setEditing(true)} data={{ 'data-rules-edit': '' }} /></span> : null}
             </div>
             {editing ? (
-                <RulesetForm of={of} keys={keys} rules={set.rules} revision={set.revision} makesOwn={makesOwn} busy={busy}
+                <RulesetForm of={of} view={view} repository={kind === 'repository' ? { id, name } : null} keys={keys} rules={set.rules} revision={set.revision} makesOwn={makesOwn} busy={busy}
                     onSave={(body) => onAction(sentOn(body, { action: kind === 'repository' ? 'rules.repo.edit' : 'rules.agent.edit', id, body }))} onClose={() => setEditing(false)} />
             ) : (
-                <RuleValues keys={keys} rules={set.rules} />
+                <RuleValues view={view} keys={keys} rules={set.rules} />
             )}
         </div>
     );
@@ -365,7 +377,7 @@ function Effective({ view }: { view: RulesOwnerView }) {
                         {list.map((r) => (
                             <tr key={r.id} data-effective-row={r.id} className="border-b border-[var(--border-1)]">
                                 <td className="py-0.5 pr-3 text-[var(--fg-2)]">{ruleLabel(view.catalogue, r.id)}</td>
-                                <td className="py-0.5 pr-3 text-[var(--fg-1)]">{formatRuleValue(r.value)}</td>
+                                <td className="py-0.5 pr-3 text-[var(--fg-1)]">{ruleWords(view, r.id, r.value)}</td>
                                 <td className="py-0.5 text-[11px] text-[var(--fg-3)]" data-effective-source={r.source}>{r.source}</td>
                             </tr>
                         ))}
@@ -424,7 +436,7 @@ export function TynnRulesPanel({ state, op, onAction }: TynnRulesPanelProps) {
                             <p className="min-w-0 flex-1 text-[12px] text-[var(--fg-3)]">These count for work without a repository, and in every repository that uses them.{view.rulesUrl ? null : ' They are changed in Tynn.'}</p>
                             {view.rulesUrl ? <Button data-rules-workspace-change="" variant="default" size="sm" href={view.rulesUrl} target="_blank" rel="noreferrer" icon="external-link">Change in Tynn</Button> : null}
                         </div>
-                        <RuleValues keys={repoKeys} rules={view.workspace.rules} />
+                        <RuleValues view={view} keys={repoKeys} rules={view.workspace.rules} />
                     </div>
                 </Section>
             ) : null}

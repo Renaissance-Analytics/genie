@@ -6,6 +6,7 @@ import type { DeletePlan } from '../../core/agent-ops.js';
 import { LookOff } from '../only-look.js';
 import { widerLine, type WiderSettings } from '../../core/shared-agent-settings.js';
 import { HostButton } from './HostButton.js';
+import { OwnersOnlyLine } from './OwnersOnlyLine.js';
 import { ProviderLogo } from './ProviderLogo.js';
 import { RemoveAgentForm } from './RemoveAgentForm.js';
 
@@ -64,18 +65,20 @@ const restoreButton = (a: ArchivedAgent, of: string, onRestore: (remoteId: strin
     <LookOff><HostButton action="agent.restore" of={`${of}/${a.remoteId}`} type="button" size="xs" data-action="restore-agent" data-agent={a.name} run={() => onRestore(a.remoteId)}>Restore</HostButton></LookOff>
 );
 /** One deleted here that is not archived in Tynn yet (Tynn #1275): what it waits for, and the way back. */
-const leavingRow = (a: LeavingAgent, of: string, onSettle: (id: string, choice: LeavingChoice) => unknown) => {
-    const choices = leavingChoices(a.state);
+const leavingRow = (a: LeavingAgent, of: string, onSettle: (id: string, choice: LeavingChoice) => unknown, canArchive: boolean) => {
+    // The archive is its owner's: nobody else sends it, and nobody else stops it (Tynn #1832).
+    const all = leavingChoices(a.state), choices = canArchive ? all : [];
     return (
         <li key={a.name} data-agent-row={a.name} data-leaving-agent={a.name} data-leaving-state={a.state} className={ROW}>
             <div className="flex items-center justify-between gap-3">
                 <span className="min-w-0 opacity-60">{Name({ name: a.name, provider: a.provider })}</span>
                 <LookOff><span className="flex shrink-0 flex-wrap justify-end gap-2">
-                    {choices.length === 0 ? <HostButton action="agent.settle-delete" of={`${of}/${a.id}`} underWay type="button" size="xs" run={() => true}>Archiving…</HostButton> : null}
+                    {all.length === 0 ? <HostButton action="agent.settle-delete" of={`${of}/${a.id}`} underWay type="button" size="xs" run={() => true}>Archiving…</HostButton> : null}
                     {choices.map(({ choice, label }) => <HostButton key={choice} action="agent.settle-delete" of={`${of}/${a.id}`} during={choice} type="button" size="xs" data-action={`leaving-${choice}`} data-agent={a.name} run={() => onSettle(a.id, choice)}>{label}</HostButton>)}
                 </span></LookOff>
             </div>
             <span role="status" className="text-xs text-[var(--fg-2)]">{leavingWords(a.state)}</span>
+            {!canArchive && all.length > 0 ? <OwnersOnlyLine /> : null}
         </li>
     );
 };
@@ -136,6 +139,8 @@ export interface AgentRosterViewProps {
     readonly archived?: readonly ArchivedAgent[] | undefined;
     readonly onSettleLeaving?: ((id: string, choice: LeavingChoice) => unknown) | undefined;
     readonly onRestore?: ((remoteId: string) => unknown) | undefined;
+    /** Whether this window may archive one in Tynn, for everyone, stop that, or bring one back (core/owners-tynn.ts). Absent = it may. */
+    readonly canArchive?: boolean | undefined;
     /** Being mounted now, by name: one is on the list a moment before it has its key. */
     readonly mounting?: readonly string[] | undefined;
     /** What a mounted agent is still missing, by name. */
@@ -153,14 +158,14 @@ export interface AgentRosterViewProps {
 }
 
 /** THE WORKSPACE'S AGENTS on its Settings page (agent management parity item 2; one list since Tynn #1016). */
-export function AgentRosterView({ workspaceId, registered, onDisk, inTynn = [], leaving = [], archived = [], onSettleLeaving, onRestore, mounting = [], notes = {}, error, onMount, onUnmount, asking, onConfirmUnmount, onCancelUnmount, onAddAgent }: AgentRosterViewProps) {
+export function AgentRosterView({ workspaceId, registered, onDisk, inTynn = [], leaving = [], archived = [], onSettleLeaving, onRestore, canArchive = true, mounting = [], notes = {}, error, onMount, onUnmount, asking, onConfirmUnmount, onCancelUnmount, onAddAgent }: AgentRosterViewProps) {
     const here = new Set(registered.map((a) => a.name.toLowerCase()));
     const goes = onSettleLeaving ? leaving.filter((a) => !here.has(a.name.toLowerCase())) : [];
     for (const a of goes) here.add(a.name.toLowerCase());
     /** Its row is here already: the button that brings it back is on it. */
     const restoreOf = (name: string): ReactNode => {
-        const a = onRestore ? archived.find((x) => x.name.toLowerCase() === name.toLowerCase()) : undefined;
-        return a && onRestore ? <span data-archived-here="" className="flex flex-wrap items-center gap-2 text-xs"><span>Archived in Tynn, for everyone.</span>{restoreButton(a, workspaceId, onRestore)}</span> : null;
+        const a = onRestore || !canArchive ? archived.find((x) => x.name.toLowerCase() === name.toLowerCase()) : undefined;
+        return a ? <span data-archived-here="" className="flex flex-wrap items-center gap-2 text-xs"><span>Archived in Tynn, for everyone.</span>{canArchive && onRestore ? restoreButton(a, workspaceId, onRestore) : <OwnersOnlyLine />}</span> : null;
     };
     const files = (onDisk ?? []).filter((a) => !here.has(a.name.toLowerCase()));
     const rows: { readonly name: string; readonly row: ReactNode }[] = [
@@ -179,7 +184,7 @@ export function AgentRosterView({ workspaceId, registered, onDisk, inTynn = [], 
                 </li>
             ) };
         }),
-        ...goes.map((a) => ({ name: a.name, row: leavingRow(a, workspaceId, onSettleLeaving!) })),
+        ...goes.map((a) => ({ name: a.name, row: leavingRow(a, workspaceId, onSettleLeaving!, canArchive) })),
         ...files.map((a) => ({ name: a.name, row: mountRow({ agent: a, of: workspaceId, mounting: mounting.includes(a.name), note: notes[a.name], onMount, archived: mounting.includes(a.name) ? null : restoreOf(a.name) }) })),
         ...inTynn.filter((a) => !here.has(a.name.toLowerCase()) && !files.some((f) => f.name.toLowerCase() === a.name.toLowerCase())).map((a) => ({ name: a.name, row: (
             <li key={a.name} data-agent-row={a.name} data-in-tynn-only={a.name} className={ROW}>

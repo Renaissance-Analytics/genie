@@ -1,5 +1,6 @@
 import { appWakeCapOf, restsUntilWork } from '../core/app-inbox.js';
 import { agentCapFrom } from '../core/inbox.js';
+import { WAITS_AFTER_STOPS } from '../core/provider-stops.js';
 import { ReminderBook } from '../core/inbox-reminders.js';
 import type { AgentId, AgentRecord } from '../core/identity.js';
 import { OS_WORKSPACE } from '../core/os-agent.js';
@@ -32,7 +33,7 @@ export type HostWake = { readonly ok: true; readonly started: boolean } | { read
 /** The ports the host's one wake needs. */
 export interface HostWakePorts {
     readonly host: Pick<SessionHost, 'probe'> & { start(record: AgentRecord, cwd: string): ReturnType<AgentStart> | ReturnType<SessionHost['start']> };
-    readonly registry: Pick<HostRegistry, 'mailParticipantVisible' | 'find' | 'workspace' | 'listAgents'>;
+    readonly registry: Pick<HostRegistry, 'mailParticipantVisible' | 'find' | 'workspace' | 'listAgents' | 'nameOf'>;
     readonly settings: Pick<SettingsStore, 'snapshotFor'>;
     readonly osaDir: string;
     readonly safeMode?: () => boolean;
@@ -62,6 +63,8 @@ export function hostAgentWake(p: HostWakePorts): (agentId: string) => Promise<Ho
         if (!record) return { ok: false, reason: 'no such agent' };
         // Stopped by the person (Tynn #1771): what came for it waits until the person starts it.
         if (p.stoppedByPerson?.(record.id) === true && p.host.probe(record.id as AgentId)?.running !== true) return { ok: false, name: record.name, reason: STOPPED_BY_PERSON, stoppedByPerson: true };
+        // Its provider stopped it twice in a row (Tynn #1804): nobody but the person brings it on.
+        if (p.host.probe(record.id as AgentId)?.providerStop?.next === 'waits' || record.providerStop?.waits === true) return { ok: false, name: record.name, reason: WAITS_AFTER_STOPS };
         // SAFE MODE (Tynn #386): no stopped agent is started by itself. A running one (the person started it) is reached as ever.
         if (p.safeMode?.() === true && p.host.probe(record.id as AgentId)?.running !== true) {
             return { ok: false, name: record.name, reason: 'Genie is in safe mode, so nothing is started by itself' };
@@ -120,6 +123,7 @@ export function wireHostMailWake(p: {
             unread: (id) => p.inbox.unread(id as AgentId),
             reminders,
             run,
+            stoppedMail: (id) => p.host.stoppedMail?.(id as AgentId) ?? [],
         }),
         settled: (agentId, delivered) => reminders.settled(agentId, delivered),
         delivered: (agentId, mail) => {

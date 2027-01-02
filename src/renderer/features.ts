@@ -405,6 +405,8 @@ export interface FeatureData {
     readonly flows: { flows: readonly FlowRecord[]; adding: FlowAdding | null; saved?: FlowSaved | null; toolKinds?: readonly import('@particle-academy/fancy-flow/engine').NodeKindDefinition[] } | null;
     /** Workspaces waiting for the person's yes. Absent = none. */
     readonly trust?: readonly TrustStepView[];
+    /** Workspaces without the person's yes where something waits for it: changes inside the repositories in there, a push to a folder. Absent = none. */
+    readonly leavingOut?: readonly { readonly workspaceId: string; readonly what: readonly import('../core/withheld.js').Withheld[]; readonly runs?: readonly import('../core/withheld.js').GitRunsAt[] }[];
     readonly hosting: { sites: readonly HostedSite[]; processes: readonly HostedProcess[]; adding: SiteAdding | null; editing?: SiteEditing | null; frontDoor: FrontDoorStatus; /** What the hosting was started without (genie-host's launch inputs), each with its reason. */ problems?: readonly string[]; /** Tynn #860: the process log the person opened. */ processLog?: ProcessLogOpen | null } | null;
     /** `logs`: the one engine log the person opened, or null/absent when none is open. */
     readonly services: { instances: readonly ServiceView[]; /** Docker being started, or why it is down (Tynn #1156, core/docker-keeper.ts); absent = it answers, or nothing has needed it. */ docker?: DockerView | null; adding: ServiceAdding | null; logs?: ServiceLogs | null; updating?: { serviceId: string; image: string; note: string; dependents: readonly string[] } | null } | null;
@@ -517,6 +519,8 @@ export interface TrustStepView {
         readonly servers: readonly { readonly file: string; readonly name: string; readonly command: string }[];
         readonly gitKeys: readonly { readonly key: string; readonly value: string }[];
         readonly approvals: readonly string[];
+        /** The folders whose git settings could not be read, `.` for the workspace's own. Absent = none. */
+        readonly unread?: readonly string[];
         /** The flows and processes a clone's files would create, with what they would run (Tynn #756, PR9b). Absent = none. */
         readonly flows?: readonly { readonly file: string; readonly commands: readonly string[] }[];
         readonly processes?: readonly { readonly file: string; readonly commands: readonly string[] }[];

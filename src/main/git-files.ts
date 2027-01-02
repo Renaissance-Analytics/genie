@@ -3,8 +3,8 @@ import { dirname, join, resolve } from 'node:path';
 import { resolveProgram } from '../core/program-lookup.js';
 import { unsafeGitKeys, type GitConfigEntry } from '../core/workspace-trust.js';
 import { osTempFolder } from './paths.js';
-import { foldersAbove, partsOf, realPlace, statOf, under } from './real-place.js';
-import { execFileRunner } from './toolchain-runner.js';
+import { absent, foldersAbove, partsOf, realPlace, statOf, under, type Gone } from './real-place.js';
+import { execFileRunner } from './command-runner.js';
 
 /**
  * THE FILES GIT RUNS SOMETHING FROM (Tynn #1192). Claude Code starts git with a repository's own programs off. Genie does
@@ -107,12 +107,15 @@ const joined = (all: readonly Named[]): Named => ({ files: all.flatMap((n) => n.
 export class GitFiles {
     readonly #cwd: string;
     readonly #home: string;
+    readonly #cwds: readonly string[];
+    readonly #gone: Gone;
     /** What each configuration says, read again only when it changed. */
     readonly #read = new Map<string, { readonly when: string; readonly entries: readonly GitConfigEntry[] }>();
 
     readonly #env: Env;
 
-    constructor(cwd: string, home: string, env: Env = process.env) { this.#cwd = cwd; this.#home = home; this.#env = env; }
+    /** `cwds`: further folders git is started in. `gone`: which errors mean that a file says nothing. */
+    constructor(cwd: string, home: string, env: Env = process.env, { cwds = [], gone = absent }: { cwds?: readonly string[]; gone?: Gone } = {}) { this.#cwd = cwd; this.#home = home; this.#env = env; this.#cwds = [...new Set([cwd, ...cwds])]; this.#gone = gone; }
 
     /** The person's configuration, where it usually is and where the environment puts it, and the machine's. */
     async #own(): Promise<string[]> {
@@ -126,11 +129,11 @@ export class GitFiles {
         const seen = [written, real].map((p) => partsOf(p));
         if (seen.some(isNamed)) return true;
         const own = await this.#own(), said = envEntries(this.#env);
-        const tops = [...new Set([written, real, join(this.#cwd, 'x')].flatMap((p) => foldersAbove(dirname(p))))];
+        const tops = [...new Set([written, real, ...this.#cwds.map((c) => join(c, 'x'))].flatMap((p) => foldersAbove(dirname(p))))];
         const repositories = (await Promise.all(tops.map(async (top) => ({ top, gits: await this.#gitFolders(join(top, '.git')) })))).filter(({ gits }) => gits.length > 0);
         const named = joined(await Promise.all([
             ...repositories.flatMap(({ top, gits }) => gits.flatMap((git) => ['config', 'config.worktree'].map((file) => this.#names(join(git, file), top)))),
-            ...[...repositories.map(({ top }) => top), this.#cwd].flatMap((top) => [...own.map((file) => this.#names(file, top)), this.#said(said, this.#cwd, top)]),
+            ...[...repositories.map(({ top }) => top), ...this.#cwds].flatMap((top) => [...own.map((file) => this.#names(file, top)), this.#said(said, this.#cwd, top)]),
         ]));
         const files = [...own, ...named.files], folders = [...new Set(named.folders)];
         const places = async (paths: readonly string[]): Promise<string[][]> => [...paths, ...await Promise.all(paths.map((p) => realPlace(p).catch(() => p)))].map((p) => partsOf(p));
@@ -141,23 +144,25 @@ export class GitFiles {
 
     /** The folder a `.git` is, or names; for a worktree also the repository's own, where the configuration and hooks they share are. */
     async #gitFolders(path: string): Promise<string[]> {
-        const found = await statOf(path);
+        const found = await statOf(path, this.#gone);
         if (found === null) return [];
         let folder = path;
         if (found.isFile()) {
-            const to = /^gitdir:\s*(.+?)\s*$/m.exec(await readFile(path, 'utf8'))?.[1];
+            const to = /^gitdir:\s*(.+?)\s*$/m.exec(await this.#text(path))?.[1];
             if (to === undefined) return [];
             folder = resolve(dirname(path), to);
         }
         const common = join(folder, 'commondir');
-        return (await statOf(common))?.isFile() ? [folder, resolve(folder, (await readFile(common, 'utf8')).trim())] : [folder];
+        return (await statOf(common, this.#gone))?.isFile() ? [folder, resolve(folder, (await this.#text(common)).trim())] : [folder];
     }
 
+    async #text(path: string): Promise<string> { return readFile(path, 'utf8').catch((e: unknown) => { if (this.#gone(e)) return ''; throw e; }); }
+
     async #names(file: string, top: string, depth = 0): Promise<Named> {
-        const found = depth > 5 ? null : await statOf(file);
+        const found = depth > 5 ? null : await statOf(file, this.#gone);
         if (!found?.isFile()) return NOTHING;
         const when = `${found.mtimeMs}|${found.size}`;
-        const known = this.#read.get(file), read = known !== undefined && known.when === when ? known : { when, entries: gitConfigEntries(await readFile(file, 'utf8')) };
+        const known = this.#read.get(file), read = known !== undefined && known.when === when ? known : { when, entries: gitConfigEntries(await this.#text(file)) };
         this.#read.set(file, read);
         return this.#said(read.entries, dirname(file), top, depth);
     }

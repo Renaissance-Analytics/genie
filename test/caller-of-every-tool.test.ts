@@ -82,7 +82,7 @@ describe('every tool needs a caller Genie knows', () => {
     const every: Partial<HostMcpPorts> = {
         processes: recorded<NonNullable<HostMcpPorts['processes']>>('processes'), flows: recorded<NonNullable<HostMcpPorts['flows']>>('flows'),
         mail: recorded<NonNullable<HostMcpPorts['mail']>>('mail'), playwright: recorded<NonNullable<HostMcpPorts['playwright']>>('playwright'),
-        councils: recorded<NonNullable<HostMcpPorts['councils']>>('councils'), compliance: recorded<NonNullable<HostMcpPorts['compliance']>>('compliance'),
+        councils: recorded<NonNullable<HostMcpPorts['councils']>>('councils'), compliance: recorded<NonNullable<HostMcpPorts['compliance']>>('compliance'), deploy: recorded<NonNullable<HostMcpPorts['deploy']>>('deploy'),
         hosting: recorded<NonNullable<HostMcpPorts['hosting']>>('hosting'), terminals: recorded<NonNullable<HostMcpPorts['terminals']>>('terminals'),
         issueWatch: recorded<NonNullable<HostMcpPorts['issueWatch']>>('issueWatch'), createAgent: recorded<NonNullable<HostMcpPorts['createAgent']>>('createAgent'),
         agentMcp: recorded<NonNullable<HostMcpPorts['agentMcp']>>('agentMcp'),

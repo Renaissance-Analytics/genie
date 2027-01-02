@@ -253,7 +253,7 @@ describe('THE WIRING: the window plays every sound; genie-host cues it (Tynn #11
     it('App plays each of its sounds (the board\'s alerts, the toolchain\'s, a rate limit, an action) itself, and cues none of them', () => {
         // Each is raised, and heard in the one place Do Not Disturb holds them in (Tynn #1768).
         expect((app.match(/playAlertSound\(/g) ?? []).length).toBe(2);
-        for (const raised of ['sound: alert.kind, ...(broken', 'sound: alert.kind, key:', 'sound: { limit:', 'sound: action.kind']) expect(app.split(raised), raised).toHaveLength(2);
+        for (const raised of ['sound: alert.kind, event, ...(broken', 'sound: alert.kind, key:', 'sound: { limit:', 'sound: action.kind']) expect(app.split(raised), raised).toHaveLength(2);
         expect(app).not.toMatch(/soundAndCue\(|\baddCue\(|\bcueOfAction\(|\bcueOfAlert\(/);
     });
     it('genie-host\'s recorder cues them, by the same rule (cueWanted) and the same builders the window used', () => {

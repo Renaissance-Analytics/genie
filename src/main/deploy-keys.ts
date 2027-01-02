@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { renameOverSync } from '../core/atomic-rename.js';
 import { KEY_SHAPES, MOST_KEYS, type KeyAt, type KeysRead, type NotRead } from '../core/deploy-keys.js';
-import { repositoryAt } from './deploy-branch.js';
+import { repositoryAt } from '../core/repo-address.js';
 import { GitDidNotAnswer, withinGitLimit } from './git-ports.js';
 
 /**
@@ -33,10 +33,10 @@ const withGit: RunGit = (args, { cwd, env, input }) => withinGitLimit((limit) =>
 
 /** So much of the repository is read at a time. */
 const AT_ONCE = 8 * 1024 * 1024;
-interface Blob { readonly id: string; readonly file: string; readonly size: number }
+export interface Blob { readonly id: string; readonly file: string; readonly size: number }
 
 /** `mode type id size<TAB>file`, each ended by NUL, so any name can be read. A submodule is another repository: its text is not here, and that is said. */
-function treeOf(tree: string): { readonly blobs: readonly Blob[]; readonly links: readonly NotRead[] } {
+export function treeOf(tree: string): { readonly blobs: readonly Blob[]; readonly links: readonly NotRead[] } {
     const blobs: Blob[] = [], links: NotRead[] = [];
     for (const line of tree.split('\0')) {
         const m = /^[0-7]+ (blob|commit) ([0-9a-f]+) +([0-9]+|-)\t([^]+)$/.exec(line);
@@ -48,6 +48,8 @@ function treeOf(tree: string): { readonly blobs: readonly Blob[]; readonly links
 }
 /** Git LFS keeps the file elsewhere and this in its place. */
 const lfsOf = (text: string): string | null => (text.length > 1024 ? null : /^version https:[/][/]git-lfs[.]github[.]com[/]spec[/]v1\n(?:[^]*\n)?oid ([^\n]+)\n/.exec(text)?.[1] ?? null);
+/** How they begin: zip (and what is one: jar, docx, xlsx), gzip, 7z, xz, zstd, bzip2, rar. The text is read as UTF-8, where a byte that is none is U+FFFD. Brotli has no such mark, so it goes by its name. */
+const COMPRESSED = /^(?:PK(?:\u0003\u0004|\u0005\u0006|\u0007\b)|\u001f\ufffd|7z\ufffd\ufffd'\u001c|\ufffd7zXZ|\(\ufffd[/]\ufffd|BZh[1-9]1AY&SY|Rar!\u001a\u0007)/;
 function inParts(blobs: readonly Blob[]): Blob[][] {
     const parts: Blob[][] = [];
     let size = Infinity;
@@ -112,38 +114,53 @@ function looker(): Looker {
     };
 }
 
-/** Every file of one commit. Thrown: it could not be read. More than anybody goes through: `tooMany`, and of the found ones only the account's own sign-in counts. */
-export async function keysAtCommit(folder: string, url: string, commit: string, own: OwnTexts, run: RunGit = withGit, env: NodeJS.ProcessEnv = {}): Promise<{ readonly found: readonly KeyAt[]; readonly unread: readonly NotRead[]; readonly tooMany: boolean }> {
+/** git in a folder of Genie's own that has this one commit, and the folder. */
+export interface AtCommit { readonly cwd: string; git(args: readonly string[], input?: string): Promise<string> }
+/** The commit is fetched from the repository itself, used, and removed again, whatever happens. Thrown: it could not be read. */
+export async function atCommit<T>(folder: string, { url, commit }: { readonly url: string; readonly commit: string }, work: (at: AtCommit) => Promise<T>, run: RunGit = withGit, env: NodeJS.ProcessEnv = {}): Promise<T> {
     await mkdir(folder, { recursive: true });
     const cwd = await mkdtemp(join(folder, 'look-'));
     const all = { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never', SSH_ASKPASS_REQUIRE: 'never', GIT_ALLOW_PROTOCOL: 'https:ssh', GIT_CEILING_DIRECTORIES: folder, ...env };
     const git = (args: readonly string[], input?: string): Promise<string> => run(args, { cwd, env: all, ...(input === undefined ? {} : { input }) });
-    let eyes: Looker | null = null, cut = false;
     try {
         await git(['init', '--quiet', '--bare', '--template=', '.']);
         await git(['-c', 'gc.auto=0', '-c', 'maintenance.auto=false', 'fetch', '--quiet', '--depth=1', '--no-tags', '--no-recurse-submodules', '--', url, commit]);
-        const { blobs, links } = treeOf(await git(['ls-tree', '-r', '-l', '-z', '--full-tree', commit])), found: KeyAt[] = [], mine: KeyAt[] = [], unread: NotRead[] = [];
-        eyes = looker();
-        for (const part of inParts(blobs)) {
-            // Split at a word made for this one reading: sizes are of bytes, and what comes back is text.
-            const word = `genie-${randomUUID()}`, text = await git(['cat-file', `--batch=${word} %(objectname)`], part.map((b) => `${b.id}\n`).join(''));
-            const files = text.split(`${word} `).slice(1);
-            if (files.length !== part.length || files.some((f, i) => !f.startsWith(part[i]!.id))) throw new Error('not every file was read');
-            for (const [i, blob] of part.entries()) {
-                const text = files[i]!.slice(blob.id.length + 1), kept = lfsOf(text);
-                if (kept !== null) unread.push({ file: blob.file, what: 'a file in Git LFS', mark: digest(`lfs ${kept}`) });
-                const seen = await eyes.in(blob.file, text, own);
-                cut ||= seen.cut;
-                for (const key of seen.found) (key.own ? mine : found).push(key);
-            }
-            // One text can hold very many, and a repository very many texts: what is over the limit is not gathered.
-            if (found.length > MOST_KEYS) { cut = true; found.length = 0; }
-        }
-        return { found: [...mine, ...found], unread: [...unread, ...links], tooMany: cut };
+        return await work({ cwd, git });
     } finally {
-        await eyes?.end();
         await rm(cwd, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => undefined);
     }
+}
+
+/** What is in these files, some of them at a time. */
+export async function readBlobs({ git }: AtCommit, blobs: readonly Blob[], each: (blob: Blob, text: string) => void | Promise<void>): Promise<void> {
+    for (const part of inParts(blobs)) {
+        // Split at a word made for this one reading: sizes are of bytes, and what comes back is text.
+        const word = `genie-${randomUUID()}`, text = await git(['cat-file', `--batch=${word} %(objectname)`], part.map((b) => `${b.id}\n`).join(''));
+        const files = text.split(`${word} `).slice(1);
+        if (files.length !== part.length || files.some((f, i) => !f.startsWith(part[i]!.id))) throw new Error('not every file was read');
+        for (const [i, blob] of part.entries()) await each(blob, files[i]!.slice(blob.id.length + 1));
+    }
+}
+
+/** Every file of one commit. Thrown: it could not be read. More than anybody goes through: `tooMany`, and of the found ones only the account's own sign-in counts. */
+export async function keysAtCommit(folder: string, url: string, commit: string, own: OwnTexts, run: RunGit = withGit, env: NodeJS.ProcessEnv = {}): Promise<{ readonly found: readonly KeyAt[]; readonly unread: readonly NotRead[]; readonly tooMany: boolean }> {
+    return atCommit(folder, { url, commit }, async (at) => {
+        const { blobs, links } = treeOf(await at.git(['ls-tree', '-r', '-l', '-z', '--full-tree', commit])), found: KeyAt[] = [], mine: KeyAt[] = [], unread: NotRead[] = [], eyes = looker();
+        let cut = false;
+        try {
+            await readBlobs(at, blobs, async ({ file, id }, text) => {
+                const kept = lfsOf(text);
+                if (kept !== null) unread.push({ file, what: 'a file in Git LFS', mark: digest(`lfs ${kept}`) });
+                else if (COMPRESSED.test(text) || /[.]br$/i.test(file)) unread.push({ file, what: 'a compressed file', mark: digest(`compressed ${id}`) });
+                const seen = await eyes.in(file, text, own);
+                cut ||= seen.cut;
+                for (const key of seen.found) (key.own ? mine : found).push(key);
+                // One text can hold very many, and a repository very many texts: what is over the limit is not gathered.
+                if (found.length > MOST_KEYS) { cut = true; found.length = 0; }
+            });
+        } finally { await eyes.end(); }
+        return { found: [...mine, ...found], unread: [...unread, ...links], tooMany: cut };
+    }, run, env);
 }
 
 export function keyLook(folder: string, run: RunGit = withGit, env: NodeJS.ProcessEnv = {}): KeyLook {

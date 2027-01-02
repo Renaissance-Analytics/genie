@@ -8,23 +8,23 @@ import { isDeckItemGone } from './deck-answer-wire.js';
  * that opens its items in place. Pure — the Dashboard (renderer/components/Dashboard.tsx) only draws this.
  *
  * - KIND: what an item is, in the one word its badge says. A tool or Genie-workflow approval is `approval`; an agent's
- *   ForceTheQuestion is `question`; a message nobody collected is `mail`; a to-do is `todo`; an item of Genie's own
+ *   ForceTheQuestion is `question`; a message nobody collected is `mail`; a to-do is `todo`; its terminal that waits for the person is `terminal` (Tynn #1821); an item of Genie's own
  *   (the certificate, a main-process error) is `genie`; anything its agent no longer waits for is `stale` whatever it was.
  * - THE GENIE ROW: items that belong to no agent (a flow signal, a workstation item, Genie's own asks) — and items whose
  *   agent has no row on screen (gone, or hidden by the Sleeping / Stopped filters) — so nothing waiting is ever
  *   unreachable. The Deck's "earlier runs" band is the same: its items sit on their agent's row, badged stale.
  */
-export type WaitingKind = 'approval' | 'question' | 'mail' | 'todo' | 'genie' | 'stale';
+export type WaitingKind = 'approval' | 'question' | 'terminal' | 'mail' | 'todo' | 'genie' | 'stale';
 
 /** The badges' order: what blocks an agent first, what nobody waits for last. */
-export const WAITING_KINDS: readonly WaitingKind[] = ['approval', 'question', 'mail', 'todo', 'genie', 'stale'];
+export const WAITING_KINDS: readonly WaitingKind[] = ['approval', 'question', 'terminal', 'mail', 'todo', 'genie', 'stale'];
 
 export function waitingKind(item: DeckItem): WaitingKind {
     if (isStale(item) || ranOut(item)) return 'stale';
     switch (item.source) {
         case 'unread-dm': return 'mail';
         case 'user-list': return 'todo';
-        case 'genie': return 'genie';
+        case 'genie': return item.terminal === undefined ? 'genie' : 'terminal';
         case 'agent-question': return item.id.startsWith('q_') ? 'question' : 'approval';
     }
 }
@@ -32,6 +32,7 @@ export function waitingKind(item: DeckItem): WaitingKind {
 const WORDS: Record<WaitingKind, readonly [string, string]> = {
     approval: ['approval', 'approvals'],
     question: ['question', 'questions'],
+    terminal: ['terminal', 'terminals'],
     mail: ['mail', 'mail'],
     todo: ['to-do', 'to-dos'],
     genie: ['item', 'items'],
@@ -81,14 +82,14 @@ export function groupWaiting(items: readonly DeckItem[], shownAgentIds: Readonly
  * The rows the "Needs you" filter shows: every agent with something waiting — whatever the Sleeping / Stopped filters
  * say, because an agent that needs the person is never hidden from the one view that asks for them.
  */
-export function needsYouRows<T extends Pick<AgentRow, 'id'>>(rows: readonly T[], items: readonly DeckItem[]): readonly T[] {
+export function needsYouRows<T extends Pick<AgentRow, 'id' | 'afterStop'>>(rows: readonly T[], items: readonly DeckItem[]): readonly T[] {
     const waiting = new Set(items.map((item) => item.agentId).filter((id): id is string => id !== null));
-    return rows.filter((row) => waiting.has(row.id));
+    return rows.filter((row) => waiting.has(row.id) || row.afterStop === 'waits');
 }
 
 /** The chip's number: what is WAITING on the person (a stale item is not), the same number as the sidebar's badge. */
-export function needsYouChipCount(items: readonly DeckItem[]): number {
-    return needsYouCount(items);
+export function needsYouChipCount(items: readonly DeckItem[], rows: readonly Pick<AgentRow, 'id' | 'afterStop'>[] = []): number {
+    return needsYouCount(items, rows);
 }
 
 /**

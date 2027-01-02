@@ -71,6 +71,8 @@ export interface InboxPushPorts {
         /** Actual delivery outcomes, when the host keeps a ledger: leaving a queue alone does not prove acceptance. */
         rowsFor?(agentId: AgentId): readonly { readonly event: StreamEvent }[];
         probe(agentId: AgentId): LiveSession | null;
+        /** The mail that began a turn its provider stopped (SessionHost.stoppedMail): told, and not sent again (Tynn #1804). */
+        stoppedMail?(agentId: AgentId): readonly string[];
         /** How the agent's last turn ended (SessionHost.lastTurnEnd): a notice whose turn was STOPPED was not told. */
         lastTurnEnd?(agentId: AgentId): 'replied' | 'stopped' | 'failed' | 'held' | 'signed-out' | null;
         /**
@@ -129,9 +131,9 @@ export function wireInboxPush(ports: InboxPushPorts): () => void {
     const { inbox, host, reminders, settled } = ports;
     /**
      * The notice out per agent: the run it went to, how many of that run's turns had ended when the provider got it, and,
-     * while it is HELD for the turn's end (Codex), the id it is held under.
+     * while it is HELD for the turn's end (Codex), the id it is held under. `opened`: it began a turn, not folded into one that ran.
      */
-    type Outgoing = { run: number; endedBefore: number; queued: string | null; handingOff: boolean; acknowledged: boolean; mail: readonly NoticeMail[] };
+    type Outgoing = { run: number; endedBefore: number; queued: string | null; handingOff: boolean; acknowledged: boolean; opened: boolean; mail: readonly NoticeMail[] };
     const out = new Map<string, Outgoing>();
     /** An arrival's coalescing window, per agent: while one is open the agent is told when it closes, not before. */
     const coalescing = new Map<string, () => void>();
@@ -198,6 +200,8 @@ export function wireInboxPush(ports: InboxPushPorts): () => void {
                 return false;
             }
             sent.queued = null;
+            // Steered into the turn it waited behind, or given a turn of its own once that one was over.
+            sent.opened ||= host.turnsEndedThisRun(id) > sent.endedBefore;
             sent.endedBefore = host.turnsEndedThisRun(id);
             acknowledge(id, sent);
             return true;
@@ -208,7 +212,13 @@ export function wireInboxPush(ports: InboxPushPorts): () => void {
         out.delete(id);
         // Not a turn that was STOPPED either: since prism-acp 0.37.0 a notice Claude took mid-turn is dropped by the Stop
         // (genie#1565), so it is told again once the person acts.
-        settled(id, host.probe(id)?.turnState !== 'failed' && host.lastTurnEnd?.(id) !== 'stopped');
+        const stopped = host.stoppedMail?.(id) ?? [];
+        if (sent.mail.length > 0 && sent.mail.every((m) => stopped.includes(m.id))) { settled(id, true); return false; }
+        // Nor one its provider refused, which may end without an error (Claude's `refusal`): what came while it ran goes with the next, and a
+        // notice that began it is not put to the provider again (Tynn #1804). IssueWatch's carries no mail to know it by.
+        const live = host.probe(id);
+        if (live?.providerStop?.next !== undefined) { settled(id, sent.opened); return false; }
+        settled(id, live?.turnState !== 'failed' && host.lastTurnEnd?.(id) !== 'stopped');
         return false;
     };
 
@@ -255,7 +265,7 @@ export function wireInboxPush(ports: InboxPushPorts): () => void {
             const midTurn = host.inTurn(id);
             // Out BEFORE the prompt: the prompt itself announces a change, and that re-entry must see it in flight.
             const sent: Outgoing = { run, endedBefore: host.turnsEndedThisRun(id), queued: null,
-                handingOff: true, acknowledged: false, mail: r.mail ?? [] };
+                handingOff: true, acknowledged: false, opened: !midTurn, mail: r.mail ?? [] };
             out.set(id, sent);
             // What the hand-off answered: nothing took it = settled untold; taken = the turn it opens is spent.
             const handedOff = (handed: { queued: string | null } | null, refusalError?: unknown): void => {

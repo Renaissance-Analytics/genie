@@ -4,8 +4,8 @@ import type { PluginOptions } from './plugin-guard.js';
 
 /**
  * THE TOOL SETTING AND A FILE'S OWN SHELL LINES (Tynn #1192). A skill or command file can hold shell lines.
- * The driver takes `shellLines` at launch and changes it on a running session: `run` for "all tools", `block` for "ask before
- * shell commands" and "edits only", and in a workspace that is not trusted.
+ * The driver takes `shellLines` at launch: `run` for "all tools", `block` for "ask before shell commands" and "edits only", and in a
+ * workspace that is not trusted. A running session is only ever taken to `block`; `run` comes with a new start (Tynn #1886).
  *
  * Under `block` the skill is used all the same: in place of what a line prints, the model reads that it did not run, and it can
  * ask for the command as a call like any other. A change holds from the next prompt or call on, not for one already made.
@@ -30,8 +30,6 @@ export const permissionPromptsWith = (tools: readonly string[], shellLines: Shel
 
 /** Genie's own limit for a change; the driver answers in 30 s at most. */
 export const SHELL_LINES_CHANGE_MS = 35_000;
-/** How soon a change the driver could not start yet is tried again, when no question of Genie's own is open. */
-const AGAIN_MS = 500;
 
 /** Why the driver did not change the mode (`code` of its error); `null` when it gave none, or never answered. */
 type ChangeRefusal = 'refused' | 'no-answer' | 'question-open' | 'unavailable' | null;
@@ -51,9 +49,9 @@ export interface ShellLinesNow extends ToolSetting {
 export interface ShellLinesOptions {
     /** Read at each use. */
     readonly setting: () => ToolSetting;
-    /** The session has the mode the setting asks for again: work that waited can go. */
+    /** The session has the mode the setting asks for again, or a stricter one: work that waited can go. */
     readonly onChanged?: () => void;
-    /** A change to that mode failed. `ended`: the driver ends, or has ended, the session itself when it could not make sure of `block`. */
+    /** The session cannot be given that mode while it runs. `ended`: the driver ends, or has ended, the session itself when it could not make sure of `block`. */
     readonly onFailed?: (mode: ShellLines, ended: boolean) => void;
     readonly limitMs?: number;
 }
@@ -64,8 +62,8 @@ export interface ShellLinesOptions {
  * To `block`: at once, also while a question is open, and each call waits for it. If it fails, the driver ends the session;
  * until then, and if it did not, no call gets a yes by itself and no work goes in.
  *
- * To `run`: once no question of the session is open. A call is such a question, so it does not wait: it is judged with the
- * session as it is, which is the stricter mode. If it fails, the session goes on in `block`, which is safe.
+ * To `run`: never on the running session (Tynn #1886). It goes on in `block`, which is safe and the stricter mode, and the agent is started
+ * again when it is quiet. That is asked for once no question of the session is open: back to a stricter setting by then, nothing starts again.
  */
 export class ShellLinesGate {
     readonly #options: ShellLinesOptions;
@@ -76,19 +74,18 @@ export class ShellLinesGate {
     #bare = false;
     #up = false;
     #failed: { readonly mode: ShellLines; readonly ended: boolean } | null = null;
-    /** The change under way; a `block` replaces a `run`. */
-    #flight: { readonly mode: ShellLines; readonly over: Promise<void> } | null = null;
-    #again: ReturnType<typeof setTimeout> | undefined;
+    /** The change to `block` under way. */
+    #flight: { readonly over: Promise<void> } | null = null;
     /** The session's questions that are not answered yet. */
     #open = 0;
     /** Work was turned away until the change is over. */
     #waited = false;
-    #change: (mode: ShellLines) => Promise<void> = () => Promise.reject(new Error('no session'));
+    #change: (mode: 'block') => Promise<void> = () => Promise.reject(new Error('no session'));
 
     constructor(options: ShellLinesOptions) { this.#options = options; }
 
     /** How the running session is changed. */
-    attach(change: (mode: ShellLines) => Promise<void>): void { this.#change = change; }
+    attach(change: (mode: 'block') => Promise<void>): void { this.#change = change; }
 
     /** The mode to launch with. `block`: this run never gets another (its workspace was not trusted at launch).
      * `bare`: it asks nothing and cannot be changed, so it stays in `run`; under a stricter setting it gets no work and is ended. */
@@ -122,7 +119,7 @@ export class ShellLinesGate {
     /** Shell lines must be blocked, and it is not known that they are: nothing gets a yes by itself. */
     get unsure(): boolean { return this.#launched && this.#wanted() === 'block' && this.#has !== 'block'; }
 
-    /** A change failed, and only a new start gives the session its mode. `ended`: by the driver, so there is nothing to wait for. */
+    /** Only a new start gives the session its mode: a `run`, or a `block` that failed. `ended`: by the driver, so there is nothing to wait for. */
     get restart(): { readonly ended: boolean } | null { return this.#failed; }
 
     now(): ShellLinesNow {
@@ -153,52 +150,40 @@ export class ShellLinesGate {
         if (!this.#up || !this.#launched || this.#failed?.mode === 'block') return;
         const mode = this.#wanted();
         if (this.#bare && mode === 'block') return;
-        // Back to `block` after a `run` that failed: the next `run` is tried anew.
+        // Back to `block` before it was started anew: nothing is left to do.
         if (mode === 'block') this.#failed = null;
-        if (this.#flight === null && this.#has === mode) {
-            if (this.#waited) { this.#waited = false; this.#options.onChanged?.(); }
+        // It has the mode, or the stricter one: work that waited goes in.
+        if (this.#waited && this.#flight === null && (this.#has === mode || this.#has === 'block')) { this.#waited = false; this.#options.onChanged?.(); }
+        if (this.#flight === null && this.#has === mode) return;
+        // A `block` under way is waited for, also by a `run` that is wanted after it.
+        if (this.#flight !== null || this.#failed !== null) return;
+        if (mode === 'run') {
+            if (this.#open > 0) return;
+            this.#failed = { mode, ended: false };
+            this.#options.onFailed?.(mode, false);
             return;
         }
-        if (this.#flight?.mode === mode || this.#failed !== null) return;
-        if (mode === 'run' && (this.#flight !== null || this.#open > 0)) return;
-        clearTimeout(this.#again);
         this.#has = null;
-        const flight: { readonly mode: ShellLines; readonly over: Promise<void> } = { mode, over: this.#send(mode).then((failed) => {
-            // One that a later change replaced says nothing.
-            if (this.#flight !== flight) return;
-            this.#flight = null;
-            this.#landed(mode, failed);
-        }) };
+        const flight = { over: this.#send().then((failed) => { this.#flight = null; this.#landed(failed); }) };
         this.#flight = flight;
     }
 
     /** Resolves to `undefined` when the session has confirmed it, or to why not. */
-    async #send(mode: ShellLines): Promise<ChangeRefusal | undefined> {
+    async #send(): Promise<ChangeRefusal | undefined> {
         let timer: ReturnType<typeof setTimeout> | undefined;
         const late = new Promise<ChangeRefusal>((resolve) => { timer = setTimeout(() => { resolve(null); }, this.#options.limitMs ?? SHELL_LINES_CHANGE_MS); });
-        try { return await Promise.race([this.#change(mode).then(() => undefined), late]); } catch (error) { return refusalOf(error); } finally { clearTimeout(timer); }
+        try { return await Promise.race([this.#change('block').then(() => undefined), late]); } catch (error) { return refusalOf(error); } finally { clearTimeout(timer); }
     }
 
-    #landed(mode: ShellLines, failed: ChangeRefusal | undefined): void {
-        if (failed === undefined) this.#has = mode;
-        else if (mode === 'run' && failed === 'question-open') {
-            // It goes on as it was; tried again when the question is answered.
-            this.#has = 'block';
-            this.#again = setTimeout(() => { this.sync(); }, AGAIN_MS);
-            this.#again.unref?.();
-            return;
-        } else {
-            if (mode === 'run' && failed === 'refused') this.#has = 'block';
-            this.#failed = { mode, ended: failed === 'no-answer' || (mode === 'block' && failed === 'refused') };
-            this.#options.onFailed?.(mode, this.#failed.ended);
-            return;
-        }
-        this.sync();
+    #landed(failed: ChangeRefusal | undefined): void {
+        if (failed === undefined) { this.#has = 'block'; this.sync(); return; }
+        this.#failed = { mode: 'block', ended: failed === 'no-answer' || failed === 'refused' };
+        this.#options.onFailed?.('block', this.#failed.ended);
     }
 }
 
 export const BLOCK_FAILED = 'Genie could not switch this agent to its new tool setting while it runs. Genie starts the agent again, on the same conversation, as soon as it is idle and none of its work runs in the background. Until then nothing gets an automatic yes, and new messages wait. Restart the agent to have the setting now.';
-export const RUN_FAILED = 'This agent is set to “all tools”, but its running session did not switch over completely: shell commands in the files of its skills and commands still do not run. Everything else works as set. Genie starts the agent again, on the same conversation, when it is idle.';
+export const RUN_FAILED = 'This agent is set to “all tools”. Shell commands in the files of its skills and commands run after its next start; everything else works as set now. Genie starts the agent again, on the same conversation, when it is idle.';
 /** In the chat of the new run. */
 export const SETTING_RESTARTED = 'The running session could not take the new tool setting and was ended, so Genie started this agent again on the same conversation, with the setting.';
 /** To the model, when that cut its turn. */

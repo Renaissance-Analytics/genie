@@ -165,7 +165,7 @@ describe('attachments ride the window and come back (core/send-grace.ts)', () =>
     });
 });
 
-const row = (h: HeldSend, now: number): string => renderToStaticMarkup(<ChatMessages messages={[{ id: h.id, sendId: h.id, who: 'you', from: 'you', text: h.text, delivered: false, at: null, send: h, ...(h.attachments ? { attachments: h.attachments.map((a) => a.name) } : {}) }]} thread={null} refs={undefined as never} mailOnly={false} now={now} sendActions={{ onUndo: () => {}, onSendNow: () => {}, onRemove: () => {} }} />);
+const row = (h: HeldSend, now: number): string => renderToStaticMarkup(<ChatMessages messages={[{ id: h.id, sendId: h.id, who: 'you', from: 'you', text: h.text, delivered: false, at: null, send: h, ...(h.attachments ? { attachments: h.attachments.map((a) => a.name) } : {}) }]} thread={null} refs={undefined as never} mailOnly={false} now={now} sendActions={{ onUndo: () => {}, onSendNow: () => {}, onNotSent: () => {}, onRemove: () => {} }} />);
 
 describe('the held message says Esc (ChatHeldSend.tsx)', () => {
     const held = (over: Partial<HeldSend> = {}): HeldSend => ({ id: 'h1', chat: 'a_lark', text: 'fix the header', until: 10_000, sending: false, ...over });

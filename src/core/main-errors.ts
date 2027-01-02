@@ -166,7 +166,7 @@ export function mainErrorTitle(e: MainError): string {
     // Its first line is the title; the lines after it are read when the row is opened (core/deck.ts deckBody).
     if (e.kind === 'uncaught-exception' || e.kind === 'unhandled-rejection') return 'Genie recovered from an internal error.';
     if (e.kind === 'host-copy') return (e.settled ? [HOST_COPY_WORDS.madeTitle, ...HOST_COPY_WORDS.madeText] : [HOST_COPY_WORDS.title, ...HOST_COPY_WORDS.text]).join('\n');
-    if (e.kind === 'update-failed') return [e.update?.to ? `Genie’s update to ${e.update.to} was not installed.` : 'Genie’s update was not installed.', e.update?.from ? `Genie still runs ${e.update.from}.` : 'Genie still runs the version it had.'].join('\n');
+    if (e.kind === 'update-failed') return [e.update?.to ? `Genie’s update to ${e.update.to} was not installed.` : 'Genie’s update was not installed.', e.update?.from ? `Genie still runs ${e.update.from}.${e.update.back ? ` ${e.update.back}` : ''}` : 'Genie still runs the version it had.'].join('\n');
     const times = e.count === 1 ? '' : ` — ${e.count} times`;
     // prism-acp 0.21's supervisor could not be built or verified: its drivers refuse to start rather than run uncontained.
     if (e.kind === 'containment-unready') return `Agents cannot start contained: ${e.message.replace(/\.$/, '')}${times}. Until this is fixed an agent will not start, so none is left running uncontained. Each step is in ~/.genie/runtime/lifecycle.log.`;
@@ -264,7 +264,7 @@ export class MainErrorBook {
     updateFailed(record: UpdateFailedRecord | null): void {
         const known = this.#errors.find((e) => e.kind === 'update-failed');
         if (record === null) { if (known) this.dismiss(known.id); return; }
-        if (known?.update?.at === record.at) return;
+        if (known?.update?.at === record.at && known.update.back === record.back) return;
         const { error } = this.#keep('update-failed', record.reason);
         this.#errors = this.#errors.map((e) => (e.id === error.id ? { ...e, firstAt: record.at, count: 1, update: record } : e));
         this.#changed();

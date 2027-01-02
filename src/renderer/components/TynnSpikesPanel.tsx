@@ -1,3 +1,4 @@
+import { SliceLink } from './TynnOpen.js';
 import { useState } from 'react';
 import { Badge, Button, Icon } from '@particle-academy/react-fancy';
 import type { BoardRefusal, SliceRefusalDetail } from '../../core/tynn-board.js';
@@ -5,6 +6,7 @@ import type { TynnPageState } from '../../core/tynn-pages.js';
 import { canDecide, decideBlockers, type Spike, type SpikeGroupDetail, type SpikeGroupRow, type SpikesView } from '../../core/tynn-spikes.js';
 import { momentDay } from '../day.js';
 import { sentFrom, useFormHere, useSavedOnce } from '../kept-forms.js';
+import { useOnlyLook } from '../only-look.js';
 import { inputClass, SendButton, WordButton } from './TynnBoardForms.js';
 
 /**
@@ -47,8 +49,7 @@ function SpikeCard({ s }: { s: Spike }) {
     return (
         <div data-spike={String(s.number)} data-spike-state={s.state} className={`flex min-w-[200px] flex-1 flex-col gap-1.5 rounded-lg border p-2.5 ${s.winner ? 'border-[var(--success,#22c55e)]' : 'border-[var(--border-1)]'}`}>
             <div className="flex items-center gap-1.5">
-                <span className="font-mono text-[10px] text-[var(--fg-3)]">{`#${s.number}`}</span>
-                <span className="min-w-0 flex-1 text-[13px] font-medium text-[var(--fg-1)]">{s.title}</span>
+                <span className="min-w-0 flex-1 text-[13px] font-medium"><SliceLink id={s.id} number={`#${s.number}`} title={s.title} /></span>
                 {s.winner ? <span data-spike-winner="" role="img" aria-label="Winner" title="Winner" className="text-[var(--success,#22c55e)]"><Icon name="trophy" size="xs" /></span> : null}
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
@@ -145,6 +146,7 @@ function GroupDetail({ g, decide, onDecide }: { g: SpikeGroupDetail; decide: Spi
     const [deciding, setDeciding] = useState(false);
     useSavedOnce(decide, undefined, () => setDeciding(false));
     const blockers = decideBlockers(g);
+    const looking = useOnlyLook() !== null;
     const winner = g.spikes.find((s) => s.winner) ?? null;
     return (
         <section data-spike-group={String(g.number)} className="flex min-w-0 flex-1 flex-col gap-3">
@@ -164,7 +166,7 @@ function GroupDetail({ g, decide, onDecide }: { g: SpikeGroupDetail; decide: Spi
                     <span>Not ready to decide: </span>{blockers.join('; ')}.
                 </div>
             ) : null}
-            {canDecide(g) ? (deciding
+            {canDecide(g) && !looking ? (deciding
                 ? <DecideForm g={g} busy={decide?.phase === 'running'} onDecide={onDecide} onClose={() => setDeciding(false)} />
                 : <div><WordButton icon="check-check" label="Decide this Spike group" word="Decide" onClick={() => setDeciding(true)} data={{ 'data-spike-decide-open': '' }} /></div>) : null}
             {g.readOnly && g.state === 'open' ? <p><span data-spike-read-only="" title="You can read this Spike group but not decide it" className="inline-flex items-center gap-1 text-[12px] text-[var(--fg-3)]"><Icon name="eye" size="xs" /> Read only</span></p> : null}

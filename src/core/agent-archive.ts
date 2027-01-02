@@ -53,6 +53,9 @@ export function outlookWords(outlook: ArchiveOutlook): string | null {
         default: return null;
     }
 }
+/** A delete by somebody who may not use the owner's Tynn (core/owners-tynn.ts) leaves the agent there: said before it, and after it. */
+export const STAYS_IN_TYNN = 'It stays in Tynn and its files stay here, so the owner of this computer can mount it again.';
+export const leftInTynnWords = (name: string): string => `${name} is off this computer now; it stays in Tynn, and the owner of this computer can mount it again.`;
 /** Does everyone lose it, now or later? */
 export const forEveryone = (outlook: ArchiveOutlook): boolean => outlook !== null && outlook !== 'not-allowed';
 
@@ -76,6 +79,8 @@ export function leavingChoices(state: LeavingState): readonly { readonly choice:
     return [{ choice: 'keep', label: 'Cancel' }];
 }
 
+/** A name that waits to be archived, to who may not decide about that (Tynn #1832): a guest who makes or mounts one, and an agent that asks for one. */
+export const nameIsLeaving = (name: string): string => `An agent named ${name} is being archived. The owner of this computer decides about that first.`;
 export const RESTORE_SIGN_IN = 'Sign in to Tynn first (Settings → Accounts).';
 export const RESTORE_NO_ANSWER = 'Tynn did not answer. Try again.';
 export const restoreApart = (kind: TynnMismatchKind): string => `${apartWords(kind).why}. You can restore it ${apartWords(kind).until}.`;

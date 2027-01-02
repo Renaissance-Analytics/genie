@@ -10,7 +10,7 @@ import { skillSteps } from './skill-steps.js';
  *
  * - a skill that is only words, or whose commands the session blocks (skill-steps.ts);
  * - a prompt for later, unless it starts with another skill;
- * - a write to a file, unless Claude Code runs something from it by itself or Genie keeps it for itself (command-files.ts).
+ * - a write to a file, unless an agent or git runs something from it by itself or Genie keeps it for itself (command-files.ts).
  *
  * Every other call goes on to the setting, with a question that says what it is about.
  *

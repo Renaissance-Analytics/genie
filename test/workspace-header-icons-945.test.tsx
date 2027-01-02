@@ -118,7 +118,7 @@ describe('built-in tabs are icons with a tooltip; yours keep their names', () =>
     });
 
     it('the built-ins are the strip\'s fixed tabs: Dashboard, Files, ArtBoard, Tynn, GitHub, Storage, Compliance, Settings', () => {
-        expect(Object.keys(BUILT_IN_TAB).sort()).toEqual(['artboard', 'compliance', 'files', 'github', 'home', 'settings', 'storage', 'tynn']);
+        expect(Object.keys(BUILT_IN_TAB).sort()).toEqual(['artboard', 'compliance', 'deployment', 'files', 'github', 'home', 'settings', 'storage', 'tynn']);
     });
 
     it('no two are the same drawing: the strip shows nothing else', () => {

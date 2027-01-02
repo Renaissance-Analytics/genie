@@ -633,7 +633,7 @@ describe('a failed install, told to every window until it is cleared', () => {
         expect(helper).toMatch(/recordFailure: \(reason, to\) => \{ writeUpdateFailed\(home,/);
         expect(helper).toMatch(/relaunch: \(\) => \{ spawnGenieWindow\(relaunchSpec\(\{ file: process\.execPath, args: process\.argv\.slice\(1\) \}, process\.env\), process\.env\)/);
         const host = strip('src/main/genie-host.ts');
-        expect(host).toMatch(/failed: latestFailed\(\[updateFailedFile\(home, runningVersion, say\), \.\.\.\(updatesFromLauncher \? \[launcherFailedFile\(home, build, say\), launcherClientFailedFile\(home, say\)\] : \[\]\)\]\),/);
+        expect(host).toMatch(/failed: latestFailed\(\[updateFailedFile\(home, runningVersion, say\), \.\.\.\(updatesFromLauncher \? \[withWhatCameBack\(launcherFailedFile\(home, build, say\), cameBackNow, [^\n]{1,80}\), launcherClientFailedFile\(home, say\)\] : \[\]\)\]\),/);
         expect(host).toMatch(/handOverFailed: \(reason, launch\) => \{[\s\S]{0,300}writeUpdateFailed\(home,[\s\S]{0,300}spawnGenieWindow\(relaunchSpec\(launch, process\.env\)/);
         const main = strip('src/main/main.ts');
         expect(main).toMatch(/onFailedInstall\(\(notice\) => \{[\s\S]{0,700}mainErrors\.updateFailed\(isIn \? null : notice\)/);

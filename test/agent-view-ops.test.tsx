@@ -1,6 +1,8 @@
+// @vitest-environment happy-dom
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { AgentView, type AgentOpsProps } from '../src/renderer/components/AgentView.js';
+import { pageWithMenu } from './helpers/agent-page.js';
 
 /**
  * AGENT OPERATIONS IN THE AGENT VIEW (§6.2). The header gains Restart and an overflow; a delete is
@@ -23,13 +25,15 @@ const render = (o?: AgentOpsProps, s: Parameters<typeof AgentView>[0]['session']
 
 describe('the header', () => {
     it('without ops: no restart, no overflow, no confirm card; with ops: the overflow trigger, and Restart while it has a session — Broken too (genie#1238)', () => {
-        const none = render();
-        expect(none).not.toContain('data-action="restart"');
-        expect(none).not.toContain('data-action="agent-more"');
-        const html = render(ops());
+        const page = (o?: AgentOpsProps, session: Parameters<typeof AgentView>[0]['session'] = null) => pageWithMenu(<AgentView agent={agent} session={session} rows={[]} tab="settings" lanes={null} at={null} selectedId={null} turns={0} cost={null} onNavigate={() => {}} onSelect={() => {}} chatInView ops={o} />);
+        const none = page();
+        expect(none.html).not.toContain('data-action="restart"');
+        expect(none.html).not.toContain('data-action="agent-more"');
+        const { html, items } = page(ops());
         // No session: that is Start's (onStart), not Restart's.
         expect(html).not.toContain('data-action="restart"');
-        expect(render(ops(), broken)).toContain('data-action="restart"');
+        expect(items).not.toContain('restart');
+        expect(page(ops(), broken).html).toContain('data-action="restart"');
         expect(html).toContain('data-action="agent-more"');
         expect(html).not.toContain('data-delete-confirm');
         expect(html).not.toContain('data-diagnosis');

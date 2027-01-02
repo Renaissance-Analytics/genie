@@ -14,7 +14,7 @@
  * One picture of each kind of item, and the run checks that each leaves when it is decided:
  *   1 a proposal at the owner's gate, said once   2 an escalation, and a note refused for an env value in it   3 objections below the threshold   4 a quorum that cannot be met
  *   5 a member that must be asked and is gone
- * And the acceptance: three agents vote, a stopped one is woken by its mail, no item is there while nobody has to decide, and
+ * And the acceptance: three agents vote, one that was not running is not started by its mail and reads it once the person starts it (Tynn #1868), no item is there while nobody has to decide, and
  * the ruling is checked with Genie ended, by another program that has only the ruling and the public key.
  *
  * `--cards` (the row approval-cards, Tynn #1255; the owner, 2026-12-23: three council approvals covered the page and did not go
@@ -323,11 +323,18 @@ const cardsNow = () => ev(() => {
     const box = document.querySelector('[data-approval-toasts]');
     if (!box) return null;
     const column = box.closest('[data-toast-column]');
-    const page = column.parentElement.getBoundingClientRect(), a = box.getBoundingClientRect(), c = column.getBoundingClientRect();
+    const page = column.parentElement.getBoundingClientRect(), own = [...box.children].map((e) => e.getBoundingClientRect()).filter((r) => r.height > 0), a = { top: Math.min(...own.map((r) => r.top)), bottom: Math.max(...own.map((r) => r.bottom)) }, c = column.getBoundingClientRect();
     const high = Math.min(a.bottom, c.bottom, page.bottom) - Math.max(a.top, c.top, page.top);
     const scrolls = [column, ...column.querySelectorAll('*')].filter((e) => e.scrollHeight > e.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(e).overflowY));
-    return { page: `${Math.round(page.width)}x${Math.round(page.height)}`, share: Math.round((high / page.height) * 100) / 100, drawn: box.querySelectorAll('[data-approval-toast]').length, total: Number(box.getAttribute('data-total')), scrolls: scrolls.length, nested: scrolls.filter((e) => scrolls.some((o) => o !== e && o.contains(e))).length };
+    return { page: `${Math.round(page.width)}x${Math.round(page.height)}`, share: Math.round((high / page.height) * 100) / 100, drawn: box.querySelectorAll('[data-approval-toast]').length, total: Number(box.getAttribute('data-total')), open: [...column.querySelectorAll('[data-toast-fold="card"] [data-approval-toast]')].length, lines: box.querySelectorAll('[data-toast-line]').length, more: Number(box.querySelector('[data-toast-more]')?.getAttribute('data-toast-more') ?? 0), hiddenUrgent: [...box.querySelectorAll('[data-urgent]')].filter((l) => l.getBoundingClientRect().height === 0).length, scrolls: scrolls.length, nested: scrolls.filter((e) => scrolls.some((o) => o !== e && o.contains(e))).length };
 });
+/** The one card that is opened: what of it scrolls by itself, and whether its first line and all its answers can be seen and pressed at this moment. */
+const opened = (id) => ev((want) => {
+    const card = [...document.querySelectorAll('[data-approval-toast]')].find((t) => t.getAttribute('data-approval-toast') === want), column = card.closest('[data-toast-column]');
+    const free = (el) => { if (!el) return false; const b = el.getBoundingClientRect(), hit = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2); return b.height > 0 && Boolean(hit) && (hit === el || el.contains(hit)); };
+    const scrolls = [column, ...column.querySelectorAll('*')].filter((e) => e.scrollHeight > e.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(e).overflowY)), answers = [...card.querySelectorAll('[data-approval-option]')];
+    return { high: Math.round(card.getBoundingClientRect().height), column: Math.round(column.getBoundingClientRect().height), at: Math.round(column.scrollTop), scrolls: scrolls.length, nested: scrolls.filter((e) => scrolls.some((o) => o !== e && o.contains(e))).length, title: free(card.querySelector('[data-approval-toast-agent]')), answers: answers.map(free), held: answers.map((b) => b.disabled), y: answers.map((b) => Math.round(b.getBoundingClientRect().top * 100) / 100), more: free(card.querySelector('[data-action="card-read-on"]')) };
+}, id);
 const pageWidth = () => ev(() => document.querySelector('[data-toast-region]')?.getBoundingClientRect().width ?? 0);
 const sized = async (width, height) => { await cdp.send('Emulation.setDeviceMetricsOverride', { width: Math.round(width), height, deviceScaleFactor: 1, mobile: false }); await sleep(700); };
 /** At 1280x800 and in a page 480 px wide and tall: about a third at most, one card, nothing that scrolls. */
@@ -382,13 +389,40 @@ async function cards() {
     check(folded?.text.includes('[U+202E]') === true && folded.text.includes('Show all (27 lines)'), '1c-folded-it-says-how-long-it-is-and-names-what-cannot-be-seen', folded?.text.slice(-300));
     check(await click('[data-approval-show-all]') && Boolean(await until('all of the command', async () => (await first())?.text.includes('echo done') && (await cardsNow()).nested === 0, 5_000)), '1d-show-all-shows-it-there-with-no-scroll-area-in-another');
     await shot('1-a-long-command-shown-whole');
+    // Shown whole it holds its answers until it was read (Tynn #1744); it is answered folded further down.
+    await click('[data-approval-show-all="less"]');
 
     // AND THREE PROPOSALS WITH IT: still one card, the command found in the list and approved there.
     const refs = [];
     for (const what of ['Spacing', 'Type sizes', 'Colours']) { refs.push(await propose('gated', long(what))); await sleep(400); }
     await until('three proposals and a command', async () => (await cardsNow())?.total === 4, 45_000);
-    await smallEnough('1b', 'a-command-and-three-proposals', 4);
-    check(await click('[data-toast-more]') && Boolean(await until('the command in the list', () => there(`[data-approval-toast="${folded.id}"]`), 5_000)), '1b-the-command-is-in-the-list');
+    // What is more urgent than the open card is a line of its own, never only counted (Tynn #1744).
+    const four = await cardsNow();
+    check(four?.total === 4 && four.open === 1 && four.lines + four.more === 3 && four.hiddenUrgent === 0 && four.share <= 0.52 && four.nested === 0, '1b-one-card-is-open-and-each-more-urgent-one-is-a-line', JSON.stringify(four));
+    await shot('1b-a-command-and-three-proposals-1280x800');
+    // ONE OPENED INSIDE THE OPEN LIST, all of it shown (Tynn #1744): one thing scrolls, its first line is there, and its answers with it.
+    // A proposal first: the command is then no more urgent than the open card, and waits in the list.
+    const last = folded.id, other = await ev((id) => [...document.querySelectorAll('[data-toast-line]')].map((l) => l.getAttribute('data-toast-line')).find((l) => l !== id) ?? null, last);
+    await ev((id) => { document.querySelector(`[data-toast-line="${CSS.escape(id)}"]`)?.click(); return true; }, other);
+    await sleep(600);
+    await click('[data-toast-more]');
+    check(Boolean(await until('the command in the list', () => there(`[data-toast-line="${last}"]`), 5_000)), '1b-the-command-is-in-the-list');
+    await click(`[data-toast-line="${last}"]`);
+    await sleep(2_000);
+    await ev((id) => { const all = document.querySelector(`[data-approval-toast="${CSS.escape(id)}"] [data-approval-show-all=""]`); all?.click(); return Boolean(all); }, last);
+    await sleep(800);
+    const one = await opened(last);
+    check(one.high > one.column - 40 && one.scrolls >= 1, '2h-CONTROL-it-is-higher-than-its-room', JSON.stringify(one));
+    check(one.nested === 0 && one.scrolls === 1, '2h-one-opened-in-the-list-no-scroll-area-in-another', JSON.stringify(one));
+    check(one.title && one.answers.length > 0 && one.answers.every(Boolean), '2h-its-first-line-and-all-its-answers-are-in-view', JSON.stringify(one));
+    check(one.held.every(Boolean) && one.more, '2h-its-answers-are-held-and-it-says-there-is-more-to-read', JSON.stringify(one));
+    await shot('2-one-opened-in-the-list');
+    // Read down with "More to read": the answers stay where they are, and can be pressed at the end.
+    let read_ = one;
+    for (let i = 0; i < 20 && read_.held.some(Boolean); i += 1) { await click(`[data-approval-toast="${last}"] [data-action="card-read-on"]`); await sleep(250); read_ = await opened(last); }
+    check(!read_.held.some(Boolean) && read_.answers.every(Boolean) && JSON.stringify(read_.y) === JSON.stringify(one.y), '2h-read-to-its-end-they-are-pressed-where-they-were', JSON.stringify(read_));
+    await shot('2-one-opened-in-the-list-read');
+    await click(`[data-approval-toast="${last}"] [data-approval-show-all="less"]`); await sleep(400);
     const ran = await pressed(folded.id, folded.options.find((o) => o.tone === 'ok')?.id ?? '');
     check(ran.atOnce, '1e-the-command-s-card-goes-with-the-press-not-with-the-host-s-answer', JSON.stringify(ran));
     check(ran.card !== null && ran.card >= 0 && ran.card <= 1_000, '1e-the-command-s-card-is-gone-within-a-second', JSON.stringify(ran));
@@ -504,11 +538,13 @@ try {
     const keysBefore = genieKeys().length;
     check(await press(`${gated}/start`, 'approve') && Boolean(await gone(`${gated}/start`)), '1b-approve-takes-it-away');
 
-    // THE ACCEPTANCE: checker was never started; its petition starts it.
-    const woken = await until('checker to be started by its mail', () => genieKeys()[keysBefore]);
-    check(Boolean(woken), '1c-mail-wakes-the-member-that-was-not-running');
-    if (woken) doors.checker = { server: woken, session: null, n: 0 };
-    const petition = (await until('builder’s petition', async () => (await inboxOf('builder')).find((m) => m.body?.includes('round_opened') && m.body.includes(gated)))) ?? {};
+    // THE ACCEPTANCE: checker was never started, and a council's mail starts nobody (Tynn #1868): it waits, and is there once the person starts it.
+    const isPetition = (m) => m.body?.includes('round_opened') && m.body.includes(gated);
+    const petition = (await until('builder’s petition', async () => (await inboxOf('builder')).find(isPetition))) ?? {};
+    await sleep(10_000);
+    check(Boolean(petition.body) && genieKeys().length === keysBefore, '1c-the-mail-is-out-and-starts-nobody', `${genieKeys().length} keys, ${keysBefore} before`);
+    await startAgent('checker');
+    check(Boolean(await until('checker’s petition', async () => (await inboxOf('checker')).find(isPetition))), '1j-started-by-the-person-it-finds-the-mail');
     const said = petition.body ? JSON.parse(petition.body) : {};
     check(said.tier === 'required' && said.why_you?.includes('style') && said.written_by?.who === AGENTS.planner && !/nonce/.test(petition.body ?? '') && petition.note?.includes('`council` tool'), '1d-the-petition-says-why-and-frames-the-other-agents-words', JSON.stringify({ subject: petition.subject, why: said.why_you }));
     for (const name of ['planner', 'builder', 'checker']) await vote(name, gated, 'approve');

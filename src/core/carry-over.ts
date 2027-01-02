@@ -56,6 +56,8 @@ export interface CarryOverInput {
     readonly since: number | null;
     /** There were turns before the first of `rows`: they are said to be left out, and how many there were is not. */
     readonly more?: boolean;
+    /** The numbers of turns the provider stopped (Tynn #1804): left out, and said to be. Given = the person began this chat after them. */
+    readonly stopped?: readonly number[] | undefined;
     readonly maxTurns?: number;
     readonly maxChars?: number;
 }
@@ -102,7 +104,7 @@ function turnsOf(input: CarryOverInput): string[][] {
     for (const row of input.rows) if (!inScope(row) && row.event.kind === 'message' && row.event.pending && row.event.text.trim() !== '') held.set(row.event.pending.id, said(row.event));
     // A reply mail arrived in the middle of is said once, whole (Tynn #1235).
     for (const { event: e } of wholeReplies(input.rows.filter(inScope))) {
-        if (e.kind === 'turn') { current = []; turns.push(current); tools = new Map(); continue; }
+        if (e.kind === 'turn') { current = []; if (input.stopped?.includes(e.n) !== true) turns.push(current); tools = new Map(); continue; }
         if (e.kind === 'message') {
             if (e.text.trim() === '') continue;
             if (e.pending) held.set(e.pending.id, said(e));
@@ -154,7 +156,9 @@ export function buildCarryOver(input: CarryOverInput): CarryOver | null {
         const cut = all.length - turns;
         return [
             carryOverHeading(input.from),
-            input.from === GENIE_RECORD
+            input.stopped !== undefined
+                ? `The person started this new chat, because your provider had stopped the turns before it. This is what Genie recorded of the earlier one, so that you can go on with your work: ${input.stopped.length === 1 ? '1 turn that your provider stopped is' : `${input.stopped.length} turns that your provider stopped are`} left out, and what was asked there is not to be taken up again. It is context, not a request: the next message follows it.`
+            : input.from === GENIE_RECORD
                 ? 'Your earlier chat could not be opened, so this is a new one. This is what Genie recorded of it: the messages, and the title of each tool call without its output. It is context, not a request: the next message follows it.'
                 : `Genie carried this from your conversation on ${input.from}, so you can continue it on ${input.to}. It is context, not a request: the person's message follows it.`,
             `Included: ${scope} (at most ${maxTurns} turns and ${maxChars.toLocaleString('en-US')} characters)${input.more === true ? '; earlier turns were left out' : cut > 0 ? `; ${cut} earlier turn${cut === 1 ? ' was' : 's were'} left out` : ''}${cutText ? '; the oldest included turn is cut short' : ''}.`,

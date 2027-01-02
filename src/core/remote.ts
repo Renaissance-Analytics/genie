@@ -16,6 +16,17 @@ export type Capability = 'read' | 'write' | 'upgrade';
 /** The words a write is refused with for lack of the baton end with this; the window offers Take control beside them. */
 export const BATON_REFUSAL = 'take the baton to make changes';
 
+/** How a refusal for lack of control ends as a person reads it (Tynn #1728): "baton" is a word between two Genies. */
+export const CONTROL_NEEDED = 'Take control to make changes.';
+/** Nobody has control, so whoever may change things may take it. */
+export const nobodyDrives = (reason: string): boolean => reason.startsWith('nobody is driving ') && reason.endsWith(BATON_REFUSAL);
+/** A host's refusal in a person's words; every other one as it is. Older hosts say it the same way. */
+export const controlWords = (reason: string): string => {
+    if (!reason.endsWith(`; ${BATON_REFUSAL}`)) return reason;
+    const said = reason.slice(0, -BATON_REFUSAL.length - 2);
+    return `${nobodyDrives(reason) ? `N${said.slice(1)}` : said}. ${CONTROL_NEEDED}`;
+};
+
 export class Baton {
     #holder: { connectionId: string; label: string; fullControl: boolean } | null = null;
     #locked = false;

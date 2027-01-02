@@ -23,10 +23,13 @@ import {
     type TynnIssuesHost,
     type TynnIssuesState,
 } from '../../core/tynn-issues.js';
-import { LiveMark } from './TynnBoardPanel.js';
+import { sliceIdOf } from '../../core/tynn-slice.js';
+import { LiveMark } from './TynnLiveMark.js';
+import { useTynnOpen } from './TynnOpen.js';
 import { NewerValue, sentFrom, useFormHere, useKeptOvers, wasSaved, whenDeleted, type KeptForm } from '../kept-forms.js';
 import { genieClipboardWriter } from '../clipboard.js';
 import { endOfDay } from '../day.js';
+import { Acts, useOnlyLook } from '../only-look.js';
 
 /**
  * THE TYNN TAB'S ISSUES (genie#1295 row I1) — tynn.ai's Issues page, natively.
@@ -208,22 +211,29 @@ function FeaturePicks({ features, value, onChange, disabled }: { features: Issue
 interface FormValue { title: string; description: string; type: string; priority: string; feature_ids: string[] }
 const NO_FEATURES: readonly string[] = [];
 
-/** What the issue became, each a link to it in Tynn (its text is never copied here). */
+/** What the issue became, each a link to it (its text is never copied here). */
 function LinksBack({ links }: { links: readonly IssueLink[] }) {
+    const open = useTynnOpen();
     if (links.length === 0) return null;
     return (
         <div data-issue-links="" className="flex flex-col gap-1 rounded-md border border-[var(--border-1)] p-2">
             <p className="text-[11px] font-medium text-[var(--fg-3)]">Became</p>
-            {links.map((l, i) => (
-                <Button key={`${l.kind}-${l.url}-${i}`} href={l.url} target="_blank" rel="noreferrer" title={l.url} variant="ghost" size="xs"
+            {links.map((l, i) => {
+                // A Slice and a Spike group open here, with a way back (Tynn #1828); what Genie has no page for opens in Tynn.
+                const slice = l.kind === 'slice' || l.kind === 'correction' ? sliceIdOf(l.url) : null;
+                const go = open !== null && slice !== null ? () => open.slice(slice, l.number === null ? null : `#${l.number}`)
+                    : open?.spikes && l.kind === 'spike_group' && l.number !== null ? () => open.spikes?.(l.number!) : null;
+                return (
+                <Button key={`${l.kind}-${l.url}-${i}`} {...(go !== null ? { type: 'button' as const, onClick: go } : { href: l.url, target: '_blank', rel: 'noreferrer' })} title={go !== null ? `Open ${linkLabel(l)}` : l.url} variant="ghost" size="xs"
                     data-issue-link={l.kind}
                     labelClassName="inline-flex min-w-0 items-center gap-1.5"
                     className="inline-flex w-fit min-w-0 items-center gap-1.5 text-[12px] text-[var(--accent)] hover:underline">
-                    <Icon name="external-link" size="xs" />
+                    <Icon name={go !== null ? 'arrow-right' : 'external-link'} size="xs" />
                     <span className="shrink-0 font-medium">{linkLabel(l)}</span>
                     {l.title ? <span className="min-w-0 truncate text-[var(--fg-2)]">{l.title}</span> : null}
                 </Button>
-            ))}
+                );
+            })}
         </div>
     );
 }
@@ -309,6 +319,23 @@ function TriageForm({ action, issueId, view, busy, op, onCancel, onSend }: {
     );
 }
 
+/** An issue for who may not change it: its fields as text, never as fields one could type in (Tynn #1828). */
+function IssueRead({ issue, features }: { issue: IssueRow; features: IssueQueueView['features'] }) {
+    const type = issue.type !== null ? ISSUE_TYPE_LOOK[issue.type] : undefined, priority = PRIORITY_LABEL[issue.priority ?? ''];
+    const about = features.filter((f) => issue.featureIds.includes(f.id)).map((f) => f.title);
+    return (
+        <div data-issue-read="" className="flex min-w-0 flex-col gap-2 text-[12px] text-[var(--fg-1)]">
+            <h4 className="break-words text-[14px] font-medium">{issue.title}</h4>
+            <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[var(--fg-2)]">
+                {type ? <span className="inline-flex items-center gap-1"><Icon name={type.icon} size="xs" />{type.label}</span> : null}
+                {priority ? <span>{`${priority} priority`}</span> : null}
+            </p>
+            {issue.description ? <ContentRenderer value={issue.description} format="markdown" clipboardWriter={genieClipboardWriter} className="min-w-0 break-words" /> : <p className="text-[var(--fg-3)]">No description.</p>}
+            {about.length > 0 ? <p className="text-[var(--fg-2)]"><span className="text-[var(--fg-3)]">Features: </span>{about.join(', ')}</p> : null}
+        </div>
+    );
+}
+
 /** The open issue (or a new one): the web form's fields, what it became, and — for a person who may — its triage. */
 function IssueForm({ view, issue, op, triaging, onTriaging, onAction, onClose, onRetry }: {
     view: IssueQueueView; issue: IssueRow | null; op: IssueOp | null; triaging: string | null; onTriaging: (action: string | null) => void;
@@ -358,20 +385,23 @@ function IssueForm({ view, issue, op, triaging, onTriaging, onAction, onClose, o
                 </p>
             ) : null}
             {issue ? <LinksBack links={issue.links} /> : null}
+            {issue !== null && !maySave ? <IssueRead issue={issue} features={view.features} /> : null}
             <form onSubmit={save} className="flex flex-col gap-2">
-                <input aria-label="Title" placeholder="Title" required value={form.title} disabled={busy || !maySave} onChange={(e) => set('title', e.target.value)} className={inputClass} />
+                {maySave ? <>
+                <input aria-label="Title" placeholder="Title" required value={form.title} disabled={busy} onChange={(e) => set('title', e.target.value)} className={inputClass} />
                 <NewerValue over={over('title')} />
                 <div className="grid grid-cols-2 gap-2">
-                    <select aria-label="Type" value={form.type} disabled={busy || !maySave} onChange={(e) => set('type', e.target.value)} className={inputClass}>
+                    <select aria-label="Type" value={form.type} disabled={busy} onChange={(e) => set('type', e.target.value)} className={inputClass}>
                         {Object.entries(ISSUE_TYPE_LOOK).map(([k, t]) => <option key={k} value={k}>{t.label}</option>)}
                     </select>
-                    <select aria-label="Priority" value={form.priority} disabled={busy || !maySave} onChange={(e) => set('priority', e.target.value)} className={inputClass}>
+                    <select aria-label="Priority" value={form.priority} disabled={busy} onChange={(e) => set('priority', e.target.value)} className={inputClass}>
                         {ISSUE_PRIORITIES.map((p) => <option key={p} value={p}>{PRIORITY_LABEL[p]}</option>)}
                     </select>
                 </div>
-                <textarea aria-label="Description" placeholder="What happened, or what should exist…" rows={5} value={form.description} disabled={busy || !maySave} onChange={(e) => set('description', e.target.value)} className={inputClass} />
+                <textarea aria-label="Description" placeholder="What happened, or what should exist…" rows={5} value={form.description} disabled={busy} onChange={(e) => set('description', e.target.value)} className={inputClass} />
                 <NewerValue over={over('description')} />
-                <FeaturePicks features={view.features} value={form.feature_ids} onChange={(ids) => set('feature_ids', ids)} disabled={busy || !maySave} />
+                <FeaturePicks features={view.features} value={form.feature_ids} onChange={(ids) => set('feature_ids', ids)} disabled={busy} />
+                </> : null}
                 {op ? <OpLine op={op} onRetry={onRetry} /> : null}
                 {triaging !== null && id !== null && triage.includes(triaging) ? (
                     <TriageForm key={triaging} action={triaging} issueId={id} view={view} busy={busy} op={op} onCancel={() => onTriaging(null)}
@@ -441,6 +471,7 @@ export interface TynnIssuesPanelProps {
 
 export function TynnIssuesPanel({ state, onFilters, onAction, open = null, onOpen, triaging = null, onTriaging, held = null, op = null, onRetry, onRefresh, live }: TynnIssuesPanelProps) {
     const [q, setQ] = useState(state.state === 'ready' ? state.view.filters.q : '');
+    const looking = useOnlyLook() !== null;
     if (state.state !== 'ready') {
         const line = state.state === 'loading' ? <><Icon name="loader" size="xs" /> Reading Tynn…</> : state.state === 'not-linked' ? 'This workspace has no Tynn project.' : state.reason;
         return <p data-tynn-issues-state={state.state} className="flex items-center gap-1.5 p-4 text-[12px] text-[var(--fg-3)]">{line}</p>;
@@ -472,9 +503,11 @@ export function TynnIssuesPanel({ state, onFilters, onAction, open = null, onOpe
                         {op && open === null ? <OpLine op={op} onRetry={onRetry} /> : null}
                         <LiveMark live={live} />
                         {onRefresh ? <IconButton icon="refresh-cw" label="Refresh" onClick={onRefresh} data={{ 'data-issues-refresh': '' }} /> : null}
-                        <Button color="violet" size="sm" type="button" aria-label="New issue" title="New issue" data-issues-new="" onClick={() => setOpen('new')} className="inline-flex items-center gap-1 px-2 py-1 text-[12px]">
-                            <Icon name="plus" size="xs" />
-                        </Button>
+                        <Acts>
+                            <Button color="violet" size="sm" type="button" aria-label="New issue" title="New issue" data-issues-new="" onClick={() => setOpen('new')} className="inline-flex items-center gap-1 px-2 py-1 text-[12px]">
+                                <Icon name="plus" size="xs" />
+                            </Button>
+                        </Acts>
                     </span>
                 </div>
                 {view.issues.length === 0 ? (
@@ -489,7 +522,7 @@ export function TynnIssuesPanel({ state, onFilters, onAction, open = null, onOpe
                     </div>
                 )}
             </div>
-            {open === 'new' ? (
+            {open === 'new' ? looking ? null : (
                 <IssueForm key="new" view={view} issue={null} op={op} triaging={null} onTriaging={() => {}} onAction={onAction} onClose={() => setOpen(null)} onRetry={onRetry} />
             ) : open !== null && openIssue !== null ? (
                 <IssueForm key={openIssue.id} view={view} issue={openIssue} op={op} triaging={triaging} onTriaging={(a) => onTriaging?.(a)} onAction={onAction} onClose={() => setOpen(null)} onRetry={onRetry} />
@@ -512,10 +545,10 @@ const TRIAGE_ID = /^issue\.(propose|spike|correction|discard|resolve)$/;
  * The tab: keeps the filters, reads the queue, acts and says so, and follows Tynn live — a ring asks what changed since
  * the cursor and redraws only that. A filter change reads again (it is a different queue).
  */
-export function TynnIssuesTab({ workspaceId, host }: { workspaceId: string; host: TynnIssuesHost }) {
-    const [filters, setFilters] = useState<IssueFilters>(() => normalizeIssueFilters({}));
+export function TynnIssuesTab({ workspaceId, host, issue = null }: { workspaceId: string; host: TynnIssuesHost; /** The issue it opens on, whatever became of it. */ issue?: { readonly id: string; readonly title: string } | null }) {
+    const [filters, setFilters] = useState<IssueFilters>(() => normalizeIssueFilters(issue === null ? {} : { status: 'all' }));
     const [state, setState] = useState<TynnIssuesState>({ state: 'loading' });
-    const [open, setOpen] = useState<string | null>(null);
+    const [open, setOpen] = useState<string | null>(issue?.id ?? null);
     const [triaging, setTriaging] = useState<string | null>(null);
     const [held, setHeld] = useState<IssueRow | null>(null);
     const [op, setOp] = useState<IssueOp | null>(null);
@@ -524,8 +557,13 @@ export function TynnIssuesTab({ workspaceId, host }: { workspaceId: string; host
     const cursorRef = useRef<string | null>(null);
     const filtersRef = useRef(filters);
     filtersRef.current = filters;
+    const sought = useRef(issue);
     const read = useCallback(async (at: IssueFilters) => {
         const r = await host.read(workspaceId, at);
+        // Tynn lists the newest: an older issue this opens on is asked for by its title.
+        const asked = r.ok ? sought.current : null;
+        if (r.ok) sought.current = null;
+        if (r.ok && asked !== null && !r.view.issues.some((i) => i.id === asked.id)) { setFilters(normalizeIssueFilters({ status: 'all', q: asked.title })); return; }
         if (r.ok) { cursorRef.current = r.view.cursor; setState({ state: 'ready', view: r.view }); }
         else setState(r.state === 'not-linked' ? { state: 'not-linked' } : r.state === 'signed-out' ? { state: 'signed-out', reason: r.reason } : { state: 'error', reason: r.reason });
     }, [host, workspaceId]);

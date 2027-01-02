@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { Baton, PairingPins } from '../src/core/remote.js';
 import { inMemoryPair, parseMessage, type ClientTransport, type PreAuth, type WireMessage } from '../src/core/remote-protocol.js';
+import { ownersTynnOnly } from '../src/core/owners-tynn.js';
 import { DeviceStore } from '../src/main/remote-devices.js';
 import { RemoteHost, type HostApi } from '../src/main/remote-host.js';
 import { fileEntriesOf } from '../src/renderer/components/HostPathPicker.js';
@@ -61,15 +62,17 @@ describe('adding to the host, from any window — with full control of it', () =
     });
 
     const ADDS = [['workspaces.previewAddFromGit', 'https://example.com/a.git', '/w'], ['workspaces.tynnProjects'], ['workspaces.previewAddFromTynn', '42', '/w']] as const;
-    it('a guest of the whole workstation with Control does each too', async () => {
+    // What comes from Tynn comes from its owner's Tynn (Tynn #1832; core/owners-tynn.ts).
+    const OF_TYNN: readonly string[] = ['workspaces.tynnProjects', 'workspaces.previewAddFromTynn'];
+    it('a guest of the whole workstation with Control adds from Git too; what comes from Tynn is its owner’s', async () => {
         const g = await as({ label: 'Pat', isOwner: false, workspaceId: null, readonly: false });
-        for (const [method, ...args] of ADDS) expect(await g.call(method, ...args), method).toMatchObject({ ok: true });
-        expect(api.calls).toHaveLength(ADDS.length);
+        for (const [method, ...args] of ADDS) expect(await g.call(method, ...args), method).toMatchObject(OF_TYNN.includes(method) ? { ok: false, reason: ownersTynnOnly('alphar') } : { ok: true });
+        expect(api.calls).toEqual(['workspaces.previewAddFromGit ["https://example.com/a.git","/w"]']);
     });
 
     it.each([['of one workspace', { workspaceId: 'tynn', readonly: false }], ['who only reads', { workspaceId: null, readonly: true }]])('a guest %s is refused each, and the host is not asked', async (_who, over) => {
         const g = await as({ label: 'Pat', isOwner: false, ...over });
-        for (const [method, ...args] of ADDS) expect(await g.call(method, ...args), method).toMatchObject({ ok: false, reason: 'Only the owner of alphar, or someone with full control of the whole workstation, can do that' });
+        for (const [method, ...args] of ADDS) expect(await g.call(method, ...args), method).toMatchObject({ ok: false, reason: OF_TYNN.includes(method) ? ownersTynnOnly('alphar') : 'Only the owner of alphar, or someone with full control of the whole workstation, can do that' });
         expect(api.calls).toEqual([]);
     });
 });

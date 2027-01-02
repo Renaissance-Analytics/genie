@@ -135,8 +135,10 @@ const inLook = async (page, width, look) => {
 };
 /** How a button of one sign is drawn: its own ground, the sign's colour, and the contrast between the two as the screen has them. */
 const signOf = (page, selector) => page.evaluate((s) => {
-    const el = [...document.querySelectorAll(s)].find((e) => e.getBoundingClientRect().width > 0), sign = el?.querySelector('svg');
-    if (!sign) return null;
+    const el = [...document.querySelectorAll(s)].find((e) => e.getBoundingClientRect().width > 0);
+    if (!el) return null;
+    // Its sign, or its word where it has one.
+    const sign = el.querySelector('svg') ?? [...el.querySelectorAll('*')].filter((e) => e.textContent.trim() !== '').at(-1) ?? el;
     const dot = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
     const rgba = (colour) => { dot.clearRect(0, 0, 1, 1); dot.fillStyle = colour; dot.fillRect(0, 0, 1, 1); return [...dot.getImageData(0, 0, 1, 1).data]; };
     const light = (c) => c.slice(0, 3).map((v) => v / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
@@ -396,15 +398,18 @@ try {
         const why = await until(async () => [await text(p, CHAT), await text(p, PAGE)].find((said) => /cannot read the key of Console work/.test(said ?? '')) ?? null, 60_000);
         check(why !== null && agentRuns().length === before && book().active === id, '11-the-agent-does-not-start-says-why-and-stays-on-its-account', why ?? `CHAT ${await text(p, CHAT)} PAGE ${await text(p, PAGE)}`);
         await pictures('11b-agent-does-not-start', PAGE, { fits: false });
-        // Two square buttons that are meant to stand out (Tynn #1720): Restart of an agent that is Broken, and Do not disturb while it is on.
+        // Two buttons that are meant to stand out (Tynn #1720): Restart, with its word (Tynn #1664), of an agent that is Broken, and Do not disturb while it is on.
         await click(QUIET);
         check(await has(p, `${QUIET}[data-dnd="on"]`, 15_000), '11c-control-do-not-disturb-is-on');
         for (const { width, look } of WIDE) {
             await inLook(p, width, look);
-            for (const [name, selector] of [['restart-of-a-broken-agent', RESTART], ['do-not-disturb-that-is-on', QUIET]]) {
+            for (const [name, selector, least, size] of [['restart-of-a-broken-agent', RESTART, 4.5, /^[4-9][0-9]x20$/], ['do-not-disturb-that-is-on', QUIET, 3, /^24x24$/]]) {
                 const drawn = await signOf(p, selector);
-                check(drawn !== null && drawn.opacity === '1' && drawn.filled && drawn.contrast >= 3 && drawn.size === '24x24', `11c-${name}-is-filled-and-its-sign-is-read-${look}`, JSON.stringify(drawn));
+                check(drawn !== null && drawn.opacity === '1' && drawn.filled && drawn.contrast >= least && size.test(drawn.size), `11c-${name}-is-filled-and-its-sign-is-read-${look}`, JSON.stringify(drawn));
             }
+            // The bar has the state alone, not a part of its reason: that stands in the page's box.
+            const said = await p.evaluate(() => ({ bar: document.querySelector('[data-row-says] [data-pill] > span')?.textContent ?? null, box: document.querySelector('[data-stream-error]')?.textContent ?? '' }));
+            check(/^Broken[^·]{0,12}$/.test(said.bar ?? '') && /cannot read the key of Console work.+then try again/.test(said.box), `11c-the-bar-says-the-state-alone-${look}`, JSON.stringify(said));
             await p.shot(join(OUT, `${WIN ? 'windows' : 'linux'}-11c-both-stand-out-${width}-${look}.png`));
         }
         await click(QUIET);

@@ -1,3 +1,6 @@
+import { rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { renameOverSync } from '../core/atomic-rename.js';
 import type { HostUpdateAnswer } from '../core/protocol-version.js';
 import type { UpdateScope } from '../core/update-kind.js';
 import type { LauncherAnswer } from './launcher-control.js';
@@ -15,8 +18,14 @@ import type { UpdaterPort } from './updater.js';
  * - `download`: nothing; the launcher made the build ready at its check.
  * - `prepareInstall`: the offer is still ready (`launcher.updates`), before anything is stopped.
  * - `handOver`: a host update asks `launcher.apply {track: host, afterPid}` — the launcher waits for this pid, points,
- *   starts the new host, and goes back if it does not answer — and only then do the windows leave and this host exit
- *   (UpdatesService); a client-only one asks for its track alone.
+ *   starts the new host, and goes back if it does not answer — and only then are agents and sites stopped (Tynn #1146), do the
+ *   windows leave and does this host exit (UpdatesService); a client-only one asks for its track alone.
+ * - `beforeExit` (Tynn #1146): a launcher can end between its yes and this host's end, and then nobody would start a host. Its yes is
+ *   on disk with the host it waits for, and any launcher that starts finishes it. So right before it ends, this host starts one when
+ *   none is there, and asks the one that is there again: to one that has the swap in hand that is nothing new, and one that could
+ *   not read what was written would start no host.
+ * - `calledOff`: an update this host gave up once it had asked is written down too, so that no launcher carries out later what the
+ *   person read was not installed.
  *
  * - `launcherFirst` (Tynn #1234): the launcher updates before the host, since it is the launcher that swaps the host. Asked
  *   for before anything of this host stops, and waited for: a new launcher answers, or the old one says why it was kept. Either
@@ -46,7 +55,28 @@ function throughHandOver(call: LauncherCall, wait: LauncherWait): LauncherCall {
     };
 }
 
-export interface LauncherWait { readonly waitMs?: number; readonly everyMs?: number }
+export interface LauncherWait {
+    readonly waitMs?: number;
+    readonly everyMs?: number;
+    /** Starts the launcher, for `beforeExit`; `false` = its program is not here. */
+    readonly start?: () => boolean;
+    /** This host gave up an update it had asked the launcher for, or (`false`, and it throws when it cannot) asks for one now. */
+    readonly calledOff?: (is: boolean) => void;
+}
+
+/** `<runtime>/host-update-called-off.json`, which the launcher reads before it carries out a swap (updates.rs `called_off`). */
+export function calledOffFile(runtime: string, pid: number): (is: boolean) => void {
+    const file = join(runtime, 'host-update-called-off.json');
+    return (is) => {
+        if (!is) { rmSync(file, { force: true }); return; }
+        writeFileSync(`${file}.tmp`, JSON.stringify({ pid }));
+        renameOverSync(`${file}.tmp`, file);
+    };
+}
+/** No launcher there, or its link cut. Any other answer, or none in time, is one that is there. */
+const NOBODY_THERE: ReadonlySet<string> = new Set(['no-launcher', 'unreachable', 'closed']);
+/** How long `beforeExit` holds the end of a host whose launcher does not answer, and then once more for one it started. */
+const LAUNCHER_THERE_MS = 5_000;
 
 interface Row {
     readonly track?: unknown;
@@ -127,6 +157,11 @@ async function updateLauncherFirst(call: LauncherCall, wait: LauncherWait): Prom
 export function launcherUpdaterPort(call: LauncherCall, ownPid: number, wait: LauncherWait = {}): UpdaterPort & { handOver(): Promise<void>; launcherFirst(): Promise<void> } {
     let offered: Offered | null = null;
     const patient = throughHandOver(call, wait);
+    /** One question to the launcher for this host's swap, with everything stopped; `null` = no answer in time: it is there, and busy. */
+    const askOnce = (): Promise<LauncherAnswer | null> => Promise.race([
+        call('launcher.apply', [{ track: 'host', afterPid: ownPid }]),
+        new Promise<null>((r) => { setTimeout(() => r(null), wait.waitMs ?? LAUNCHER_THERE_MS); }),
+    ]);
     return {
         // The channel is the launcher's (state.json, `launcher.channel`); the host's own setting is told to it.
         configure: (config) => { void call('launcher.channel', [{ channel: config.allowPrerelease ? 'dev' : 'stable' }]); },
@@ -151,9 +186,29 @@ export function launcherUpdaterPort(call: LauncherCall, ownPid: number, wait: La
         },
         handOver: async () => {
             if (offered === null) throw new Error('There is no update to install');
-            const args = offered.track === 'host' ? [{ track: 'host', afterPid: ownPid }] : [{ track: offered.track }];
-            const answer = await patient('launcher.apply', args);
+            const host = offered.track === 'host';
+            if (host) wait.calledOff?.(false);
+            const answer = await patient('launcher.apply', host ? [{ track: 'host', afterPid: ownPid, stillRuns: true }] : [{ track: offered.track }]);
+            // Its yes may be on the disk all the same: the link closed, or it took too long.
+            if (!answer.ok && host) { try { wait.calledOff?.(true); } catch { /* a launcher that is there asks this host itself */ } }
             if (!answer.ok) throw new Error(`Genie’s launcher did not take the update: ${answer.reason}`);
+        },
+        beforeExit: async () => {
+            const within = (): number => Date.now() + (wait.waitMs ?? LAUNCHER_THERE_MS);
+            let until = within(), nobody = 0, started = false;
+            for (;;) {
+                const answer = await askOnce();
+                if (answer === null || answer.ok || answer.code === undefined || !NOT_ANSWERED.has(answer.code)) return true;
+                nobody = NOBODY_THERE.has(answer.code) ? nobody + 1 : 0;
+                // Between two of itself, for a moment: one is started only when none is there at all.
+                if (!started && nobody > 1) {
+                    if (wait.start?.() !== true) return false;
+                    started = true;
+                    until = within();
+                }
+                if (Date.now() >= until) return true;
+                await new Promise((r) => setTimeout(r, wait.everyMs ?? LAUNCHER_ASK_AGAIN_MS));
+            }
         },
         // Handed over already: what is left is this host's own end (UpdatesService).
         quitAndInstall: () => {},

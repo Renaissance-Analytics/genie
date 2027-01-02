@@ -117,8 +117,45 @@ describe('the lines', () => {
     });
 });
 
+describe('a window that may answer what came from elsewhere, and not choose between here and Tynn (Tynn #1832)', () => {
+    it('has the buttons of the one and reads the other', async () => {
+        const { TynnSyncStrip } = await parts(), did: string[] = [];
+        const sync = { ...clash, waits: [{ token: 't1', by: 'Wren', at: null, words: 'may use the browser' }] } as unknown as AgentSyncView;
+        act(() => root.render(<TynnSyncStrip agentId={`agent_${n}`} sync={sync} onDecide={async (choice: string) => { did.push(choice); return { ok: true }; }} />));
+        expect(all('[data-sync-line]')).toHaveLength(2);
+        expect(all('button').map((b) => b.dataset.action)).toEqual(['sync-allow', 'sync-keep']);
+        await act(async () => { button('sync-keep').click(); await flush(); });
+        expect(did).toEqual(['keep']);
+    });
+    it('a list that cannot be read is begun again only by who may choose', async () => {
+        const { TynnSyncStrip } = await parts();
+        act(() => root.render(<TynnSyncStrip agentId={`agent_${n}`} sync={{ state: 'unreadable' }} onDecide={async () => ({ ok: true })} />));
+        expect([text().length > 0, all('button').length]).toEqual([true, 0]);
+    });
+    it('says once whose it is to choose, where there is something to choose', async () => {
+        const { TynnSyncStrip } = await parts(), ONLY = 'Only the owner of this computer can change this.';
+        const draw = (sync: unknown, ownersOnly: boolean) => act(() => root.render(<TynnSyncStrip agentId={`agent_${n}`} sync={sync as AgentSyncView} {...({ ownersOnly } as object)} onDecide={async () => ({ ok: true })} />));
+        for (const sync of [clash, { state: 'unreadable' }]) {
+            draw(sync, true);
+            expect(text().split(ONLY)).toHaveLength(2);
+            draw(sync, false);
+            expect(text(), 'CONTROL').not.toContain(ONLY);
+        }
+        draw({ state: 'synced', waits: [{ token: 't1', by: 'Wren', at: null, words: 'may use the browser' }] }, true);
+        expect(text()).not.toContain(ONLY);
+    });
+});
+
 describe('the door of a window', () => {
     const door = (state: unknown, settle?: unknown) => (doors as any).settleSyncDoor(state, settle, 'agent_a');
+    it('another’s: its owner chooses between here and Tynn; whoever has full control of it answers what came from elsewhere (Tynn #1832)', () => {
+        const settle = async () => ({ ok: true }), decide = (state: unknown) => (doors as any).decideSyncDoor(state, settle, 'agent_a');
+        const whole = { connected: true, isOwner: false, workspaceId: null }, owner = { ...whole, isOwner: true };
+        for (const [who, state, chooses, answers] of [
+            ['here', null, true, true], ['the owner', owner, true, true], ['full control', whole, false, true],
+            ['the owner on View', { ...owner, viewOnly: true }, false, false], ['one workspace', { ...whole, workspaceId: 'w' }, false, false],
+        ] as const) expect([door(state, settle) !== undefined, decide(state) !== undefined], who).toEqual([chooses, answers]);
+    });
     it('this machine’s, and another’s only with full control of it', async () => {
         const asked: unknown[] = [], settle = async (...a: unknown[]) => { asked.push(a); return { ok: true }; };
         await door(null, settle)('mine', 'model', 'opus');
@@ -130,6 +167,11 @@ describe('the door of a window', () => {
         const src = (path: string) => readFileSync(join(__dirname, '..', 'src', 'renderer', path), 'utf8');
         expect(src('Shell.tsx')).toContain('tynnSync={agentDetail.tynnSync}');
         expect(src('App.tsx').match(/settleSyncDoor\(remote\.state/g)).toHaveLength(2);
-        for (const page of ['components/AgentView.tsx', 'components/MobileShell.tsx']) { expect(src(page)).toContain('<TynnSyncMark'); expect(src(page)).toContain('<TynnSyncStrip'); }
+        expect(src('App.tsx').split('decideSyncDoor(remote.state')).toHaveLength(3);
+        for (const page of ['components/AgentView.tsx', 'components/MobileShell.tsx']) expect(src(page)).toMatch(/<TynnSyncStrip .*onDecide=/);
+        for (const page of ['components/AgentView.tsx', 'components/MobileShell.tsx']) expect(src(page)).toContain('<TynnSyncStrip');
+        // The phone has the mark in its head; the agent's page says it in its ⋯ menu, with a dot on the button (Tynn #1664).
+        expect(src('components/MobileShell.tsx')).toContain('<TynnSyncMark');
+        expect(src('components/AgentView.tsx')).toContain('<TynnSyncLine');
     });
 });

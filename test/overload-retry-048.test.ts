@@ -53,7 +53,7 @@ function open() {
     const id = mintAgentId();
     const session = new AgentSession({
         agentId: id, cwd: dir, store, driverFactory: factory, processTree: noTree,
-        onLimitBreach: (reason) => { breaches.push(reason); },
+        onLimitBreach: () => { breaches.push('told'); },
         onOverloadExited: (p) => { exitedRetries.push({ text: p.text, by: p.by }); },
         retryLater: (ms, fire) => {
             const timer = { ms, fire }; timers.push(timer);
@@ -229,7 +229,7 @@ describe('a rate-limited turn stays the rate-limit pause (not double-handled)', 
         fail(CODEX_429);
         expect(session.held).toBe(true);
         expect(session.failure).toBeNull();
-        expect(breaches).toEqual(['responseTooManyFailedAttempts']);
+        expect(breaches).toEqual(['told']);
         expect(timers).toEqual([]);
         expect(session.overloadRetry).toBeNull();
         expect(prompts).toEqual(['build it']);

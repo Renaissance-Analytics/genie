@@ -2,7 +2,8 @@ import { keyRefusedWords } from './account-key.js';
 import { lastTurnAt, openCallState, type CallsNow } from './call-state.js';
 import { isSleeping } from './agent-status.js';
 import { stalledWords } from './hung-call.js';
-import { limitTitle, limitWords } from './limit-words.js';
+import { LIMIT_NEEDS_YOU, limitTitle, limitWords } from './limit-words.js';
+import { AFTER_STOP_SHORT, AFTER_STOP_WORDS, failureWords } from './provider-stops.js';
 import { comingStatus, type Fidelity } from './dashboard-view.js';
 import type { ComingAgent } from './restore-states.js';
 import { observedState, type TakeOverProbe } from './observed.js';
@@ -52,6 +53,8 @@ export function tabsFor(fidelity: Fidelity): readonly AgentTab[] {
 
 export interface StatePill {
     word: string;
+    /** The state alone, where `word` gives a reason that can be long: what the thin row says (Tynn #1664). */
+    short?: string;
     /** `m:ss` while a turn is running. `null` when there is nothing to count. */
     elapsed: string | null;
     tone: 'ok' | 'warn' | 'bad' | 'muted' | 'cool';
@@ -77,10 +80,11 @@ function ago(from: number, now: number): string {
     return m < 60 ? `${m}m ago` : `${Math.floor(m / 60)}h ago`;
 }
 
-/** The time LEFT until `at`: `m:ss`, or `h:mm:ss` from an hour; never negative (Tynn #794). */
+/** The time LEFT until `at`: `m:ss`, or `h:mm:ss` from an hour, `4d 23h` from a day; never negative (Tynn #794). */
 export function limitCountdown(at: number, now: number): string {
     const total = Math.max(0, Math.floor((at - now) / 1000));
     const h = Math.floor(total / 3600);
+    if (h >= 24) return `${Math.floor(h / 24)}d ${h % 24}h`;
     const m = Math.floor((total % 3600) / 60);
     const s = String(total % 60).padStart(2, '0');
     return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`;
@@ -127,16 +131,18 @@ export function statePill(session: LiveSession | null, now: () => number, ctx: P
     const limit = session.limit;
     if (limit && limit.state === 'paused') return { word: `Paused · ${limitWords(limit, now())}`, elapsed: limitCountdown(limit.resumeAtMs, now()), tone: 'warn', title: limitTitle(limit)! };
     if (limit && limit.state === 'retrying') return { word: `Paused · ${limitWords(limit, now())}`, elapsed: limitCountdown(limit.nextTryAtMs, now()), tone: 'warn', title: limitTitle(limit)! };
-    if (limit && limit.state === 'needs-person') return { word: `Paused · rate limit · needs you${limit.message ? `: ${limit.message}` : ''}`, elapsed: null, tone: 'warn' };
+    if (limit && limit.state === 'needs-person') return { word: `${LIMIT_NEEDS_YOU}${limit.message ? `: ${limit.message}` : ''}`, short: LIMIT_NEEDS_YOU, elapsed: null, tone: 'warn' };
     // SIGNED OUT of its provider (the owner, 2026-10-18): what to do, never Broken — the header's `Log in` fixes it.
-    if (session.accountPaused) return { word: `Account paused · ${session.accountPaused.words}`, elapsed: null, tone: 'bad' };
+    if (session.accountPaused) return { word: `Account paused · ${session.accountPaused.words}`, short: 'Account paused', elapsed: null, tone: 'bad' };
     if (session.signedOut) return { word: 'Signed out · log in to continue', elapsed: null, tone: 'warn' };
     if (session.keyRefused) return { word: 'API key refused', elapsed: null, tone: 'warn', title: keyRefusedWords(session.keyRefused.label) };
     // ENDED AS STALLED (Tynn #855): said for what it is, never Working and never a quiet Idle.
     if (session.stalled && session.turnState !== 'working') return { word: stalledWords(session.stalled), elapsed: null, tone: 'bad' };
+    // STOPPED BY ITS PROVIDER (Tynn #1804): what comes of it, never the provider's code.
+    if (session.providerStop?.next && session.turnState !== 'working') return { word: AFTER_STOP_WORDS[session.providerStop.next], short: AFTER_STOP_SHORT[session.providerStop.next], elapsed: null, tone: session.providerStop.next === 'waits' ? 'bad' : 'warn' };
     if (session.failure !== null) {
         const when = session.failure.at == null ? '' : ` ${hhmm(session.failure.at)}`;
-        return { word: `Broken · ${session.failure.reason}${when}`, elapsed: null, tone: 'bad' };
+        return { word: `Broken · ${failureWords(session.failure.reason, session.providerStop)}${when}`, short: `Broken${when}`, elapsed: null, tone: 'bad' };
     }
 
     // COMING UP (q_04ce323c: start on first message, and the person sees it start): no turn, no timer, no Stop.
@@ -411,7 +417,7 @@ export function processEnded(session: LiveSession | null, rows: readonly TimedEv
     const lastTool = tool && tool.kind === 'tool' ? [tool.name ?? '(tool not named)', tool.title].filter((s): s is string => typeof s === 'string' && s.length > 0).join('  ') : null;
     const e = session.failure?.exit ?? null;
     const exit = e === null ? null : e.signal !== null ? `signal ${e.signal}` : e.code !== null ? `exit ${e.code}` : null;
-    return { reason: session.failure?.reason ?? 'the session ended without a reason Genie received', lastTool, log: log.join('\n'), exit };
+    return { reason: session.failure ? failureWords(session.failure.reason, session.providerStop) : 'the session ended without a reason Genie received', lastTool, log: log.join('\n'), exit };
 }
 
 export function contextNote(session: LiveSession | null, rows: readonly TimedEvent[], pillTone: StatePill['tone']): ContextNote | null {

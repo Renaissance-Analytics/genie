@@ -28,6 +28,11 @@ describe('the pill while the login is held', () => {
         expect(limitCountdown(NOW - 5_000, NOW)).toBe('0:00');
     });
 
+    it('from a day on: the days and hours, no clock of a hundred hours (Tynn #1664)', () => {
+        const HOUR = 3_600_000;
+        expect([limitCountdown(NOW + 24 * HOUR - 1_000, NOW), limitCountdown(NOW + 24 * HOUR, NOW), limitCountdown(NOW + 120 * HOUR - 1_000, NOW)]).toEqual(['23:59:59', '1d 0h', '4d 23h']);
+    });
+
     it('retrying on the backoff (no reset known): says it is a try, and when', () => {
         const next = NOW + 15 * 60_000;
         expect(statePill(live({ limit: { state: 'retrying', nextTryAtMs: next, attempt: 1, message: 'weekly limit' } }), () => NOW, { turns: 4 }))
@@ -36,7 +41,7 @@ describe('the pill while the login is held', () => {
 
     it('needs the person: no timer — never an invented one', () => {
         expect(statePill(live({ limit: { state: 'needs-person', message: 'out of usage credits' } }), () => NOW, { turns: 4 }))
-            .toEqual({ word: 'Paused · rate limit · needs you: out of usage credits', elapsed: null, tone: 'warn' });
+            .toEqual({ word: 'Paused · rate limit · needs you: out of usage credits', short: 'Paused · rate limit · needs you', elapsed: null, tone: 'warn' });
     });
 
     it('a parked question still wins (the person is the bottleneck either way); open is the ordinary pill (CONTROL)', () => {

@@ -1,12 +1,12 @@
 import { gitExecFile, type ExecFileOptions, type GitChild } from './git-exec.js';
 import { lstat, readdir } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { redactSecrets } from '../core/github.js';
 import { commitIdentityConfig } from '../core/add-workspace.js';
 import { isLocalPathLike } from '../core/envelope-plan.js';
 import { systemProcessTree, type ProcessTree } from '../core/process-tree.js';
 import { resolveProgram } from '../core/program-lookup.js';
-import { gitMayRun } from './git-read-policy.js';
+import { GIT_NEEDS_TRUST, gitArgs, gitCommitStaged, GitDidNotAnswer, noAnswer, folderSaid, unlessSilent } from './git-read-policy.js';
 import { winLauncherPath } from './win-launcher.js';
 import { endChildTrees as endGitTrees } from './end-child-trees.js';
 
@@ -16,11 +16,7 @@ import { endChildTrees as endGitTrees } from './end-child-trees.js';
  */
 export const GIT_READ_LIMIT = { ms: 120_000 };
 
-export class GitDidNotAnswer extends Error {
-    constructor() {
-        super(`git did not answer within ${Math.round(GIT_READ_LIMIT.ms / 1000)} s`);
-    }
-}
+export { GitDidNotAnswer };
 
 /** A read inside the limit runs its git through this, so the limit knows what to end. */
 export interface GitLimit {
@@ -28,10 +24,16 @@ export interface GitLimit {
     git(args: readonly string[], options: ExecFileOptions, callback: (error: Error | null, stdout: string | Buffer, stderr: string | Buffer) => void): GitChild | null;
 }
 
-/** The read, or a {@link GitDidNotAnswer} at the limit, and then what it started is ended. */
+/** The read, or a {@link GitDidNotAnswer} at the limit, and then what it started is ended. One whose git gave no whole answer is one too, before it can take that for nothing there. */
 export function withinGitLimit<T>(run: (limit: GitLimit) => Promise<T>, tree: ProcessTree = systemProcessTree): Promise<T> {
-    return endable(run, (end) => {
-        const timer = setTimeout(() => { end(new GitDidNotAnswer()); }, GIT_READ_LIMIT.ms);
+    const whole = (limit: GitLimit): Promise<T> => new Promise<T>((resolve, reject) => {
+        run({ git: (args, options, callback) => limit.git(args, options, (error, stdout, stderr) => {
+            const none = error instanceof GitDidNotAnswer ? null : noAnswer(error, Number(options.timeout ?? 0));
+            if (none) reject(none); else callback(error, stdout, stderr);
+        }) }).then(resolve, reject);
+    });
+    return endable(whole, (end) => {
+        const timer = setTimeout(() => { end(new GitDidNotAnswer(GIT_READ_LIMIT.ms)); }, GIT_READ_LIMIT.ms);
         return () => clearTimeout(timer);
     }, tree, false);
 }
@@ -125,24 +127,27 @@ function whileItArrives<T>(folders: readonly string[], run: (limit: GitLimit) =>
  * with git's OWN stderr — the reason a person reads — never a bare exit code.
  */
 
-export function gitInit(path: string): Promise<void> {
-    return new Promise<void>((resolve, reject) => {
-        gitExecFile(resolveProgram('git'), ['init'], { cwd: path, windowsHide: true }, (error, _stdout, stderr) => (error ? reject(new Error(String(stderr ?? error.message).trim() || error.message)) : resolve()));
-    });
+export async function gitInit(path: string): Promise<void> {
+    await gitRun(path, ['init']);
 }
 
-/** One git command in a folder; rejects with git's own words. */
-export function gitRun(cwd: string, args: readonly string[]): Promise<string> { return git(cwd, args); }
+/** One git command in a folder, held to the same rule as every read; rejects with git's own words, or with why it did not run. */
+export async function gitRun(cwd: string, args: readonly string[]): Promise<string> {
+    const given = await gitArgs(cwd, args);
+    if (!given) throw new Error(GIT_NEEDS_TRUST);
+    return git(cwd, given[0]);
+}
 
+/** Git with the arguments git-read-policy gave. */
 function git(cwd: string, args: readonly string[]): Promise<string> {
     return new Promise<string>((resolve, reject) => {
-        gitExecFile(resolveProgram('git'), [...args], { cwd, windowsHide: true }, (error, stdout, stderr) => (error ? reject(new Error(String(stderr ?? error.message).trim() || error.message)) : resolve(String(stdout))));
+        gitExecFile(resolveProgram('git'), [...args], { cwd, windowsHide: true }, (error, stdout, stderr) => (error ? reject(noAnswer(error, 0) ?? new Error(String(stderr ?? error.message).trim() || error.message)) : resolve(String(stdout))));
     });
 }
 
-/** A config value as git resolves it in that folder (repository, global, system); `null` when it has none. */
+/** A config value as git resolves it in that folder (repository, global, system); `null` when it has none, and thrown where git does not say. */
 function gitConfigValue(cwd: string, key: string): Promise<string | null> {
-    return git(cwd, ['config', '--get', key]).then((v) => v.trim(), () => null);
+    return gitRun(cwd, ['config', '--get', key]).then((v) => v.trim(), unlessSilent(null));
 }
 
 /**
@@ -153,7 +158,7 @@ function gitConfigValue(cwd: string, key: string): Promise<string | null> {
  * Genie 1 wrote the fallback into the repository's config, which then signed the person's own later commits as the bot.
  */
 export async function gitFirstCommit(path: string, message: string): Promise<void> {
-    await git(path, ['init', '--quiet', '--initial-branch=main']);
+    await gitRun(path, ['init', '--quiet', '--initial-branch=main']);
     await gitCommit(path, message);
 }
 
@@ -162,21 +167,29 @@ export async function gitFirstCommit(path: string, message: string): Promise<voi
  * none, as the first commit does. For an envelope Genie is still making (the Tynn import's submodules).
  */
 export async function gitCommit(path: string, message: string): Promise<void> {
-    const identity = commitIdentityConfig({ name: await gitConfigValue(path, 'user.name'), email: await gitConfigValue(path, 'user.email') });
-    await git(path, ['add', '--all', '--', '.']);
-    await git(path, [...identity.flatMap(([k, v]) => ['-c', `${k}=${v}`]), 'commit', '--quiet', '-m', message]);
+    await gitRun(path, ['add', '--all', '--', '.']);
+    await gitCommitAsStaged(path, message);
 }
 
-/** A git command with per-command config in its environment (see gitClone); rejects with git's words, secrets scrubbed. */
-function gitWithAuth(cwd: string | undefined, args: readonly string[], auth?: GitAuth, more?: Readonly<Record<string, string>>, limit?: GitLimit): Promise<string> {
+/** The same of what is staged already. */
+export async function gitCommitAsStaged(path: string, message: string): Promise<void> {
+    const identity = commitIdentityConfig({ name: await gitConfigValue(path, 'user.name'), email: await gitConfigValue(path, 'user.email') });
+    await gitCommitStaged(path, ['--quiet', '-m', message], (args) => git(path, [...identity.flatMap(([k, v]) => ['-c', `${k}=${v}`]), ...args]));
+}
+
+/** A git command with per-command config in its environment (see gitClone); rejects with git's words, secrets scrubbed. In a folder, or `beside` the one that it makes. */
+async function gitWithAuth(where: string | { readonly beside: string }, args: readonly string[], auth?: GitAuth, more?: Readonly<Record<string, string>>, limit?: GitLimit): Promise<string> {
+    const cwd = typeof where === 'string' ? where : undefined;
+    const given = await gitArgs(typeof where === 'string' ? where : dirname(where.beside), args);
+    if (!given) throw new Error(GIT_NEEDS_TRUST);
     const env: NodeJS.ProcessEnv | undefined = more || (auth && auth.config.length > 0) ? { ...process.env, ...more, ...gitConfigEnv(auth?.config ?? []) } : undefined;
     const scrub = (text: string) => redactSecrets(text, auth?.secrets ?? []);
     return new Promise<string>((resolve, reject) => {
         const options: ExecFileOptions = { windowsHide: true, maxBuffer: 64 * 1024 * 1024, ...(cwd ? { cwd } : {}), ...(env ? { env } : {}) };
         const done = (error: Error | null, stdout: string | Buffer, stderr: string | Buffer): void =>
-            (error ? reject(new Error(scrub(String(stderr ?? error.message).trim() || error.message))) : resolve(String(stdout)));
-        if (limit) limit.git(args, options, done);
-        else gitExecFile(resolveProgram('git'), [...args], options, done);
+            (error ? reject(new Error(scrub(String(stderr ?? '').trim() || (typeof (error as { signal?: unknown }).signal === 'string' ? noAnswer(error, 0)?.message : undefined) || error.message))) : resolve(String(stdout)));
+        if (limit) limit.git(given[0], options, done);
+        else gitExecFile(resolveProgram('git'), given[0], options, done);
     });
 }
 
@@ -195,9 +208,10 @@ export async function gitAddSubmodule(envelope: string, url: string, at: string,
     const fileAllowed: GitAuth | undefined = local || isLocalPathLike(url) ? { config: [...(auth?.config ?? []), ['protocol.file.allow', 'always']], secrets: auth?.secrets ?? [] } : auth;
     await gitWithAuth(envelope, ['submodule', 'add', '--quiet', ...(branch ? ['-b', branch] : []), '--', url, at], fileAllowed);
     if (branch) return branch;
-    const head = await git(join(envelope, ...at.split('/')), ['symbolic-ref', '--quiet', '--short', 'HEAD']).then((v) => v.trim() || null, () => null);
-    // The submodule's name is its path (git's default for `submodule add`).
-    if (head) await git(envelope, ['config', '-f', '.gitmodules', `submodule.${at}.branch`, head]);
+    // The submodule's name is its path (git's default for `submodule add`). A clone writes down the branch it checked out, so that is read from here.
+    const own = join((await gitRun(envelope, ['rev-parse', '--absolute-git-dir'])).trim(), 'modules', ...at.split('/'), 'config');
+    const head = await gitRun(envelope, ['config', '-f', own, '--get-regexp', '^branch[.].*[.]merge$']).then((v) => / refs[/]heads[/](.+)/.exec(v)?.[1]?.trim() ?? null, unlessSilent(null));
+    if (head) await gitRun(envelope, ['config', '-f', '.gitmodules', `submodule.${at}.branch`, head]);
     return head;
 }
 
@@ -214,7 +228,7 @@ export interface GitAuth { url?: string; config: ReadonlyArray<readonly [string,
  * pasted one can never be read as an option of git's. Rejects with git's own words.
  */
 export async function gitSetOrigin(path: string, url: string): Promise<void> {
-    await git(path, ['remote', 'add', '--', 'origin', url]);
+    await gitRun(path, ['remote', 'add', '--', 'origin', url]);
 }
 
 /**
@@ -224,7 +238,7 @@ export async function gitSetOrigin(path: string, url: string): Promise<void> {
  * credential helper or ssh agent answers. Rejects with git's words, every secret scrubbed.
  */
 export async function gitPushMain(path: string, auth?: GitAuth): Promise<void> {
-    await gitWithAuth(path, ['push', '--quiet', '-u', 'origin', 'main'], auth);
+    await gitWithAuth(path, ['push', '--quiet', '-u', 'origin', 'main'], auth).catch(async (error: Error) => { throw new Error(await folderSaid(path, error.message)); });
 }
 
 /**
@@ -241,7 +255,7 @@ export async function gitPushMain(path: string, auth?: GitAuth): Promise<void> {
  * `branch`: the one to check out (Tynn's `default_branch` for the envelope it names); none = the remote's HEAD.
  */
 export function gitClone(url: string, into: string, auth?: GitAuth, branch?: string | null): Promise<void> {
-    return gitWithAuth(undefined, ['clone', '--recurse-submodules', ...(branch ? ['--branch', branch] : []), '--', auth?.url ?? url, into], auth).then(() => {});
+    return gitWithAuth({ beside: into }, ['clone', '--recurse-submodules', ...(branch ? ['--branch', branch] : []), '--', auth?.url ?? url, into], auth).then(() => {});
 }
 
 /**
@@ -253,13 +267,13 @@ const UNATTENDED = { GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' };
 const unattended = (auth: GitAuth): GitAuth => ({ ...auth, config: [...auth.config, ['http.lowSpeedLimit', '1'], ['http.lowSpeedTime', '60']] });
 
 export async function gitCloneAlone(url: string, into: string, auth: GitAuth): Promise<void> {
-    await whileItArrives([into], (limit) => gitWithAuth(undefined, ['clone', '--quiet', '--', url, into], unattended(auth), UNATTENDED, limit));
+    await whileItArrives([into], (limit) => gitWithAuth({ beside: into }, ['clone', '--quiet', '--', url, into], unattended(auth), UNATTENDED, limit));
 }
 
 /** The repositories directly in this one, and not the ones in them (assigned-workspaces.ts goes on level by level). */
 export async function gitCheckoutSubmodules(path: string, auth: GitAuth): Promise<void> {
     // What arrives goes to where git keeps THIS repository: for one that is in another itself, in the outermost one's `.git`.
-    const kept = await git(path, ['rev-parse', '--absolute-git-dir']).then((dir) => dir.trim());
+    const kept = await gitRun(path, ['rev-parse', '--absolute-git-dir']).then((dir) => dir.trim());
     await whileItArrives([path, kept], (limit) => gitWithAuth(path, ['submodule', '--quiet', 'update', '--init'], unattended(auth), UNATTENDED, limit));
 }
 
@@ -268,10 +282,10 @@ export async function gitCheckoutSubmodules(path: string, auth: GitAuth): Promis
  * at, so a line of that file alone leads nowhere.
  */
 export async function gitSubmodulesIn(path: string): Promise<Array<{ path: string; url: string }>> {
-    const held = new Set((await git(path, ['ls-files', '--stage', '-z'])).split('\0').filter((line) => line.startsWith('160000 ')).map((line) => line.slice(line.indexOf('\t') + 1)));
+    const held = new Set((await gitRun(path, ['ls-files', '--stage', '-z'])).split('\0').filter((line) => line.startsWith('160000 ')).map((line) => line.slice(line.indexOf('\t') + 1)));
     if (held.size === 0) return [];
     const named = new Map<string, { path?: string; url?: string }>();
-    for (const entry of (await git(path, ['config', '-z', '-f', '.gitmodules', '--get-regexp', '^submodule[.].*[.](path|url)$']).catch(() => '')).split('\0')) {
+    for (const entry of (await gitRun(path, ['config', '-z', '-f', '.gitmodules', '--get-regexp', '^submodule[.].*[.](path|url)$']).catch(unlessSilent(''))).split('\0')) {
         const at = entry.indexOf('\n'), key = /^submodule[.]([^]*)[.](path|url)$/.exec(entry.slice(0, at));
         if (at > 0 && key) named.set(key[1]!, { ...named.get(key[1]!), [key[2] as 'path' | 'url']: entry.slice(at + 1) });
     }
@@ -301,8 +315,8 @@ export function gitShowHead(root: string, rel: string): Promise<string | null> {
     const parts = rel.split('/');
     const name = parts.pop() ?? rel;
     const cwd = join(root, ...parts);
-    return gitMayRun(cwd).then((may) => (!may ? null : withinGitLimit((limit) => new Promise<string | null>((resolve) => {
-        limit.git(['show', `HEAD:./${name}`], { cwd, maxBuffer: 32 * 1024 * 1024 }, (error, stdout) => resolve(error ? null : String(stdout)));
+    return gitArgs(cwd, ['show', `HEAD:./${name}`]).then((given) => (!given ? null : withinGitLimit((limit) => new Promise<string | null>((resolve) => {
+        limit.git(given[0], { cwd, maxBuffer: 32 * 1024 * 1024 }, (error, stdout) => resolve(error ? null : String(stdout)));
     }))));
 }
 
@@ -315,12 +329,12 @@ export function gitFileStatus(root: string, rel: string): Promise<GitFileState |
     const parts = rel.split('/');
     const name = parts.pop() ?? rel;
     const cwd = join(root, ...parts);
-    return gitMayRun(cwd).then((may) => (!may ? null : withinGitLimit((limit) => new Promise<GitFileState | null>((resolve) => {
-        limit.git(['status', '--porcelain=v1', '--', name], { cwd }, (error, stdout) => {
+    return gitArgs(cwd, ['status', '--porcelain=v1', '--', name], ['ls-files', '--error-unmatch', '--', name]).then((given) => (!given ? null : withinGitLimit((limit) => new Promise<GitFileState | null>((resolve) => {
+        limit.git(given[0], { cwd }, (error, stdout) => {
             if (error) { resolve(null); return; }
             const line = String(stdout).split('\n').find((l) => l.length > 0);
             if (line !== undefined) { resolve(line.startsWith('??') ? 'untracked' : 'modified'); return; }
-            limit.git(['ls-files', '--error-unmatch', '--', name], { cwd }, (e2) => resolve(e2 ? null : 'committed'));
+            limit.git(given[1], { cwd }, (e2) => resolve(e2 ? null : 'committed'));
         });
     }))));
 }
@@ -331,8 +345,8 @@ export function gitFileStatus(root: string, rel: string): Promise<GitFileState |
  * "nothing to show" is the honest answer there.
  */
 export function gitLogSince(path: string, sinceMs: number): Promise<GitCommit[]> {
-    return gitMayRun(path).then((may) => (!may ? [] : withinGitLimit((limit) => new Promise<GitCommit[]>((resolve) => {
-        limit.git(['log', `--since=${new Date(sinceMs).toISOString()}`, '--format=%h%x00%s%x00%an%x00%ct%x00'], { cwd: path }, (error, stdout) => {
+    return gitArgs(path, ['log', `--since=${new Date(sinceMs).toISOString()}`, '--format=%h%x00%s%x00%an%x00%ct%x00']).then((given) => (!given ? [] : withinGitLimit((limit) => new Promise<GitCommit[]>((resolve) => {
+        limit.git(given[0], { cwd: path }, (error, stdout) => {
             if (error) { resolve([]); return; }
             // NUL between fields: a commit's text cannot hold one, so a subject cannot shift the fields after it.
             const fields = String(stdout).split('\0');
@@ -352,11 +366,11 @@ export type GitTreeState = 'modified' | 'added' | 'deleted' | 'untracked';
  * workspace's prefix and anything outside it is dropped. Not a repository: an empty map, "nothing to show".
  */
 export function gitTreeStatus(root: string): Promise<Record<string, GitTreeState>> {
-    return gitMayRun(root).then((may) => (!may ? {} : withinGitLimit((limit) => new Promise((resolve) => {
-        limit.git(['rev-parse', '--show-prefix'], { cwd: root }, (error, prefixOut) => {
+    return gitArgs(root, ['rev-parse', '--show-prefix'], ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--', '.']).then((given) => (!given ? {} : withinGitLimit((limit) => new Promise((resolve) => {
+        limit.git(given[0], { cwd: root }, (error, prefixOut) => {
             if (error) { resolve({}); return; }
             const prefix = String(prefixOut).trim();
-            limit.git(['status', '--porcelain=v1', '-z', '--untracked-files=all', '--', '.'], { cwd: root, maxBuffer: 32 * 1024 * 1024 }, (e2, stdout) => {
+            limit.git(given[1], { cwd: root, maxBuffer: 32 * 1024 * 1024 }, (e2, stdout) => {
                 if (e2) { resolve({}); return; }
                 const out: Record<string, GitTreeState> = {};
                 const fields = String(stdout).split('\0');

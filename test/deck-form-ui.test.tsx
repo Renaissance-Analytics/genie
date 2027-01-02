@@ -79,7 +79,8 @@ describe('the form says what is left and only lets a ready answer through', () =
         // Inside each question's fieldset, after its options.
         expect(html).toMatch(/data-deck-question="0"(?:(?!<\/fieldset>)[^])*data-question-option=(?:(?!<\/fieldset>)[^])*data-question-note="0"/);
         expect(html).toMatch(/data-deck-question="1"(?:(?!<\/fieldset>)[^])*data-question-option=(?:(?!<\/fieldset>)[^])*data-question-note="1"/);
-        expect(html).toContain('placeholder="Add a note (optional if you picked an option or added an image)"');
+        // At most two lines in a window of 390 px: with a third the field has a scroll of its own inside the column's (Tynn #1744).
+        expect(html).toContain('placeholder="Add a note (optional with an option or an image)"');
     });
 
     it('nothing filled in: Answer is DISABLED and the line beside it counts both questions', () => {

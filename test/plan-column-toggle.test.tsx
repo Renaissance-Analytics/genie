@@ -1,10 +1,10 @@
+import { AgentTabsProvider } from '../src/renderer/agent-tabs-context.js';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { LiveSession } from '../src/core/roster.js';
 import { PLAN_COLLAPSED_KEY, readPlanOpen, writePlanOpen } from '../src/core/plan-column.js';
 import { addTab } from '../src/core/workspace-tabs.js';
 import { AgentView } from '../src/renderer/components/AgentView.js';
-import { WorkspaceTabs } from '../src/renderer/components/WorkspaceTabs.js';
 
 /**
  * THE ACTIVE PLAN COLUMN COLLAPSES (beta.33 item 11). The owner (FTQ q_99659edf note, 2026-10-20): "the plan column is
@@ -36,25 +36,26 @@ describe('the choice, remembered', () => {
     });
 });
 
-describe('the toggle in the workspace tab row', () => {
-    const agents = [{ id: 'a1', name: 'atlas', state: 'working' }];
-    const strip = (planToggle?: { open: boolean; onToggle: () => void }) => renderToStaticMarkup(
-        <WorkspaceTabs designed={addTab({ tabs: [] }, 'Ops').state} agents={agents} current={{ kind: 'agent', id: 'a1' }} canDesign hasSettings onView={() => {}} onAdd={() => {}} onOpenAgent={() => {}} {...(planToggle ? { planToggle } : {})} />,
+describe('the toggle in the row over the work', () => {
+    const agent = { id: 'a1', name: 'atlas', provider: 'claude', fidelity: 'declared' as const, cwd: '/w' };
+    const page = (planOpen: boolean, onPlanToggle?: () => void) => renderToStaticMarkup(
+        <AgentTabsProvider agents={[{ id: 'a1', name: 'atlas', state: 'working' }]}><AgentView agent={agent} session={null} rows={[]} tab="stream" lanes={null} at={null} selectedId={null} turns={0} cost={null} onNavigate={() => {}} onSelect={() => {}} now={() => 2_000} planOpen={planOpen}
+            strip={{ designed: addTab({ tabs: [] }, 'Ops').state, canDesign: true, hasSettings: true, onView: () => {}, onAdd: () => {}, onOpenAgent: () => {}, onPlanToggle }} /></AgentTabsProvider>,
     );
 
-    it('sits at the strip’s RIGHT END — after Settings — and says whether the plan is shown', () => {
-        const html = strip({ open: true, onToggle: () => {} });
+    it('sits at the row’s RIGHT END and says whether the plan is shown', () => {
+        const html = page(true, () => {}), row = html.slice(html.indexOf('data-agent-row'), html.indexOf('data-view-body'));
         expect((html.match(/data-action="toggle-plan-column"/g) ?? []).length).toBe(1);
-        expect(html.indexOf('data-action="toggle-plan-column"')).toBeGreaterThan(html.indexOf('data-workspace-tab="settings"'));
+        expect((row.match(/data-action="[^"]*"/g) ?? []).at(-1)).toBe('data-action="toggle-plan-column"');
         expect(html).toMatch(/data-action="toggle-plan-column"[^>]*aria-pressed="true"/);
         expect(html).toMatch(/data-action="toggle-plan-column"[^>]*aria-label="Hide the active plan"/);
-        const hidden = strip({ open: false, onToggle: () => {} });
+        const hidden = page(false, () => {});
         expect(hidden).toMatch(/data-action="toggle-plan-column"[^>]*aria-pressed="false"/);
         expect(hidden).toMatch(/data-action="toggle-plan-column"[^>]*aria-label="Show the active plan"/);
     });
 
-    it('CONTROL: not offered where there is no plan column (a workspace view, or an agent seen only through its terminal)', () => {
-        expect(strip()).not.toContain('toggle-plan-column');
+    it('CONTROL: not offered where there is no plan column (an agent seen only through its terminal)', () => {
+        expect(page(true)).not.toContain('toggle-plan-column');
     });
 });
 

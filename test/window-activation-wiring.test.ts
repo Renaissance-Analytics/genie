@@ -21,9 +21,11 @@ describe('no raw activation anywhere in src/main', () => {
         expect(found).toEqual([]);
     });
 
-    it('no window.show() — a Notification’s n.show() is a toast, and doctor mode’s window is the launch the person asked for', () => {
-        const found = sources.flatMap(({ file, text }) => (text.match(/\b[\w!.]+\.show\(\)/g) ?? []).filter((m) => m !== 'n.show()').map((m) => `${file}: ${m}`));
-        expect(found).toEqual(['doctor.ts: win.show()']);
+    it('no window.show(): only the two that put a notice on the desktop, each by its name, and doctor mode’s window, the launch the person asked for', () => {
+        const found = sources.flatMap(({ file, text }) => (text.match(/\b[\w!?.]+\.show\(\)/g) ?? []).map((m) => `${file}: ${m}`));
+        expect(found.toSorted()).toEqual(['desktop-notices.ts: notice.show()', 'desktop-notices.ts: notice?.show()', 'doctor.ts: win.show()', 'waits-notices.ts: n.show()']);
+        // And those two know no window that they could show.
+        for (const file of ['desktop-notices.ts', 'waits-notices.ts']) expect(code(`../src/main/${file}`)).not.toMatch(/BrowserWindow|from 'electron'/);
     });
 
     it('the question window still opens inactive, and is the only always-on-top window', () => {

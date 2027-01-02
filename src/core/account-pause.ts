@@ -1,3 +1,5 @@
+import { failureWords } from './provider-stops.js';
+
 /**
  * A PAUSED ACCOUNT (the owner, 2026-10-21: "you may have just experienced an account pause due to a payment failure on my
  * subscription. we need to be able to capture those and alert the user").
@@ -15,20 +17,14 @@ export interface AccountPause {
     readonly words: string;
 }
 
-const WORDS: Readonly<Record<string, string>> = {
-    billing_error: 'the provider reported a billing problem with this subscription',
-    account_on_hold: 'the account is on hold',
-    verification_required: 'the account needs to be verified',
-    oauth_org_not_allowed: 'subscription access is disabled for this account',
-};
+const PAUSES: ReadonlySet<string> = new Set(['billing_error', 'account_on_hold', 'verification_required', 'oauth_org_not_allowed']);
 
 /** The paused account a failed turn reports, or `null` when the failure is anything else. */
 export function accountPauseOf(failure: { readonly kind: string; readonly reason: string } | null | undefined): AccountPause | null {
     if (!failure) return null;
-    const words = WORDS[failure.reason];
-    if (words) return { reason: failure.reason, words };
-    // A billing failure prism-acp knows and this list does not: still a paused account, in the provider's own word.
-    if (failure.kind === 'billing') return { reason: failure.reason, words: `the provider refused this account (${failure.reason})` };
+    if (PAUSES.has(failure.reason)) return { reason: failure.reason, words: failureWords(failure.reason) };
+    // A billing failure prism-acp knows and this list does not: still a paused account.
+    if (failure.kind === 'billing') return { reason: failure.reason, words: 'the provider refused this account' };
     return null;
 }
 

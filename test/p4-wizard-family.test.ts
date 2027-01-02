@@ -39,6 +39,8 @@ function oldWizard(invoke: (channel: string, ...args: unknown[]) => Promise<unkn
 }
 type WizardKey = keyof ReturnType<typeof oldWizard>;
 type Row = { name: WizardKey; channel: string; args: unknown[]; result: unknown };
+/** The list is also told whether it is for somebody who may see only those on this computer (Tynn #1832): its own window sees all. */
+const byWhom = (name: WizardKey): unknown[] => (name === 'importedAgents' ? [false] : []);
 const plan = { name: 'Sample', parent: '/estate', source: '/source', staged: false, repos: [{ name: 'app', url: 'https://example.test/team/app.git', local: false }], knowledge: [], primary: null };
 const project = { id: 'project-1', name: 'Sample', slug: 'sample', vision: null, isWorkspace: true, repositories: [], envelope: null };
 const rows: Row[] = [
@@ -111,7 +113,7 @@ describe('all eighteen add-workspace wizard calls use the one protocol', () => {
         expect(await call(client.bridge.workspaces, row)).toEqual(await call(oldWizard(invoke), row));
         expect(invoke).toHaveBeenCalledExactlyOnceWith(row.channel, ...row.args);
         expect(source.invoke).toHaveBeenCalledExactlyOnceWith(`workspaces.${row.name}`, row.args, expect.anything());
-        expect(operation).toHaveBeenCalledExactlyOnceWith(...row.args);
+        expect(operation).toHaveBeenCalledExactlyOnceWith(...row.args, ...byWhom(row.name));
     });
     it.each(rows)('pageBridge routes $name through the real local client without calling the old preload', async (row) => {
         const deps = protocolContractDeps(dir), operation = vi.fn(async (..._args: unknown[]) => row.result);
@@ -125,7 +127,7 @@ describe('all eighteen add-workspace wizard calls use the one protocol', () => {
         expect(pageBridge(preload)).toBe(bridge);
         expect(await call(bridge.workspaces, row)).toEqual(row.result);
         expect(source.invoke).toHaveBeenCalledExactlyOnceWith(`workspaces.${row.name}`, row.args, expect.anything());
-        expect(operation).toHaveBeenCalledExactlyOnceWith(...row.args);
+        expect(operation).toHaveBeenCalledExactlyOnceWith(...row.args, ...byWhom(row.name));
         expect(oldInvoke).not.toHaveBeenCalled();
         expect(await bridge.popOutTerminals!('sample')).toEqual({ ok: false, reason: 'agent still working' });
         expect(hibernate).toHaveBeenCalledExactlyOnceWith('sample');

@@ -68,7 +68,7 @@ describe('crashReport.draft and crashReport.send are the host’s, for every cli
             const c = crashDeps();
             let drafted = 0;
             const inner = buildHostApi({ features: {}, workspaceOps: {}, agentOps: {}, updates: null, crashReports: { ...c.crashReports, draft: () => { drafted += 1; return c.crashReports.draft(); } } } as unknown as HostApiDeps);
-            const api: HostApi = { invoke: (m: RemoteMethod, a: unknown[], ctx?: CallContext) => inner.invoke(m, a, ctx), onEvent: () => () => {}, workspaceOfAgent: () => 'ws_a' } as unknown as HostApi;
+            const api: HostApi = { invoke: (m: RemoteMethod, a: unknown[], ctx?: CallContext) => inner.invoke(m, a, ctx!), onEvent: () => () => {}, workspaceOfAgent: () => 'ws_a' } as unknown as HostApi;
             let accept: (c: ReturnType<typeof inMemoryPair>['server']) => void = () => {};
             new RemoteHost({ api, hostName: 'alphar', baton: new Baton(), devices, pins: new PairingPins({ now: Date.now, random: () => 0.482913 }), confirm: allowEveryPairing,
                 transport: { onConnection: (l) => { accept = l; return () => {}; } } });

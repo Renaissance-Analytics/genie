@@ -94,7 +94,7 @@ describe('the end of a file: only an ACL line fails it, never a clock', () => {
 
 describe('wired', () => {
     it('every test file in the suite runs under the guard', () => {
-        expect(readFileSync('vite.config.ts', 'utf8')).toMatch(/setupFiles: \['test\/setup-acl-guard\.ts'\]/);
+        expect(readFileSync('vite.config.ts', 'utf8')).toMatch(/setupFiles: \['test\/setup-acl-guard\.ts', 'test\/setup-no-provider\.ts'\]/);
     });
 
     it('the name it watches for is the one the product prints', () => {

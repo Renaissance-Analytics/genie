@@ -3,7 +3,7 @@
  * issues or its Features page follows it live: the window asks to watch (`tynn.watch`, its kind and workspace), the
  * host's watch port opens one view for it, and the signals for that kind and workspace come back on the local event
  * `local-tynn` — to the connection that watches it and no other. `tynn.unwatch`, or the connection closing, releases it.
- * Local windows only: the live tab is this machine's window's.
+ * A window on another of the owner's computers follows it the same way, on the event `tynn` (Tynn #1832; who may: core/owners-tynn.ts).
  */
 export const TYNN_WATCH_METHODS = ['tynn.watch', 'tynn.unwatch'] as const;
 export type TynnWatchMethod = (typeof TYNN_WATCH_METHODS)[number];

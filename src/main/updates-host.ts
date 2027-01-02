@@ -3,7 +3,7 @@ import { dirname, join, relative, isAbsolute } from 'node:path';
 import { channelFrom, type UpdateChannel } from '../core/update-channel.js';
 import type { AgentId } from '../core/identity.js';
 import type { UpdateFailedRecord, UpdateFailedSource } from '../core/update-failed.js';
-import { recordThenStopAll } from './shutdown-record.js';
+import { recordThenStopAll, type UndoRecord } from './shutdown-record.js';
 import { AUTO_CHECK, UpdateHost, type DrainAgentsPort, type UpdateHostOptions, type UpdateState, type UpdaterPort } from './updater.js';
 import type { HostApiDeps } from './host-api.js';
 
@@ -244,6 +244,15 @@ export class UpdatesService {
                 setTimeout(() => { void this.#host.check(false).catch(() => undefined); }, 0);
             },
         };
+    }
+
+    /**
+     * RIGHT BEFORE THIS HOST ENDS FOR AN UPDATE (Tynn #1146), everything of it stopped and its record still there: the launcher
+     * that said yes is started again when it is gone, and finishes what it wrote down, so that one host runs after this one. Never throws.
+     */
+    async beforeExit(): Promise<void> {
+        const has = await this.#options.port?.beforeExit?.().catch(() => false);
+        if (has === false) this.#log('updater: no launcher is there as this host ends; Genie starts again, with what ran, when it is opened');
     }
 
     /** The launcher's Updates window, asked for by a window's "Updates (N)"; `false` with no launcher. */
@@ -534,6 +543,8 @@ export function hostDrainAgents(input: {
     probe: (id: AgentId) => { running: boolean; turnState: string; inTurn?: boolean | undefined } | null;
     /** Who comes back, on disk (shutdown-record.ts). */
     record: () => Promise<unknown>;
+    /** The same, before the launcher is asked, with its way back (Tynn #1146). */
+    recordFirst?: () => Promise<UndoRecord>;
     stopAll: (onLeft?: (left: number) => void) => Promise<void>;
     onRecordError?: (error: unknown) => void;
     waitForSafe?: DrainAgentsPort['waitForSafe'];
@@ -544,6 +555,7 @@ export function hostDrainAgents(input: {
         ...(input.waitForSafe ? { waitForSafe: input.waitForSafe } : {}),
         ...(input.force ? { force: input.force } : {}),
         ...(input.release ? { release: input.release } : {}),
+        ...(input.recordFirst ? { record: input.recordFirst } : {}),
         live: () => input.agents().filter((a) => input.probe(a.id as AgentId)?.running === true).map((a) => ({ id: a.id, name: a.name })),
         stopAll: recordThenStopAll({
             markRecorded: () => {},

@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { CLAUDE_SIGNS_IN_IN_THE_BROWSER } from '../core/claude-accounts.js';
 import type { AccountMethod, ProviderAccountHome } from '../core/accounts.js';
 import { providerLogin } from '../core/provider-login.js';
-import { commandWord, terminalProgram, type ProviderStartPorts } from '../core/provider-program.js';
+import { commandWord, terminalProgram, type NeedsTool, type ProviderStartPorts } from '../core/provider-program.js';
 import { removeScratch } from './scratch-area.js';
 import { realProgramPorts } from './session-host.js';
 import type { TerminalHost } from './terminal-host.js';
@@ -94,9 +94,9 @@ export interface StatusRun { readonly file: string; readonly args: readonly stri
 type Run = StatusRun & { readonly refused?: undefined };
 
 /** One of a provider's own commands (`rest`, the words after its name), started as `terminalProgram` decides; or why it is not. */
-function runOf(provider: string, binary: string | null, rest: readonly string[], ports: ProviderStartPorts): Run | { readonly refused: string } {
+function runOf(provider: string, binary: string | null, rest: readonly string[], ports: ProviderStartPorts): Run | { readonly refused: string; readonly needs?: NeedsTool } {
     const start = terminalProgram(provider, binary ?? undefined, ports);
-    if (start.refused !== undefined) return { refused: `${start.refused}.` };
+    if (start.refused !== undefined) return { refused: `${start.refused}.`, ...(start.needs ? { needs: start.needs } : {}) };
     if (start.itself !== null) return { file: start.itself[0]!, args: [...start.itself.slice(1), ...rest], shell: false };
     if (binary !== null && !quotable(binary, ports.platform)) return { refused: 'the path set for it has a character Genie will not put in a command.' };
     return { file: [binary === null ? provider : `"${binary}"`, ...rest].join(' '), args: [], shell: true };
@@ -128,7 +128,7 @@ export class LoginHost {
         });
     }
 
-    start(provider: string, accountId?: string): { ok: true; terminalId: string } | { ok: false; reason: string } {
+    start(provider: string, accountId?: string): { ok: true; terminalId: string } | { ok: false; reason: string; needs?: NeedsTool } {
         const known = providerLogin(provider);
         if (!PLAIN_NAME.test(provider)) return { ok: false, reason: 'That provider’s login could not start: its name is not one Genie can run.' };
         let resolvedId: string | undefined;
@@ -151,7 +151,7 @@ export class LoginHost {
         }
         // The provider's documented login, its program the resolved CLI; with none known, the CLI itself.
         const run = runOf(provider, this.#options.binaryFor?.(provider) ?? null, known?.login.split(' ').slice(1) ?? [], this.#lookup());
-        if (run.refused !== undefined) return { ok: false, reason: `The ${known?.name ?? provider} login could not start: ${run.refused}` };
+        if (run.refused !== undefined) return { ok: false, reason: `The ${known?.name ?? provider} login could not start: ${run.refused}`, ...(run.needs ? { needs: run.needs } : {}) };
         const command = run.shell ? run.file : [run.file, ...run.args].map((word) => commandWord(word) ?? word).join(' ');
         let scratch: string;
         try {

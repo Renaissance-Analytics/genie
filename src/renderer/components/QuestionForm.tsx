@@ -2,16 +2,19 @@ import { Button, ContentRenderer } from '@particle-academy/react-fancy';
 import { OptionVisual, QuestionGallery } from './QuestionVisuals.js';
 import { genieClipboardWriter } from '../clipboard.js';
 import { CONTAINED_PROSE } from '../prose-contain.js';
-import { useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type DragEvent, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type DragEvent, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
 import type { Question } from '../../core/attention.js';
 import type { DeckItem } from '../../core/deck.js';
 import { toggleChoice, unansweredCount } from '../../core/deck-resolve.js';
 import { carryDraft, draftMessage, draftWritten, questionChanged, questionRead, writeDraft, type QuestionDraft } from '../../core/question-drafts.js';
 import { isRemoteQuestionId } from '../../core/remote-question-id.js';
+import { ReadOn } from './CardFoot.js';
 import type { CopyState } from './ChatProse.js';
 import { copyText, copyWords } from './CopyText.js';
 import { pressOfFeature } from '../../core/feature-press.js';
 import { HostButton } from './HostButton.js';
+import { RestsContext } from '../approval-hold.js';
+import { useHeldWords } from '../card-read.js';
 import { imageTypeOf } from '../../core/prompt-content.js';
 import { QUESTION_IMAGE_COUNT_REFUSAL, QUESTION_IMAGE_LIMITS, questionImageRefusal, type QuestionImageDraft } from '../../core/question-images.js';
 
@@ -213,6 +216,7 @@ export function QuestionForm({ item, answering, onSubmit, onCancel, cancelLabel 
 
     const remaining = unansweredCount(count, selections, notes, images);
     const sending = answering === item.id;
+    const rests = useContext(RestsContext), held = useHeldWords();
     const who = item.agentName ?? 'The agent';
     // No longer asked, and not because this very form is sending its answer now.
     const leftOver = item.stale === 'no-longer-asked' && (!sending || telling);
@@ -238,7 +242,7 @@ export function QuestionForm({ item, answering, onSubmit, onCancel, cancelLabel 
     };
     const submit = (e: FormEvent<HTMLFormElement>) => {
         e.preventDefault();
-        if (remaining > 0 || sending || off || leftOver) return;
+        if (remaining > 0 || sending || off || rests || leftOver) return;
         const sent = images.map(({ question, name, bytes }) => ({ question, name, bytes }));
         // AN ANSWER TO AN OLDER VERSION IS SENT AS THAT (Tynn #1250), so its agent knows which wording was answered.
         if (changed) onSubmit(selections.map((s) => [...s]), [...notes], sent.length > 0 ? sent : undefined, read);
@@ -276,7 +280,7 @@ export function QuestionForm({ item, answering, onSubmit, onCancel, cancelLabel 
                         </legend>
                     ) : null}
                     {/* The question is Markdown (§6.3): agents write bold, lists and links into it. Prose: sans, 13px, 1.6. */}
-                    <div data-question-text={i} className="min-w-0 [overflow-wrap:anywhere]">
+                    <div data-question-text={i} {...(i === 0 ? { 'data-read-end': 'the first question' } : {})} className="min-w-0 [overflow-wrap:anywhere]">
                         <ContentRenderer clipboardWriter={genieClipboardWriter} value={q.question} format="markdown" lineSpacing={1.6} className={`font-sans text-[13px] text-[var(--fg-1)] ${CONTAINED_PROSE}`} />
                     </div>
                     {files?.(q)}
@@ -336,7 +340,7 @@ export function QuestionForm({ item, answering, onSubmit, onCancel, cancelLabel 
                             value={notes[i] ?? ''}
                             onChange={(e) => write(i, e.currentTarget.value)}
                             onPaste={(e) => onPaste(i, e)}
-                            placeholder="Add a note (optional if you picked an option or added an image)"
+                            placeholder="Add a note (optional with an option or an image)"
                             className="rounded-md border border-[var(--border-1)] bg-transparent px-2 py-1 font-sans text-[13px]"
                         />
                         {images.some((x) => x.question === i) ? (
@@ -354,8 +358,9 @@ export function QuestionForm({ item, answering, onSubmit, onCancel, cancelLabel 
                     </div>
                 </fieldset>
             ))}
-            {/* Out to the edges of the box it is in (DeckRow: px-4, pr-10), so nothing shows beside it. */}
-            <div data-question-foot="" className={pinned ? 'sticky bottom-0 z-[5] -ml-4 -mr-10 flex flex-col gap-2 border-t border-[var(--border-1)] bg-[var(--bg-1)] px-4 py-2' : 'contents'}>
+            {/* Out to the edges of the box it is in (DeckRow, `stacked`: px-3, pr-10), so nothing shows beside or under it. */}
+            <div data-question-foot="" className={pinned ? 'sticky bottom-0 z-[5] -ml-3 -mr-10 flex flex-col gap-2 rounded-b-lg border-t border-[var(--border-1)] bg-[var(--bg-1)] px-3 pb-3 pt-2 in-data-[foot-flows]:relative' : 'contents'}>
+            {pinned ? <ReadOn /> : null}
             {leftOver ? (
                 <div data-question-left-actions="" className="flex flex-wrap items-center gap-2">
                     {onTell && item.agentId !== null ? <HostButton {...pressOfFeature({ kind: 'inbox.send', to: item.agentId, text: '' })} size="xs" color="blue" type="button" icon="message-square" data-action="question-tell" disabled={sending || !draftWritten(draft)} run={() => { setTelling(true); return onTell(draftMessage(item, written.current)); }} title={`${who} gets what you wrote as a message${images.length > 0 ? '; the images stay here' : ''}`} className="rounded-lg px-3 py-1 text-[12px] font-medium disabled:opacity-60">{`Send to ${who}`}</HostButton> : null}
@@ -366,10 +371,10 @@ export function QuestionForm({ item, answering, onSubmit, onCancel, cancelLabel 
             {/* Beside the button that sends it: this answer does not start its agent (Tynn #1771). */}
             {item.stoppedByYou === true ? <p role="status" data-question-stopped="" className="m-0 text-[12px] text-[var(--warning)]">{`You stopped ${item.agentName ?? 'this agent'}. It reads your answer when you start it.`}</p> : null}
             <div className="flex flex-wrap items-center gap-2">
-                <Button size="xs" color="blue" type="submit" data-action="deck-submit" loading={sending} disabled={sending || off || remaining > 0} className="rounded-lg px-3 py-1 text-[12px] font-medium disabled:cursor-not-allowed disabled:opacity-60">{submitLabel}</Button>
+                <Button size="xs" color="blue" type="submit" data-action="deck-submit" loading={sending} disabled={sending || off || rests || remaining > 0} {...held} className="rounded-lg px-3 py-1 text-[12px] font-medium disabled:cursor-not-allowed disabled:opacity-60">{submitLabel}</Button>
                 {onCancel ? <Button size="xs" type="button" data-action="question-cancel" onClick={onCancel} {...(cancelKey ? { title: `${cancelLabel} (${cancelKey})`, 'aria-keyshortcuts': cancelKey === 'Esc' ? 'Escape' : cancelKey } : {})} className="rounded-lg border border-[var(--border-1)] px-3 py-1 text-[12px]">{cancelLabel}</Button> : null}
                 {onDismiss ? (
-                    <HostButton {...pressOfFeature({ kind: 'deck.dismiss', item })} size="xs" type="button" data-action="question-dismiss" data-deck-dismiss={item.id} disabled={sending} run={() => (changed ? onDismiss([...notes], read) : onDismiss([...notes]))} title="Put this question aside without an answer; the agent is told, with any note you wrote" className="rounded-lg border border-[var(--border-1)] px-3 py-1 text-[12px] text-[var(--fg-2)] hover:bg-[var(--bg-2)] disabled:opacity-60">Dismiss</HostButton>
+                    <HostButton {...pressOfFeature({ kind: 'deck.dismiss', item })} size="xs" type="button" data-action="question-dismiss" data-deck-dismiss={item.id} disabled={sending || rests} run={() => (changed ? onDismiss([...notes], read) : onDismiss([...notes]))} title="Put this question aside without an answer; the agent is told, with any note you wrote" {...held} className="rounded-lg border border-[var(--border-1)] px-3 py-1 text-[12px] text-[var(--fg-2)] hover:bg-[var(--bg-2)] disabled:opacity-60">Dismiss</HostButton>
                 ) : null}
                 {late && !sending ? <span data-question-late="" role="status" className="text-[11px] text-[var(--fg-3)]">No answer yet</span> : null}
                 {remaining > 0 ? (

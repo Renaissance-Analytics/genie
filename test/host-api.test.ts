@@ -1,9 +1,11 @@
+import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { terminalName } from '../src/core/terminal-names.js';
 import type { AgentRecord } from '../src/core/identity.js';
 import { buildHostApi, type HostApiDeps } from '../src/main/host-api.js';
-import { capabilityOf, type CallContext } from '../src/core/remote-protocol.js';
+import { capabilityOf, OWNERS_ACT, type CallContext } from '../src/core/remote-protocol.js';
 import type { GenieSnapshot, UpdateState } from '../src/renderer/bridge.js';
 import type { FeatureData } from '../src/renderer/features.js';
 
@@ -128,7 +130,7 @@ describe('invoke', () => {
         expect(await api.invoke('answerApproval', ['agent_a', 'deny', 'not that file'])).toEqual({ ok: true });
         // And the request it was shown for (Tynn #1332).
         expect(await api.invoke('answerApproval', ['agent_a', 'allow', '', 'req_1'])).toEqual({ ok: true });
-        expect(await api.invoke('addAgent', ['tynn', { name: 'scout', purpose: 'Triage', provider: 'codex' }])).toEqual({ ok: true, id: 'agent_new' });
+        expect(await api.invoke('addAgent', ['tynn', { name: 'scout', purpose: 'Triage', provider: 'codex' }], OWNERS_ACT)).toEqual({ ok: true, id: 'agent_new' });
         // Opening starts nothing any more (q_04ce323c): no `start:` before the stop.
         expect(f.calls).toEqual(['stop:agent_a', 'prompt:agent_a:hi', 'approve:agent_a:allow', 'approve:agent_a:deny:not that file', 'approve:agent_a:allow for req_1', 'register:tynn:scout:codex']);
         expect(api.workspaceOfAgent('agent_a')).toBe('tynn');
@@ -184,11 +186,54 @@ describe('invoke', () => {
         const f = fakes();
         const api = buildHostApi(f.deps);
         expect(await api.invoke('agents.restart', ['agent_a', 'fresh'])).toEqual({ ok: true, kind: 'fresh' });
-        expect(await api.invoke('agents.delete', ['agent_a', 'delete', ['tynn']])).toMatchObject({ ok: true, plan: { outcome: 'delete' } });
+        expect(await api.invoke('agents.delete', ['agent_a', 'delete', ['tynn']], OWNERS_ACT)).toMatchObject({ ok: true, plan: { outcome: 'delete' } });
         expect(await api.invoke('agents.switchDriver', ['agent_a', 'codex'])).toMatchObject({ ok: true, to: 'codex' });
         expect(await api.invoke('agents.setBudget', ['agent_a', null])).toMatchObject({ ok: true });
         expect(await api.invoke('agents.diagnose', ['agent_a'])).toMatchObject({ ok: true, diagnosis: { state: 'healthy' } });
         expect(f.calls).toEqual(['agent-restart:agent_a:fresh', 'agent-delete:agent_a:delete', 'agent-switch:agent_a:codex', 'agent-budget:agent_a:null']);
+    });
+
+    it('a delete by somebody who may not use the owner’s Tynn leaves the agent there; the question before it says the same (Tynn #1832)', async () => {
+        const f = fakes(), heard: unknown[] = [];
+        const plan = { outcome: 'delete' as const, removes: [], keeps: [], external: [] };
+        const api = buildHostApi({ ...f.deps, agentOps: {
+            ...f.deps.agentOps,
+            previewDelete: async (_id, _outcome, _also, leave) => { heard.push(['asks', leave]); return { ok: true, plan }; },
+            delete: async (_id, _outcome, _also, _handoff, leave) => { heard.push(['deletes', leave]); return { ok: true, plan }; },
+        } });
+        const as = (isOwner: boolean, workspaceId: string | null) => ({ connectionId: 'c', origin: 'relay', profile: 'desktop', isOwner, workspaceId, readonly: false, label: 'x' }) as const;
+        for (const [who, leave] of [[as(true, null), false], [as(false, null), true], [as(false, 'tynn'), true]] as const) {
+            heard.length = 0;
+            await api.invoke('agents.previewDelete', ['agent_a', 'delete', []], who);
+            await api.invoke('agents.delete', ['agent_a', 'delete', [], false], who);
+            expect(heard).toEqual([['asks', leave], ['deletes', leave]]);
+        }
+    });
+
+    it('the list for bringing in agents: who may not use the owner’s Tynn is not told of those elsewhere (Tynn #1832)', async () => {
+        const f = fakes(), heard: unknown[] = [];
+        const api = buildHostApi({ ...f.deps, workspaceOps: { ...f.deps.workspaceOps, importedAgents: async (...a: unknown[]) => { heard.push(a); return { ok: true, agents: [] }; } } });
+        const as = (isOwner: boolean, workspaceId: string | null) => ({ connectionId: 'c', origin: 'relay', profile: 'desktop', isOwner, workspaceId, readonly: false, label: 'x' }) as const;
+        for (const who of [as(true, null), as(false, null), as(false, 'tynn')]) await api.invoke('workspaces.importedAgents', ['tynn'], who);
+        expect(heard).toEqual([['tynn', false], ['tynn', true], ['tynn', true]]);
+        const wired = readFileSync(join(__dirname, '..', 'src', 'main', 'workspace-lifecycle-api.ts'), 'utf8');
+        expect(wired).toContain('readImportedAgents(adoptionPorts, id, { hereOnly })');
+        expect(wired).toContain('adoptAgent(adoptionPorts, id, name, accepted, archiveStays)');
+    });
+
+    it('an agent made or mounted by who may not use the owner’s Tynn leaves what its owner archives there (Tynn #1832)', async () => {
+        const f = fakes(), heard: unknown[] = [];
+        const hears = (what: string) => async (...a: unknown[]) => { heard.push([what, a.at(-1) === true]); return { ok: true as const, id: 'agent_new', name: 'scout' }; };
+        const api = buildHostApi({ ...f.deps, registerAgent: hears('made'), workspaceOps: { ...f.deps.workspaceOps, adoptAgent: hears('mounted') } });
+        const as = (isOwner: boolean, workspaceId: string | null) => ({ connectionId: 'c', origin: 'relay', profile: 'desktop', isOwner, workspaceId, readonly: false, label: 'x' }) as const;
+        for (const who of [as(true, null), as(false, null), as(false, 'tynn')]) {
+            await api.invoke('addAgent', ['tynn', { name: 'scout', purpose: 'Triage', provider: 'codex' }], who);
+            await api.invoke('workspaces.adoptAgent', ['tynn', 'scout'], who);
+            await api.invoke('workspaces.adoptAgent', ['tynn', 'scout', { autoApprove: true }], who);
+        }
+        expect(heard).toEqual([false, true, true].flatMap((stays) => [['made', stays], ['mounted', stays], ['mounted', stays]]));
+        const wired = readFileSync(join(__dirname, '..', 'src', 'main', 'host-alone-api.ts'), 'utf8');
+        expect(wired).toContain('createAgent(agentCreate, workspaceId, input, archiveStays)');
     });
 
     it('agents.settleTynnSync takes a known setting, whose value, and what was shown, and nothing else (Tynn #1005)', async () => {

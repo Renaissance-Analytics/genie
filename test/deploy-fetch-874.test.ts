@@ -83,7 +83,7 @@ describe('a call to a provider', () => {
 
 it('the host is handed its way out, and has none of its own', async () => {
     const home = mkdtempSync(join(tmpdir(), 'deploy-fetch-')), asked: string[] = [];
-    const host = deployHost({ home, adapters: [], fetch: async (url) => { asked.push(String(url)); return new Response('{}'); }, agentId: () => null, tell: async () => undefined, log: () => undefined, keychain: { get: async () => ({ kind: 'missing' }), set: async () => ({ ok: true }), delete: async () => ({ ok: true }) } });
+    const host = deployHost({ home, adapters: [], fetch: async (url) => { asked.push(String(url)); return new Response('{}'); }, repos: async () => ({ ok: true, repos: [] }), agentId: () => null, tell: async () => undefined, log: () => undefined, keychain: { get: async () => ({ kind: 'missing' }), set: async () => ({ ok: true }), delete: async () => ({ ok: true }) } });
     expect(host.accounts.list()).toEqual([]);
     expect(asked).toEqual([]);
     host.stop();

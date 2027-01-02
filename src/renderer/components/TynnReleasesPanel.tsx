@@ -3,9 +3,11 @@ import type { ReleaseKind } from '../../core/release-kind.js';
 import { sliceStateLabel } from '../../core/slice-state.js';
 import type { LiveState } from '../../core/tynn-board.js';
 import type { DecisionItem, PublishedEarlier, PublishedEarlierView, PublishedMarked, Release, ReleaseDecisionView, ReleasesView, TynnPageState, WaitingRelease } from '../../core/tynn-pages.js';
+import { inWords, stateInWords } from '../../core/tynn-slice.js';
 import { momentDay, plainDay } from '../day.js';
 import { ReleaseKindMark } from './ReleaseKindMark.js';
-import { LiveMark } from './TynnBoardPanel.js';
+import { LiveMark } from './TynnLiveMark.js';
+import { IssueLink, SliceLink } from './TynnOpen.js';
 
 /**
  * THE TYNN TAB'S RELEASES (genie#1295 row R1, workspace-ux 0.8.0 surface `releases`) — tynn.ai's Releases page
@@ -46,9 +48,8 @@ function KindFilter({ kind, onKind }: { kind: ReleaseKind | null; onKind: (kind:
 function ItemRow({ item, attr }: { item: DecisionItem; attr: 'data-decision-in' | 'data-decision-not-in' }) {
     return (
         <li {...{ [attr]: item.id }} className="flex items-center gap-2 text-[12px]">
-            <span className="font-mono text-[10px] text-[var(--fg-3)]">{item.number ?? ''}</span>
-            <span className="min-w-0 flex-1 text-[var(--fg-1)]">{item.title}</span>
-            {item.state ? <span className="rounded-full bg-[var(--bg-2)] px-1.5 py-0.5 text-[10px] text-[var(--fg-2)]">{item.state.replace(/_/g, ' ')}</span> : null}
+            <span className="min-w-0 flex-1">{item.kind === 'issue' ? <IssueLink id={item.id} number={item.number} title={item.title} /> : <SliceLink id={item.id} number={item.number} title={item.title} />}</span>
+            {item.state ? <span className="shrink-0 rounded-full bg-[var(--bg-2)] px-1.5 py-0.5 text-[10px] text-[var(--fg-2)]">{stateInWords(item.state)}</span> : null}
         </li>
     );
 }
@@ -73,8 +74,8 @@ function Decision({ d }: { d: ReleaseDecisionView }) {
                 <ul className="flex flex-col gap-1">
                     {d.evidence.map((e, i) => (
                         <li key={`${e.kind}:${i}`} data-decision-evidence={e.kind} className="flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--fg-2)]">
-                            <span className="font-medium text-[var(--fg-1)]">{e.kind.replace(/_/g, ' ')}</span>
-                            {e.outcome ? <Badge size="sm" color={e.outcome === 'pass' || e.outcome === 'approve' ? 'green' : 'amber'} variant="soft">{e.outcome}</Badge> : null}
+                            <span className="font-medium text-[var(--fg-1)]">{inWords(e.kind)}</span>
+                            {e.outcome ? <Badge size="sm" color={e.outcome === 'pass' || e.outcome === 'approve' ? 'green' : 'amber'} variant="soft">{inWords(e.outcome)}</Badge> : null}
                             {e.label ? <span>{e.label}</span> : null}
                             {e.commit ? <span className="font-mono text-[var(--fg-3)]">{e.commit.slice(0, 7)}</span> : null}
                             {e.url ? <Button variant="ghost" size="sm" href={e.url} target="_blank" rel="noreferrer" icon="external-link" className="text-[var(--fg-3)] hover:text-[var(--fg-1)]">Open</Button> : null}
@@ -86,7 +87,7 @@ function Decision({ d }: { d: ReleaseDecisionView }) {
                 do), else who signed it and when, else "Not signed yet". Signing is tynn.ai's: a direct link to the page. */}
             <div className="flex flex-wrap items-center gap-2">
                 <p data-decision-signer="" data-decision-status={d.problem ? 'problem' : d.signed ? 'signed' : 'unsigned'} className={`flex min-w-0 flex-1 items-center gap-1 text-[11px] ${d.problem ? 'text-[var(--warning)]' : 'text-[var(--fg-3)]'}`}>
-                    <Icon name={d.signed && !d.problem ? 'check-check' : 'pencil'} size="xs" />
+                    <Icon name={d.signed && !d.problem ? (d.signedByAgent ? 'bot' : 'check-check') : 'pencil'} size="xs" />
                     {d.problem
                         ?? (d.signed ? `Signed by ${d.signedBy ?? 'the release signer'}${d.signedAt ? ` · ${momentDay(d.signedAt, { year: true })}` : ''}` : 'Not signed yet.')}
                 </p>
@@ -131,8 +132,7 @@ function Card({ release: r }: { release: Release }) {
                     <div className="text-[10px] font-semibold tracking-wide text-[var(--fg-3)] uppercase">{`${r.sliceCount} ${r.sliceCount === 1 ? 'Slice' : 'Slices'} · ${r.slicesAccepted} accepted`}</div>
                     {r.top.map((s) => (
                         <div key={s.id} className="flex items-center gap-2 text-[12px]">
-                            <span className="font-mono text-[10px] text-[var(--fg-3)]">{s.number ?? ''}</span>
-                            <span className="min-w-0 flex-1 text-[var(--fg-1)]">{s.title}</span>
+                            <span className="min-w-0 flex-1"><SliceLink id={s.id} number={s.number} title={s.title} /></span>
                             {s.state ? <span data-slice-state={s.state} className="rounded-full bg-[var(--bg-2)] px-1.5 py-0.5 text-[10px] text-[var(--fg-2)]">{sliceStateLabel(s.state)}</span> : null}
                         </div>
                     ))}

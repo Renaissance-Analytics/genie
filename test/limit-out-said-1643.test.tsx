@@ -137,29 +137,28 @@ describe('the chat of an agent on it', () => {
         draw({ activeOut: { ...OUT, back: true } });
         expect([button().textContent, button().getAttribute('aria-label')]).toEqual(['Switch back', 'Switch back']);
     });
-    it('held for a limit it is one running text with the account after it, two lines at most, also with the day in it; the whole is in the tooltip', () => {
+    it('held for a limit it is one line, also until another day: the state in a few words and the account after it, which gives way; the whole is in the tooltips (Tynn #1664)', () => {
         const title = 'Resumes Wednesday, December 30, 2026 at 10:30 PM', text = 'Paused · rate limit · resumes Wed, Dec 30, 10:30 PM';
-        draw({ context: { text, tone: 'warn', title } } as Partial<ChatThread>);
-        const account = host.querySelector<HTMLElement>('[data-chat-account]')!, words = account.parentElement!;
-        expect([...words.classList]).toEqual(expect.arrayContaining(['line-clamp-2', 'min-w-0']));
-        expect(words.classList.contains('flex')).toBe(false);
-        expect(words.textContent).toBe(`${text} · on ${STORE}`);
-        expect([account.style.minWidth, account.className.includes('truncate'), account.title.includes(STORE)]).toEqual(['', false, true]);
-        expect(words.closest('[data-chat-context]')!.getAttribute('title')).toBe(title);
-        // CONTROL: what cannot be read whole on hover is never cut, and why it stays is said whole.
-        draw({ context: { text: 'Paused · rate limit · needs you: open your account page', tone: 'warn' } });
-        expect(host.querySelector('.line-clamp-2 > [data-chat-account]')).toBeNull();
-        draw({ context: { text, tone: 'warn', title }, account: { id: A, label: STORE, stays: 'its chat could not be looked for' } } as Partial<ChatThread>);
-        expect(host.querySelector('.line-clamp-2 > [data-chat-account]')).toBeNull();
+        draw({ context: { text, brief: 'Paused until Wed, Dec 30, 10:30 PM', tone: 'warn', title } } as Partial<ChatThread>);
+        const account = host.querySelector<HTMLElement>('[data-chat-account]')!, line = account.parentElement!, doing = host.querySelector<HTMLElement>('[data-chat-doing]')!;
+        expect([...line.classList]).toEqual(expect.arrayContaining(['whitespace-nowrap', 'min-w-0']));
+        expect(line.textContent).toBe(`Paused until Wed, Dec 30, 10:30 PM· on ${STORE}`);
+        expect([doing.className.includes('shrink-0'), account.className.includes('truncate'), account.title.includes(STORE)]).toEqual([true, true, true]);
+        expect(doing.title).toBe(`${text}. ${title}`);
+        // CONTROL: why it stays on its account is said, and whole in the tooltip.
+        draw({ context: { text, brief: 'Paused until Wed, Dec 30, 10:30 PM', tone: 'warn', title }, account: { id: A, label: STORE, stays: 'its chat could not be looked for' } } as Partial<ChatThread>);
+        expect(host.querySelector<HTMLElement>('[data-chat-account]')!.title).toBe(`It stays on ${STORE}: its chat could not be looked for`);
     });
     it('in the line over it the account’s name gives way, not what the agent does; the whole is in the tooltip', () => {
         draw();
         const account = host.querySelector<HTMLElement>('[data-chat-account]')!;
-        expect(account.className.split(' ')).toEqual(expect.arrayContaining(['truncate', 'shrink-[9999]']));
-        expect([account.className.includes('shrink-0'), account.style.minWidth, account.getAttribute('title')!.includes(STORE)]).toEqual([false, `min(${`On ${STORE}`.length + 2}ch, 6rem)`, true]);
+        // One line whatever the state (Tynn #1664): what does not fit is cut short, and the words keep a place of their own.
+        expect(account.className.split(' ')).toEqual(expect.arrayContaining(['truncate', 'min-w-0']));
+        expect([account.className.includes('shrink-0'), account.getAttribute('title')!.includes(STORE), host.querySelector('[data-chat-doing]')!.classList.contains('shrink-0')]).toEqual([false, true, true]);
     });
-    it('why it stays on an account is said whole', () => {
+    it('why it stays on an account is whole in the tooltip of its name', () => {
         draw({ account: { id: A, label: STORE, stays: 'its chat could not be looked for' } as ChatThread['account'] });
-        expect(host.querySelector('[data-chat-account]')!.className).not.toContain('truncate');
+        // One line in the header (Tynn #1664), and there the whole of why is its tooltip.
+        expect(host.querySelector('[data-chat-account]')!.getAttribute('title')).toContain('its chat could not be looked for');
     });
 });

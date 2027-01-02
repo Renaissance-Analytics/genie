@@ -18,6 +18,7 @@ import { resolveFileKind } from '@particle-academy/fancy-code';
 import { mediaOpen } from '../../core/files-media.js';
 import { goneFromDisk, openOrError, settle } from '../../core/files-reads.js';
 import { ancestorsOf, revealFor, treeFromLoaded } from '../../core/files-tree-lazy.js';
+import { gitProblemWords } from '../../core/withheld.js';
 import type { GenieBridge } from '../bridge.js';
 import { FileOpModal } from './FileOpModal.js';
 import { lineLost, whyNot } from './HostButton.js';
@@ -148,7 +149,7 @@ function PanelOfWorkspace({ machine, workspace, files, visible = true, pinned, o
     // Colours from the last good read stay; a read that failed says so, with a Retry, and never reads as "nothing changed".
     const readGit = useCallback(() => {
         if (single || !files.gitStatus) return undefined;
-        return files.gitStatus(workspace.id).then((next) => { setGit(next); setGitProblem(null); }, () => { setGitProblem('Git did not answer in time, so changes may not be marked.'); });
+        return files.gitStatus(workspace.id).then((next) => { setGit(next); setGitProblem(null); }, (error: unknown) => { setGitProblem(gitProblemWords(error, 'Git did not answer in time, so changes may not be marked.')); });
     }, [files, workspace.id, single]);
     // The editor follows GENIE's theme, not the OS's (Genie 1 useResolvedTheme): a light Genie on a dark OS is a light editor.
     const { resolved: theme } = useTheme();

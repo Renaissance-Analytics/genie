@@ -81,6 +81,8 @@ export const CAP_SEND_ID = 'send-id';
  * A host that does not say it is asked for none. Over the Tynn relay sites have a channel of their own and need no word.
  */
 export const CAP_DIRECT_SITES = 'direct-sites';
+/** Tynn #1832: the Tynn tab is followed live from another of the owner's computers (`tynn.watch`). A host that does not say it answers the tab's reads only. */
+export const CAP_TYNN_LIVE = 'tynn-live';
 /** The ADF catalog's envelope (`catalog.ts` `CATALOG_SCHEMA_VERSION`). */
 export const CAP_CATALOG = 'catalog';
 /** The host is a cloud workstation (Tynn #1567): its image is what is updated, and that is started on tynn.ai, never from a window. */
@@ -252,7 +254,7 @@ export interface HostUpdateAnswer {
 
 /** The capabilities this build speaks on the remote wire, whichever side it is. */
 export function remoteCapabilities(): string[] {
-    return [capability(CAP_UNSUPPORTED_RESULT, 1), catalogCapability(), capability(CAP_RELAY_E2E, 1), capability(CAP_AGENT_WINDOW, 1), capability(CAP_ANSWER_PARTS, 1), capability(CAP_MAIL_ONCE, 1), capability(CAP_SEND_ID, 1), capability(CAP_DIRECT_SITES, 1)];
+    return [capability(CAP_UNSUPPORTED_RESULT, 1), catalogCapability(), capability(CAP_RELAY_E2E, 1), capability(CAP_AGENT_WINDOW, 1), capability(CAP_ANSWER_PARTS, 1), capability(CAP_MAIL_ONCE, 1), capability(CAP_SEND_ID, 1), capability(CAP_DIRECT_SITES, 1), capability(CAP_TYNN_LIVE, 1)];
 }
 
 /** This build's offer on `track`: the wire's schema, the fixed window's floor, its capabilities and any a caller adds. */

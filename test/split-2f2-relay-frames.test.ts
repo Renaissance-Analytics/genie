@@ -356,7 +356,7 @@ describe('the question window and the tray read genie-host’s Deck (takeOvers g
         expect(main).toMatch(/ownProtocol\.watchDeck\(\(items\) => \{/);
         expect(main).toMatch(/items: \(\) => \[\.\.\.hostDeckNow, \.\.\.remoteQuestions\.items\(\)\]/);
         // The tray's count of it is genie-host's own since Tynn #1058 L5 (engine.activity needsYou, from its Deck).
-        expect(code(src('src/main/genie-host.ts'))).toMatch(/needsYou: needsYouCount\(featureDeckItems\(\)\),/);
+        expect(code(src('src/main/genie-host.ts'))).toMatch(/needsYou: needsYouCount\(featureDeckItems\(\), hostRegistry\.listAgents\(\)\.map\(\(a\) => \(\{ id: a\.id, afterStop: afterStopOf\(a, host\.probe\(a\.id as AgentId\), stoppedByPerson\.has\(a\.id\)\) \}\)\)\),/);
         // main's own composed Deck still feeds its own registry (2g, Tynn #913); the question window and the tray do not read it.
         expect(main).not.toMatch(/items: \(\) => \[\.\.\.composed\.deckItems\(\)|composed\.attention\.onChange\(\(\) => questionWindow/);
     });

@@ -1,4 +1,5 @@
 import type { ApprovalAnswered } from '../core/approval-answering.js';
+import type { Acted, DeployAnswer, DeployBridge, PageReply } from '../core/deploy-page.js';
 import type { AnswerReply, GuidesReply, RecordReply, ReportReply, ReviewsReply, RunReply, ScopeReply } from '../core/compliance-view.js';
 import type { AppMcpView } from '../core/app-mcp.js';
 import type { ActivityFeed } from '../core/activity-feed.js';
@@ -13,7 +14,7 @@ import type { RepoListing } from '../core/github.js';
 import type { TynnWatchEvent, TynnWatchKind } from '../core/local-tynn-watch.js';
 import { LOCAL_FRAME_LIMIT_BYTES } from '../core/local-frame.js';
 import type { AgentPushPayload } from '../core/agent-push-wire.js';
-import { ACCOUNTS_EVENT, ACTIVITY_LOG_EVENT, BATON_EVENT, COMPANION_EVENT, COMPLIANCE_EVENT, COUNCILS_EVENT, LOCAL_EVENTS, PINS_EVENT, TYPING_EVENT, parseMessage, type BatonEvent, type ResultCode, type CompanionEvent, type ComplianceEvent, type AuthRequest, type ClientTransport, type ControlMethod, type RemoteMethod, type WireMessage } from '../core/remote-protocol.js';
+import { ACCOUNTS_EVENT, ACTIVITY_LOG_EVENT, BATON_EVENT, COMPANION_EVENT, COMPLIANCE_EVENT, COUNCILS_EVENT, DEPLOY_EVENT, LOCAL_EVENTS, PINS_EVENT, TYNN_EVENT, TYPING_EVENT, parseMessage, type BatonEvent, type ResultCode, type CompanionEvent, type ComplianceEvent, type DeployEvent, type AuthRequest, type ClientTransport, type ControlMethod, type RemoteMethod, type WireMessage } from '../core/remote-protocol.js';
 import { NO_FILES, type AgentDetail, type CloneOffersReply, type GenieBridge, type GenieSnapshot, type SignInResult, type UpdateState } from './bridge.js';
 import { EMPTY_FEATURES, type FeatureAction, type FeatureData } from './features.js';
 import { FRAME_TOO_LARGE, isFeaturesRevision } from '../core/remote-frame.js';
@@ -23,7 +24,7 @@ import { mailOf, withMail } from '../core/mail-once.js';
 import { RemoteAgents, TOO_LARGE_FROM_THERE } from './remote-agents.js';
 import { deckActionForWire } from '../core/deck-answer-wire.js';
 import { bytesToBase64 } from '../core/mobile.js';
-import { BATON_REFUSAL } from '../core/remote.js';
+import { CONTROL_NEEDED, controlWords, nobodyDrives } from '../core/remote.js';
 import { refusalSkew, shownBuild, welcomeSkew, type HostSkew } from '../core/host-version.js';
 import { UPDATED_ON_TYNN, CAP_AGENT_WINDOW, CAP_ANSWER_PARTS, CAP_SEND_ID, capability, hostUpdate, negotiate, offerOf, remoteOffer, supports, type HostUpdateAnswer, type HostUpdateView, type Negotiated, type ProtocolOffer } from '../core/protocol-version.js';
 import { CAP_HOST_ERRORS } from '../core/host-errors.js';
@@ -363,7 +364,7 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
     transport.send(JSON.stringify({ kind: 'hello', auth, label, ...(options.profile ? { profile: options.profile } : {}), ...(options.companion ? { companion: options.companion } : {}), ...(offer.track ? { track: offer.track } : {}), ...(offer.build ? { build: offer.build } : {}), schema: offer.schema, minSchema: offer.minSchema, capabilities: offer.capabilities }));
 
     /** A refusal for the person to see; one for lack of the baton says Take control is what it needs. */
-    const refused = (reason: string): void => setState({ lastRefusal: reason, needsBaton: reason.endsWith(BATON_REFUSAL) });
+    const refused = (reason: string): void => setState({ lastRefusal: reason, needsBaton: reason.endsWith(CONTROL_NEEDED) });
     const callOnce = (method: RemoteMethod | ControlMethod, ...args: unknown[]): Promise<Result> =>
         new Promise<Result>((resolve) => {
             // A closed transport may silently drop writes. Never leave a new call waiting on it (#636).
@@ -393,12 +394,26 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
             }) };
         } catch (error) { return { ok: false, reason: error instanceof Error ? error.message : String(error) }; }
     };
-    const call = (method: RemoteMethod | ControlMethod, ...args: unknown[]): Promise<Result> =>
-        callOnce(method, ...args).then(whole).then((r) => {
-            // Every write refused for lack of the baton is kept, whatever path asked: no dead click (Tynn #529).
-            if (!r.ok && r.reason.endsWith(BATON_REFUSAL)) refused(r.reason);
-            return r;
-        });
+    /**
+     * NOBODY HAS CONTROL, AND THIS WINDOW MAY (Tynn #1728). One that came while another computer was driving was refused control then, and
+     * nothing gave it when that computer left: every message was refused. What the person does takes it, and is done. Not taken at the
+     * moment the other one leaves: that may be a link that is back in a second. The host did nothing of what it refused, so nothing is done twice.
+     */
+    const mayTake = (method: string): boolean => (options.drive === true || options.profile === 'mobile') && options.companion === undefined && auth.kind !== 'local'
+        && state.viewOnly !== true && state.readonly !== true && method !== 'terminals.resize'; // a layout's, not a person's
+    const call = async (method: RemoteMethod | ControlMethod, ...args: unknown[]): Promise<Result> => {
+        let r = await callOnce(method, ...args).then(whole);
+        if (!r.ok && nobodyDrives(r.reason) && mayTake(method)) {
+            const took = await callOnce('baton.take');
+            r = await callOnce(method, ...args).then(whole);
+            if (took.ok) { if (state.needsBaton) setState({ lastRefusal: null, needsBaton: false }); void refreshBaton(); }
+        }
+        if (r.ok || controlWords(r.reason) === r.reason) return r;
+        // Every write refused for lack of control is kept, whatever path asked: no dead click (Tynn #529).
+        const said = { ...r, reason: controlWords(r.reason) };
+        refused(said.reason);
+        return said;
+    };
 
     /** A read: the host's value, or a rejection with its reason. */
     const read = async <T>(method: RemoteMethod | ControlMethod, ...args: unknown[]): Promise<T> => {
@@ -741,6 +756,17 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
             stop: (id, run) => answer<RunReply>('compliance.stop', id, run),
             onRuns: (listener) => on(local ? LOCAL_EVENTS.compliance : COMPLIANCE_EVENT, (p) => { listener((p as ComplianceEvent).workspaceId); }),
         },
+        // Deployment (Tynn #883): the host's, for every client. A key goes there inside `act`, and nothing brings one back.
+        deploy: {
+            page: (id) => answer<PageReply>('deploy.page', id),
+            place: (id, place) => answer<Awaited<ReturnType<DeployBridge['place']>>>('deploy.place', id, place),
+            costs: (id, account) => answer<Awaited<ReturnType<DeployBridge['costs']>>>('deploy.costs', id, account),
+            logs: (id, place, deployId, after) => answer<Awaited<ReturnType<DeployBridge['logs']>>>('deploy.logs', id, place, deployId, after),
+            record: (id) => answer<Awaited<ReturnType<DeployBridge['record']>>>('deploy.record', id),
+            ask: (id, question) => answer<DeployAnswer>('deploy.ask', id, question),
+            act: (id, act) => answer<Acted>('deploy.act', id, act),
+            onChange: (listener) => on(local ? LOCAL_EVENTS.deploy : DEPLOY_EVENT, (p) => { listener((p as DeployEvent).workspaceId); }),
+        },
         ...(local ? {
             accountRetry: (agentId: string) => answer<{ ok: true } | { ok: false; reason: string }>('accountRetry', agentId),
             onHeadroom: (listener: (room: Readonly<Record<string, Headroom>>) => void) => {
@@ -1040,6 +1066,8 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
         await refreshBaton();
         // Driving now: the refusal that asked for the baton is answered.
         if (r.ok && method === 'baton.take' && state.needsBaton) setState({ lastRefusal: null, needsBaton: false });
+        // Pressed, and it cannot be taken: why, in place of the button that did nothing (Tynn #1728). One this window asked for by itself says nothing.
+        if (!r.ok && method === 'baton.take' && args.length > 0) refused(controlWords(r.reason));
         return r.ok ? { ok: true } : { ok: false, reason: r.reason };
     };
     // A Take Over window's ticket stopped letting it type: why, for the person to see (Tynn #529 part A).
@@ -1261,45 +1289,52 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
         Object.assign(bridge.files, files.files); bridge.repo = files.repo;
         filesWatches = localFilesWatchClient({ read: blobRead, decode: filesContentReader({ release: ref => blobRead('content.release', ref), blobs: blobs!, pages: pages! }), on: listener => on(LOCAL_EVENTS.files, listener), refusal: reason => setState({ lastRefusal: reason }), limit });
         Object.assign(bridge.files, filesWatches.files);
-        /*
-         * THE TYNN TAB (P4 family 12, Tynn #561): this machine's window only, as it had over IPC; a remote window's
-         * bridge is unchanged. Following a board, the issues or the Features page is BY SUBSCRIPTION: the watch is this
-         * connection's, its signals come on `local-tynn` for the kind and workspace it watches, and stopping releases it.
-         */
-        const tynnFollow = (kind: TynnWatchKind) => (workspaceId: string, listener: (signal: never) => void): (() => void) => {
-            let watchId: number | null = null;
-            let stopped = false;
-            const off = on(LOCAL_EVENTS.tynn, (payload) => {
-                const e = payload as TynnWatchEvent;
-                if (e.kind === kind && e.workspaceId === workspaceId) listener(e.signal as never);
-            });
-            void call('tynn.watch', kind, workspaceId).then((r) => {
-                const id = r.ok && typeof r.value === 'number' ? r.value : null;
-                if (id === null) return;
-                if (stopped) void call('tynn.unwatch', id);
-                else watchId = id;
-            });
-            return () => {
-                stopped = true;
-                off();
-                if (watchId !== null) void call('tynn.unwatch', watchId);
-                watchId = null;
-            };
-        };
-        Object.assign(bridge.workspaces, {
-            tynnBoard: (id: string, scope: unknown) => read('workspaces.tynnBoard', id, scope),
-            tynnBoardAction: (id: string, input: unknown) => read('workspaces.tynnBoardAction', id, input),
-            tynnPage: (id: string, page: unknown, query: unknown) => read('workspaces.tynnPage', id, page, query),
-            tynnPageAction: (id: string, input: unknown) => read('workspaces.tynnPageAction', id, input),
-            tynnBoardChanges: (id: string, scope: unknown, cursor: string, ids: readonly string[]) => read('workspaces.tynnBoardChanges', id, scope, cursor, Array.isArray(ids) ? [...ids] : ids),
-            tynnIssues: (id: string, filters: unknown) => read('workspaces.tynnIssues', id, filters),
-            tynnIssueAction: (id: string, input: unknown) => read('workspaces.tynnIssueAction', id, input),
-            tynnIssueChanges: (id: string, filters: unknown, cursor: string, ids: readonly string[]) => read('workspaces.tynnIssueChanges', id, filters, cursor, Array.isArray(ids) ? [...ids] : ids),
-            tynnBoardWatch: tynnFollow('board'),
-            tynnIssuesWatch: tynnFollow('issues'),
-            tynnFeaturesWatch: tynnFollow('features'),
-        });
     }
+    /*
+     * THE TYNN TAB (P4 family 12, Tynn #561), here and in a window on another of the owner's computers (Tynn #1832): the host
+     * says who may use it (core/owners-tynn.ts), and App draws it only for them (tynn-door.ts). Following a board, the
+     * issues or the Features page is BY SUBSCRIPTION: the watch is this connection's, its signals come on `local-tynn`
+     * (`tynn` from another computer) for the kind and workspace it watches, and stopping releases it.
+     */
+    const tynnFollow = (kind: TynnWatchKind) => (workspaceId: string, listener: (signal: never) => void): (() => void) => {
+        let watchId: number | null = null;
+        let stopped = false;
+        const off = on(local ? LOCAL_EVENTS.tynn : TYNN_EVENT, (payload) => {
+            const e = payload as TynnWatchEvent;
+            if (e.kind === kind && e.workspaceId === workspaceId) listener(e.signal as never);
+        });
+        void call('tynn.watch', kind, workspaceId).then((r) => {
+            const id = r.ok && typeof r.value === 'number' ? r.value : null;
+            if (id === null) return;
+            if (stopped) void call('tynn.unwatch', id);
+            else watchId = id;
+        });
+        return () => {
+            stopped = true;
+            off();
+            if (watchId !== null) void call('tynn.unwatch', watchId);
+            watchId = null;
+        };
+    };
+    // Another computer that refuses or is gone says so in the tab, in the shape of Tynn's own refusals. This machine's window hears of it as before.
+    const tynnAnswer = async (method: RemoteMethod, ...args: unknown[]): Promise<unknown> => {
+        if (local) return read(method, ...args);
+        const r = await call(method, ...args);
+        return r.ok ? r.value : { ok: false, state: 'error', reason: r.reason };
+    };
+    Object.assign(bridge.workspaces, {
+        tynnBoard: (id: string, scope: unknown) => tynnAnswer('workspaces.tynnBoard', id, scope),
+        tynnBoardAction: (id: string, input: unknown) => tynnAnswer('workspaces.tynnBoardAction', id, input),
+        tynnPage: (id: string, page: unknown, query: unknown) => tynnAnswer('workspaces.tynnPage', id, page, query),
+        tynnPageAction: (id: string, input: unknown) => tynnAnswer('workspaces.tynnPageAction', id, input),
+        tynnBoardChanges: (id: string, scope: unknown, cursor: string, ids: readonly string[]) => tynnAnswer('workspaces.tynnBoardChanges', id, scope, cursor, Array.isArray(ids) ? [...ids] : ids),
+        tynnIssues: (id: string, filters: unknown) => tynnAnswer('workspaces.tynnIssues', id, filters),
+        tynnIssueAction: (id: string, input: unknown) => tynnAnswer('workspaces.tynnIssueAction', id, input),
+        tynnIssueChanges: (id: string, filters: unknown, cursor: string, ids: readonly string[]) => tynnAnswer('workspaces.tynnIssueChanges', id, filters, cursor, Array.isArray(ids) ? [...ids] : ids),
+        tynnBoardWatch: tynnFollow('board'),
+        tynnIssuesWatch: tynnFollow('issues'),
+        tynnFeaturesWatch: tynnFollow('features'),
+    });
     // The host's password prompt for an elevated step this client clicked (Tynn #973). The event carries no secret; the
     // password goes back once, as the answer's argument, and nowhere else: never kept, logged or sent on any other channel.
     if (options.elevationPrompt) {

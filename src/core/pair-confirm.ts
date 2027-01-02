@@ -158,9 +158,11 @@ export function guestRefusal(answer: Exclude<PairAnswer, 'allow'>, host: string,
     return `${host} did not let you in.`;
 }
 
-/** The desktop notification for a guest asking to come in (Tynn #731): the window may be hidden, and the ask lapses. */
-export function guestAskNotice(request: PairRequest): { title: string; body: string } {
-    return { title: request.own ? `A device of yours wants to connect to ${request.host}` : `${request.label} wants to connect to ${request.host}`, body: `Allow or Deny in Genie within ${Math.round((request.expiresAt - request.raisedAt) / 60_000)} minutes.` };
+/** The desktop notification for a guest asking to come in (Tynn #731): the window may be hidden, and the ask lapses. It says the time that is left (Tynn #1817). */
+export function guestAskNotice(request: PairRequest, now: number): { title: string; body: string } {
+    // Said a moment after it was asked, a whole minute is still a minute.
+    const minutes = Math.floor((Math.min(request.expiresAt - now, request.expiresAt - request.raisedAt) + 5_000) / 60_000);
+    return { title: request.own ? `A device of yours wants to connect to ${request.host}` : `${request.label} wants to connect to ${request.host}`, body: minutes < 1 ? 'Allow or Deny in Genie. Less than a minute is left.' : `Allow or Deny in Genie within ${minutes} ${minutes === 1 ? 'minute' : 'minutes'}.` };
 }
 
 /** Somebody who came through Tynn and waits to be let in, not a device that is being paired. */

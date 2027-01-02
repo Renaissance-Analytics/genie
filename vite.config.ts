@@ -53,7 +53,8 @@ export default defineConfig({
         // Electron's binary is installed, completely, before any worker starts (genie#1260): see test/global-setup.ts.
         globalSetup: ['test/global-setup.ts'],
         // A failed ACL nobody provoked fails the run (test/acl-guard.test.ts).
-        setupFiles: ['test/setup-acl-guard.ts'],
+        // And no test reaches a real provider (test/no-provider-874.test.ts).
+        setupFiles: ['test/setup-acl-guard.ts', 'test/setup-no-provider.ts'],
         exclude: ['**/node_modules/**', '.patch/**'],
     },
 });

@@ -196,6 +196,8 @@ try {
     await open(atlas.id);
     for (let n = 1; n <= 4; n += 1) {
         await send(atlas.id, `Message ${n}. ${LONG}`);
+        // Genie was still looking at its account when the first one was sent: it says so and keeps the words, and the person sends them again.
+        if (n === 1 && await until(() => p.evaluate((sel) => (document.querySelector(sel)?.textContent ?? '').includes('Your message was not sent; send it now.'), CHAT(atlas.id)), 6_000)) { console.log('the first message was held while the agent started, and is sent again'); await press(`${BOX(atlas.id)} [data-react-fancy-prompt-input-send]`); }
         if (!(await until(() => has(CHAT(atlas.id), `got: Message ${n}.`), 60_000))) throw new Error(`message ${n} was not answered`);
     }
     await pictures('0-idle', [1440]);

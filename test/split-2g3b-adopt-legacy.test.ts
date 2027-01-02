@@ -78,7 +78,7 @@ describe('keychain.adoptLegacy and tynn.recheck: local-only methods genie-host a
     function api(ports: Pick<HostApiDeps, 'legacySecrets' | 'tynnRecheck'>) {
         const inner = buildHostApi({ features: {}, workspaceOps: {}, agentOps: {}, updates: null, ...ports } as unknown as HostApiDeps);
         // Only the two methods reach the host API; whatever else a connection asks answers nothing.
-        const invoke = vi.fn((m: RemoteMethod, a: unknown[], ctx?: Parameters<HostApi['invoke']>[2]) => (m === ADOPT || m === RECHECK ? inner.invoke(m, a, ctx) : Promise.resolve(null)));
+        const invoke = vi.fn((m: RemoteMethod, a: unknown[], ctx?: Parameters<HostApi['invoke']>[2]) => (m === ADOPT || m === RECHECK ? inner.invoke(m, a, ctx!) : Promise.resolve(null)));
         return { invoke, api: { invoke, onEvent: () => () => {}, workspaceOfAgent: () => null } as unknown as HostApi };
     }
 

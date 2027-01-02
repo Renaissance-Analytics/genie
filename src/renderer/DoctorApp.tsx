@@ -3,6 +3,7 @@ import { Button, Skeleton } from '@particle-academy/react-fancy';
 import { useState } from 'react';
 import { chatThreadFrom } from '../core/chat-view.js';
 import { composerMeter } from '../core/composer.js';
+import { failureWords } from '../core/provider-stops.js';
 import { parseRoute } from '../core/route.js';
 import type { Fidelity } from '../core/dashboard-view.js';
 import type { OsaFacts } from '../core/osa-home.js';
@@ -96,7 +97,7 @@ export function DoctorApp({ facts, connect, detail, onSend, onStart, onAnswerApp
                     <div className="flex min-w-0 flex-1 flex-col">
                         {running ? null : (
                             <div data-doctor-start="" className="flex shrink-0 items-center gap-3 border-b border-[var(--border-1)] bg-[var(--bg-1)] px-4 py-2 text-[13px]">
-                                <span>genie is not running{detail.session?.failure ? ` — ${detail.session.failure.reason}` : ''}.</span>
+                                <span>genie is not running{detail.session?.failure ? ` — ${failureWords(detail.session.failure.reason, detail.session.providerStop)}` : ''}.</span>
                                 <Button size="xs" type="button" onClick={onStart} className="rounded-lg border border-[var(--border-1)] px-2.5 py-1 text-[12px] hover:bg-[var(--bg-2)]">Start genie</Button>
                             </div>
                         )}

@@ -72,7 +72,7 @@ function computer(names: readonly string[] = ['atlas'], cap = 8) {
     });
     (host as { setWaitingStarts?(s: unknown): void }).setWaitingStarts?.(starts);
     const registry = { find, clearThread: async (id: string) => { const i = roster.findIndex((a) => a.id === id); roster[i] = { ...roster[i]!, threadId: null }; return roster[i]!; } };
-    const refusal = (record: AgentRecord) => startRefusal({ registry: { workspace: () => ({ id: 'ws', asleep: state.asleep }) } }, record, { running: placesTaken(roster, record, running, starts.starting), cap });
+    const refusal = (record: AgentRecord) => startRefusal({ registry: { workspace: () => ({ id: 'ws', asleep: state.asleep }), nameOf: () => 'ws' } }, record, { running: placesTaken(roster, record, running, starts.starting), cap });
     const sessions = { start: starts.start, stop: (id: AgentId) => host.stop(id), ended: (id: AgentId) => host.ended(id), probe: (id: AgentId) => host.probe(id), deliverOwed: (id: AgentId) => host.deliverOwed(id) };
     const c = {
         host, starts, roster, drivers, state, open,
@@ -314,8 +314,9 @@ describe('the Start button', () => {
     const phone = (now: boolean) => renderToStaticMarkup(<MobileAgent detail={detail} coming={row(now).coming} sending={false} onBack={() => {}} onSend={() => {}} onStart={() => {}} onResumeLimit={() => {}} needs={[]} answering={null} onAnswer={() => {}} />);
     it('is not there while the start is under way, and its place is kept; one that only waits its turn has it', () => {
         expect(page(false)).toContain('data-action="start"');
+        expect(page(false)).not.toContain('data-turn-place');
         expect(page(true)).not.toContain('data-action="start"');
-        expect(page(true)).toContain('data-start-slot');
+        expect(page(true)).toContain('data-turn-place');
         expect(phone(false)).toContain('data-action="start-agent"');
         expect(phone(true)).not.toContain('data-action="start-agent"');
     });

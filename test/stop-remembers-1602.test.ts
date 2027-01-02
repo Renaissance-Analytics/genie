@@ -145,7 +145,8 @@ describe("the host's own stop", () => {
         const at = stop.indexOf('await recordBeforeStop(recordAtStop,');
         expect(at).toBeGreaterThan(stop.indexOf('shuttingDown = true;'));
         for (const ends of ['mcpRecovery.dispose()', 'marketplaceHost.close()', 'host.stopAll()']) expect(stop.indexOf(ends)).toBeGreaterThan(at);
-        expect(host).toMatch(/const recordAtStop = \(givenUp\?: \(\) => boolean\) => registryStore\.atQuitStep\(\(lists\) => recordShutdown\(\{ agents: \(\) => hostRegistry\.listAgents\(\), probe: probeAtStop, \.\.\.lists, \.\.\.\(givenUp \? \{ givenUp \} : \{\}\) \}\)\);/);
+        expect(host).toMatch(/const shutdownRecord = \(givenUp\?: \(\) => boolean\) => \(lists: AtQuitLists\) => recordShutdown\(\{ agents: \(\) => hostRegistry\.listAgents\(\), probe: probeAtStop, \.\.\.lists, \.\.\.\(givenUp \? \{ givenUp \} : \{\}\) \}\);/);
+        expect(host).toContain('const recordAtStop = (givenUp?: () => boolean) => registryStore.atQuitStep(shutdownRecord(givenUp));');
         expect(host).toMatch(/hostDrainAgents\(\{\s*agents: \(\) => hostRegistry\.listAgents\(\),\s*probe: probeAtStop,/);
         expect(host).toMatch(/record: \(\) => recordAtStop\(\),/);
     });

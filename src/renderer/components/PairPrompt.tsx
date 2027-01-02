@@ -1,5 +1,5 @@
 import { Button } from '@particle-academy/react-fancy';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { timeLeftWords, type PairRequest } from '../../core/pair-confirm.js';
 import { pressOfFeature } from '../../core/feature-press.js';
 import { useNow } from '../use-now.js';
@@ -19,9 +19,11 @@ import { isNo } from './HostChoice.js';
  * - an answer that did not land says why and offers Retry; one that does not come in 30 s says so, and can be given again (Tynn #1285).
  */
 
-type Outcome = { kind: 'allowed' | 'denied' | 'expired' | 'gone'; label: string; host: string; guest: boolean; own: boolean };
+type Outcome = { id: string; kind: 'allowed' | 'denied' | 'expired' | 'gone'; label: string; host: string; guest: boolean; own: boolean };
 
 const OUTCOME_MS = 8000;
+/** A window that was built for the press has no list yet. */
+const LIST_MS = 30_000;
 // Above every modal (react-fancy's backdrop is `fixed inset-0 z-50`): an open dialog must never hide Allow and Deny behind
 // its backdrop for the two minutes the prompt lives (found live on omarchy-test, 2026-10-31, with What's new open).
 
@@ -66,12 +68,22 @@ export interface PairPromptProps {
     readonly onAnswer: (id: string, allow: boolean) => Promise<unknown>;
     /** This window shows another machine, a cloud workstation its owner answers for: the card names it. */
     readonly elsewhere?: boolean | undefined;
+    /** The one whose notice was pressed: it comes first, and how it ended is said before the next one is asked about (Tynn #1817). */
+    readonly first?: { readonly id: string } | null | undefined;
     /** The clock, for tests; absent = the real one, ticking while a request is up. */
     readonly now?: number | undefined;
 }
 
-export function PairPrompt({ requests, onAnswer, elsewhere = false, now: fixedNow }: PairPromptProps) {
-    const request = requests[0] ?? null;
+export function PairPrompt({ requests, onAnswer, elsewhere = false, first = null, now: fixedNow }: PairPromptProps) {
+    const [passed, setPassed] = useState<PairPromptProps['first']>(null);
+    const wanted = first === passed ? null : first;
+    const named = wanted ? requests.find((r) => r.id === wanted.id) ?? null : null;
+    // The pressed one is over while others wait: another name does not take its place at once.
+    const between = wanted !== null && named === null && requests.length > 0;
+    // Once it was there and is over, the press counts no longer than how it ended is said, whoever asks meanwhile.
+    const wasThere = useRef<PairPromptProps['first']>(null);
+    const holds = between || wasThere.current === wanted ? OUTCOME_MS : LIST_MS;
+    const request = between ? null : named ?? requests[0] ?? null;
     const now = useNow(request !== null, fixedNow);
     // One question, one answer, whichever of its buttons gives it and in whichever window.
     const asked = useHostWork('feature.act', pressOfFeature({ kind: 'remote.answerPair', id: request?.id ?? '', allow: true }).of);
@@ -88,10 +100,10 @@ export function PairPrompt({ requests, onAnswer, elsewhere = false, now: fixedNo
         // deadline, the request lapsed rather than its device leaving.
         const clock = fixedNow ?? Date.now();
         const kind: Outcome['kind'] = allow === true ? 'allowed' : allow === false ? 'denied' : clock >= r.expiresAt - 1500 ? 'expired' : 'gone';
-        setOutcome({ kind, label: r.label, host: r.host, guest: r.guest !== undefined, own: r.own === true });
+        setOutcome({ id: r.id, kind, label: r.label, host: r.host, guest: r.guest !== undefined, own: r.own === true });
     };
 
-    useEffect(() => {
+    useLayoutEffect(() => {
         const live = new Set(requests.map((r) => r.id));
         for (const r of requests) shown.current.set(r.id, r);
         for (const [id, r] of shown.current) {
@@ -103,6 +115,13 @@ export function PairPrompt({ requests, onAnswer, elsewhere = false, now: fixedNo
             setChosen((c) => (c?.id === id ? null : c));
         }
     }, [requests, fixedNow]);
+
+    useEffect(() => {
+        if (named !== null) wasThere.current = wanted;
+        if (wanted === null || named !== null) return;
+        const t = setTimeout(() => setPassed(wanted), holds);
+        return () => clearTimeout(t);
+    }, [holds, wanted, named === null]);
 
     useEffect(() => {
         if (!outcome || request) return;
@@ -134,12 +153,17 @@ export function PairPrompt({ requests, onAnswer, elsewhere = false, now: fixedNo
     const btn = 'rounded-lg px-3 py-1.5 text-[13px] font-medium disabled:opacity-60';
 
     if (!request) {
-        if (!outcome) return null;
+        const how = between && outcome?.id !== wanted?.id ? null : outcome;
+        // Nothing is said of the pressed one while the answer to it is on its way.
+        if (!how && (!between || sent.current.has(wanted!.id))) return null;
         return (
             <div className="pointer-events-none fixed bottom-4 right-4 z-[60]">
                 <div data-pair-result="" role="status" className={`${card} flex items-center gap-3 border-[var(--border-1)]`}>
-                    <span data-pair-outcome={outcome.kind} className="flex-1">{outcomeWords(outcome)}</span>
-                    <Button size="xs" type="button" data-action="dismiss-pair-outcome" onClick={() => setOutcome(null)} className={`${btn} border border-[var(--border-1)]`}>Dismiss</Button>
+                    <span data-pair-outcome={how?.kind ?? 'over'} className="flex-1">
+                        {how ? outcomeWords(how) : 'Whoever that was no longer waits.'}
+                        {between ? <span className="block text-xs text-[var(--fg-3)]">{`${requests.length} more waiting`}</span> : null}
+                    </span>
+                    <Button size="xs" type="button" data-action="dismiss-pair-outcome" onClick={() => { setOutcome(null); if (between) setPassed(wanted); }} className={`${btn} border border-[var(--border-1)]`}>{between ? 'Next' : 'Dismiss'}</Button>
                 </div>
             </div>
         );

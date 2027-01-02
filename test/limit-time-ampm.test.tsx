@@ -60,7 +60,7 @@ describe('every surface says it that way, with the hover', () => {
         const row = { id: 'a1', name: 'atlas', provider: 'claude', workspaceId: 'tynn', fidelity: 'declared', state: 'idle', limit: paused } as unknown as AgentRow;
         expect(statusOf(row)).toEqual({ word: 'Paused', detail: 'rate limit · resumes 2:31\u00a0PM', tone: 'warn', title: 'Resumes Sunday, October 25, 2026 at 2:31 PM' });
         const detail = { agent: { fidelity: 'declared', provider: 'claude' }, session: { running: true, turnState: 'idle', pendingApproval: null, failure: null, plan: null, limit: paused }, rows: [] } as never;
-        expect(chatContext(detail)).toEqual({ text: 'Paused · rate limit · resumes 2:31\u00a0PM', tone: 'warn', held: 'rate limit · resumes 2:31\u00a0PM', title: 'Resumes Sunday, October 25, 2026 at 2:31 PM' });
+        expect(chatContext(detail)).toEqual({ text: 'Paused · rate limit · resumes 2:31\u00a0PM', brief: 'Paused until 2:31\u00a0PM', tone: 'warn', held: 'rate limit · resumes 2:31\u00a0PM', title: 'Resumes Sunday, October 25, 2026 at 2:31 PM' });
     });
 
     it('the chat line shows it on hover (title attribute), and only when there is one', () => {

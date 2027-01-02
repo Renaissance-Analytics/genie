@@ -6,6 +6,7 @@ import { agentAddress, reachable, resolveAddress } from '../core/inbox.js';
 import { CREATE_AGENT_ACTION, type AgentToolsDeps } from './mcp-tools-agents.js';
 import { AGENT_MCP_ACTION, type AgentMcpToolDeps } from './mcp-tools-agent-mcp.js';
 import { WORKSPACE_TABS_ACTION } from './mcp-tools-workspace-tabs.js';
+import { permissionDecisionFor } from '../core/agent-ops.js';
 import type { AgentRecord, PlanStepRecord } from '../core/identity.js';
 import type { AttentionStore } from './attention-store.js';
 import type { HostingServices, OpenInBrowser } from './hosting-actions.js';
@@ -57,6 +58,8 @@ export interface GenieToolParts {
     readonly securityNotices?: GenieToolsDeps['securityNotices'];
     /** A workspace's folder (the registry's): where a decided question writes on the ArtBoard (Tynn #835). Absent = where its agent was seen. */
     readonly workspacePath?: (workspaceId: string) => string | null;
+    /** The folders of every account of this Genie, for where an attachment is saved (Tynn #1835). Absent = the main accounts'. */
+    readonly agentHomes?: GenieToolsDeps['agentHomes'];
     /** openFileForUser (genie#922): the caller's workspace and the path relative to it — main opens Genie's file panel there. */
     readonly openFile: (target: { workspaceId: string; path: string; absolutePath: string; line: number | null }) => Promise<{ ok: true } | { ok: false; reason: string }>;
     /** The `plan` tool: the caller's plan into its own session (`SessionHost.reportPlan`); `false` = no running session. */
@@ -66,8 +69,8 @@ export interface GenieToolParts {
     readonly terminals: TerminalsPort;
     /** The env a terminal in a workspace gets — the Terminals tab's own (genie-host.ts `shellEnv`). Absent = none. */
     readonly terminalEnv?: (workspaceId: string) => Readonly<Record<string, string>>;
-    /** Puts a terminal that needs the person in front of them (Tynn #722); answers whether a window got it. Absent = nothing can be shown. */
-    readonly surfaceTerminal?: (request: { workspaceId: string; terminalId: string; agentName: string; reason: string }) => boolean;
+    /** Keeps whether a terminal waits for the person (Tynn #1821); answers whether a window is open to show it. Absent = nothing keeps it. */
+    readonly terminalAsks?: import('./mcp-tools-more.js').MoreToolsDeps['asks'];
     /** The services and sites the agents' `services` / `sites` tools act on. Absent = this Genie has none (doctor mode), and the tools say so. */
     readonly hosting?: HostingServices;
     /** A workspace's trust verdict as last read (Tynn #753): the agents' `sites` / `services` act only in a trusted one. Absent = none is (fail closed). */
@@ -88,7 +91,7 @@ export interface GenieToolParts {
     /** `agentMcp` (Tynn #1033): the host's own sites and operations. Absent = no such tool (the window, doctor mode). */
     readonly agentMcp?: Pick<AgentMcpToolDeps, 'sites' | 'workspaceMcpOff' | 'look' | 'setAppMcp' | 'setMcpServer' | 'tell'>;
     /** A workspace's default agent and registering a new agent (`createAgent`, the default agent's only). Absent = no such tool (doctor mode). */
-    readonly agents?: { defaultAgentOf(workspaceId: string): string | null; create: AgentToolsDeps['create']; approvedInTynn?: AgentToolsDeps['approvedInTynn'] };
+    readonly agents?: { defaultAgentOf(workspaceId: string): string | null; create: AgentToolsDeps['create']; approvedInTynn?: AgentToolsDeps['approvedInTynn']; nameWaits?: AgentToolsDeps['nameWaits'] };
     /** `workspaceTabs` (beta.35 item 36): writing a workspace's tabs, and the sites a site panel may show. Absent = no such tool (doctor mode). */
     readonly workspaceTabs?: { write(workspaceId: string, raw: string): void; sites(workspaceId: string): readonly string[] };
     /** `pages` (browser rebuild step 7): every page Genie has open, drivable (page-navigation-electron.ts). Absent = no such tool (doctor mode). */
@@ -101,6 +104,8 @@ export interface GenieToolParts {
     readonly pins?: import('./mcp-tools-pin.js').PinsForAgents;
     /** `compliance` (Tynn #512): what an agent may ask and answer of its own workspace. Absent = no such tool (the window, doctor mode). */
     readonly compliance?: import('./mcp-tools-compliance.js').ComplianceForAgents;
+    /** `deploy` (Tynn #875): what an agent may ask of its workspace's deployments. Absent = no such tool (the window, doctor mode). */
+    readonly deploy?: import('./mcp-tools-deploy.js').DeployForAgents;
     /** `computerLoad` (Tynn #1439): what uses this computer. Absent = no such tool (the window, doctor mode). */
     readonly computerLoad?: import('./mcp-tools-computer-load.js').ComputerLoadPort;
     /** An agent opened that terminal (Tynn #1439). */
@@ -151,6 +156,12 @@ export function genieToolDeps(p: GenieToolParts): AllToolsDeps {
             ...(p.issueWatch ? { issueWatch: p.issueWatch } : {}),
             ...(p.securityNotices ? { securityNotices: p.securityNotices } : {}),
             ...(p.workspacePath ? { workspacePath: p.workspacePath } : {}),
+            // Its tool setting as it is now, as for the files it writes itself (tool-setting.ts).
+            writesUnasked: (id) => {
+                const r = p.roster().find((one) => one.id === id);
+                return r !== undefined && permissionDecisionFor(r.permissions, { untrusted: p.workspaceTrusted?.(r.workspaceId) !== true, autonomous: r.autoApprove === true }) === 'allow';
+            },
+            ...(p.agentHomes ? { agentHomes: p.agentHomes } : {}),
         },
         more: {
             knowledge: p.knowledge,
@@ -159,7 +170,7 @@ export function genieToolDeps(p: GenieToolParts): AllToolsDeps {
             approve: (caller, action, detail, call) => p.approve(caller, action, detail, call),
             resolveCaller: p.resolveCaller,
             ...(p.terminalEnv ? { envFor: p.terminalEnv } : {}),
-            ...(p.surfaceTerminal ? { surface: p.surfaceTerminal } : {}),
+            ...(p.terminalAsks ? { asks: p.terminalAsks } : {}),
             quiet: () => values().do_not_disturb === true,
         },
         hosting: {
@@ -190,6 +201,7 @@ export function genieToolDeps(p: GenieToolParts): AllToolsDeps {
                 roster: p.roster,
                 approve: (caller: Caller, action: typeof CREATE_AGENT_ACTION, detail: string, call: McpCall | undefined) => p.approve(caller, action, detail, call),
                 create: p.agents.create,
+                ...(p.agents.nameWaits ? { nameWaits: p.agents.nameWaits } : {}),
                 ...(p.agents.approvedInTynn ? { approvedInTynn: p.agents.approvedInTynn } : {}),
                 addressOf: (record: AgentRecord) => agentAddress(record, p.workspaceSlugs?.() ?? new Map()),
             },
@@ -229,6 +241,7 @@ export function genieToolDeps(p: GenieToolParts): AllToolsDeps {
         ...(p.pins ? { pin: { resolveCaller: p.resolveCaller, pins: p.pins } } : {}),
         ...(p.councils ? { council: { resolveCaller: p.resolveCaller, councils: p.councils, ...(p.log ? { log: p.log } : {}) } } : {}),
         ...(p.computerLoad ? { computerLoad: { resolveCaller: p.resolveCaller, load: p.computerLoad } } : {}),
+        ...(p.deploy ? { deploy: { resolveCaller: p.resolveCaller, deploy: p.deploy, ...(p.log ? { log: p.log } : {}) } } : {}),
         ...(p.compliance ? { compliance: { resolveCaller: p.resolveCaller, compliance: p.compliance, ...(p.log ? { log: p.log } : {}) } } : {}),
         ...(p.playwright ? {
             playwright: {

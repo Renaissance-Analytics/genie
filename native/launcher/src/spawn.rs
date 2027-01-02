@@ -194,6 +194,34 @@ pub fn pid_alive(pid: u32) -> bool {
     }
 }
 
+/// WHICH PROCESS `pid` IS, for a note that outlives this one (Tynn #1146): a number is given again, most of all after the computer
+/// was started anew, so a pid read from a file may be somebody else's by then. `None`: it is gone, or this system does not say.
+#[cfg(unix)]
+pub fn identity(pid: u32) -> Option<String> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let boot = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").ok()?;
+    // Field 22, its start in ticks since the boot; the first after the parenthesised name is field 3.
+    let ticks = stat[stat.rfind(')')? + 1..].split_whitespace().nth(19)?.to_string();
+    Some(format!("{}/{ticks}", boot.trim()))
+}
+
+#[cfg(windows)]
+pub fn identity(pid: u32) -> Option<String> {
+    use windows_sys::Win32::Foundation::{CloseHandle, FILETIME};
+    use windows_sys::Win32::System::Threading::{GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if h.is_null() {
+            return None;
+        }
+        let none = FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
+        let (mut created, mut ended, mut kernel, mut user) = (none, none, none, none);
+        let ok = GetProcessTimes(h, &mut created, &mut ended, &mut kernel, &mut user);
+        CloseHandle(h);
+        (ok != 0).then(|| format!("{}", (u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime)))
+    }
+}
+
 /// True once `pid` has gone, false when it is still there after `timeout`.
 pub fn wait_gone(pid: u32, timeout: Duration) -> bool {
     let t = Instant::now();

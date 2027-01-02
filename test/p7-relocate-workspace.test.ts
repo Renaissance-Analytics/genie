@@ -345,10 +345,10 @@ describe('the protocol: `workspaces.relocate` beside `workspaces.locateRepo`', (
     it('the host API dispatches it with the workspace and the path; a host without it says so', async () => {
         const seen: unknown[][] = [];
         const api = buildHostApi({ workspaceOps: { relocate: async (ws: string, path: string) => { seen.push([ws, path]); return { ok: true, path }; } } } as never);
-        expect(await api.invoke('workspaces.relocate' as RemoteMethod, ['moic', '/w/moic-2'])).toEqual({ ok: true, path: '/w/moic-2' });
+        expect(await api.invoke('workspaces.relocate', ['moic', '/w/moic-2'])).toEqual({ ok: true, path: '/w/moic-2' });
         expect(seen).toEqual([['moic', '/w/moic-2']]);
         const without = buildHostApi({ workspaceOps: {} } as never);
-        await expect(without.invoke('workspaces.relocate' as RemoteMethod, ['moic', '/w/moic-2'])).rejects.toThrow(/cannot locate a workspace/);
+        await expect(without.invoke('workspaces.relocate', ['moic', '/w/moic-2'])).rejects.toThrow(/cannot locate a workspace/);
     });
 
     it('the window\'s bridges send it: over the wire, and over this machine\'s own link', () => {

@@ -11,7 +11,7 @@ import { ComplianceHeld, type HeldWrite, type Hold, type Said } from './complian
 import { HeldMail } from './compliance-mail.js';
 import { gitIgnoredOver, type GitIgnoreAnswer } from './dotenv-sync.js';
 import { addIgnoreLines } from './gitignore-file.js';
-import { fileIsTracked, GIT_NEEDS_TRUST, gitMayRun } from './git-read-policy.js';
+import { fileIsTracked, GIT_NEEDS_TRUST, gitArgs } from './git-read-policy.js';
 import { gitRemotes, repoVisibility } from './repo-visibility.js';
 import { LeftAlone } from './persons-file.js';
 import { writeJsonAtomic } from './store.js';
@@ -114,9 +114,10 @@ const realPorts = (isPrivate: IsPrivate): Omit<ComplianceFilePorts, 'held' | 'ma
  * staged is in neither the file nor the last commit, so nothing is lost that exists only there.
  */
 async function untrackFolder(root: string, path: string): Promise<string | null> {
-    if (!(await gitMayRun(root))) return GIT_NEEDS_TRUST;
     try {
-        const r = await execFileRunner(resolveProgram('git'), ['--literal-pathspecs', 'rm', '-r', '--cached', '--quiet', '--', path], { cwd: root, timeoutMs: 10_000 });
+        const given = await gitArgs(root, ['--literal-pathspecs', 'rm', '-r', '--cached', '--quiet', '--', path]);
+        if (!given) return GIT_NEEDS_TRUST;
+        const r = await execFileRunner(resolveProgram('git'), given[0], { cwd: root, timeoutMs: 10_000 });
         return r.exitCode === 0 ? null : r.streams.stderr.trim().split(/\r?\n/)[0]!.slice(0, 300) || `git answered ${r.exitCode}`;
     } catch (error) {
         return error instanceof Error ? error.message : 'git did not answer';

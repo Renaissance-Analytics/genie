@@ -76,8 +76,14 @@ describe('Genie’s own sentence', () => {
         for (const text of [stop.words, note]) expect(text).not.toMatch(/change approach|do not repeat/i);
     });
 
-    it('CONTROL: the agent is still told to change approach after a stop Genie knows, and where no reason came', () => {
-        for (const stop of [said(WHY, 'cyberPolicy'), explainProviderStop('other'), explainProviderStop('aCodeNobodyKnows')]) expect(providerStopNote(stop, 1)).toContain('Change approach; do not repeat what triggered it.');
+    it('CONTROL: the agent is still told to leave the step out after a stop Genie knows', () => {
+        expect(providerStopNote(said(WHY, 'cyberPolicy'), 1)).toContain('Do not repeat or reword what triggered it: leave that step out, say so to whoever asked for it, and go on with the rest.');
+    });
+    // Its mail is given to it again whole (Tynn #1804), so it is not told to leave out what it then gets.
+    it.each(['other', 'aCodeNobodyKnows'])('%s without a reason: the agent hears only that the turn did not finish', (code) => {
+        const note = providerStopNote(explainProviderStop(code), 1);
+        expect(note.endsWith(' That turn did not finish.')).toBe(true);
+        expect(note).not.toMatch(/repeat or reword|leave that step out|change approach/i);
     });
 
     // This row has no room for the quote, so it must not point at one. Only these three stops reach it, and each has its own words.
@@ -94,7 +100,7 @@ describe('Genie’s own sentence', () => {
             events.onTurnEnd?.({ stopReason, isError: false, raw: stopReason, failure: { kind: 'other', reason: 'other', providerMessage: WHY } });
             await session.settled();
             const rows = JSON.stringify((await openAgentThread(store, id).messages()).map((r) => r.message));
-            expect(rows).toContain(`Stopped by the provider (${stopReason})`);
+            expect(rows).toContain('Stopped by the provider: ');
             expect(rows).not.toMatch(/its own words|Read the reason/);
         } finally { rmSync(dir, { recursive: true, force: true }); }
     });

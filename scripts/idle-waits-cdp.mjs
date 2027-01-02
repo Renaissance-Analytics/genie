@@ -7,10 +7,10 @@
  *
  * Seeded: two Claude accounts, Main (the default home) and Aux (a folder of its own, active), and four agents, each with a conversation of
  * its own. All four are spoken to on Aux; then atlas is given a long piece of work and the others do nothing. Then:
- *   I1 Switch to Main: the panel counts the one that is switching and the three that switch with their next work apart (shot 01)
+ *   I1 Switch to Main: the panel names the one that is switching, and not the three that switch with their next work (shot 01, Tynn #1749)
  *   I2 vega's header and chat say so (shot 02)
  *   I3 Sign out and remove on Aux while atlas works there: refused, with why; nobody was moved for it (shot 03)
- *   I4 atlas moves; the other three have no new process and were sent nothing; the panel has only them, as a note (shot 04)
+ *   I4 atlas moves; the other three have no new process and were sent nothing; the panel has no notice (shot 04)
  *   I5 a message to vega is answered on Main, in its own conversation, once (shot 05)
  *   I6 Sign out and remove while Claude Code does not start on Main: Aux stays, and it names who could not leave and why (shot 06)
  *   I7 Retry once it does: the row shows that it works (shot 07); then the two are on Main, were sent nothing, and Aux is gone (shot 08)
@@ -158,10 +158,10 @@ try {
     // I1: the switch.
     await openPopover();
     check('I1a', Boolean(await maybe('Switch on Main', () => press(`${POP} [data-account="${MAIN}"] [data-action="account-switch"]`), 30_000)), 'Switch on Main takes a click');
-    const at = Date.now(), WAITING = '3 agents switch to Main with their next work';
-    const both = await maybe('both lines', async () => { const l = await stillLines(); return l.length === 2 ? l : null; }, 15_000);
-    check('I1b', JSON.stringify(both) === JSON.stringify(['1 agent switching to Main', WAITING]), 'the panel counts the one that works and the three that do nothing apart', both ?? await stillLines());
-    await shot('01-counted-apart');
+    const at = Date.now();
+    const both = await maybe('its line', async () => { const l = await stillLines(); return l.length > 0 ? l : null; }, 15_000);
+    check('I1b', JSON.stringify(both) === JSON.stringify(['1 agent switching to Main']), 'the panel names the one that works, and not the three that do nothing', both ?? await stillLines());
+    await shot('01-the-one-that-moves');
     await closePopover();
 
     // I2: one that does nothing says so itself.
@@ -192,9 +192,9 @@ try {
     check('I4c', [vega, lyra, rigel].every((a) => runsOf(a).length === 1 && saidTo(a).length === sent[a.name]), 'the other three: no new process, and nothing was sent to them', { runs: agents.map(runsOf), said: agents.map((a) => saidTo(a).length) });
     await open(vega);
     await openPopover();
-    const only = await maybe('only those', async () => { const l = await stillLines(); return l.length === 1 ? l : null; }, 15_000);
-    check('I4d', JSON.stringify(only) === JSON.stringify([WAITING]), 'the panel has only them', only ?? await stillLines());
-    await shot('04-only-those-that-wait');
+    const none = Boolean(await maybe('no notice', async () => !(await there(STILL)), 15_000));
+    check('I4d', none, 'the panel has no notice for them', await stillLines());
+    await shot('04-nothing-to-say');
     await closePopover();
 
     // I5: work moves one.

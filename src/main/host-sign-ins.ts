@@ -1,3 +1,4 @@
+import type { NeedsTool } from '../core/provider-program.js';
 import type { CallContext } from '../core/remote-protocol.js';
 import { loginRoute } from './login-host.js';
 
@@ -13,11 +14,11 @@ import { loginRoute } from './login-host.js';
  * (`openWindow`, the same `terminal.window` op as Take Over), and the login is cancelled when that window closes.
  * Another machine's window gets the route back and opens its own, with a companion ticket from RemoteHost.
  */
-export type SignInAnswer = { ok: true; terminalId: string; route: string } | { ok: true; browser: true } | { ok: false; reason: string };
+export type SignInAnswer = { ok: true; terminalId: string; route: string } | { ok: true; browser: true } | { ok: false; reason: string; needs?: NeedsTool };
 
 export interface SignInPorts {
     /** LoginHost.start: the provider's own login, its active account's (or the one named). */
-    readonly login: (provider: string, accountId?: string) => { ok: true; terminalId: string } | { ok: false; reason: string };
+    readonly login: (provider: string, accountId?: string) => { ok: true; terminalId: string } | { ok: false; reason: string; needs?: NeedsTool };
     /** The provider an agent runs on; null = no such agent. */
     readonly providerOf: (agentId: string) => string | null;
     /** LoginHost.cancel, by the login's terminal: the person left the step. */
@@ -48,8 +49,8 @@ function chooseOf(raw: unknown): string | undefined {
 }
 
 export function hostSignIns(ports: SignInPorts): HostSignIns {
-    const shown = (started: { ok: true; terminalId: string } | { ok: false; reason: string }, route: (terminalId: string) => string, context: CallContext | undefined): SignInAnswer => {
-        if (!started.ok) return { ok: false, reason: started.reason };
+    const shown = (started: { ok: true; terminalId: string } | { ok: false; reason: string; needs?: NeedsTool }, route: (terminalId: string) => string, context: CallContext | undefined): SignInAnswer => {
+        if (!started.ok) return started;
         const at = route(started.terminalId);
         ports.openWindow(context, at, () => ports.cancel(started.terminalId));
         return { ok: true, terminalId: started.terminalId, route: at };

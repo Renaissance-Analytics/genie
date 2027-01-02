@@ -46,11 +46,13 @@ export interface PendingNote {
     /** The repository the note is in, once found (always for `push`). */
     readonly path: string | null;
     readonly at: number;
+    /** It waits for the person's yes to the workspace: kept until then, however long. */
+    readonly waits?: true;
 }
 
 type Response = { ok: boolean; status: number; json(): Promise<unknown> };
-/** `refused`: git was not run there at all (Genie's git safety, Tynn #364); `error` says why. */
-type GitResult = { readonly ok: boolean; readonly stdout: string; readonly error?: string; readonly refused?: true };
+/** `refused`: git was not run there at all (Genie's git safety, Tynn #364); `error` says why. `waits`: until the person trusts the workspace. */
+type GitResult = { readonly ok: boolean; readonly stdout: string; readonly error?: string; readonly refused?: true; readonly waits?: true };
 
 export interface PodPorts {
     readonly keychain: {
@@ -113,6 +115,7 @@ export class ProofOfDone {
     readonly #sliceLines = new Map<string, Promise<string>>();
     readonly #sliceAnswers = new Map<string, 'allowed' | 'denied'>();
     #retrying = false;
+    #changing: Promise<void> = Promise.resolve();
 
     constructor(ports: PodPorts) {
         this.#ports = ports;
@@ -329,33 +332,42 @@ export class ProofOfDone {
         const text = `${token}\n${canonical}`;
         const at = (this.#ports.now ?? Date.now)();
         const owed = commitsOf(item.claim).map((sha): PendingNote => ({ stage: 'note', sha, text, path: null, at }));
-        await this.#write(owed);
+        if (owed.length === 0) return;
+        // Kept before git is asked: Genie may end meanwhile.
+        await this.#change((held) => [...held, ...owed]);
+        await this.#settle(owed, owed);
     }
 
-    /** Write each note where its commit is, push what was written, and keep what could not be done. */
-    async #write(notes: readonly PendingNote[]): Promise<void> {
+    /** Does what is owed, and only then takes it out of what is kept: what could not be done stays. */
+    async #settle(owed: readonly PendingNote[], live: readonly PendingNote[]): Promise<void> {
+        const kept = await this.#write(live), done = owed.map((n) => JSON.stringify(n));
+        await this.#change((held) => [...held.filter((n) => { const at = done.indexOf(JSON.stringify(n)); if (at >= 0) done.splice(at, 1); return at < 0; }), ...kept]);
+    }
+
+    /** Write each note where its commit is and push what was written. Answers what could not be done. */
+    async #write(notes: readonly PendingNote[]): Promise<PendingNote[]> {
         const kept: PendingNote[] = [];
-        const pushed = new Set<string>();
+        /** Where to push, and since when that is owed. */
+        const pushed = new Map<string, number>(), now = (this.#ports.now ?? Date.now)();
         for (const note of notes) {
             let path = note.path;
             if (note.stage === 'note') {
                 path = await this.#holder(note.sha);
                 if (path === null) { kept.push(note); continue; }
                 const added = await this.#ports.git(path, ['notes', '--ref=proof-of-done', 'add', '-f', '-m', note.text, note.sha]);
-                if (!added.ok) { this.#say(`note on ${note.sha.slice(0, 7)} not written: ${added.error ?? 'git failed'}`); kept.push(note); continue; }
+                if (!added.ok) { this.#say(`note on ${note.sha.slice(0, 7)} not written: ${added.error ?? 'git failed'}`, added.waits ? `waits:${note.sha}` : undefined); kept.push(added.waits ? { ...note, waits: true } : note); continue; }
             }
-            if (path !== null) pushed.add(path);
+            if (path !== null) pushed.set(path, note.stage === 'note' ? now : Math.max(note.at, pushed.get(path) ?? 0));
             else kept.push(note);
         }
-        for (const path of pushed) {
+        for (const [path, at] of pushed) {
             const result = await this.#ports.git(path, ['push', 'origin', `${POD_NOTES_REF}:${POD_NOTES_REF}`]);
             if (!result.ok) {
-                this.#say(`notes not pushed from ${path}: ${result.error ?? 'git failed'}`);
-                const at = (this.#ports.now ?? Date.now)();
-                kept.push({ stage: 'push', sha: '', text: '', path, at });
+                this.#say(`notes not pushed from ${path}: ${result.error ?? 'git failed'}`, result.waits ? `waits:${path}` : undefined);
+                kept.push({ stage: 'push', sha: '', text: '', path, at, ...(result.waits ? { waits: true as const } : {}) });
             }
         }
-        await this.#remember(kept);
+        return kept;
     }
 
     async #holder(sha: string): Promise<string | null> {
@@ -371,12 +383,11 @@ export class ProofOfDone {
         return null;
     }
 
-    async #remember(added: readonly PendingNote[]): Promise<void> {
-        if (added.length === 0) return;
-        try {
-            const held = await this.#ports.retry.load();
-            await this.#ports.retry.save([...held, ...added]);
-        } catch (error) { this.#say(`could not keep what git is owed: ${said(error)}`); }
+    /** One change of what is kept at a time: two at once would lose one. */
+    #change(to: (held: readonly PendingNote[]) => PendingNote[]): Promise<void> {
+        this.#changing = this.#changing.then(async () => { await this.#ports.retry.save(to(await this.#ports.retry.load())); })
+            .catch((error: unknown) => { this.#say(`could not keep what git is owed: ${said(error)}`); });
+        return this.#changing;
     }
 
     async #retryNotes(): Promise<void> {
@@ -386,11 +397,12 @@ export class ProofOfDone {
             const owed = await this.#ports.retry.load();
             if (owed.length === 0) return;
             const now = (this.#ports.now ?? Date.now)();
-            await this.#ports.retry.save([]);
-            const live = owed.filter((n) => now - n.at < RETRY_FOR_MS);
-            // One push per repository is enough, however many entries ask for it.
-            const seen = new Set<string>();
-            await this.#write(live.filter((n) => n.stage === 'note' || (n.path !== null && !seen.has(n.path) && (seen.add(n.path), true))));
+            // The time a note is tried for begins when its wait ends.
+            const live = owed.filter((n) => n.waits === true || now - n.at < RETRY_FOR_MS).map(({ waits, ...n }): PendingNote => (waits === true ? { ...n, at: now } : n));
+            // One push per repository is enough, however many entries ask for it: the newest counts.
+            const newest = new Map<string | null, PendingNote>();
+            for (const n of live) if (n.stage === 'push' && n.at > (newest.get(n.path)?.at ?? -1)) newest.set(n.path, n);
+            await this.#settle(owed, live.filter((n) => n.stage === 'note' || (n.path !== null && newest.get(n.path) === n)));
         } catch (error) {
             this.#say(`retry failed: ${said(error)}`);
         } finally {

@@ -1,6 +1,7 @@
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { gitExecFile } from './git-exec.js';
-import { GIT_NEEDS_TRUST, gitMayRun } from './git-read-policy.js';
+import { ChecksWait, GIT_NEEDS_TRUST, gitArgs, noAnswer, folderSaid, setNotesWait } from './git-read-policy.js';
+import { writeJsonAtomic } from './store.js';
 import { resolveProgram } from '../core/program-lookup.js';
 import { ProofOfDone, type PendingNote, type PodPorts } from './proof-of-done.js';
 import type { ApprovalQueue } from './approval-queue.js';
@@ -22,12 +23,24 @@ const GIT_TIMEOUT_MS = 60_000;
  * folder whose config holds such a key gets no git at all, and the answer says why (`refused`). The policy reads the
  * verdict and the folder's config at this call, not a copy kept from before (git-read-policy.ts).
  */
-export async function runGit(cwd: string, args: readonly string[]): Promise<{ ok: boolean; stdout: string; error?: string; refused?: true }> {
-    if (!(await gitMayRun(cwd).catch(() => false))) return { ok: false, stdout: '', error: GIT_NEEDS_TRUST, refused: true };
+export async function runGit(cwd: string, args: readonly string[]): Promise<{ ok: boolean; stdout: string; error?: string; refused?: true; waits?: true }> {
+    const given = await gitArgs(cwd, args).catch((error: Error) => error);
+    if (given instanceof ChecksWait) { setNotesWait(cwd, true); return { ok: false, stdout: '', error: given.message, refused: true, waits: true }; }
+    if (given instanceof Error) return { ok: false, stdout: '', error: given.message, refused: true };
+    if (!given) return { ok: false, stdout: '', error: GIT_NEEDS_TRUST, refused: true };
+    if (args[0] === 'push') setNotesWait(cwd, false);
+    const r = await started(cwd, given[0]);
+    return r.error !== undefined && args[0] === 'push' ? { ...r, error: await folderSaid(cwd, r.error) } : r;
+}
+
+function started(cwd: string, args: readonly string[]): Promise<{ ok: boolean; stdout: string; error?: string; refused?: true }> {
     return new Promise((resolve) => {
         try {
-            gitExecFile(resolveProgram('git'), [...args], { cwd, windowsHide: true, timeout: GIT_TIMEOUT_MS, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }, (error, stdout, stderr) =>
-                resolve(error ? { ok: false, stdout: String(stdout ?? ''), error: String(stderr ?? '').trim() || error.message } : { ok: true, stdout: String(stdout) }));
+            gitExecFile(resolveProgram('git'), args, { cwd, windowsHide: true, timeout: GIT_TIMEOUT_MS, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }, (error, stdout, stderr) => {
+                const none = noAnswer(error, GIT_TIMEOUT_MS);
+                if (none) { resolve({ ok: false, stdout: '', error: none.message, refused: true }); return; }
+                resolve(error ? { ok: false, stdout: String(stdout ?? ''), error: String(stderr ?? '').trim() || error.message } : { ok: true, stdout: String(stdout) });
+            });
         } catch (error) {
             resolve({ ok: false, stdout: '', error: error instanceof Error ? error.message : String(error) });
         }
@@ -38,12 +51,14 @@ export async function runGit(cwd: string, args: readonly string[]): Promise<{ ok
 export function noteFile(file: string): PodPorts['retry'] {
     return {
         load: async () => {
+            // One that is there and cannot be read now is not taken for an empty one: the next change would write over it.
+            const text = await readFile(file, 'utf8').catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return '[]'; throw error; });
             try {
-                const parsed = JSON.parse(await readFile(file, 'utf8')) as unknown;
+                const parsed = JSON.parse(text) as unknown;
                 return Array.isArray(parsed) ? (parsed as PendingNote[]) : [];
             } catch { return []; }
         },
-        save: (notes) => writeFile(file, JSON.stringify(notes), 'utf8'),
+        save: (notes) => writeJsonAtomic(file, notes),
     };
 }
 

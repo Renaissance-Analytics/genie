@@ -22,11 +22,58 @@ export interface RestoreStatesPorts {
     readonly running: (agentId: string) => boolean;
     readonly name: (agentId: string) => string;
     readonly safeMode: () => boolean;
+    /** The person stopped it: it is to stay so. */
+    readonly stoppedByPerson?: (agentId: string) => boolean;
+    /** Its start waits for something that ends by itself, as its provider's update. */
+    readonly held?: (agentId: string) => boolean;
+    /** Where one of them is has changed (Tynn #1146). */
+    readonly changed?: () => void;
+}
+
+/** A kept process's place, by its row in the book and its run; `null` = it is not waited for. */
+export function keptState(p: { readonly wanted: boolean; readonly restart: string; readonly schedule?: unknown }, run: string | null): RestoreState | null {
+    if (!p.wanted || p.schedule !== undefined || p.restart === 'never') return null;
+    return run === 'running' ? 'back' : run === null || run === 'restarting' ? 'starting' : 'not-started';
+}
+/** A site's. One that is stopped is so because the person stopped it, or never started it here. */
+export function siteStateBack(state: string): RestoreState | null {
+    return state === 'running' || state === 'external' ? 'back' : state === 'starting' || state === 'restarting' ? 'starting' : state === 'exited' || state === 'failed' ? 'not-started' : null;
+}
+
+/** What ran beside the agents. */
+export interface RestoredThings { readonly sites: readonly RestoredAgent[]; readonly processes: readonly RestoredAgent[] }
+
+function thingsWords({ sites, processes }: RestoredThings): string | null {
+    const all = [...sites, ...processes], of = (state: RestoreState): string[] => all.filter((t) => t.state === state).map((t) => t.name);
+    const not = of('not-started'), coming = of('starting');
+    if (all.length === 0) return null;
+    if (not.length > 0) return `Not running: ${not.join(', ')}. Start ${not.length === 1 ? 'it' : 'them'} from Hosting.`;
+    if (coming.length > 0) return `Genie is still starting: ${coming.join(', ')}.`;
+    const count = (n: number, one: string, more: string): string[] => (n === 0 ? [] : [n === 1 ? `your ${one}` : `your ${n} ${more}`]);
+    const said = [...count(sites.length, 'site', 'sites'), ...count(processes.length, 'process', 'processes')].join(' and ');
+    return `${said[0]!.toUpperCase()}${said.slice(1)} ${all.length === 1 ? 'runs' : 'run'} again.`;
+}
+
+/** What came back after an update that failed once everything was stopped (Tynn #1146); `null` = nothing ran. */
+export function backWords(agents: readonly RestoredAgent[], things: RestoredThings = { sites: [], processes: [] }): string | null {
+    return [agentsWords(agents), thingsWords(things)].filter((w) => w !== null).join(' ') || null;
+}
+
+function agentsWords(agents: readonly RestoredAgent[]): string | null {
+    const all = agents.length, back = agents.filter((a) => a.state === 'back').length, not = agents.filter((a) => a.state === 'not-started');
+    if (all === 0) return null;
+    if (back === all) return all === 1 ? 'Your agent came back.' : `All ${all} agents came back.`;
+    if (back === 0 && not.length === 0) return `Genie starts your ${all === 1 ? 'agent' : `${all} agents`} again by itself.`;
+    const head = all === 1 ? '' : `${back} of ${all} agents came back. `;
+    if (not.length === 0) return `${head}Genie starts the others by itself.`;
+    return `${head}Did not come back: ${not.map((a) => a.name).join(', ')}. ${not.length === 1 ? 'Start it from its page.' : 'Start them from their pages.'}`;
 }
 
 export class RestoreStates {
     readonly #ports: RestoreStatesPorts;
     #ids: readonly string[] = [];
+    /** Those that ran here once. */
+    readonly #came = new Set<string>();
     /** Those whose start is over, however it went: not running now is not started. */
     readonly #settled = new Set<string>();
     /** Why each that could not start did not; gone once it runs. */
@@ -36,10 +83,15 @@ export class RestoreStates {
 
     /** The agents the last host's end recorded, read before any is started. */
     expect(ids: readonly string[]): void { this.#ids = [...new Set(ids)]; }
-    started(id: string): void { this.#settled.add(id); this.#failed.delete(id); }
-    failed(id: string, why = 'It could not start.'): void { this.#settled.add(id); this.#failed.set(id, why); }
+    started(id: string): void {
+        this.#came.add(id);
+        if (this.#settled.has(id) && !this.#failed.has(id)) return;
+        this.#settled.add(id); this.#failed.delete(id);
+        this.#ports.changed?.();
+    }
+    failed(id: string, why = 'It could not start.'): void { this.#settled.add(id); this.#failed.set(id, why); this.#ports.changed?.(); }
     /** This host starts none of them: safe mode kept them, or a window restores them (boot-restore-owner.ts). */
-    nothingStarts(): void { for (const id of this.#ids) this.#settled.add(id); }
+    nothingStarts(): void { for (const id of this.#ids) this.#settled.add(id); this.#ports.changed?.(); }
 
     #runs(id: string): boolean {
         if (!this.#ports.running(id)) return false;
@@ -54,6 +106,20 @@ export class RestoreStates {
         const why = this.#failed.get(id);
         if (why !== undefined) return { phase: 'not-started', words: facts.refusal ?? why };
         return this.#ids.includes(id) && !this.#settled.has(id) ? { phase: 'starting', words: facts.held ?? STARTS_SOON } : null;
+    }
+
+    /**
+     * Who of them came back from the update (Tynn #1146), which a Stop or an exit after it does not change. One that the person
+     * stopped before it was back is none of them.
+     */
+    cameBack(): RestoredAgent[] {
+        const { name, held, stoppedByPerson } = this.#ports;
+        return this.now().flatMap((now, i) => {
+            const id = this.#ids[i]!;
+            if (this.#came.has(id)) return [{ name: name(id), state: 'back' as const }];
+            if (stoppedByPerson?.(id)) return [];
+            return [now.state === 'not-started' && held?.(id) ? { name: name(id), state: 'starting' as const } : now];
+        });
     }
 
     now(): RestoredAgent[] {

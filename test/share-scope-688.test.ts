@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { Baton, PairingPins } from '../src/core/remote.js';
 import { CONTROL_METHODS, REMOTE_METHODS, capabilityOf, inMemoryPair, parseMessage, type ClientTransport, type PreAuth, type RemoteMethod, type WireMessage } from '../src/core/remote-protocol.js';
+import { ownersTynnOnly } from '../src/core/owners-tynn.js';
 import { DeviceStore } from '../src/main/remote-devices.js';
 import { RemoteHost, type HostApi } from '../src/main/remote-host.js';
 import { allowEveryPairing } from './support/allow-every-pairing.js';
@@ -199,18 +200,21 @@ describe('local methods are refused to every relay principal, the owner included
 
 describe('connection controls for a workspace principal', () => {
     // deck.watch (Tynn #941, 2f-2): the host's Deck for this machine's own Genie (its question window and tray) only.
-    const LOCAL_CONTROLS = CONTROL_METHODS.filter((m) => m.startsWith('blob.') || m.startsWith('localUpload.') || m.startsWith('page.') || m.startsWith('files.') || m.startsWith('tynn.') || m.startsWith('activity.') || m === 'content.release' || m === 'deck.watch' || m === 'summary.watch' || m === 'remote.watch' || m === 'settings.watch' || m === 'registry.watch' || m === 'registry.read' || m === 'frontdoor.watch');
+    const LOCAL_CONTROLS = CONTROL_METHODS.filter((m) => m.startsWith('blob.') || m.startsWith('localUpload.') || m.startsWith('page.') || m.startsWith('files.') || m.startsWith('activity.') || m === 'content.release' || m === 'deck.watch' || m === 'summary.watch' || m === 'remote.watch' || m === 'settings.watch' || m === 'registry.watch' || m === 'registry.read' || m === 'frontdoor.watch');
 
     it('every control is classified: local ones are refused to all relay principals', async () => {
         // `host.version` (anyone admitted) and `host.update` (the owner only), Tynn #894: protocol-versioning-894.test.ts.
         // `sites.shared` (Tynn #1261): only what the link shares; guest-site-streams-1261.test.ts.
         // `guestmail.*` (Tynn #1268): a guest's agents' mail, what the link shares and no more; guest-mail-host-1268.test.ts.
         // `xstation.*` (P9): the owner's own workstation only, by the grant's `src_ws`; cross-station-wire.test.ts.
-        const handled = ['baton.take', 'baton.release', 'baton.status', 'baton.watch', 'host.lock', 'host.unlock', 'host.version', 'host.update', 'agent.watch', 'agent.unwatch', 'answer.part', 'upload.begin', 'upload.chunk', 'upload.abort', 'xstation.roster', 'xstation.deliver', 'xstation.read', 'sites.shared', 'guestmail.roster', 'guestmail.deliver', 'guestmail.took', 'guestmail.read'];
+        // `tynn.watch` / `tynn.unwatch` (Tynn #1832): its owner's from another computer, asked below; a release reaches only one's own.
+        const handled = ['tynn.watch', 'tynn.unwatch', 'baton.take', 'baton.release', 'baton.status', 'baton.watch', 'host.lock', 'host.unlock', 'host.version', 'host.update', 'agent.watch', 'agent.unwatch', 'answer.part', 'upload.begin', 'upload.chunk', 'upload.abort', 'xstation.roster', 'xstation.deliver', 'xstation.read', 'sites.shared', 'guestmail.roster', 'guestmail.deliver', 'guestmail.took', 'guestmail.read'];
         expect(CONTROL_METHODS.filter((m) => !handled.includes(m) && !LOCAL_CONTROLS.includes(m))).toEqual([]);
         for (const who of [WORKSPACE_GUEST, READONLY_GUEST, OWNER]) {
             const { c } = await admitted(who, false);
             for (const m of LOCAL_CONTROLS) expect(await c.call(m, 'v1'), m).toMatchObject({ ok: false });
+            expect(await c.call('tynn.watch', 'board', 'tynn')).toMatchObject(who === OWNER ? { ok: true } : { ok: false, reason: ownersTynnOnly('alphar') });
+            expect(await c.call('tynn.unwatch', 1)).toMatchObject({ ok: true, value: { unwatched: false } });
         }
     });
 

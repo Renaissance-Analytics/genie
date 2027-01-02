@@ -4,7 +4,8 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Catalog } from '../src/core/catalog.js';
 import { Baton, PairingPins } from '../src/core/remote.js';
-import { inMemoryPair, LOCAL_EVENTS, type ControlMethod, type PreAuth, type RemoteMethod, type ServerConnection, type WireMessage } from '../src/core/remote-protocol.js';
+import { ownersTynnOnly } from '../src/core/owners-tynn.js';
+import { inMemoryPair, LOCAL_EVENTS, TYNN_EVENT, type ControlMethod, type PreAuth, type RemoteMethod, type ServerConnection, type WireMessage } from '../src/core/remote-protocol.js';
 import type { TynnWatchEvent, TynnWatchKind } from '../src/core/local-tynn-watch.js';
 import { builtinToolPackage } from '../src/main/genie-catalog.js';
 import { buildHostApi } from '../src/main/host-api.js';
@@ -131,19 +132,30 @@ describe('the Tynn tab keeps caller answers', () => {
 });
 
 describe('the host keeps watch permissions even when the client does not offer the method', () => {
-    it.each(['owner', 'guest', 'readonly'] as const)('%s cannot open a local Tynn watch over its remote connection', async peer => {
+    const signals = (client: { frames: WireMessage[] }, channel: string) => client.frames.filter(message => message.kind === 'event' && message.channel === channel);
+
+    it('the owner opens one from another of their computers, and hears it there as a remote window does (Tynn #1832)', async () => {
+        const source = fixture(), client = await source.connect('owner');
+        expect(await client.raw('tynn.watch', 'board', 'work')).toMatchObject({ ok: true, value: expect.any(Number) });
+        source.emit('board', 'work', { changed: true }); await settle();
+        expect(client.events()).toEqual([]);
+        expect(signals(client, TYNN_EVENT)).toHaveLength(1);
+    });
+
+    it.each(['guest', 'readonly'] as const)('%s cannot open a Tynn watch over its remote connection', async peer => {
         const source = fixture(), client = await source.connect(peer);
-        expect(await client.raw('tynn.watch', 'board', 'work')).toMatchObject({ ok: false, reason: expect.stringContaining('own Genie window') });
+        expect(await client.raw('tynn.watch', 'board', 'work')).toMatchObject({ ok: false, reason: ownersTynnOnly('family12-host') });
         expect(source.tynn.watch).not.toHaveBeenCalled();
         source.emit('board', 'work', { changed: true }); await settle();
         expect(client.events()).toEqual([]);
+        expect(signals(client, TYNN_EVENT)).toEqual([]);
     });
 
     it.each(['owner', 'guest', 'readonly'] as const)('%s cannot release a local Tynn watch over its remote connection', async peer => {
         const source = fixture(), local = await source.connect(), client = await source.connect(peer);
         const opened = await local.raw('tynn.watch', 'board', 'work');
         expect(opened).toMatchObject({ ok: true, value: expect.any(Number) });
-        expect(await client.raw('tynn.unwatch', opened.ok ? opened.value : null)).toMatchObject({ ok: false, reason: expect.stringContaining('own Genie window') });
+        expect(await client.raw('tynn.unwatch', opened.ok ? opened.value : null)).toMatchObject({ ok: true, value: { unwatched: false } });
         expect(source.tynn.unwatch).not.toHaveBeenCalled();
         expect(source.watched.size).toBe(1);
     });

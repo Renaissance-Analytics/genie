@@ -11,7 +11,9 @@ import { REMOTE_FRAME_MAX_BYTES, fitRemoteFrame } from '../core/remote-frame.js'
 import { deferLargeVisuals } from '../core/question-visual-parts.js';
 import { AgentPush } from './agent-push.js';
 import { mailOf, mailOnce } from '../core/mail-once.js';
-import { hasFullControl, needsFullControl, ownersAlone } from '../core/full-control.js';
+import { hasFullControl, needsFullControl, ownersAlone, type ControlHolder } from '../core/full-control.js';
+import { cardsOf, isOwnersCard, withoutOwnersCards } from '../core/owners-cards.js';
+import { mayUseOwnersTynn, ownersTynnOnly, tynnUse, withoutOwnersTynn, withoutTynnCards } from '../core/owners-tynn.js';
 import { CAP_HOST_ERRORS } from '../core/host-errors.js';
 import { BATON_REFUSAL, CHANGES_BLOCKED, type Baton, type PairingPins, type PinEnded } from '../core/remote.js';
 import { isLocalTerminalMethod } from '../core/local-terminals.js';
@@ -23,6 +25,7 @@ import {
     COMPANION_EVENT,
     WORKSPACE_SCOPED_METHODS,
     LOCAL_EVENTS as LOCAL_EVENT_CHANNELS,
+    TYNN_EVENT,
     TYPING_EVENT,
     capabilityOf,
     filterSnapshotForWorkspace,
@@ -32,6 +35,7 @@ import {
     ACCOUNTS_METHODS,
     ACTIVITY_LOG_EVENT,
     COMPLIANCE_EVENT,
+    DEPLOY_EVENT,
     ACCOUNTS_EVENT,
     COUNCILS_EVENT,
     MODEL_SERVERS_EVENT,
@@ -39,6 +43,7 @@ import {
     PINS_EVENT,
     PINS_METHODS,
     COUNCILS_METHODS,
+    DEPLOY_METHODS,
     SIGN_IN_METHODS,
     type BatonEvent,
     type CallContext,
@@ -180,6 +185,15 @@ export interface HostApi {
     takeOverEnded?(terminalId: string): void;
 }
 
+/** The calls whose answer depends on whose act they are: an agent made, mounted or deleted, and the list for bringing them in (Tynn #1832). */
+type WhoseAct = 'addAgent' | 'workspaces.adoptAgent' | 'workspaces.importedAgents' | 'agents.previewDelete' | 'agents.delete';
+
+/** The host's answers as genie-host itself asks for them: for those calls it says whose act it is, or it does not compile. Without that the call was nobody's, and refused as a stranger's. */
+export interface AskedHostApi extends Omit<HostApi, 'invoke'> {
+    invoke(method: Exclude<RemoteMethod, WhoseAct>, args: unknown[], context?: CallContext): Promise<unknown>;
+    invoke(method: RemoteMethod, args: unknown[], context: CallContext): Promise<unknown>;
+}
+
 /** The largest payload a local event may carry: room left in one door frame for its envelope (P4 family 11). */
 const LOCAL_EVENT_MAX_BYTES = LOCAL_FRAME_LIMIT_BYTES - 4 * 1024;
 
@@ -198,11 +212,13 @@ const COMPANION_TERMINAL_METHODS: readonly string[] = ['terminals.write', 'termi
  */
 const HOST_OWNER_ONLY: readonly string[] = ['tynnNetwork.shares.list', 'tynnNetwork.shares.mint', 'tynnNetwork.shares.revoke', 'accounts.keepKey',
     // What agents on such a server read and write goes to its address (Tynn #1610).
-    'modelServers.save', 'modelServers.try', 'modelServers.act'];
+    'modelServers.save', 'modelServers.try', 'modelServers.act',
+    // Deployment (Tynn #883): it is built with the owner's accounts, and paid by them. What is asked for a form is asked there as the owner too.
+    'deploy.ask', 'deploy.act'];
 const neverLocked = (hostName: string): string => `${hostName} runs in the cloud and is only reached from somewhere else, so changes to it are never blocked. To keep somebody out, take their access away.`;
 const isLock = (args: unknown[]): boolean => { const kind = (args[0] as { kind?: unknown } | null | undefined)?.kind; return kind === 'remote.lock' || kind === 'remote.unlock'; };
 /** What takes FULL CONTROL of the host (core/full-control.ts): it adds to or changes the host itself (Tynn #835). */
-const FULL_CONTROL_ONLY: readonly string[] = ['workspaces.previewAdd', 'workspaces.confirmAdd', 'workspaces.create', 'workspaces.previewAddFromGit', 'workspaces.confirmAddFromGit', 'workspaces.readSource', 'workspaces.stageFromGit', 'workspaces.registerExisting', 'workspaces.buildEnvelope', 'workspaces.discardStaged', 'workspaces.githubRepos', 'workspaces.tynnProjects', 'workspaces.tynnOwnerOptions', 'workspaces.createTynnProject', 'workspaces.importedAgents', 'workspaces.adoptAgent', 'workspaces.restoreAgent', 'workspaces.settleLeaving', 'workspaces.previewAddFromTynn', 'workspaces.confirmAddFromTynn', 'workspaces.tynnBoard', 'workspaces.tynnBoardAction', 'workspaces.tynnIssues', 'workspaces.tynnIssueAction', 'workspaces.tynnPage', 'workspaces.tynnPageAction', 'workspaces.savePreview', 'workspaces.save', 'workspaces.cloneOffers', 'workspaces.applyOffer', 'host.mkdir', 'crashReport.draft', 'crashReport.send', 'providers.chooseProgram',
+const FULL_CONTROL_ONLY: readonly string[] = ['workspaces.previewAdd', 'workspaces.confirmAdd', 'workspaces.create', 'workspaces.previewAddFromGit', 'workspaces.confirmAddFromGit', 'workspaces.readSource', 'workspaces.stageFromGit', 'workspaces.registerExisting', 'workspaces.buildEnvelope', 'workspaces.discardStaged', 'workspaces.githubRepos', 'workspaces.importedAgents', 'workspaces.adoptAgent', 'workspaces.restoreAgent', 'workspaces.settleLeaving', 'workspaces.savePreview', 'workspaces.save', 'workspaces.cloneOffers', 'workspaces.applyOffer', 'host.mkdir', 'crashReport.draft', 'crashReport.send', 'providers.chooseProgram',
     // Something opened on the host's own screen (Tynn #912, 2f-1).
     'files.openExternal', 'files.reveal', ...ACCOUNTS_METHODS,
     // The answer to an elevation's password prompt (Tynn #973): only the connection that was asked may answer (its broker).
@@ -220,9 +236,10 @@ const FULL_CONTROL_ONLY: readonly string[] = ['workspaces.previewAdd', 'workspac
     'workspaces.movePreview', 'workspaces.move', 'workspaces.moveStatus', 'workspaces.moveCancel',
     // An agent's app wake cap (Tynn #1053): how often an app may spend the owner's turns.
     'agents.setAppWakeCap',
-    // A new Tynn key for an agent (Tynn #1289), made with this host's own pairing: the asker hears only that it was made.
+    // A new Tynn key for an agent (Tynn #1289), made with this host's own pairing: the asker hears only that it was made. Its owner's
+    // alone besides, as is choosing between this host's value of a setting and Tynn's (core/owners-tynn.ts).
     'agents.renewTynnKey',
-    // Whose value of a shared agent's setting it is (Tynn #1005): it may widen what an agent does here, and speaks to Tynn as this host's person.
+    // A yes to what came for a shared agent from elsewhere (Tynn #1005): it may widen what an agent does here.
     'agents.settleTynnSync',
     // Claude Code's own settings file on this machine (Tynn #1226): every Claude Code on that account reads it.
     'agents.repairClaudeConfig',
@@ -1001,8 +1018,13 @@ export class RemoteHost {
 
     /** Full control of this host (core/full-control.ts), as it stands NOW: a person put on View loses it at once. */
     #fullControl(connection: Connection): boolean {
+        return hasFullControl(this.#control(connection));
+    }
+
+    /** What this connection was let in with, as it stands now; one that is not let in yet holds nothing. */
+    #control(connection: Connection): ControlHolder {
         const auth = connection.auth;
-        return auth !== null && hasFullControl({ ...auth, viewOnly: !connection.local && this.#viewOnly.has(auth.label) });
+        return auth === null ? { isOwner: false, workspaceId: '', readonly: true } : { ...auth, viewOnly: !connection.local && this.#viewOnly.has(auth.label) };
     }
 
     /** Whether `accounts.list` would be answered to this window now: to the owner's own on View too, as reading is. A Take Over window has its terminal alone. */
@@ -1432,9 +1454,9 @@ export class RemoteHost {
         if (method !== 'host.version') this.#persons.add(connection);
 
         switch (method) {
-            // FOLLOWING THE TYNN TAB (P4 family 12, Tynn #561): the local window's own, by subscription.
+            // FOLLOWING THE TYNN TAB (P4 family 12, Tynn #561), by subscription: this machine's windows, and its owner's on another computer (Tynn #1832).
             case 'tynn.watch': {
-                if (!connection.local) return refuse(this.#ownWindowOnly());
+                if (tynnUse(this.#control(connection)) === 'none') return refuse(ownersTynnOnly(this.#hostName));
                 const port = this.#api.tynnWatch;
                 const [kind, workspaceId] = args;
                 if (!port) return ok(null);
@@ -1448,7 +1470,6 @@ export class RemoteHost {
                 return ok(id);
             }
             case 'tynn.unwatch': {
-                if (!connection.local) return refuse(this.#ownWindowOnly());
                 const watch = typeof args[0] === 'number' ? connection.tynnWatches.get(args[0]) : undefined;
                 if (!watch) return ok({ unwatched: false });
                 connection.tynnWatches.delete(args[0] as number);
@@ -1680,12 +1701,15 @@ export class RemoteHost {
             const view = this.#viewOnlyRefusal(connection);
             if (view) return refuse(view);
         }
+        // TYNN AS ITS OWNER (Tynn #1832): one rule for the tab, its projects and what agents asked Tynn for (core/owners-tynn.ts).
+        if (!mayUseOwnersTynn(this.#control(connection), method, args)) return refuse(ownersTynnOnly(this.#hostName));
         // The host itself is changed by whoever has FULL CONTROL of it (the owner, 2026-12-23): its owner, or a guest of the
         // whole workstation with Control. A guest of one workspace answers its own agents' questions (#guestScope), no more.
         // READING what belongs to it needs no more than being its owner, read-only and on View too; writes were settled above.
         const full = this.#fullControl(connection);
         const sees = full || auth.isOwner;
         if (!auth.isOwner && (HOST_OWNER_ONLY.includes(method) || (full && method === 'features.act' && isLock(args)))) return refuse(ownersAlone(this.#hostName));
+        if (!auth.isOwner && method === 'features.act' && await this.#answersOwnersCard(connection, args[0])) return refuse(ownersAlone(this.#hostName));
         if (!sees && auth.workspaceId === null && (method === 'features.act' || method.startsWith('updates.'))) return refuse(needsFullControl(this.#hostName));
         if (!(capability === 'read' ? sees : full) && FULL_CONTROL_ONLY.includes(method)) return refuse(needsFullControl(this.#hostName));
         // Genie's own scratch terminal (null: the home folder, the tray's) is in no workspace (Tynn #897, 2c-4).
@@ -1762,7 +1786,7 @@ export class RemoteHost {
                 if (method === 'artboard.read') response = this.#content(connection).begin(method);
             }
             const answered = await this.#api.invoke(method, files?.args ?? drafts?.args ?? artboard?.args ?? materialized.args, this.#callContext(connection));
-            const value = method === 'snapshot' ? this.#withHostErrors(connection, answered) : answered;
+            const value = method === 'snapshot' ? this.#snapshotFor(connection, answered) : answered;
             if (files) { await files.close(); files = null; }
             if (drafts) { await drafts.close(); drafts = null; }
             if (artboard) { await artboard.close(); artboard = null; }
@@ -1928,7 +1952,7 @@ export class RemoteHost {
     #actReply(connection: Connection, action: unknown, value: unknown): unknown {
         // A guest of one workspace holds none of the workstation's features (#guestScope): told only that it was done.
         if (connection.profile === 'mobile' || connection.auth?.workspaceId !== null) return { revision: ++this.#featuresRevision };
-        let answer = withPairRequests(value, this.#answersHere(connection));
+        let answer = this.#tynnOf(connection, withPairRequests(value, this.#answersHere(connection)));
         if (!connection.auth?.isOwner) answer = withoutRemoteSecrets(answer);
         if (ANSWERED_ALONE.includes((action as { kind?: unknown } | null)?.kind)) return answer;
         return Buffer.byteLength(JSON.stringify(answer) ?? '') > this.#frameBytes(connection) - 4 * 1024 ? { revision: ++this.#featuresRevision } : answer;
@@ -1938,7 +1962,7 @@ export class RemoteHost {
     #forPhone(connection: Connection, channel: string, payload: unknown): unknown {
         // That the councils changed (Tynn #867): a signal; the phone's page reads them again.
         // It has the Compliance page too (Tynn #520): a signal, no more than a workspace's id.
-        if (channel === 'snapshot' || channel === COUNCILS_EVENT || channel === PINS_EVENT || channel === MODEL_SERVERS_EVENT || channel === COMPLIANCE_EVENT) return payload;
+        if (channel === 'snapshot' || channel === COUNCILS_EVENT || channel === PINS_EVENT || channel === MODEL_SERVERS_EVENT || channel === COMPLIANCE_EVENT || channel === DEPLOY_EVENT) return payload;
         return channel.startsWith('agent:') ? this.#forWatcher(connection, channel, payload) : NOT_SENT;
     }
 
@@ -1994,6 +2018,8 @@ export class RemoteHost {
         if ((COUNCILS_METHODS as readonly string[]).includes(method)) return `the councils are ${this.#hostName}'s own, not part of the workspace this link shares`;
         // The pins (Tynn #1611) are this host's person's own, from the agents of every workspace.
         if ((PINS_METHODS as readonly string[]).includes(method)) return `what is pinned on ${this.#hostName} is its own, not part of the workspace this link shares`;
+        // What an account costs, its logs and the record of what was done (Tynn #883) are of all this host deploys; asking and changing are its person's.
+        if ((DEPLOY_METHODS as readonly string[]).includes(method) && !WORKSPACE_SCOPED_METHODS.includes(method)) return `the accounts, costs, logs and record of the deployments of ${this.#hostName} are its own, not part of the workspace this link shares`;
         if ((MODEL_SERVERS_METHODS as readonly string[]).includes(method)) return `the model servers are ${this.#hostName}'s own, not part of the workspace this link shares`;
         // The workstation's roster: hibernating, waking or removing a workspace, or making one govern others.
         if (GUEST_ROSTER_METHODS.includes(method)) return needsFullControl(this.#hostName);
@@ -2032,6 +2058,14 @@ export class RemoteHost {
             return item?.source === 'agent-question' && typeof item.agentId === 'string' && this.#api.workspaceOfAgent(item.agentId) === workspaceId;
         };
         return ids.length > 0 && ids.every(ours) ? null : 'that is not a waiting question of an agent in the workspace this link shares';
+    }
+
+    /** Whether this answers a card that is the owner's alone. Whose it is, this host's own Deck says, never the copy that the window sent. */
+    async #answersOwnersCard(connection: Connection, asked: unknown): Promise<boolean> {
+        const ids = cardsOf(asked);
+        if (ids.length === 0) return false;
+        if (ids.some((id) => isOwnersCard({ id }))) return true;
+        return (deckItemsOf(await this.#api.invoke('snapshot', [], this.#callContext(connection))) as ReadonlyArray<{ id?: unknown }>).some((item) => typeof item.id === 'string' && ids.includes(item.id) && isOwnersCard(item));
     }
 
     /** What only this machine's own window may do, in words. */
@@ -2102,6 +2136,12 @@ export class RemoteHost {
         return { ...(snapshot as Record<string, unknown>), ...rest, ...(Array.isArray(mine) && Array.isArray(hosts) ? { deckItems: [...(mine as unknown[]), ...(hosts as unknown[])] } : {}) };
     }
 
+    /** The snapshot for one connection: what this host survived, the owner's cards only to the owner, and what agents asked Tynn for only to who may use the owner's Tynn. */
+    #snapshotFor(connection: Connection, snapshot: unknown): unknown {
+        const all = this.#withHostErrors(connection, snapshot), control = this.#control(connection), whole = control.isOwner ? all : withoutOwnersCards(all);
+        return tynnUse(control) === 'none' ? withoutTynnCards(whole) : whole;
+    }
+
     /**
      * WHAT THIS HOST SURVIVED (Tynn #1362), before its own Deck items, in the main window of whoever has full control of it, on
      * this computer or another. Nobody else is sent them, nor that there are any: not somebody with less, a phone, a window of
@@ -2142,6 +2182,12 @@ export class RemoteHost {
                 if (c.summaryOnly && channel === LOCAL_EVENT_CHANNELS.summary) this.#send(c, { kind: 'event', channel, payload });
                 continue;
             }
+            // A Tynn-tab signal goes to the window that follows that kind and workspace, here or on another of the owner's computers, and to no other.
+            if (channel === LOCAL_EVENT_CHANNELS.tynn) {
+                const e = payload as TynnWatchEvent;
+                if ([...c.tynnWatches.values()].some((w) => w.kind === e.kind && w.workspaceId === e.workspaceId) && tynnUse(this.#control(c)) !== 'none') this.#send(c, { kind: 'event', channel: c.local ? channel : TYNN_EVENT, payload });
+                continue;
+            }
             if (c.local ? !LOCAL_EVENTS.has(channel) : LOCAL_EVENTS.has(channel)) continue;
             // That the accounts changed (Tynn #1285): asked as it is sent, for whoever may read them now, and for no other.
             if (channel === ACCOUNTS_EVENT && !this.#hearsOfAccounts(c)) continue;
@@ -2151,17 +2197,12 @@ export class RemoteHost {
                 continue;
             }
             if (channel === LOCAL_EVENT_CHANNELS.activity && c.activityViews.size === 0) continue;
-            // A Tynn-tab signal goes to the window that watches that kind and workspace, and to no other (P4 family 12).
-            if (channel === LOCAL_EVENT_CHANNELS.tynn) {
-                const e = payload as TynnWatchEvent;
-                if (![...c.tynnWatches.values()].some((w) => w.kind === e.kind && w.workspaceId === e.workspaceId)) continue;
-            }
             if (channel === 'features' && this.#api.ownsFeatures && !c.local) {
                 // Each admitted reader gets its own retained view, coalesced; no other caller's form/query is broadcast.
                 if (!c.auth.isOwner && c.auth.workspaceId !== null) continue;
                 this.#pushFeatures(c); continue;
             }
-            let out: unknown = channel === 'features' ? this.#featuresFor(c, payload) : channel === 'snapshot' ? this.#withHostErrors(c, payload) : payload;
+            let out: unknown = channel === 'features' ? this.#featuresFor(c, payload) : channel === 'snapshot' ? this.#snapshotFor(c, payload) : payload;
             // Every non-owner, whatever its scope, through ONE deny-by-default filter (pairing vs share link, H2).
             if (!c.auth.isOwner) out = this.#forNonOwner(c, channel, out, c.auth.workspaceId);
             if (out !== NOT_SENT && c.profile === 'mobile') out = this.#forPhone(c, channel, out);
@@ -2203,9 +2244,12 @@ export class RemoteHost {
 
     /** The host's features for another device: no pair request (but see `#answersHere`), and for one that may only look nothing that is there to be pressed. */
     #featuresFor(c: Connection, value: unknown): unknown {
-        const bare = withPairRequests(value, this.#answersHere(c));
+        const bare = this.#tynnOf(c, withPairRequests(value, this.#answersHere(c)));
         return !c.local && (this.#locked || !this.#fullControl(c)) ? withoutToolOffers(bare) : bare;
     }
+
+    /** Features for somebody who may not use the owner's Tynn say nothing of it. */
+    #tynnOf(c: Connection, features: unknown): unknown { return tynnUse(this.#control(c)) === 'none' ? withoutOwnersTynn(features) : features; }
 
     /** Who may press has changed (View, the lock): what they are shown of the features goes with it. */
     #mayPressChanged(label: string | null): void {
@@ -2230,7 +2274,7 @@ export class RemoteHost {
         // That the activity history (Tynn #1139) or the councils (Tynn #867) changed: a signal with no rows; the read answers this guest its own.
         if (channel === ACTIVITY_LOG_EVENT || channel === COUNCILS_EVENT || channel === PINS_EVENT || channel === MODEL_SERVERS_EVENT) return payload;
         // That a review went on (Tynn #520): of which workspace, and no more.
-        if (channel === COMPLIANCE_EVENT) return payload;
+        if (channel === COMPLIANCE_EVENT || channel === DEPLOY_EVENT) return payload;
         return NOT_SENT;
     }
 
@@ -2256,7 +2300,7 @@ export class RemoteHost {
         // That the activity history changed (Tynn #1139): a signal with no rows; its read answers only this workspace's.
         if (channel === ACTIVITY_LOG_EVENT) return payload;
         // A review of its own workspace went on (Tynn #520).
-        if (channel === COMPLIANCE_EVENT) return (payload as { workspaceId?: unknown } | null)?.workspaceId === workspaceId ? payload : NOT_SENT;
+        if (channel === COMPLIANCE_EVENT || channel === DEPLOY_EVENT) return (payload as { workspaceId?: unknown } | null)?.workspaceId === workspaceId ? payload : NOT_SENT;
         return NOT_SENT;
     }
 }

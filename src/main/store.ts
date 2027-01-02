@@ -7,7 +7,7 @@ import { AGENT_RECORD_FIELDS, asAgentId, withoutAgentAccount, type AgentRecord }
 import { isOsAgent } from '../core/os-agent.js';
 import { runtimeDir } from './paths.js';
 import { createPrivateFile, restrictPrivateFile } from './private-credentials.js';
-import type { AtQuitLists } from './shutdown-record.js';
+import type { AtQuitLists, UndoRecord } from './shutdown-record.js';
 
 /**
  * WHAT GENIE REMEMBERS BETWEEN RUNS — workspaces and agent records.
@@ -408,7 +408,7 @@ export class Store {
      */
     restoreStarted(id: string): Promise<boolean> {
         return this.#atQuit(async () => {
-            if (!this.#restoring) return false;
+            if (!this.#restoring) { this.#missed.add(id); return false; }
             const [running, interrupted] = await Promise.all([this.readRunningAtQuit(), this.readInterruptedAtQuit()]);
             if (running.includes(id)) await writeJsonAtomic(this.runningAtQuitFile, running.filter((x) => x !== id));
             if (interrupted.includes(id)) await writeJsonAtomic(this.interruptedAtQuitFile, interrupted.filter((x) => x !== id));
@@ -434,7 +434,7 @@ export class Store {
      */
     startedByHand(id: string): Promise<void> {
         const asked = this.#records;
-        return this.#atQuit(async () => { if (this.#records === asked) await this.#offAtQuit(id); });
+        return this.#atQuit(async () => { if (this.#records === asked) await this.#offAtQuit(id); else this.#missed.add(id); });
     }
 
     /**
@@ -444,6 +444,33 @@ export class Store {
     atQuitStep<T>(work: (lists: AtQuitLists) => Promise<T>): Promise<T> {
         const read = async () => { const [running, interrupted] = await Promise.all([this.readRunningAtQuit(), this.readInterruptedAtQuit()]); return { running, interrupted }; };
         return this.#atQuit(() => work({ pending: read, markRunningAtQuit: (ids) => this.#record(this.runningAtQuitFile, ids), markInterruptedAtQuit: (ids) => this.#record(this.interruptedAtQuitFile, ids) }));
+    }
+
+    /**
+     * A RECORD THAT CAN BE TAKEN BACK (Tynn #1146), for an update that is refused after it: who was put on the lists by it goes, what was
+     * there before stays, and what was changed since stands. One that fails leaves the lists as they were. A later record is not touched.
+     */
+    async recordAtQuit(work: (lists: AtQuitLists) => Promise<unknown>): Promise<UndoRecord> {
+        const read = () => Promise.all([this.readRunningAtQuit(), this.readInterruptedAtQuit()]);
+        const was = this.#restoring, before = await this.#atQuit(read);
+        let after = before, mine = -1;
+        const undo: UndoRecord = () => this.#atQuit(async () => {
+            if (this.#records !== mine) return;
+            const now = await read(), files = [this.runningAtQuitFile, this.interruptedAtQuitFile];
+            for (const [i, list] of now.entries()) {
+                const next = list.filter((id) => !this.#missed.has(id) && (before[i]!.includes(id) || !after[i]!.includes(id)));
+                if (next.length !== list.length) await writeJsonAtomic(files[i]!, next);
+            }
+            this.#missed.clear();
+            this.#restoring = was;
+        });
+        try {
+            await this.atQuitStep(async (lists) => { try { await work(lists); } finally { mine = this.#records; after = await read(); } });
+        } catch (error) {
+            await undo().catch(() => undefined);
+            throw error;
+        }
+        return undo;
     }
 
     /** The shutdown was called off and it runs again, or the person stopped it. */
@@ -461,7 +488,9 @@ export class Store {
     #restoring = false;
     /** How often a shutdown's record was written here. */
     #records = 0;
-    #record(file: string, ids: readonly string[]): Promise<void> { this.#restoring = false; this.#records += 1; return writeJsonAtomic(file, ids); }
+    /** Started since the last record, which kept them: off the lists if it is taken back. */
+    readonly #missed = new Set<string>();
+    #record(file: string, ids: readonly string[]): Promise<void> { this.#restoring = false; this.#missed.clear(); this.#records += 1; return writeJsonAtomic(file, ids); }
     /** The two at-quit files' changes, one at a time: a restore's read-modify-write never interleaves with a record. */
     #atQuitChain: Promise<unknown> = Promise.resolve();
     #atQuit<T>(fn: () => Promise<T>): Promise<T> {

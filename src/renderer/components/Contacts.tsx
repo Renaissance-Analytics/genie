@@ -318,6 +318,9 @@ function AgentPick({ agents: known, picked, unlisted = false, workspaces, add, o
 }
 const firstPicked = (view: ContactsView, agentOpen: string | null): string[] => (view.agents ?? []).filter((a) => a.id === agentOpen).map((a) => a.id);
 
+/** What is agreed here is used later: this Genie opens no visit and carries no mail between the agents of two people. */
+const Later = () => <p data-contacts-later="" className={TONE}>Visits, and mail between your agents, begin to work with a later Genie.</p>;
+
 /* ---------------------------------------------------------------- inviting somebody */
 
 /** Each choice is a card, and all of it can be pressed: its label reaches over the whole. */
@@ -348,10 +351,11 @@ function InviteDialog({ state, view, workspaces }: { state: ContactsState; view:
                 {url === null ? (
                     <div data-invite="" className="flex flex-col gap-4 text-[13px]">
                         <RadioGroup size="xs" label="Who they will be" labelHidden className={`${CARDS} ${LINED}`} value={role} onValueChange={(v: string) => setRole(v as InvitedAs)} list={[
-                            { value: 'team', label: 'Team Member', description: 'Looks at what you choose. Their agents can knock on yours.' },
+                            { value: 'team', label: 'Team Member', description: 'Looks at what you choose.' },
                             { value: 'service', label: 'Service Member', description: `Works on ${view.machine} for you, almost as you can.` },
                             { value: 'client', label: 'Client', description: 'You work on their workstation for them. They choose what you may use.' },
                         ]} />
+                        <Later />
                         {visitsHere ? <>
                             <div className="flex flex-col gap-2.5"><Heading>What they may use</Heading><MayUse machine={view.machine} workspaces={workspaces} use={use} onUse={setUse} /></div>
                             <div className="border-t border-[var(--border-1)] pt-3"><AskEveryTime><AskSwitch on={ask} onChange={setAsk} /></AskEveryTime></div>
@@ -454,9 +458,10 @@ function AnswerDialog({ state, view, workspaces }: { state: ContactsState; view:
                         {offer.control ? <Right>start and stop agents and terminals there</Right> : null}
                         <Right>{here ? (ask ? <>come in when you allow it, <strong className="font-semibold">each time</strong></> : <>come in <strong className="font-semibold">without asking you each time</strong></>)
                             : offer.askEachVisit ? `come in when ${first} allows it, each time` : 'come in without being asked each time'}</Right>
-                        <Right>see {here ? 'your' : 'their'} agents there and knock on them</Right>
+                        <Right>see {here ? 'your' : 'their'} agents there</Right>
                         <Right not>{offer.control ? '' : 'change anything there, '}see who else has access, lock or remove {machine}, or add account keys</Right>
                     </ul>
+                    <Later />
                     {here ? <>
                         <Heading>{offer.whole ? `${first} asks for the whole workstation. You can give less.` : offer.workspaces.length > 0 ? `${first} asks for ${usedWords(offer, machine)}. You can give less.` : `${first} names nothing. You choose what to give.`}</Heading>
                         <MayUse machine={machine} workspaces={workspaces} use={use} wholeToo={offer.whole} onUse={setUse} />
@@ -516,6 +521,7 @@ export function RelationshipPage({ state, contact, workspaces }: { state: Contac
                     <p className={TONE}>{here
                         ? `${first} can ${verb} ${usedWords(contact.rights, contact.rights.whole ? view.machine : '')}${contact.rights.whole ? '' : ` on ${view.machine}`}${contact.askedEachVisit ? ', and asks you each time' : ', without asking you each time'}.`
                         : `You can ${verb} ${usedWords(contact.rights, contact.workstation)}${contact.rights.whole ? '' : ` on ${contact.workstation}`}${contact.askedEachVisit ? `, when ${first} allows it each time` : ', without being asked each time'}.`}</p>
+                    <Later />
                 </div>
             </section>
             {here ? (

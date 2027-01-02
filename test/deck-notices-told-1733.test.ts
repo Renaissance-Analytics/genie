@@ -16,6 +16,8 @@ import { NotStarted } from '../src/main/not-started.js';
 import { PhpPatchNotices } from '../src/main/php-patch-keeper.js';
 import { PlaywrightInstaller } from '../src/main/playwright-auto.js';
 import { hostRemoteApi, RemoteAccessHost } from '../src/main/remote-access-host.js';
+import { TerminalAsks } from '../src/main/terminal-asks.js';
+import { TerminalHost } from '../src/main/terminal-host.js';
 
 /**
  * WHAT LEAVES THE DECK IN genie-host LEAVES EVERY SCREEN (Tynn issue #770, #1733). The windows are pushed the Deck; they do not ask for it.
@@ -27,7 +29,7 @@ import { hostRemoteApi, RemoteAccessHost } from '../src/main/remote-access-host.
 const PUSHED: Readonly<Record<string, string>> = {
     'approvals.deckItems()': 'approvals.onChange(phoneTouch)',
     'tynnApprovals.items()': 'tynnApprovals.onChange(() => phoneRegistry.touch())',
-    'deployment.deck.items()': 'deployment.onChange(() => phoneRegistry.touch())',
+    'deployment.deck.items()': 'const deploymentsChanged = (): void => { phoneRegistry.touch();',
     'councilNotices.items()': 'councilNotices.onChange(() => phoneRegistry.touch())',
     '(hostingStack?.trustDeckItems() ?? [])': 'hostingStack?.onFrontDoorChange(() => { phoneTouch(); })',
     'hostingElevation.deckItems()': 'hostingElevation.onChange(() => { phoneTouch(); })',
@@ -35,7 +37,9 @@ const PUSHED: Readonly<Record<string, string>> = {
     'limitNotices.items(Date.now())': 'limitNotices.onChange(() => { phoneTouch(); })',
     'playwrightInstaller.items()': 'playwrightInstaller.onChange(() => { phoneTouch(); })',
     'phpPatchNotices.items()': 'phpPatchNotices.onChange(() => phoneRegistry.touch())',
+    'deployWatch.items()': 'deployWatch.onChange(() => phoneRegistry.touch())',
     'notStarted.items()': 'notStarted.onChange(() => phoneRegistry.touch())',
+    'terminalAsks.items()': 'terminalAsks.onChange(() => phoneRegistry.touch())',
     'cutMoves()': 'workspaceMoves.onCut(() => { phoneTouch(); pokeSummary(); })',
     'movesTold()': 'workspaceMoves.onCut(() => { phoneTouch(); pokeSummary(); })',
     'stalledTurns.items()': 'stalledTurns.onChange(() => { phoneTouch(); })',
@@ -58,6 +62,7 @@ describe('genie-host pushes each kind on the Deck when it changes', () => {
     it('every kind is known here, whatever way it is written: a new one is added with what pushes it', () => {
         expect(kinds.toSorted()).toEqual(Object.keys(PUSHED).toSorted());
     });
+    it('what pushes the plans of Deployment is what hears of them', () => { expect(code).toContain('deployment.onChange(deploymentsChanged);'); });
     it.each(Object.entries(PUSHED))('%s', (_kind, push) => { expect(code).toContain(push); });
 });
 
@@ -99,6 +104,16 @@ describe('an owner says that one is gone, and by then it is', () => {
             book.record({ agentId, agentName: 'atlas', workspaceId: 'w', reason: 'dead', silentMs: 60_000, at });
             return { items: () => book.items(), onChange: (l) => book.onChange(l), go: () => book.clear(agentId) };
         },
+        ...Object.fromEntries((['put away', 'that ended'] as const).map((how) => [`a terminal that waits for the person, ${how}`, () => {
+            let ended: (id: string, code: number) => void = () => {};
+            const host = new TerminalHost({
+                open: (o) => ({ id: o.id ?? 'term_1', pid: 3001, shell: 'bash', scrollback: '' }), write: () => true, resize: () => true, kill: () => true, scrollback: () => undefined,
+                onData: () => () => {}, onExit: (l) => { ended = l; return () => {}; },
+            });
+            const book = new TerminalAsks(host, () => at), terminalId = host.open({ workspaceId: 'w', cwd: '/w' }).id;
+            book.opened({ terminalId, workspaceId: 'w', agentId: 'agent_atlas', agentName: 'atlas', forPerson: true });
+            return { items: () => book.items(), onChange: (l: () => void) => book.onChange(l), go: (id: string) => (how === 'put away' ? book.done(id) : ended(terminalId, 0)) };
+        }])),
         'a security alert, dismissed': () => {
             const book = new SecurityNoticeBook({ now: () => at });
             book.add([{ key: 'acme/app:code-scanning:7', kind: 'code-scanning', number: 7, ref: 'acme/app#7', title: 'A title', repo: 'acme/app', severity: 'high', url: 'https://github.com/acme/app/security/code-scanning/7', at, handled: null, github: null }]);
@@ -107,10 +122,10 @@ describe('an owner says that one is gone, and by then it is', () => {
         'a deployment plan an agent asked for, rejected': () => {
             const home = join(dir, 'deploy-home'), target = { id: 'tgt-1', accountId: 'acc-1', provider: 'digitalocean', deployedBefore: true, adopted: false, managed: true } as const;
             const plan = makePlan({ target, steps: [{ kind: 'deploy', resource: { kind: 'app', name: 'web' }, with: {}, price: { known: false, why: 'x', pricesUrl: 'https://cloud.example/prices' } }], live: null, bill: { notKnown: false, monthly: [], once: [] } });
-            const item = { id: 'i-1', at, by: { kind: 'agent', name: 'atlas', workspace: 'w' }, workspaceId: 'w', targetId: 'tgt-1', want: { kind: 'deploy', commit: 'c' }, plan, why: 'The rules here ask', trial: false, first: [], state: 'waiting', said: null, steps: [{ state: 'not-started', reason: null, made: null, stays: [] }], cleans: null, own: [], unsure: false, uses: [], marks: 'm', endedAt: null };
+            const item = { id: 'i-1', at, by: { kind: 'agent', name: 'atlas', workspace: 'w' }, workspaceId: 'w', targetId: 'tgt-1', want: { kind: 'deploy', commit: 'c' }, plan, why: 'The rules here ask', trial: null, first: [], state: 'waiting', said: null, steps: [{ state: 'not-started', reason: null, made: null, stays: [] }], cleans: null, own: [], unsure: false, uses: [], marks: 'm', endedAt: null };
             mkdirSync(join(home, 'deploy'), { recursive: true });
             writeFileSync(join(home, 'deploy', 'plans.json'), JSON.stringify({ version: 1, items: [item] }));
-            const host = deployHost({ home, adapters: [], fetch: async () => { throw new Error('nothing is asked here'); }, agentId: () => null, tell: async () => undefined, log: () => undefined, keychain: { get: async () => ({ kind: 'missing' }), set: async () => ({ ok: true }), delete: async () => ({ ok: true }) } });
+            const host = deployHost({ home, adapters: [], fetch: async () => { throw new Error('nothing is asked here'); }, agentId: () => null, tell: async () => undefined, log: () => undefined, repos: async () => ({ ok: true, repos: [] }), keychain: { get: async () => ({ kind: 'missing' }), set: async () => ({ ok: true }), delete: async () => ({ ok: true }) } });
             return { items: () => host.deck.items(), onChange: (l) => host.onChange(l), go: (id) => host.deck.answer(id, DEPLOY_REJECT, []) };
         },
         'a damaged list of paired devices, dismissed': async () => {

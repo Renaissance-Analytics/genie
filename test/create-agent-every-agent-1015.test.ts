@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { nameIsLeaving } from '../src/core/agent-archive.js';
 import { sharedProtocol } from '../src/core/genie-protocol.js';
 import { agentRecord, mintAgentId, type AgentId, type AgentRecord } from '../src/core/identity.js';
 import { SCHEMA_REVISION } from '../src/core/workspace-model.js';
@@ -12,6 +13,8 @@ import { buildHostApi, type HostApiDeps } from '../src/main/host-api.js';
 import { HostRegistry } from '../src/main/host-registry.js';
 import { startHostMcp, type HostMcp, type HostMcpPorts } from '../src/main/host-mcp.js';
 import { createThroughAddAgent } from '../src/main/mcp-tools-agents.js';
+import { OWNERS_ACT } from '../src/core/remote-protocol.js';
+import { madeHere } from '../src/main/tynn-approvals.js';
 import { Registry } from '../src/main/registry.js';
 import { Store, type WorkspaceRecord } from '../src/main/store.js';
 
@@ -37,7 +40,7 @@ afterEach(async () => { await mcp?.stop(); mcp = null; await rm(dir, { recursive
 const rec = (workspaceId: string, name: string): AgentRecord => agentRecord({ id: mintAgentId(), workspaceId, provider: 'claude', name });
 
 /** A host with these workspaces and agents ON DISK, as genie-host reads them; approvals answer `verdict`. */
-async function host(workspaces: WorkspaceRecord[], agents: AgentRecord[], opts: { verdict?: 'allowed' | 'denied'; approvedInTynn?: HostMcpPorts['approvedInTynn'] } = {}) {
+async function host(workspaces: WorkspaceRecord[], agents: AgentRecord[], opts: { verdict?: 'allowed' | 'denied'; /** Names that wait to be archived in Tynn (Tynn #1832), and what comes in while the person decides. */ waits?: Set<string>; meanwhile?: () => void; approvedInTynn?: HostMcpPorts['approvedInTynn'] } = {}) {
     const store = new Store(join(dir, 'home'));
     await store.writeWorkspaces(workspaces);
     await store.writeAgents(agents);
@@ -51,8 +54,11 @@ async function host(workspaces: WorkspaceRecord[], agents: AgentRecord[], opts: 
     const phone = new Registry(store);
     await phone.load({ name: 'fixture', healthy: true });
     const registered: Array<{ workspaceId: string; name: string; provider: string }> = [];
+    // The archive's own answer (agent-archive.ts `usedAgain`): with `stays` the name is refused and waits on; without, it waits no more.
+    const usedAgain = async (_workspaceId: string, name: string, stays = false) => { if (!opts.waits?.has(name)) return null; if (stays) return nameIsLeaving(name); opts.waits.delete(name); return null; };
     const api = buildHostApi({
-        registerAgent: (workspaceId, input) => createAgent({
+        registerAgent: (workspaceId, input, archiveStays) => createAgent({
+            usedAgain,
             workspace: (id) => phone.workspace(id),
             agentsOf: (id) => phone.agentsOf(id),
             exists: async (path) => existsSync(path),
@@ -64,12 +70,12 @@ async function host(workspaces: WorkspaceRecord[], agents: AgentRecord[], opts: 
                 await registry.refresh();
                 return { id: r.id, name: r.name };
             },
-        }, workspaceId, input),
+        }, workspaceId, input, archiveStays),
     } as HostApiDeps);
     const asked: string[] = [];
     const never = () => { throw new Error('not exercised'); };
     const ports: HostMcpPorts = {
-        stores: { inbox: never, attention: never, knowledge: never, approvals: { gate: async (_c: unknown, action: string) => { asked.push(action); return opts.verdict ?? 'allowed'; } } } as never,
+        stores: { inbox: never, attention: never, knowledge: never, approvals: { gate: async (_c: unknown, action: string) => { asked.push(action); opts.meanwhile?.(); return opts.verdict ?? 'allowed'; } } } as never,
         settings: { snapshot: () => ({}), snapshotFor: () => ({}) } as never,
         records: () => registry.listAgents(),
         registry,
@@ -84,7 +90,8 @@ async function host(workspaces: WorkspaceRecord[], agents: AgentRecord[], opts: 
         osaDir: join(dir, 'osa'),
         log: () => {},
         // genie-host's own Add agent (`addAgent`, the UI's): project.json + AGENT.md, then the host's registry registers it.
-        createAgent: createThroughAddAgent((method, args) => api.invoke(method, args), (id) => phone.find(id as AgentId), (id, by) => phone.setCreatedBy(id as AgentId, by)),
+        createAgent: createThroughAddAgent((method, args, context) => api.invoke(method, args, context), (id) => phone.find(id as AgentId), (id, by) => phone.setCreatedBy(id as AgentId, by)),
+        nameWaits: (workspaceId, name) => usedAgain(workspaceId, name, true),
         ...(opts.approvedInTynn ? { approvedInTynn: opts.approvedInTynn } : {}),
     };
     mcp = startHostMcp(ports);
@@ -98,7 +105,7 @@ async function host(workspaces: WorkspaceRecord[], agents: AgentRecord[], opts: 
     };
     const toolsOf = async (agent: AgentRecord) => ((await rpc(agent, 'tools/list', {})).result?.tools ?? []).map((t) => t.name);
     const call = async (agent: AgentRecord, name: string, args: Record<string, unknown>) => (await rpc(agent, 'tools/call', { name, arguments: args })).result;
-    return { mcp: mcp!, registry, store, asked, registered, toolsOf, call };
+    return { mcp: mcp!, registry, store, asked, registered, toolsOf, call, api };
 }
 
 describe('createAgent is in every agent’s tool list (genie-host session, as the client sees it)', () => {
@@ -171,6 +178,68 @@ describe('a createAgent call from a genie-host session runs in the host, with no
         expect(h.asked).toEqual(['agents.create']);
         expect(h.registered).toEqual([]);
         expect(existsSync(join(ws, '.agents', 'xader'))).toBe(false);
+    });
+});
+
+describe('a name whose agent waits to be archived (Tynn #1832)', () => {
+    const SAYS = 'An agent named xader is being archived. The owner of this computer decides about that first.';
+    const ask = { name: 'xader', provider: 'codex', instructions: 'Reviews PRs.' };
+    const refused = (out: { isError?: boolean; content?: Array<{ text: string }> } | undefined) => { expect(out?.isError).toBe(true); expect(JSON.parse(out!.content![0]!.text)).toEqual({ ok: false, error: SAYS }); };
+
+    it.each(['asked for here', 'approved in Tynn'])('is refused at the call (%s): nobody is asked, nothing is made, and it waits on', async (how) => {
+        const wren = rec('tynn', 'wren'), ws = join(dir, 'tynn'), waits = new Set(['xader']);
+        const h = await host([{ id: 'tynn', path: ws }], [wren], { waits, ...(how === 'approved in Tynn' ? { approvedInTynn: async () => ({ purpose: 'Reviews.' }) } : {}) });
+        refused(await h.call(wren, 'createAgent', ask));
+        expect(h.asked).toEqual([]);
+        expect(h.registered).toEqual([]);
+        expect(existsSync(join(ws, '.agents', 'xader'))).toBe(false);
+        expect([...waits]).toEqual(['xader']);
+        expect((await h.call(wren, 'createAgent', { ...ask, name: 'other' }))?.isError, 'CONTROL: another name').toBe(false);
+    });
+
+    it('is refused after the yes too, when the archive came in between: nothing is made, and it waits on', async () => {
+        const wren = rec('tynn', 'wren'), ws = join(dir, 'tynn'), waits = new Set<string>();
+        const h = await host([{ id: 'tynn', path: ws }], [wren], { waits, meanwhile: () => waits.add('xader') });
+        refused(await h.call(wren, 'createAgent', ask));
+        expect(h.asked, 'CONTROL: the person was asked, and said yes').toEqual(['agents.create']);
+        expect(h.registered).toEqual([]);
+        expect(existsSync(join(ws, '.agents', 'xader'))).toBe(false);
+        expect([...waits]).toEqual(['xader']);
+    });
+
+    it('made by hand by the owner: it is made, and waits no more', async () => {
+        const waits = new Set(['xader']), h = await host([{ id: 'tynn', path: join(dir, 'tynn') }], [rec('tynn', 'wren')], { waits });
+        expect(await h.api.invoke('addAgent', ['tynn', { name: 'xader', purpose: 'Reviews PRs.', provider: 'codex' }], OWNERS_ACT)).toMatchObject({ ok: true });
+        expect([...waits]).toEqual([]);
+    });
+
+    it('approved by the owner on a Tynn card: that is their hand too, so it is made, and waits no more', async () => {
+        const waits = new Set(['xader']), h = await host([{ id: 'tynn', path: join(dir, 'tynn') }], [rec('tynn', 'wren')], { waits });
+        expect(await madeHere(() => h.api, () => 'codex')('tynn', { name: 'xader', purpose: 'Reviews PRs.' })).toMatchObject({ ok: true });
+        expect(h.registered).toEqual([{ workspaceId: 'tynn', name: 'xader', provider: 'codex' }]);
+        expect([...waits]).toEqual([]);
+        expect(readFileSync(join(__dirname, '..', 'src', 'main', 'genie-host.ts'), 'utf8')).toContain('create: madeHere(() => phoneApi, ');
+    });
+
+    it('a caller that does not say whose act it is does not compile', () => {
+        const unsaid = (api: Awaited<ReturnType<typeof host>>['api']) => [
+            // @ts-expect-error whose act it is
+            () => api.invoke('addAgent', []),
+            // @ts-expect-error whose act it is
+            () => api.invoke('workspaces.adoptAgent', []),
+            // @ts-expect-error whose act it is
+            () => api.invoke('workspaces.importedAgents', []),
+            // @ts-expect-error whose act it is
+            () => api.invoke('agents.previewDelete', []),
+            // @ts-expect-error whose act it is
+            () => api.invoke('agents.delete', []),
+            () => api.invoke('agents.restart', []),
+        ];
+        expect(unsaid).toBeTypeOf('function');
+    });
+
+    it('the host asks its own archive', () => {
+        expect(readFileSync(join(__dirname, '..', 'src', 'main', 'genie-host.ts'), 'utf8')).toContain('nameWaits: (workspaceId, name) => archive.usedAgain(workspaceId, name, true),');
     });
 });
 

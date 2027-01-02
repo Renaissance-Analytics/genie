@@ -75,6 +75,7 @@ describe('the window, switched while the first computer has not answered', () =>
     // That the second one's data stays as it is: late-answers-1459, for every way to ask.
     it('back on the first one: its current data, whatever comes late', async () => {
         await open([NOTICE]);
+        await rested();
         await press('yes');
         await draw(b);
         a.now = data('1.1.9', 9);
@@ -86,13 +87,17 @@ describe('the window, switched while the first computer has not answered', () =>
 
     it('a notice of the same name there is not at work, and does not say why the first one refused; the first one does', async () => {
         await open([NOTICE]);
+        await rested();
         await press('yes');
         await draw(b);
+        // It rests as any card that has just come up (Tynn #1744), and is free then.
+        await rested();
         expect(button('yes')!.disabled).toBe(false);
         await a.asked[0]!.answer(new Error('The disk is full.'));
         expect(says('The disk is full.')).toBe(false);
         await draw(null);
         expect(says('The disk is full.')).toBe(true);
+        await rested();
         expect(button('yes')!.disabled).toBe(false);
     });
 

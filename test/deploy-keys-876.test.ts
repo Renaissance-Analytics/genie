@@ -2,8 +2,9 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { gzipSync } from 'node:zlib';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { keyLines, keysInText, type KeysRead } from '../src/core/deploy-keys.js';
+import { keyLines, keysInText, keysSaid, type KeysRead } from '../src/core/deploy-keys.js';
 import { redactSecrets } from '../src/main/deploy-audit.js';
 import { keyLook, type OwnTexts } from '../src/main/deploy-keys.js';
 import { approvalClass, makePlan, type PlanInput } from '../src/main/deploy-plan.js';
@@ -61,7 +62,8 @@ describe('a commit that is about to be deployed', () => {
         ]));
         expect((places(keys) as unknown[]).length).toBe(4);
         for (const key of [DO, VERCEL, AWS]) expect(JSON.stringify(keys)).not.toContain(key.slice(8));
-        expect(keyLines(keys)).toContain('config/live settings.yml, line 3: looks like a DigitalOcean token');
+        expect(keyLines(keys)[0]).toBe('4 places look like a key:');
+        expect(keyLines(keys)).toContain('“config/live settings.yml”, line 3: looks like a DigitalOcean token');
     });
 
     it('the sign-in of the account in use is found, whatever it looks like', async () => {
@@ -108,10 +110,22 @@ describe('what was not looked through', () => {
         const commit = commitWith(repo, ['libs/shared', 'a'.repeat(40)]), read = (of: string) => look.look({ workspaceId: 'ws-1', url: URL_, commit: of, own: none });
         const keys = await read(commit);
         expect(keys).toMatchObject({ looked: true, found: [], unread: [{ file: 'big/data.bin', what: 'a file in Git LFS' }, { file: 'libs/shared', what: 'a submodule' }] });
-        expect(keyLines(keys)).toEqual(['Not looked through: big/data.bin, a file in Git LFS', 'Not looked through: libs/shared, a submodule']);
+        expect(keyLines(keys)).toEqual(['Not looked through for keys: “big/data.bin”, a file in Git LFS', 'Not looked through for keys: “libs/shared”, a submodule']);
         look.letPass('ws-1', keys);
         expect(await read(commit)).toBeUndefined();
         expect(await read(commitWith(repo, ['libs/shared', 'b'.repeat(40)]))).toMatchObject({ found: [], unread: [{ file: 'libs/shared' }] });
+    });
+    it('a compressed file is named, whatever it is called; once let pass it is asked about again only when it is another', async () => {
+        const at = folder(), gz = (text: string) => gzipSync(Buffer.from(text)), repo = repository({ 'a.txt': 'x', 'backup.bin': gz('one'), 'b.zip': Buffer.from([0x50, 0x4b, 3, 4, 20, 0, 0, 0]), 'c.7z': Buffer.from([0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c, 0]), 'd.xz': Buffer.from([0xfd, 0x37, 0x7a, 0x58, 0x5a, 0]), 'e.zst': Buffer.from([0x28, 0xb5, 0x2f, 0xfd, 0]), 'f.bz2': Buffer.from('BZh91AY&SY'), 'g.rar': Buffer.from([0x52, 0x61, 0x72, 0x21, 0x1a, 7, 0]), 'h.js.br': 'x' }), look = keyLook(at, undefined, repo.env);
+        const read = (commit: string) => look.look({ workspaceId: 'ws-1', url: URL_, commit, own: none }), keys = await read(repo.commit);
+        expect(keys?.looked && keys.unread?.map((n) => [n.file, n.what])).toEqual(['backup.bin', 'b.zip', 'c.7z', 'd.xz', 'e.zst', 'f.bz2', 'g.rar', 'h.js.br'].sort().map((file) => [file, 'a compressed file']));
+        expect(keyLines(keys)).toContain('Not looked through for keys: “b.zip”, a compressed file');
+        look.letPass('ws-1', keys);
+        expect(await read(repo.commit)).toBeUndefined();
+        expect(await read(repo.write({ 'backup.bin': gz('two') }))).toMatchObject({ found: [], unread: [{ file: 'backup.bin' }] });
+    });
+    it('CONTROL: a text that only speaks of such files, and a picture, are none', async () => {
+        expect(await looked(folder(), repository({ 'a.md': 'PK and Rar! and BZh are how they begin', 'b.png': Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]) }))).toBeUndefined();
     });
     it('CONTROL: a text that only speaks of Git LFS is read as any other', async () => {
         expect(places(await looked(folder(), repository({ 'a.md': `See ${pointer('1'.repeat(64))} and ${DO}` })))).toEqual([['a.md', 4, 'a DigitalOcean token']]);
@@ -136,10 +150,10 @@ describe('more of it was not looked through than a person can go through', () =>
         const at = folder(), repo = repository({ ...pointers(501), 'config/live.yml': `a: 1\ntoken: ${DO}\n` }), look = keyLook(at, undefined, repo.env);
         const read = (commit = repo.commit) => look.look({ workspaceId: 'ws-1', url: URL_, commit, own: none }), keys = await read();
         expect(places(keys)).toEqual([['config/live.yml', 2, 'a DigitalOcean token']]);
-        expect(keyLines(keys)).toEqual(['config/live.yml, line 2: looks like a DigitalOcean token', 'Not looked through: 501 files in Git LFS or submodules']);
+        expect(keyLines(keys)).toEqual(['1 place looks like a DigitalOcean token:', '“config/live.yml”, line 2', 'Not looked through for keys: 501 files in Git LFS, submodules or compressed files']);
         look.letPass('ws-1', keys);
         const next = await read();
-        expect([places(next), keyLines(next)]).toEqual([[], ['Not looked through: 501 files in Git LFS or submodules']]);
+        expect([places(next), keyLines(next)]).toEqual([[], ['Not looked through for keys: 501 files in Git LFS, submodules or compressed files']]);
         // The plan's hash is of this answer: other files, as many of them, are another plan.
         const other = await read(repo.write({ 'big/0.bin': pointers(502)['big/501.bin']! }));
         expect(keyLines(other)).toEqual(keyLines(next));
@@ -148,7 +162,7 @@ describe('more of it was not looked through than a person can go through', () =>
     }, 60_000);
     it('CONTROL: as many as a person can go through are named one by one', async () => {
         const lines = keyLines(await looked(folder(), repository(pointers(500))));
-        expect([lines.length, lines[0]]).toEqual([500, 'Not looked through: big/0.bin, a file in Git LFS']);
+        expect([lines.length, lines[0]]).toEqual([500, 'Not looked through for keys: “big/0.bin”, a file in Git LFS']);
     }, 60_000);
     it('the sign-in in use is still found beside them', async () => {
         expect(places(await looked(folder(), repository({ ...pointers(501), 'notes.txt': CANARY }), canary))).toEqual([['notes.txt', 1, 'the sign-in Genie uses here']]);
@@ -295,6 +309,14 @@ describe('the plan', () => {
     });
     it('all that one yes lets pass is said, and counted', () => {
         const many: KeysRead = { looked: true, found: Array.from({ length: 9 }, (_, i) => ({ file: `f${i}`, line: 1, what: 'an AWS key', mark: String(i), own: false })) };
-        expect([keyLines(many).length, keyLines(many)[0], keyLines(many).at(-1)]).toEqual([10, '9 places look like a key:', 'f8, line 1: looks like an AWS key']);
+        expect([keyLines(many).length, keyLines(many)[0], keyLines(many).at(-1)]).toEqual([10, '9 places look like an AWS key:', '“f8”, line 1']);
+    });
+    it('places of several kinds: each says its own, and the count says none of them', () => {
+        const at = (file: string, what: string) => ({ file, line: 2, what, mark: file, own: false }), two: KeysRead = { looked: true, found: [at('a.yml', 'an AWS key'), at('b.yml', 'a Stripe key')], unread: [{ file: 'libs/shared', what: 'a submodule', mark: 'm' }] };
+        expect(keyLines(two)).toEqual(['2 places look like a key:', '“a.yml”, line 2: looks like an AWS key', '“b.yml”, line 2: looks like a Stripe key', 'Not looked through for keys: “libs/shared”, a submodule']);
+        expect(keysSaid(two)).toEqual([
+            { as: 'count', text: '2 places look like a key:', kind: null }, { as: 'place', text: '“a.yml”, line 2', kind: 'looks like an AWS key' },
+            { as: 'place', text: '“b.yml”, line 2', kind: 'looks like a Stripe key' }, { as: 'note', text: 'Not looked through for keys: “libs/shared”, a submodule', kind: null },
+        ]);
     });
 });

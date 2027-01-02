@@ -1,9 +1,10 @@
 import { Button, Modal } from '@particle-academy/react-fancy';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { saveDialogView, type SaveDialogView } from '../../core/save-dialog-view.js';
 import type { SaveChoices, SavePreview, SavePreviewReply, SaveReply } from '../../core/workspace-save.js';
 import { LookOff, OnlyLookLine } from '../only-look.js';
 import { CHOSEN_IN_DARK } from './button-tints.js';
+import { TrustNow } from './TrustStep.js';
 
 /**
  * SAVE TO REPO (Tynn #756 UI; the owner, 2026-11-16: a "Save to repo" button with a diff that is upstream-aware). Each file's
@@ -21,12 +22,14 @@ const STATUS_TONE = { added: 'text-[var(--success)]', changed: 'text-[var(--warn
 export interface SaveToRepoViewProps {
     readonly workspaceName: string;
     readonly view: SaveDialogView;
+    /** The button that says yes to the workspace, where something waits for it. */
+    readonly yes?: ReactNode;
     readonly onChoose: (id: string, side: 'local' | 'incoming') => void;
     readonly onSave: () => void;
     readonly onClose: () => void;
 }
 
-export function SaveToRepoView({ workspaceName, view, onChoose, onSave, onClose }: SaveToRepoViewProps) {
+export function SaveToRepoView({ workspaceName, view, yes, onChoose, onSave, onClose }: SaveToRepoViewProps) {
     return (
         <div data-save-dialog="" className="flex w-full min-w-0 max-w-[640px] flex-col gap-3 text-sm">
             <h2 className="text-base font-semibold">Save {workspaceName} to its repo</h2>
@@ -43,6 +46,7 @@ export function SaveToRepoView({ workspaceName, view, onChoose, onSave, onClose 
                     </ul>
                 </div>
             ) : null}
+            {view.lifted && yes ? <LookOff><div className="text-xs">{yes}</div></LookOff> : null}
             {view.files.length > 0 ? (
                 <ul data-save-files="" className="flex flex-col gap-1">
                     {view.files.map((f) => (
@@ -99,12 +103,14 @@ export function SaveToRepoView({ workspaceName, view, onChoose, onSave, onClose 
     );
 }
 
-export function SaveToRepoDialog({ workspaceName, load, save, onClose }: {
+export function SaveToRepoDialog({ workspaceName, load, save, onTrust, onClose }: {
     readonly workspaceName: string;
     /** The host's preview: it fetches first, then reads. */
     readonly load: () => Promise<SavePreviewReply>;
     /** The host's save, with the conflicts settled. */
     readonly save: (choices: SaveChoices) => Promise<SaveReply>;
+    /** The person's yes to the workspace, for what waits for it. */
+    readonly onTrust?: (() => Promise<unknown>) | undefined;
     readonly onClose: () => void;
 }) {
     const [preview, setPreview] = useState<SavePreview | null>(null);
@@ -112,11 +118,13 @@ export function SaveToRepoDialog({ workspaceName, load, save, onClose }: {
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [saved, setSaved] = useState<readonly string[] | null>(null);
+    /** Counts the yeses: what waited for one is looked at again. */
+    const [trusted, setTrusted] = useState(0);
     useEffect(() => {
         let live = true;
         load().then((p) => { if (!live) return; if ('plan' in p) setPreview(p); else setError(p.reason); }, (e: unknown) => { if (live) setError(e instanceof Error ? e.message : String(e)); });
         return () => { live = false; };
-    }, [load]);
+    }, [load, trusted]);
     const view = useMemo(() => saveDialogView({ preview, choices, busy, error, saved }), [preview, choices, busy, error, saved]);
     const doSave = (): void => {
         setBusy(true);
@@ -128,7 +136,7 @@ export function SaveToRepoDialog({ workspaceName, load, save, onClose }: {
     return (
         <Modal open onClose={onClose}>
             <Modal.Body>
-                <SaveToRepoView workspaceName={workspaceName} view={view} onChoose={(id, side) => setChoices((c) => ({ ...c, [id]: side }))} onSave={doSave} onClose={onClose} />
+                <SaveToRepoView workspaceName={workspaceName} view={view} yes={onTrust ? <TrustNow onTrust={onTrust} after={() => { setPreview(null); setTrusted((n) => n + 1); }} /> : null} onChoose={(id, side) => setChoices((c) => ({ ...c, [id]: side }))} onSave={doSave} onClose={onClose} />
             </Modal.Body>
         </Modal>
     );

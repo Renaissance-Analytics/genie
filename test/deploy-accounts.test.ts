@@ -205,6 +205,7 @@ describe('a list that cannot be read is not an empty list', () => {
         expect(book.update('acc-do-1', { workspaces: [] })).toBeNull();
         expect([text(), store.size, book.list()]).toEqual([before, 0, []]);
         expect(book.problem()).toContain(file);
+        expect(book.signIns()).toBeNull();
     });
 
     it('CONTROL: no file is an empty list, and there is no problem', async () => {
@@ -220,6 +221,16 @@ describe('a list that cannot be read is not an empty list', () => {
         await book.connect(account(), TOKEN);
         expect(book.list().map((a) => a.id)).toEqual(['acc-do-1']);
         expect((JSON.parse(readFileSync(file, 'utf8')) as { accounts: unknown[] }).accounts).toContainEqual(newer);
+    });
+
+    it('which sign-ins are used: those of rows this Genie does not know too; one it cannot read there, and nobody can say', async () => {
+        const file = join(freshDir(), 'cloud-accounts.json'), book = cloudAccountBook(file, fakeKeychain().keychain);
+        expect(book.signIns()).toEqual([]);
+        writeFileSync(file, JSON.stringify({ accounts: [{ id: 'of-tomorrow', how: 'by-eye', signIn: 'sign-in-9' }] }));
+        await book.connect(account(), TOKEN);
+        expect([...book.signIns()!].sort()).toEqual([book.list()[0]!.signIn, 'sign-in-9'].sort());
+        writeFileSync(file, JSON.stringify({ accounts: [{ id: 'of-tomorrow', login: 'sign-in-9' }] }));
+        expect(book.signIns()).toBeNull();
     });
 });
 

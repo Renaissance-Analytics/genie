@@ -6,12 +6,15 @@
  * device of theirs that is not registered asks, and so does a person who was given access. Two people on its list are not let in yet:
  * the amber words in the menus, on the page, and the small count where the menu is folded to its icons, wide and on a phone's width.
  * Two (Linux, as those are): a cloud workstation with nobody sitting at it, its app ended and its host alone. Its owner's connected
- * Genie lets somebody in, also when the owner comes after them; and with no owner connected the guest is told that, and nothing else.
+ * Genie lets somebody in, also when the owner comes after them, and says on the desktop that somebody waits while its window is away; and with no owner connected the guest is told that, and nothing else.
  * Every press is a real mouse press. WHO ANSWERS: the stand-in Tynn of two-genies-relay.mjs; the names are made up.
  * `### who-gets-in <check>=PASS|FAIL`, then `### who-gets-in=`.
  */
+import { spawn, spawnSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import { createInterface } from 'node:readline';
+import { fileURLToPath } from 'node:url';
 import { click, gone, has, text, uncover } from './cdp-hands.mjs';
 import { closeWhatsNew } from './cdp-whats-new.mjs';
 import { NOTES, SHOP, seedLivedIn } from './lived-in/world.mjs';
@@ -80,7 +83,7 @@ const nameShop = (root) => { const file = join(root, 'riverside-print-works-stor
 
 async function ownComputer() {
     const env = {};
-    const g = live = await twoGenies({ out: OUT, say, tynn: answers, grant: REGISTERED, host: { env, seed: (d) => { const world = seedLivedIn({ root: dirname(d.home), home: d.home, genie: d.genieHome, env }); nameShop(dirname(d.home)); return world; } } });
+    const g = live = await twoGenies({ out: OUT, say, tynn: answers, grant: REGISTERED, viewer: { inspect: true }, host: { inspect: true, env, seed: (d) => { const world = seedLivedIn({ root: dirname(d.home), home: d.home, genie: d.genieHome, env }); nameShop(dirname(d.home)); return world; } } });
     g.state.local = true;
     await g.host.start(); await g.viewer.start();
     const mine = g.host.page;
@@ -95,6 +98,14 @@ async function ownComputer() {
     check(!asked && !(await mine.evaluate((s) => document.querySelector(s) !== null, CARD)), '1b-and-nobody-was-asked');
     await uncover(g.viewer, there);
     await shot(there, '01-own-registered-computer');
+    if (process.platform === 'win32') {
+        // What a press on its notice asks for, where a window can be minimised (Tynn #1817). Hyprland has none.
+        const main = await g.viewer.main();
+        await main('minimize');
+        check(await until(() => main('isMinimized'), 10_000), '1c-CONTROL-the-window-of-the-other-computer-is-minimised');
+        await there.evaluate(() => window.genie.remoteWindows.toFront().then(() => true));
+        check(await until(() => main('isUp'), 10_000), '1c-it-comes-up-from-there');
+    }
     await leave(there);
 
     // ── AN OWN DEVICE THAT IS NOT REGISTERED ──
@@ -132,7 +143,20 @@ async function ownComputer() {
     // ── A PERSON WHO WAS GIVEN ACCESS ──
     g.state.grant = GIVEN;
     await uncover(g.viewer);
+    const desktop = process.platform === 'linux' ? await desktopOf(g.host) : null;
+    if (desktop) await windowsAway(mine);
     there = await g.dial();
+    if (desktop) {
+        // This computer's own notice is the app's.
+        const notice = await until(() => desktop.up('Visiting Person'), 60_000);
+        await windowsAway(mine);
+        check(Boolean(notice) && !(await mine.evaluate(() => document.hasFocus())), '3-CONTROL-the-app-says-it-on-the-desktop-with-its-window-away', JSON.stringify(desktop.lines).slice(-400));
+        // A notice stands for minutes: the memory is cleaned up meanwhile, and the press must arrive all the same.
+        await (await g.host.main())('collect'); await sleep(500);
+        if (notice) desktop.press(notice);
+        check(await until(() => mine.evaluate(() => document.hasFocus()), 15_000) && /Let Visiting Person in/.test(await text(mine, CARD) ?? ''), '3-pressed-it-brings-the-window-up-with-their-card', `in front: ${hypr('-j', 'activewindow').replace(/\s+/g, ' ').slice(0, 300)}; ${await text(mine, CARD)}`);
+        desktop.end();
+    }
     await uncover(g.host);
     check(await has(mine, CARD, 60_000), '3-a-person-given-access-asks');
     const person = await text(mine, CARD) ?? '';
@@ -233,10 +257,41 @@ async function ownComputer() {
     await endAll('own');
 }
 
+const hypr = (...a) => { const r = spawnSync('hyprctl', ['-i', '0', ...a], { encoding: 'utf8', timeout: 10_000 }); return String(r.stdout || r.stderr || ''); };
+/** Every window of Genie off the screen: Hyprland has no minimised one, so it goes to a workspace nobody sees. */
+async function windowsAway(page) {
+    const all = JSON.parse(hypr('-j', 'clients') || '[]').filter((x) => /genie/i.test(`${x.class} ${x.title}`));
+    for (const c of all) say(`  away: ${c.title}: ${hypr('dispatch', `hl.dsp.window.move({ workspace = "special:away", follow = false, window = "address:${c.address}" })`).trim().slice(0, 100)}`);
+    // The last one moved can keep the keyboard: to a workspace with nothing on it.
+    say(`  nothing in front: ${hypr('dispatch', 'hl.dsp.focus({ workspace = "9" })').trim().slice(0, 100)}`);
+    await sleep(1_500);
+    // A window hears that it lost the keyboard when another one gets it, not when none has it.
+    for (const c of all) {
+        if (!(await page.evaluate(() => document.hasFocus()))) break;
+        say(`  another in front: ${hypr('dispatch', `hl.dsp.focus({ window = "address:${c.address}" })`).trim().slice(0, 100)}`);
+        await sleep(500);
+    }
+}
+
+/** The desktop of one side, which shows its notices (notice-server.py): what was put on it, what was taken off it, and a press. */
+async function desktopOf(side) {
+    const lines = [], shows = spawn('python3', [fileURLToPath(new URL('notice-server.py', import.meta.url))], { env: { ...process.env, DBUS_SESSION_BUS_ADDRESS: side.bus() }, stdio: ['pipe', 'pipe', 'pipe'] });
+    let err = '';
+    shows.on('error', (e) => { err += e.message; });
+    shows.stderr.on('data', (d) => { err += String(d); });
+    createInterface({ input: shows.stdout }).on('line', (l) => { lines.push(JSON.parse(l)); });
+    check(await until(() => lines.some((l) => l.ready), 15_000), `8g-CONTROL-the-desktop-of-${side.name}-shows-notices`, err.slice(-300));
+    const all = (who) => lines.filter((l) => l.on && l.title.includes(`${who} wants to connect to`));
+    return { lines, all, count: () => lines.filter((l) => l.on && / wants to connect to /.test(l.title)).length,
+        /** The one of them that is shown now. */
+        up: (who) => all(who).findLast((n) => !lines.some((l, i) => l.off === n.on && i > lines.indexOf(n))) ?? null,
+        press: (notice) => { shows.stdin.write(`${notice.on}\n`); }, end: () => { shows.kill(); } };
+}
+
 async function cloudWorkstation() {
-    const g = live = await twoGenies({ out: OUT, say, grant: REGISTERED, second: { grant: { ...GIVEN, scope: ['workspace:sample'] } }, host: { managed: true } });
+    const g = live = await twoGenies({ out: OUT, say, grant: REGISTERED, viewer: { inspect: true }, second: { grant: { ...GIVEN, scope: ['workspace:sample'] } }, third: { grant: { ...GIVEN, scope: ['workspace:sample'] } }, host: { managed: true } });
     g.state.local = false;
-    await g.host.start(); await g.viewer.start(); await g.second.start();
+    await g.host.start(); await g.viewer.start(); await g.second.start(); await g.third.start();
     check(await until(() => g.relay.hosts.has(MANAGED_WORKSTATION), 90_000) && !g.state.registered, '7-CONTROL-a-cloud-workstation-is-on-the-relay-and-registered-nothing');
     check(await g.host.leave() && g.relay.hosts.has(MANAGED_WORKSTATION), '7b-CONTROL-its-app-is-ended-and-its-host-goes-on');
 
@@ -258,9 +313,80 @@ async function cloudWorkstation() {
     check(await click(owner, ALLOW) && await until(() => isIn(guest), 30_000), '8f-the-owners-Allow-lets-them-in');
     check(await gone(owner, CARD, 10_000), '8g-and-the-card-is-over');
 
-    // ── THE OWNER SAYS NO ──
+    // ── THE OWNER'S WINDOW IS AWAY (Tynn #1817) ── the desktop's own bus says what was really put on it, and taken off it.
     await leave(guest);
+    const desktop = await desktopOf(g.viewer), viewerMain = await g.viewer.main(), WHO = 'Second Person', OTHER = 'Third Person';
+    const listen = () => owner.evaluate(() => {
+        const played = window.__played = [], play = HTMLMediaElement.prototype.play;
+        HTMLMediaElement.prototype.play = function (...a) { played.push(this.src); return play.apply(this, a); };
+        return true;
+    });
+    const sounds = () => owner.evaluate(() => window.__played.length), inFront = () => owner.evaluate(() => document.hasFocus());
+    const title = async () => await text(owner, `${CARD} h2`) ?? null, saw = () => JSON.stringify(desktop.lines).slice(-460);
+    await listen();
+    await windowsAway(owner);
+    check(await until(async () => !(await inFront()), 15_000), '8h-CONTROL-the-owners-window-is-not-in-front');
     guest = await g.dial(g.second);
+    const it = await until(() => desktop.up(WHO), 60_000);
+    check(Boolean(it) && it.body === 'Allow or Deny in Genie within 2 minutes.' && await sounds() === 1, '8i-somebody-waits-and-the-desktop-says-who-and-where-with-its-sound', `${saw()}, ${await sounds()} sound`);
+    await leave(guest);
+    check(Boolean(it) && await until(() => desktop.up(WHO) === null, 30_000), '8j-they-left-and-it-is-taken-off', saw());
+
+    // The line of the owner's window breaks while somebody waits.
+    guest = await g.dial(g.second);
+    check(await until(() => desktop.up(WHO), 60_000) && await sounds() === 2, '8k-they-come-back-and-it-is-said', saw());
+    g.relay.drop(OWN.name);
+    check(await until(async () => !(await isIn(owner)), 20_000, 50) && await until(() => desktop.up(WHO) === null, 10_000), '8k-the-connection-is-lost-and-it-is-taken-off', saw());
+    check(await until(() => isIn(owner), 60_000) && await has(owner, CARD, 20_000), '8k-CONTROL-connected-again-the-same-one-still-waits', await title());
+    await sleep(3_000);
+    check(desktop.count() === 2 && await sounds() === 2, '8k-and-it-is-not-said-again', `${saw()}, ${await sounds()} sounds`);
+    await leave(guest);
+
+    const quiet = (on) => owner.evaluate((value) => window.genieTestRemote.bridge.features.act({ kind: 'settings.set', key: 'do_not_disturb', value }).then(() => true, String), on);
+    check(await quiet(true) === true, '8m-CONTROL-Do-not-disturb-is-on');
+    await windowsAway(owner);
+    guest = await g.dial(g.second);
+    check(await until(() => owner.evaluate((s) => document.querySelector(s) !== null, CARD), 60_000), '8n-under-Do-not-disturb-the-card-is-there');
+    await sleep(3_000);
+    check(desktop.count() === 2 && await sounds() === 2, '8o-and-nothing-pops-up-or-sounds', saw());
+    await windowsAway(owner);
+    await quiet(false);
+    check(await until(() => desktop.up(WHO), 20_000), '8p-it-ends-and-who-still-waits-is-said', saw());
+
+    // Two wait, and the notice of the one who came last is pressed on the desktop.
+    let other = await g.dial(g.third);
+    const last = await until(() => desktop.up(OTHER), 60_000);
+    await windowsAway(owner);
+    check(Boolean(last) && await title() === `Let ${WHO} in?` && !(await inFront()), '8q-CONTROL-a-second-one-waits-behind-the-first', `${await title()} ${saw()}`);
+    await viewerMain('collect'); await sleep(500);
+    if (last) desktop.press(last);
+    check(await until(inFront, 15_000), '8r-pressed-it-brings-the-window-up', hypr('-j', 'activewindow').slice(0, 300));
+    check(await title() === `Let ${OTHER} in?`, '8r-and-the-card-is-of-the-one-that-was-pressed', await title());
+    await shot(owner, '23-after-the-notice-was-pressed');
+    await leave(other);
+    check(await until(async () => /^Third Person left before you answered\./.test(await text(owner, '[data-pair-outcome]') ?? ''), 10_000, 50) && await title() === null, '8s-they-leave-and-that-is-said-before-the-next-name', await text(owner, '[data-pair-outcome]'));
+    await shot(owner, '24-the-pressed-one-left');
+    check(await until(async () => await title() === `Let ${WHO} in?`, 12_000), '8s-and-then-the-next-one', await title());
+    await leave(guest);
+
+    // The window goes while its notice is up: loaded anew, closed by its button, and ended by Genie itself.
+    for (const [how, what] of [['loaded-anew', 'reload'], ['closed', 'close'], ['ended-by-Genie', 'destroy']]) {
+        await windowsAway(owner);
+        guest = await g.dial(g.second);
+        const before = await until(() => desktop.up(WHO), 60_000);
+        check(Boolean(before), `8t-CONTROL-a-notice-is-up-${how}`, saw());
+        await viewerMain(what);
+        check(Boolean(before) && await until(() => desktop.lines.some((l, i) => l.off === before.on && i > desktop.lines.indexOf(before)), 10_000), `8t-its-window-is-${how}-and-it-is-taken-off`, saw());
+        await leave(guest);
+        if (how === 'loaded-anew') { await until(() => isIn(owner), 60_000); continue; }
+        owner.close(); await sleep(1_500);
+        owner = await g.dial();
+        check(await until(() => isIn(owner), 60_000), `8t-CONTROL-the-owner-opens-it-again-${how}`);
+    }
+    desktop.end();
+    guest = await g.dial(g.second);
+
+    // ── THE OWNER SAYS NO ──
     check(await has(owner, CARD, 60_000) && /^Waiting for .* to let you in/.test(await text(guest, WAITS) ?? ''), '9-with-the-owner-there-the-guest-waits-for-them', await text(guest, WAITS));
     check(await click(owner, DENY) && await until(async () => /did not let you in/.test(await text(guest, 'body') ?? ''), 30_000) && !(await isIn(guest)), '9b-Deny-keeps-them-out', await text(guest, 'body'));
     await leave(guest);

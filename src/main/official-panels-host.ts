@@ -32,7 +32,7 @@ const CLEAR_VERDICT: Record<'clear-decided' | 'clear-all' | 'clear-everything', 
 const exists = (p: string) => access(p).then(() => true, () => false);
 
 /** The repos a workspace's panel can pick: the workspace itself when it is one, then the envelope's `repos[]` that are. */
-export async function workspaceRepos(root: string): Promise<{ rel: string; name: string }[]> {
+export async function panelRepos(root: string): Promise<{ rel: string; name: string }[]> {
     const out: { rel: string; name: string }[] = [];
     if (await exists(join(root, '.git'))) out.push({ rel: '', name: basename(root) || 'workspace' });
     let manifest: unknown = null;
@@ -85,7 +85,7 @@ export async function repoCall(deps: PanelsHostDeps, op: unknown, workspaceId: u
     const repo = typeof rel === 'string' ? rel : '';
     const paths = Array.isArray(a) ? a.filter((x): x is string => typeof x === 'string') : [];
     switch (op) {
-        case 'list': return { ok: true, value: await workspaceRepos(root) };
+        case 'list': return { ok: true, value: await panelRepos(root) };
         case 'status': return repoStatus(root, repo);
         case 'diff': return repoDiff(root, repo, typeof a === 'string' ? a : '', b === true);
         case 'stage': return repoStage(root, repo, paths);

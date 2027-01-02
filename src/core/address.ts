@@ -211,7 +211,8 @@ function addressOfPage(r: Route, internal: string, ctx: AddressContext): string 
             }
             return withQuery(`${ws}/hosting`, params);
         case 'settings':
-            return `genie://${ws}/settings${r.section ? `/${r.section}` : ''}`;
+            if (r.tool) params.set('tool', r.tool);
+            return withQuery(`${ws}/settings${r.section ? `/${r.section}` : ''}`, params);
         case 'browser':
             if (r.url) params.set('url', r.url);
             return withQuery(`${ws}/browser`, params);
@@ -277,7 +278,7 @@ function routeOfPage(address: string, ctx: AddressContext): string | null {
         case 'hosting': return `genie://hosting${q(keep(['tab', 'process', 'workspace']))}`;
         // Compliance is a workspace's tab now (Tynn #1290): the address its page had leads there.
         case 'compliance': return params.get('workspace') ? `genie://workspace/${params.get('workspace')}?view=compliance` : 'genie://compliance';
-        case 'settings': return third ? `genie://settings/${third}` : 'genie://settings';
+        case 'settings': return third ? `genie://settings/${third}${q(keep(['tool']))}` : 'genie://settings';
         case 'browser': return `genie://browser${q(keep(['url']))}`;
         case 'takeover': return third ? `genie://takeover/${third}${q(keep(['login', 'switch', 'choose', 'tynn']))}` : null;
         case 'knowledge': case 'flows': return `genie://${second}`;

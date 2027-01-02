@@ -74,6 +74,8 @@ try {
         if (!at) throw new Error(`${selector} could not be pressed`);
         for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', { type, ...at, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: type === 'mouseMoved' ? 0 : 1 });
     };
+    /** Restart stands in the agent's menu while it runs (Tynn #1664). */
+    const restart = async () => { await press('[data-surface="agent"] [data-action="agent-more"]'); await sleep(300); await press('[role="menuitem"]:has([data-menu-item="restart"])'); };
     const BOX = '[data-chat="pinned"] [data-chat-composer]';
     const say = async (text) => { await press(`${BOX} textarea, ${BOX} [contenteditable="true"]`); await cdp.send('Input.insertText', { text }); await press(`${BOX} [data-react-fancy-prompt-input-send]`); };
     const said = () => inPage(() => [...document.querySelectorAll('[data-chat="pinned"] [data-chat-message][data-who="agent"]')].map((e) => e.innerText));
@@ -117,7 +119,7 @@ try {
     await shot('01-work-in-the-background');
 
     step('2', 'Restart, and a message at once');
-    await press('[data-action="restart"]');
+    await restart();
     await say('What is 17 times 23? Answer with the number only, and use no tools.');
     // While its old process ends the message is refused and stays in the box, as at any Restart: pressed again until it is taken.
     const sentAt = Date.now(), inBox = () => inPage((sel) => { const b = document.querySelector(sel); return b?.value ?? b?.innerText ?? ''; }, `${BOX} textarea, ${BOX} [contenteditable="true"]`);
@@ -200,7 +202,7 @@ try {
     // Only its requests: an older "Started again" line can become one that opens while the old process still ends.
     const asks = async () => (await requests()).filter((r) => r.line.startsWith('Genie asked')).length;
     const askedBefore = await asks(), old = claudes(), linesBefore = (await lines()).length;
-    await press('[data-action="restart"]');
+    await restart();
     check(await until(async () => (await asks() > askedBefore ? true : null), 60_000, 50) === true, '6a. Genie has asked it again');
     // Its answer takes a few seconds: Claude Code is halted meanwhile, so the message is sent while it is still at it, on every machine.
     const halted = claudes();

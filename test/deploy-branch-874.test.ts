@@ -1,8 +1,10 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { asReached, newestCommitAt, repositoryAt, type GitAsk } from '../src/main/deploy-branch.js';
+import { repositoryAt } from '../src/core/repo-address.js';
+import { asReached, commitOnBranch, newestCommitAt, type GitAsk } from '../src/main/deploy-branch.js';
 import type { ApplyPorts, ProviderAdapter, ProviderSession, ProviderStep, Reply } from '../src/main/deploy-provider.js';
 import { ProviderSessions } from '../src/main/deploy-session.js';
 
@@ -62,10 +64,39 @@ describe('the newest commit of a branch', () => {
     });
 });
 
+/** A real repository, made here: a main branch, and a commit beside it as of a pull request that is not merged. */
+describe('whether a commit is on the branch (Tynn #875)', () => {
+    const repository = () => {
+        const dir = mkdtempSync(join(tmpdir(), 'deploy-on-branch-')); dirs.push(dir);
+        const git = (...args: string[]): string => execFileSync('git', ['-c', 'user.name=x', '-c', 'user.email=x@git.example', '-c', 'commit.gpgsign=false', ...args], { cwd: dir, encoding: 'utf8' }).trim();
+        const add = (text: string): string => { writeFileSync(join(dir, 'a.txt'), text); git('add', '--all'); git('commit', '--quiet', '-m', text); return git('rev-parse', 'HEAD'); };
+        git('init', '--quiet', '--initial-branch=main');
+        const first = add('first'), newest = add('newest');
+        git('checkout', '--quiet', '-b', 'other', first);
+        const beside = add('beside'); git('update-ref', 'refs/pull/7/head', beside); git('checkout', '--quiet', 'main');
+        const env = { GIT_ALLOW_PROTOCOL: 'file', GIT_CONFIG_COUNT: '2', GIT_CONFIG_KEY_0: `url.${dir.replaceAll(/[\\]/g, '/')}.insteadOf`, GIT_CONFIG_VALUE_0: REPO.url, GIT_CONFIG_KEY_1: 'uploadpack.allowFilter', GIT_CONFIG_VALUE_1: 'true' };
+        return { first, newest, beside, env };
+    };
+    it('the newest and an older one are, one beside it and one that is nowhere are not; nothing stays on this disk', async () => {
+        const repo = repository(), at = folder(), on = (commit: string) => commitOnBranch(REPO, commit, at, undefined, repo.env);
+        expect([await on(repo.newest), await on(repo.first), await on(repo.beside), await on(MOVED)]).toEqual(['branch', 'branch', 'not', 'not']);
+        expect(existsSync(at) ? readdirSync(at) : []).toEqual([]);
+    });
+    it('it cannot be read, or there is no such branch: nobody knows', async () => {
+        const repo = repository();
+        expect(await commitOnBranch({ ...REPO, branch: 'gone' }, repo.first, folder(), undefined, repo.env)).toBe('unknown');
+        expect(await commitOnBranch(REPO, repo.first, folder(), async () => { throw new Error('x'); })).toBe('unknown');
+    });
+    it.each([[{ url: 'https://x:y@git.example/a', branch: 'main' }, COMMIT], [{ url: 'ext::sh -c x', branch: 'main' }, COMMIT], [{ ...REPO, branch: 'a:refs/heads/b' }, COMMIT], [{ ...REPO, branch: '--upload-pack=x' }, COMMIT], [REPO, '--all']])('%j at %s: git is not asked', async (repo, commit) => {
+        let asked = 0;
+        expect([await commitOnBranch(repo, commit, folder(), async () => { asked++; return ''; }), asked]).toEqual(['unknown', 0]);
+    });
+});
+
 describe('a deploy that names its branch', () => {
     type Doing = (s: ProviderSession, p: ApplyPorts) => Promise<unknown>;
     const deploy: Doing = (s) => s.http({ method: 'POST', url: 'https://api.cloud.example/deploys' });
-    const step = (wanted: ProviderStep['with']): ProviderStep => ({ kind: 'deploy', resource: { kind: 'app', name: 'web', providerId: 'app-1' }, with: wanted, price: { known: false, why: 'x', pricesUrl: 'https://cloud.example/pricing' } });
+    const step = (wanted: ProviderStep['with']): ProviderStep => ({ kind: 'deploy', resource: { kind: 'app', name: 'web', providerId: 'app-1' }, with: wanted, gives: [], price: { known: false, why: 'x', pricesUrl: 'https://cloud.example/pricing' } });
     const run = async (doing: Doing, newest: () => Reply<{ readonly commit: string }> = () => ({ ok: true, commit: COMMIT }), of = step({ commit: COMMIT, repo: REPO })) => {
         const sent: string[] = [], read: unknown[] = [];
         const sessions = new ProviderSessions({ markKey: 'x', run: async () => ({ ok: true, text: '', errors: '', exit: 0 }), fetch: (async (_url: string, init: RequestInit) => { sent.push(init.method!); return new Response('{}'); }) as unknown as typeof fetch });

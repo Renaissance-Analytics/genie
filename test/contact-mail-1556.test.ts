@@ -24,6 +24,8 @@ const id = (n: string) => asAgentId(`agent_${n.repeat(32)}`)!;
 const FRONT = id('1');
 const KEEPER = id('3');
 const PRICES = id('5');
+/** To an agent: no word of a step that this Genie does not have. */
+const NOT_YET = /^(?!.*[Kk]nock).*cannot write to each other with this Genie yet[.] Nothing was sent[.]$/;
 type Said = { status: string; knock: 'connected' | 'waiting' | 'refused' | 'unreachable' | null; pausedKnock: string | null; paused: string | null; stands: boolean; listed: boolean; front: object; keeper: object };
 
 interface Side {
@@ -148,16 +150,16 @@ describe('mail between two connected agents of two people', () => {
 describe('between no others', () => {
     it.each([
         ['another agent here', () => desk.two, TO], ['another agent there', () => desk.one, 'price-list@yard@mara-lindqvist.harbour-pc'], ['nobody there', () => desk.one, 'ghost@yard@mara-lindqvist.harbour-pc'],
-    ])('%s: Knock first, and nothing is sent or kept', async (_n, from, to) => {
+    ])('%s: refused in words that promise no way in, and nothing is sent or kept', async (_n, from, to) => {
         const sent = await desk.mail.send(from(), to, 'x');
-        expect(sent).toMatchObject({ ok: false, reason: expect.stringContaining('Knock') });
+        expect(sent).toMatchObject({ ok: false, reason: expect.stringMatching(NOT_YET) });
         expect(desk.dials).toBe(0);
         expect(desk.inbox.all()).toEqual([]);
     });
 
     it.each(['waiting', 'refused', null] as const)('a Knock that is %s opens nothing', async (knock) => {
         desk.contacts = told('desk', { knock });
-        expect(await desk.mail.send(desk.one, TO, 'x')).toMatchObject({ ok: false, reason: expect.stringContaining('Knock') });
+        expect(await desk.mail.send(desk.one, TO, 'x')).toMatchObject({ ok: false, reason: expect.stringMatching(NOT_YET) });
     });
 
     // The other side's Genie is not trusted to have asked: the receiving machine decides by itself, for each message.
@@ -167,7 +169,7 @@ describe('between no others', () => {
     ])('mail from or to %s is refused there, always in the same words', async (_n, m) => {
         const call = harbour.mail.handle('xstation.deliver', { id: 'm', text: 'x', sentAt: new Date().toISOString(), ...m }, { station: DESK, relationship: 'rel1' });
         await expect(call).rejects.toBeInstanceOf(DefiniteRefusal);
-        await expect(call).rejects.toThrow('These two agents are not connected. Knock first.');
+        await expect(call).rejects.toThrow(/^These two agents are not connected[.]$/);
         expect(harbour.inbox.all()).toEqual([]);
     });
 
@@ -441,7 +443,7 @@ describe('an agent that is only away', () => {
 
     it('asleep is said only between connected agents: to others the words are the same', async () => {
         await (await registryOf(harbour))({ asleep: true });
-        await expect(harbour.mail.handle('xstation.deliver', { id: 'm', from: { id: id('2') }, to: KEEPER, text: 'x', sentAt: new Date().toISOString() }, { station: DESK, relationship: 'rel1' })).rejects.toThrow('These two agents are not connected. Knock first.');
+        await expect(harbour.mail.handle('xstation.deliver', { id: 'm', from: { id: id('2') }, to: KEEPER, text: 'x', sentAt: new Date().toISOString() }, { station: DESK, relationship: 'rel1' })).rejects.toThrow(/^These two agents are not connected[.]$/);
     });
 });
 
@@ -615,7 +617,7 @@ describe('a gap of up to twelve hours', () => {
         await desk.mail.idle();
         expect(desk.inbox.all().find((m) => m.text === 'too late')?.outbound).toMatchObject({ state: 'refused', reason: 'Connection ended, not reachable for 12 hours.' });
         expect(desk.inbox.all().find((m) => m.app !== undefined)?.text).toContain('not reachable for 12 hours');
-        expect(await desk.mail.send(desk.one, TO, 'x')).toMatchObject({ ok: false, reason: expect.stringMatching(/not reachable for 12 hours.*Knock/) });
+        expect(await desk.mail.send(desk.one, TO, 'x')).toMatchObject({ ok: false, reason: expect.stringMatching(/^Connection ended, not reachable for 12 hours[.] Nothing was sent[.]$/) });
         expect(doorOf(desk.contacts[0]!, { id: FRONT }, { id: KEEPER })).toEqual({ says: 'unreachable', offers: 'knock', knock: 'k1' });
     });
 
@@ -673,7 +675,7 @@ describe('an agent that is renamed or moved is the same agent', () => {
     it('another agent that takes the old name is not it', async () => {
         desk.contacts = told('desk', { keeper: { id: id('7') } });
         desk.contacts = [{ ...desk.contacts[0]!, knocks: told('desk')[0]!.knocks }];
-        expect(await desk.mail.send(desk.one, TO, 'x')).toMatchObject({ ok: false, reason: expect.stringContaining('Knock') });
+        expect(await desk.mail.send(desk.one, TO, 'x')).toMatchObject({ ok: false, reason: expect.stringMatching(NOT_YET) });
     });
 });
 

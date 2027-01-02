@@ -43,10 +43,12 @@ const PROGRAM = /\.(exe|com)$/i;
 /** What a start knows what to do with; a name with no ending is looked up by Windows itself. */
 const STARTED = /\.(exe|com|js|mjs|cjs|cmd|bat)$|[\\/][^\\/.]+$/i;
 export type ProviderStartPorts = Pick<ProviderProgramPorts, 'platform' | 'env' | 'isFile' | 'readText'>;
+/** A tool whose absence a refusal is about: whoever shows it leads to where it is installed. */
+export type NeedsTool = 'node';
 /** `itself`: the program and its first words, to start with no shell at all; `null` where only a shell can (a batch file, a bare name, Linux and macOS). `refused`: why nothing may be started, with no full stop. */
 export type ProviderStart =
     | { readonly words: readonly string[]; readonly file: string; readonly itself: readonly string[] | null; readonly refused?: undefined }
-    | { readonly refused: string };
+    | { readonly refused: string; /** What is missing that Genie's Toolchain installs (Tynn #1767). */ readonly needs?: NeedsTool };
 /** What a wrapper starts the real program WITH. Never the answer. */
 const INTERPRETERS = new Set(['node', 'nodejs', 'cmd', 'powershell', 'pwsh', 'bash', 'sh', 'wscript', 'cscript', 'volta', 'npx', 'npm', 'pnpm', 'conhost', 'where']);
 const PACKAGES: Readonly<Record<string, { name: string; entries: readonly string[] }>> = {
@@ -249,8 +251,8 @@ export function terminalProgram(provider: string, configured: string | undefined
     if (PROGRAM.test(target)) return batch ? { words: [target], file: target, itself: [target] } : asItIs;
     const beside = win32.join(win32.dirname(file), 'node.exe');
     const node = batch && ports.isFile(beside) ? beside : findProgram('node', { platform: 'win32', env: { ...ports.env }, isFile: ports.isFile });
-    // The batch file says for itself what it misses; the script alone would go to Windows.
-    if (node === null) return batch ? asItIs : { refused: `${target} runs with Node.js, and Genie found none on this computer. Install Node.js, then try again` };
+    // npm's batch file would only print cmd's words for it and end, and a script alone would go to Windows (Tynn #1767).
+    if (node === null) return { refused: `${providerLogin(provider)?.name ?? provider} needs Node.js, and Genie found none on this computer. Install Node.js, then try again`, needs: 'node' };
     return { words: [node, target], file: node, itself: [node, target] };
 }
 

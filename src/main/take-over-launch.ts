@@ -5,7 +5,7 @@ import type { McpServer } from '@particle-academy/prism-acp';
 import { skillPolicyLaunch } from '../core/agent-skill-switches.js';
 import type { AgentRecord } from '../core/identity.js';
 import { notFoundWords, startsByName, unsafeBatchArgument } from '../core/program-lookup.js';
-import { commandWord, terminalProgram, type ProviderProgramPorts } from '../core/provider-program.js';
+import { commandWord, terminalProgram, type NeedsTool, type ProviderProgramPorts } from '../core/provider-program.js';
 import { claudeMcpConfig } from '../core/take-over-env.js';
 import type { NoTynn } from '../core/take-over-tynn.js';
 import type { TakeOverKey } from './agent-tynn-prep.js';
@@ -30,7 +30,7 @@ import { pidAlive } from './engine-launch.js';
  *
  * A SKILL SWITCHED OFF FOR THE AGENT is off here too, as in its sessions (Tynn #1764).
  */
-export type TakeOverLaunch = { readonly ok: true; readonly command: string; /** What Codex reads the key from. */ readonly env?: Readonly<Record<string, string>> | undefined; /** Why it has no Tynn, which its window says. */ readonly noTynn?: NoTynn | undefined; ended(): void } | { readonly ok: false; readonly reason: string };
+export type TakeOverLaunch = { readonly ok: true; readonly command: string; /** What Codex reads the key from. */ readonly env?: Readonly<Record<string, string>> | undefined; /** Why it has no Tynn, which its window says. */ readonly noTynn?: NoTynn | undefined; ended(): void } | { readonly ok: false; readonly reason: string; readonly needs?: NeedsTool };
 
 export interface TakeOverLaunchPorts {
     /** What this one window is known by to Genie's server: its connection says it, not an id the model passes on. */
@@ -60,7 +60,7 @@ const reasonOf = (error: unknown): string => (error instanceof Error ? error.mes
 
 export async function takeOverLaunch(record: AgentRecord, ports: TakeOverLaunchPorts): Promise<TakeOverLaunch> {
     const program = terminalProgram(record.provider, ports.configured(record.provider), ports.lookup);
-    if (program.refused !== undefined) return { ok: false, reason: `Take Over did not open: ${program.refused}.` };
+    if (program.refused !== undefined) return { ok: false, reason: `Take Over did not open: ${program.refused}.`, ...(program.needs ? { needs: program.needs } : {}) };
     // Windows' own start refuses a name nothing is found for. Elsewhere the terminal would open on a program that is not there, and end.
     const name = program.file.replace(/^"([^"]+)"$/, '$1'), { platform, env, isFile, runs = isFile } = ports.lookup;
     if (platform !== 'win32' && !name.includes('/') && !startsByName(name, { env, folder: ports.folder?.(record) ?? '/', runs })) return { ok: false, reason: `Take Over did not open: ${notFoundWords(name)}` };

@@ -105,6 +105,8 @@ export interface DeckItem {
     stale?: StaleReason | undefined;
     /** The person stopped its agent (Tynn #1771): the answer is kept, and read when the person starts the agent. Absent = not so. */
     stoppedByYou?: true | undefined;
+    /** The owner of this computer alone decides it and is sent it (core/owners-cards.ts). Absent = whoever may answer here. */
+    owners?: true | undefined;
     /** Why this was asked although its agent is Autonomous (Tynn #439), in words. Absent = nothing to explain. */
     why?: string | undefined;
     /**
@@ -160,6 +162,8 @@ export interface DeckItem {
      * asked for by another notice that lists it. Absent = an ordinary item.
      */
     listed?: 'quiet' | 'grouped' | undefined;
+    /** The terminal that waits for the person (Tynn #1821, core/terminal-surface.ts): opened by its Show terminal. Absent = it is about none. */
+    terminal?: string | undefined;
     /** Shown while its workspace sleeps too: the workspace sleeps BECAUSE this waits (a move that was cut off, Tynn #1778). Absent = put away with it. */
     whileAsleep?: true | undefined;
 }
@@ -351,6 +355,9 @@ export function plainLabel(text: string): string {
         .trim();
 }
 
+/** Below 0: `a` is more urgent than `b`. Blocking first, then priority; how long they wait is not said here. */
+export const urgency = (a: DeckItem, b: DeckItem): number => (a.blocking !== b.blocking ? (a.blocking ? -1 : 1) : PRIORITIES.indexOf(a.priority) - PRIORITIES.indexOf(b.priority));
+
 /**
  * The **Needs you** band, ranked.
  *
@@ -359,8 +366,6 @@ export function plainLabel(text: string): string {
  * every minute of that is wasted work. Then priority, then **oldest**.
  */
 export function deckBand(items: readonly DeckItem[]): readonly DeckItem[] {
-    const rank = (p: Priority): number => PRIORITIES.indexOf(p);
-
     return items
         .map((item) =>
             // A forwarded question must be answered on the host that raised it. Answering the
@@ -374,21 +379,18 @@ export function deckBand(items: readonly DeckItem[]): readonly DeckItem[] {
                 : { ...item, answer: { kind: 'elsewhere' as const, host: item.forwardedFrom } },
         )
         .slice()
-        .sort((a, b) => {
-            if (a.blocking !== b.blocking) return a.blocking ? -1 : 1;
-            const byPriority = rank(a.priority) - rank(b.priority);
-            if (byPriority !== 0) return byPriority;
-            return a.at - b.at;
-        });
+        .sort((a, b) => urgency(a, b) || a.at - b.at);
 }
 
 /**
  * The rail's badge and the header's count: what is WAITING on you — never a STALE question:
  * its agent is not waiting, so it is not a number that asks for the person. Stale ones are said beside it, by name.
+ * `agents`: one its provider stopped twice in a row waits for the person too (Tynn #1804), once, with a question of its own or without.
  */
-export function needsYouCount(items: readonly DeckItem[]): number {
+export function needsYouCount(items: readonly DeckItem[], agents: readonly { readonly id: string; readonly afterStop?: 'goes-on' | 'waits' | undefined }[] = []): number {
     // A notice that only tells (Tynn #1068) waits on nobody: it is a toast that times out, never a number on the badge.
-    return deckBand(items).filter((i) => !isStale(i) && noticeClass(i) === 'action').length;
+    const asks = deckBand(items).filter((i) => !isStale(i) && noticeClass(i) === 'action');
+    return asks.length + agents.filter((a) => a.afterStop === 'waits' && !asks.some((i) => i.agentId === a.id)).length;
 }
 
 /** The questions whose agent is gone, still unanswered: their own band, in rank order (named for the earlier runs it once held too). */
@@ -424,6 +426,8 @@ export interface UpdateSignalInput {
     percent: number | null;
     /** A failed check/download remains actionable, even before a version is known. */
     error?: string | null;
+    /** An install that failed before anything was stopped (Tynn #1146). */
+    notInstalled?: 'nothing-stopped' | 'agents-go-on';
     /** Explicit user request or an open update window; routine background checks leave this unset. */
     userInitiated?: boolean;
     /** What is in the update (core/update-notes.ts): `null` = fetching, `'unavailable'` = offline. */

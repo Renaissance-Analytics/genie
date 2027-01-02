@@ -20,7 +20,7 @@ import { markupText } from './helpers/markup-text.js';
  * tabs (Stream, Changes, Shells, Settings). Three rows of chrome on one, two on the other, in a different order.
  *
  * Now: the workspace's tab strip is the ONE bar, on top, in both. What is selected puts its status and actions, as icons,
- * at the bar's right end; an agent's own views are a segmented control in that same place. No crumbs (the tab IS the
+ * at the bar's right end; an agent's own views are a segmented control in the thin row over its work (Tynn #1664). No crumbs (the tab IS the
  * name), the path is the selected tab's tooltip, and the content starts right under the bar in both views.
  *
  * Earlier contract (2026-11-16, "the different headers based on the view"): the two views shared ONE header component.
@@ -45,6 +45,7 @@ const ws = (o?: WorkspaceOpsProps) => renderToStaticMarkup(wsEl(o));
 const av = (props?: Partial<Parameters<typeof AgentView>[0]>) => renderToStaticMarkup(avEl(props));
 /** The bar's own markup: from its opening tag to the end of its nav. */
 const bar = (html: string) => { const at = html.indexOf('data-top-bar'); return at < 0 ? '' : html.slice(html.lastIndexOf('<', at), html.indexOf('</nav>', at) + 6); };
+const row = (html: string) => html.slice(html.indexOf('data-agent-row'), html.indexOf('data-view-body'));
 const openTag = (html: string) => /<nav[^>]*data-top-bar=""[^>]*>/.exec(html)?.[0] ?? '';
 const classOf = (tag: string) => /class="([^"]*)"/.exec(tag)?.[1] ?? '';
 
@@ -79,8 +80,9 @@ describe('one bar, on top, the same in both views', () => {
         expect(a).toMatch(/data-workspace-tab="agent:a1"[^>]*title="[^"]*\/w\/acme\/repos\/api"|title="[^"]*\/w\/acme\/repos\/api"[^>]*data-workspace-tab="agent:a1"/);
     });
 
-    it('the agent\'s own views are IN the bar: a segmented control at its right end, keyboard tabs', () => {
-        const b = bar(av());
+    it('the agent\'s own views are in the row under the bar: a segmented control, keyboard tabs', () => {
+        const b = row(av());
+        expect(bar(av())).not.toContain('data-agent-subviews');
         expect(b).toContain('data-agent-subviews');
         for (const t of tabsFor('declared')) expect(b, t).toMatch(new RegExp(`role="tab"[^>]*data-tab="${t}"|data-tab="${t}"[^>]*role="tab"`));
         expect(b).toMatch(/data-tab="stream"[^>]*aria-selected="true"|aria-selected="true"[^>]*data-tab="stream"/);
@@ -88,9 +90,9 @@ describe('one bar, on top, the same in both views', () => {
         for (const t of tabsFor('declared')) expect(b).toMatch(new RegExp(`data-tab="${t}"[^>]*aria-label="[A-Z][a-z]+"|aria-label="[A-Z][a-z]+"[^>]*data-tab="${t}"`));
     });
 
-    it('the actions are in the bar, as icons with a name (Chat, Take over), not words', () => {
+    it('the actions are in the bar, as icons with a name, not words: an agent\'s in one menu', () => {
         const b = bar(av());
-        for (const name of ['chat', 'take-over']) {
+        for (const name of ['agent-more']) {
             const at = b.indexOf(`data-action="${name}"`);
             expect(at, name).toBeGreaterThan(0);
             const open = b.slice(b.lastIndexOf('<button', at), b.indexOf('>', at) + 1);
@@ -119,7 +121,7 @@ describe('one bar, on top, the same in both views', () => {
     it('with no workspace strip (the Doctor window), the agent still gets the same bar, itself as its one tab', () => {
         const html = av({ strip: undefined, workspace: undefined });
         expect(classOf(openTag(html))).toBe(classOf(openTag(ws())));
-        expect(bar(html)).toContain('data-agent-subviews');
+        expect(row(html)).toContain('data-agent-subviews');
         expect(bar(html)).toMatch(/aria-selected="true"[^>]*>[^<]*atlas|>atlas</);
     });
 });
@@ -139,13 +141,13 @@ describe('the content starts right under the bar', () => {
         host.remove();
     });
 
-    it('workspace: the bar, then its body; agent: the bar, then its body. Two children, the same shape (COUNTED)', async () => {
+    it('workspace: the bar, then its body; agent: the bar, the thin row over its work, then its body (COUNTED)', async () => {
         await act(async () => root.render(wsEl()));
         const w = host.querySelector('[data-surface="workspace"]')!;
         expect([...w.children].map((c) => c.hasAttribute('data-top-bar') ? 'bar' : 'body')).toEqual(['bar', 'body']);
         await act(async () => root.render(avEl()));
         const a = host.querySelector('[data-surface="agent"]')!;
-        expect([...a.children].map((c) => c.hasAttribute('data-top-bar') ? 'bar' : 'body')).toEqual(['bar', 'body']);
+        expect([...a.children].map((c) => c.hasAttribute('data-top-bar') ? 'bar' : c.hasAttribute('data-agent-row') ? 'row' : 'body')).toEqual(['bar', 'row', 'body']);
     });
 });
 

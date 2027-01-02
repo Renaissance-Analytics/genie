@@ -3,8 +3,8 @@ import { withPortableSites } from '../core/workspace-sites.js';
 import { applyMerge, diffFiles, mergeElements, planSave, type LiveModel, type MergeDecision, type SaveChoices, type SavePreview, type SaveResult } from '../core/workspace-save.js';
 
 export type { SavePreview, SaveResult } from '../core/workspace-save.js';
-import { withinGitLimit } from './git-ports.js';
-import { gitMayRun } from './git-read-policy.js';
+import { GitDidNotAnswer, withinGitLimit } from './git-ports.js';
+import { FETCH_WAITS, folderSaid, gitArgs } from './git-read-policy.js';
 import type { SaveFolders } from './workspace-save-folders.js';
 import { CHANGE_TRIES } from './persons-file.js';
 import type { ChangeProjectJson, ProjectJsonWrite } from './project-json.js';
@@ -90,7 +90,8 @@ export class WorkspaceSave {
     /** The preview, and project.json's text it was worked out from (null: it did not get that far). */
     async #looked(workspacePath: string): Promise<{ preview: SavePreview; from: string | null }> {
         let from: string | null = null;
-        const preview = await this.#preview(workspacePath, (text) => { from = text; });
+        const preview = await this.#preview(workspacePath, (text) => { from = text; })
+            .catch((error: unknown) => { if (error instanceof GitDidNotAnswer) return refusedPreview(`Nothing was saved. ${error.message}`); throw error; });
         return { preview, from };
     }
 
@@ -182,17 +183,25 @@ export class WorkspaceSave {
 }
 
 /** One git command; null when it fails (not a repo, no upstream, no such path). Held to the same trust policy as every other read. */
-async function git(cwd: string, args: readonly string[], timeout: number): Promise<{ ok: true; out: string } | { ok: false; reason: string }> {
-    if (!(await gitMayRun(cwd))) return { ok: false, reason: 'git may not run in this folder' };
+async function git(cwd: string, args: readonly string[], timeout: number): Promise<{ ok: true; out: string } | { ok: false; reason: string; silent?: GitDidNotAnswer }> {
     try {
+        const given = await gitArgs(cwd, args);
+        if (!given) return { ok: false, reason: 'git may not run in this folder' };
         return await withinGitLimit((limit) => new Promise<{ ok: true; out: string } | { ok: false; reason: string }>((done) => {
-            limit.git(args, { cwd, maxBuffer: 32 * 1024 * 1024, timeout }, (error, stdout, stderr) => {
+            limit.git(given[0], { cwd, maxBuffer: 32 * 1024 * 1024, timeout }, (error, stdout, stderr) => {
                 done(error ? { ok: false, reason: String(stderr || error.message).trim().split('\n')[0] ?? 'git failed' } : { ok: true, out: String(stdout) });
             });
         }));
     } catch (error) {
-        return { ok: false, reason: error instanceof Error ? error.message : String(error) };
+        return { ok: false, reason: error instanceof Error ? error.message : String(error), ...(error instanceof GitDidNotAnswer ? { silent: error } : {}) };
     }
+}
+
+/** What git said to a question; `null` where it says there is nothing. Not told at all is thrown: nothing is worked out from that. */
+async function toldBy(cwd: string, args: readonly string[]): Promise<string | null> {
+    const r = await git(cwd, args, 15_000);
+    if (!r.ok && r.silent) throw r.silent;
+    return r.ok ? r.out : null;
 }
 
 /** The real git behind {@link SaveGit}. Nothing here commits, merges, resets or checks out. */
@@ -200,19 +209,16 @@ export function nodeSaveGit(): SaveGit {
     return {
         async fetchUpstream(cwd) {
             const r = await git(cwd, ['fetch', '--quiet'], 60_000);
-            return r.ok ? { ok: true } : { ok: false, reason: r.reason };
+            return r.ok ? { ok: true } : { ok: false, reason: await folderSaid(cwd, r.reason, FETCH_WAITS) };
         },
         async upstream(cwd) {
-            const r = await git(cwd, ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{upstream}'], 15_000);
-            return r.ok && r.out.trim() !== '' ? r.out.trim() : null;
+            return (await toldBy(cwd, ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{upstream}']))?.trim() || null;
         },
         async mergeBase(cwd, ref) {
-            const r = await git(cwd, ['merge-base', 'HEAD', ref], 15_000);
-            return r.ok && r.out.trim() !== '' ? r.out.trim() : null;
+            return (await toldBy(cwd, ['merge-base', 'HEAD', ref]))?.trim() || null;
         },
         async show(cwd, ref, path) {
-            const r = await git(cwd, ['show', `${ref}:${path}`], 15_000);
-            return r.ok ? r.out : null;
+            return toldBy(cwd, ['show', `${ref}:${path}`]);
         },
     };
 }

@@ -33,7 +33,8 @@ export class McpPreparationError extends Error {
  */
 export class StartRefusal extends Error {}
 
-export function mcpPreparationMessage(error: unknown): string {
+/** The words for the person, or null: Genie does not know why, and the log is told what it can be (core/start-failure-line.ts). */
+export function knownPreparationWords(error: unknown): string | null {
     if (error instanceof StartRefusal) return error.message;
     // The supervisor could not run (Tynn #575): that, naming the file. Its words are fixed, so nothing from the error crosses.
     const supervisor = supervisorFailureWords(error);
@@ -41,6 +42,7 @@ export function mcpPreparationMessage(error: unknown): string {
     // The driver's guard against plugins refused the start (Tynn #1192): by its code alone, in Genie's own words.
     const guard = guardErrorWords(error);
     if (guard !== null) return guard;
-    return error instanceof McpPreparationError && Object.hasOwn(MESSAGES, error.code) ? MESSAGES[error.code]
-        : PREPARATION_FAILED;
+    return error instanceof McpPreparationError && Object.hasOwn(MESSAGES, error.code) ? MESSAGES[error.code] : null;
 }
+
+export const mcpPreparationMessage = (error: unknown): string => knownPreparationWords(error) ?? PREPARATION_FAILED;

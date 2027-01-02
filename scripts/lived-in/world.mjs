@@ -90,7 +90,7 @@ export function seedLivedIn(home) {
     const agent = (workspaceId, a) => ({ ...a, workspaceId, instructions: null, threadId: null, createdAt, lastUsedAt: null, mode: 'manual', accessScope: 'none' });
     writeFileSync(join(runtime, 'workspaces.json'), JSON.stringify([{ id: SHOP, path: shop }, { id: NOTES, path: notes }], null, 2));
     writeFileSync(join(runtime, 'agents.json'), JSON.stringify([...Object.values(AGENTS).map((a) => agent(SHOP, a)), agent(NOTES, HERON)], null, 2));
-    const account = (accountId, provider, label, email, folder, legacy) => ({ id: accountId, provider, legacy, label, labelEdited: true, home: folder, identity: { name: null, email, plan: 'max' }, createdAt });
+    const account = (accountId, provider, label, email, folder, legacy) => ({ id: accountId, provider, legacy, label, labelEdited: true, home: folder, identity: { name: null, email, plan: 'max' }, createdAt, ...(legacy ? {} : { configDir: folder, method: 'subscription' }) });
     writeFileSync(join(runtime, 'accounts.json'), JSON.stringify({ version: 1, active: { claude: 'account_legacy_claude' }, accounts: [
         account('account_legacy_claude', 'claude', LONG_ACCOUNT, 'storefront-team@example.invalid', join(home.home, '.claude'), true),
         account(SECOND_ID, 'claude', SECOND_ACCOUNT, 'weekend-and-holiday-shift@example.invalid', join(home.genie, 'accounts', 'claude', SECOND_ID), false),
@@ -117,6 +117,8 @@ export function seedLivedIn(home) {
     return { shop, notes };
 }
 
+/** How the turns of the stand-in Claude Code go from now on: `works`, `ends`, `signed-out`, `paused`, `limit`, `week` (the same, for days), `plugin`, `breaks`. */
+export const next = (home, how) => writeFileSync(join(home.root, 'bin', 'next.json'), JSON.stringify(how));
 /** From now on something in this folder runs by itself: until then there is nothing to trust in it, and Genie asks nobody. */
 export const runsSomething = (folder) => { mkdirSync(join(folder, '.claude'), { recursive: true }); writeFileSync(join(folder, '.claude', 'settings.json'), JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'command', command: 'node scripts/spell-check.mjs' }] }] } }, null, 2)); };
 /** What the stand-in Codex asks a yes for in its next turn. */

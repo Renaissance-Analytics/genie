@@ -506,6 +506,8 @@ const SWALLOWS: Readonly<Record<string, readonly [times: number, why: typeof LOO
     'genie-host.ts': [9, BOTH],
     'genie-instructions.ts': [1, OWN],
     'genie-running-file.ts': [2, OWN],
+    // Where a repository keeps its own files, in its `.git` file: unread, git is not run there.
+    'git-read-policy.ts': [1, LOOKED],
     'github-account.ts': [2, OWN],
     'helper-links.ts': [1, OWN],
     'host-directory-window.ts': [1, OWN],

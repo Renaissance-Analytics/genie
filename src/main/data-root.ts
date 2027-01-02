@@ -139,7 +139,7 @@ export const DATA_ROOT_RULES: readonly DataRootRule[] = [
     state('compliance-waiting.json', false, 'which agents Genie owes a mail about a compliance file that waits for the person'),
     state('compliance-runs.json', false, 'the reviews this Genie ran, and how each ended, also those that left no report'),
     state('compliance-choices.json', false, 'where the person let Genie save compliance files that git commits, on this machine'),
-    state('deploy/', false, 'deployment on this machine: its cloud accounts without their sign-ins, the places, the person’s rules, the plans and the record of all that was done', { names: ['accounts.json', 'targets.json', 'rules.json', 'plans.json', 'audit.jsonl', 'keys-let-pass.json'], transient: [TEMPS] }),
+    state('deploy/', false, 'deployment on this machine: its cloud accounts without their sign-ins, the folders where the providers’ own programs keep theirs, the places, the person’s rules, the plans and the record of all that was done', { names: ['accounts.json', 'targets.json', 'rules.json', 'plans.json', 'audit.jsonl', 'keys-let-pass.json', 'watch.json', 'costs.json', 'budgets.json', 'takes.json'], transient: [TEMPS] }),
     state('runtime/accounts.json', false, 'the provider accounts and which is active', { atStart: true }),
     state('runtime/claude-cloud-accounts.json', false, 'the Claude accounts on somebody\u2019s cloud, by the names of the place, those with an API key (the key is in the keychain), and whether one is active'),
     // `.genie-follow.json` is what Genie last put in that folder from the main one (Tynn #1182): kept WITH the settings beside
@@ -169,6 +169,7 @@ export const DATA_ROOT_RULES: readonly DataRootRule[] = [
     machine('runtime/launcher.json', 'the launcher’s pid, endpoint, build and schema'),
     machine('runtime/launcher.token', 'the token a client or the host says to the launcher'),
     machine('runtime/host-update.json', 'the host’s update as the launcher last saw it, while it is under way or has failed (Tynn #1129)'),
+    machine('runtime/host-update-called-off.json', 'that this host gave up an update it had asked its launcher for, so no launcher carries it out later; removed as one is asked again (Tynn #1146)'),
     machine('runtime/client-update.json', 'the window’s update the launcher took back, and why, until it is asked again or is in (Tynn #1364)'),
     machine('runtime/update-put-away.json', 'which failed update of the launcher’s the person put away, so it is not said again (Tynn #1363)'),
     machine('runtime/update-asked.json', 'what a person asked to update, for the launcher that takes over from the one they asked; removed before it is done (Tynn #1234)'),

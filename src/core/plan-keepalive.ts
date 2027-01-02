@@ -30,6 +30,8 @@ export interface KeepGoingState {
     readonly background?: number | null | undefined;
     /** The turn ended on the PERSON's Stop (`AgentSession.stoppedByYou`). A stop Genie did itself (an interrupt it restarted) is nudgeable. */
     readonly stoppedByYou?: boolean | undefined;
+    /** Its provider stopped the last turn, and it can go on (Tynn #1804). */
+    readonly goesOn?: boolean | undefined;
     /** It waits for another agent, or for something it named, and that is not over (Tynn #1377). */
     readonly waiting?: boolean | undefined;
     /** What it waits for outside Genie, longer than it said or than Genie waits in silence: the nudge names it. */
@@ -41,8 +43,8 @@ export type SkipReason =
     | 'manual' | 'no-turn' | 'stopped-by-you' | 'failed' | 'held' | 'signed-out' | 'no-plan' | 'plan-complete'
     | 'waiting-on-person' | 'waiting' | 'background' | 'busy' | 'gone' | 'stalled';
 
-/** What ended the turn: a reply, or a stop Genie did itself and restarted from (`restarted`: a new session, no turn of its own yet). */
-export type TurnEndCause = 'replied' | 'interrupted' | 'restarted';
+/** What ended the turn: a reply, its provider's stop, or a stop Genie did itself and restarted from (`restarted`: a new session, no turn of its own yet). */
+export type TurnEndCause = 'replied' | 'interrupted' | 'restarted' | 'provider-stopped';
 
 export interface PlanKeepalivePorts {
     readonly now?: (() => number) | undefined;
@@ -67,8 +69,10 @@ export const NUDGE_AFTER_MS = [60_000, 2 * 60_000, 10 * 60_000] as const;
 export const NUDGE_OUTSIDE_MS = 30 * 60_000;
 
 /** The nudge: what is left, and what to do. */
-export function keepGoingPrompt(plan: NonNullable<KeepGoingState['plan']>, outside?: string): string {
+export function keepGoingPrompt(plan: NonNullable<KeepGoingState['plan']>, outside?: string, stopped = false): string {
     const left = plan.of - plan.step;
+    // The step in progress may be what was stopped: it is not asked for again (Tynn #1804).
+    if (stopped) return `Your plan has ${left} of ${plan.of} steps left. Go on with what can be done of it, and leave out what was stopped. If nothing is left without that, write it in the plan and tell whoever gave you the work.`;
     const now = plan.doing ? ` The step in progress: "${plan.doing}".` : '';
     if (outside !== undefined) return `You have been waiting for ${outside}. Look whether it is over and go on with your plan (${left} of ${plan.of} steps left).${now} If it is not, say until when in the step's waits_for with the plan tool; if you are blocked on a decision only the person can make, ask it with ForceTheQuestion.`;
     return `Your plan has ${left} of ${plan.of} steps left, and you are in automated mode, so carry on with the next step.${now} If you are blocked on a decision only the person can make, ask it with ForceTheQuestion; if the plan changed, update it with the plan tool; if it is finished, mark its steps completed.`;
@@ -82,7 +86,7 @@ export function skipReason(s: KeepGoingState | null, cause: TurnEndCause): SkipR
         case 'replied': break;
         // The person's own Stop is theirs. A stop Genie did itself (an unconfirmed interrupt it restarted from) is not.
         case 'stopped': if (s.stoppedByYou === true) return 'stopped-by-you'; break;
-        case 'failed': return 'failed';
+        case 'failed': if (s.goesOn !== true) return 'failed'; break;
         case 'held': return 'held';
         case 'signed-out': return 'signed-out';
         // A new session after Genie's restart has had no turn of its own yet; any other turn end with none ended is no end.
@@ -169,6 +173,6 @@ export class PlanKeepalive {
         }
         this.#last.set(agentId, { done: s.plan.step, of: s.plan.of, doing: s.plan.doing, strikes, stalled: false });
         this.wrote(agentId);
-        this.#ports.prompt(agentId, keepGoingPrompt(s.plan, s.outside));
+        this.#ports.prompt(agentId, keepGoingPrompt(s.plan, s.outside, s.goesOn === true));
     }
 }

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Coalescer, realSchedule } from '../core/coalesce.js';
 import type { AgentRecord } from '../core/identity.js';
 import { takeOverWords, type PluginSeen } from '../core/plugin-words.js';
+import type { NeedsTool } from '../core/provider-program.js';
 import type { TakeOverProbe } from '../core/observed.js';
 import type { NoTynn } from '../core/take-over-tynn.js';
 import type { Caller } from './mcp-tools.js';
@@ -17,7 +18,7 @@ import type { TakeOverLaunch } from './take-over-launch.js';
 /** How often a window hears about a TUI that keeps printing. Starting and ending are told at once. */
 export const TAKE_OVER_PUSH_MS = 1_000;
 
-export type TakeOverStart = { ok: true; terminalId: string; started?: boolean; /** Why its agent has no Tynn in it, which its window says (Tynn #1230). */ noTynn?: NoTynn } | { ok: false; reason: string };
+export type TakeOverStart = { ok: true; terminalId: string; started?: boolean; /** Why its agent has no Tynn in it, which its window says (Tynn #1230). */ noTynn?: NoTynn } | { ok: false; reason: string; needs?: NeedsTool };
 
 export interface TakeOverView {
     readonly live: Readonly<Record<string, TakeOverProbe>>;

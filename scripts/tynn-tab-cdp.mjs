@@ -298,6 +298,8 @@ const tynn = {
         proposals: ['rq-1', 'rq-2'],
         staleOnce: true,
         sent: [],
+        /** Who can be named to sign a release (Tynn #1820); null = a Tynn that does not say. */
+        signers: null,
     },
     /** Null = a Tynn without the door for published releases. */
     published: null,
@@ -440,7 +442,8 @@ function rulesBody() {
             'claim.mode': ev('claim.mode', r.repo.rules['claim.mode'] ?? 'off', 'repository', 'repository', r.repo.revision),
             'permissions.start': ev('permissions.start', r.agent.rules['permissions.start'] ?? 'deny', 'agent', 'agent', r.agent.revision),
         } }],
-        catalogue: RULES_CATALOGUE, rules_url: RULES_URL,
+        catalogue: r.signers ? { ...RULES_CATALOGUE, keys: RULES_CATALOGUE.keys.map((k) => (k.key === 'release.signoff' ? { ...k, agents: true } : k)) } : RULES_CATALOGUE, rules_url: RULES_URL,
+        ...(r.signers ? { release_signers: r.signers } : {}),
     };
 }
 // `proposalsLagOnce`: the one read of the proposals that Tynn answered before the ruleset moved, while the rules read
@@ -1212,6 +1215,38 @@ try {
         'F4-a-proposal-approved-and-one-rejected-with-its-reason-the-approved-change-lands', JSON.stringify({ sent: decidedSent, proposals: f4.proposals, repo: f4.repoValues }));
     await shot('14f-rules-proposals-decided');
 
+    // ── S. WHO SIGNS A RELEASE (Tynn #1820). First a Tynn that does not say who can be named, where somebody named people and an
+    //    agent on tynn.ai: said in words, never by id, and not offered. Then one that does: tynn.ai's three choices. ──
+    const SIGN = '[data-rules-form="repository:rp-1"]';
+    const again = async () => { await section('home'); await settled('Home'); await section('rules'); await waitFor('the rules', `Boolean(document.querySelector('[data-rules-repo="rp-1"] [data-rules-edit]'))`, 30_000); await spikePress('[data-rules-repo="rp-1"] [data-rules-edit]'); await waitFor('the form', `Boolean(document.querySelector('[data-rules-form="repository:rp-1"]'))`, 10_000); };
+    const reads = (sel) => ev((q) => (document.querySelector(q)?.innerText ?? '').split(String.fromCharCode(10)).join(' ').trim(), sel);
+    tynn.rules.repo.rules['release.signoff'] = ['7', '8', 'agent:ag-1'];
+    await again();
+    const older = { said: await reads(`${SIGN} [data-rule-signers]`), offered: await ev(`Boolean(document.querySelector('[data-signers-choice]'))`) };
+    check(older.said === '2 people and 1 agent named in Tynn. Change it in Tynn.' && !older.offered, 'S1-a-tynn-that-does-not-say-who-can-be-named-has-the-rule-in-words-and-untouched', JSON.stringify(older));
+    await shot('14g-rules-signers-older-tynn');
+    // Ids as Tynn writes them: letters and digits only.
+    tynn.rules.signers = { people: [{ id: '7', name: 'Test Person', you: true }, { id: '8', name: 'Second Person', you: false }],
+        agents: [{ id: 'ag-1', name: 'builder', manager: false, active: true, no: false }, { id: 'ag2', name: 'release desk', manager: true, active: true, no: false }, { id: 'ag3', name: 'night shift', manager: false, active: false, no: false }] };
+    delete tynn.rules.repo.rules['release.signoff'];
+    await again();
+    await spikeFill(`${SIGN} [data-signers-choice]`, 'release_manager_agent'); await sleep(300);
+    const role = { now: await reads(`${SIGN} [data-signers-managers]`), gives: await reads(`${SIGN} [data-signer-gives]`) };
+    check(role.now.startsWith('Now: release desk.') && role.gives.startsWith('What this gives agents with this role'), 'S2-any-release-manager-says-who-that-is-now-and-what-it-gives', JSON.stringify(role));
+    await spikeFill(`${SIGN} [data-signers-choice]`, 'named'); await sleep(300);
+    await spikeFill(`${SIGN} [data-signer-add]`, 'agent:ag3'); await sleep(300);
+    const stuck = { note: await reads(`${SIGN} [data-signer-note]`), stuck: await reads(`${SIGN} [data-signers-stuck]`) };
+    check(stuck.note.startsWith('night shift cannot sign now') && stuck.stuck.startsWith('Nobody on this list could sign now'), 'S3-it-warns-before-save-when-nobody-is-left', JSON.stringify(stuck));
+    await spikeFill(`${SIGN} [data-signer-add]`, '8'); await sleep(300);
+    await spikeFill(`${SIGN} [data-signer-add]`, 'agent:ag2'); await sleep(300);
+    const names = await ev(`[...document.querySelectorAll('[data-signer]')].map((el) => el.innerText.trim()).join(',')`);
+    const signersUnseen = await partSeen('14h-rules-signers', `${SIGN} [data-rule-input="release.signoff"]`, [`${SIGN} [data-signer="agent"]`, `${SIGN} [data-signer-add]`]);
+    check(names === 'night shift,Second Person,release desk' && signersUnseen.length === 0, 'S4-people-and-agents-by-name-in-sight-wide-and-at-480', JSON.stringify({ names, signersUnseen }));
+    await spikePress(`${SIGN} button[type="submit"]`);
+    await waitFor('the saved signers', `(document.querySelector('[data-rules-repo="rp-1"] [data-rule-value="release.signoff"]')?.innerText ?? '').includes('release desk')`, 30_000);
+    const signSent = rulesSent().filter((x) => x.method === 'PUT').at(-1), nowSaid = await reads('[data-rules-repo="rp-1"] [data-rule-value="release.signoff"]');
+    check(JSON.stringify(signSent?.body?.rules) === JSON.stringify({ 'release.signoff': ['agent:ag3', '8', 'agent:ag2'] }) && nowSaid.endsWith('night shift, Second Person and release desk'), 'S5-saved-as-named-and-shown-by-name', JSON.stringify({ sent: signSent?.body ?? null, nowSaid }));
+
     await section('issues');
     await waitFor('the Issues queue', `Boolean(document.querySelector('[data-issue-card="i1"]'))`, 30_000);
     await settled('Issues');
@@ -1386,11 +1421,15 @@ try {
     const dockAt = await ev(`Math.round(document.querySelector('[data-dock-frame="chat"]')?.getBoundingClientRect().width ?? -1)`);
     const dockDefault = Math.min(Math.max(380, windowWidth - 560), Math.max(380, 520));
     check(Math.abs(boardAt - OWNER_BOARD) <= 20 && Math.abs(dockAt - dockDefault) <= 2, 'C0-the-board-is-at-the-owners-width-about-1130-beside-the-chat-dock-at-its-default', `board row ${boardAt} px in a ${windowWidth} px window; chat dock measured ${dockAt} px (default drawn ${dockDefault} px)`);
-    // No lane cut while the Slice panel is open: every lane is wholly in the lanes' view or wholly out of it, and the panel
-    // sits beside the lanes, never over them. A control first: the same gauge must see at least two lanes in view.
+    // An open Slice covers the whole board (Tynn #1828), with nothing of it cut sideways. Without one, every lane is wholly in
+    // the lanes' view or wholly out of it, and at least two are in view.
     const wholeLanes = (tag) => ev((a0) => {
         const lanes = document.querySelector('[data-tynn-lanes]');
         const panel = document.querySelector('[data-tynn-detail]');
+        if (panel) {
+            const p = panel.getBoundingClientRect(), t = document.querySelector('[data-tynn-tab]').getBoundingClientRect(), body = panel.querySelector('[data-tynn-detail-body]');
+            return { tag: a0, ok: p.left <= t.left + 1 && p.right >= t.right - 1 && p.bottom >= t.bottom - 1 && body.scrollWidth <= body.clientWidth, page: [Math.round(p.width), Math.round(t.width)], sideways: body.scrollWidth - body.clientWidth };
+        }
         if (!lanes) return { tag: a0, ok: false, why: 'no lanes row' };
         const L = lanes.getBoundingClientRect();
         const cols = [...lanes.querySelectorAll(':scope > [data-tynn-column]')].map((c) => {
@@ -1400,9 +1439,7 @@ try {
         });
         const cut = cols.filter((c) => c.seen > 1 && c.seen < c.width - 1);
         const inView = cols.filter((c) => c.seen >= c.width - 1).length;
-        const P = panel ? panel.getBoundingClientRect() : null;
-        const over = P ? Math.round(L.right - P.left) : null;
-        return { tag: a0, ok: cut.length === 0 && inView >= 2 && Boolean(P) && over <= 1, lanes: Math.round(L.width), inView, cut, panelOverlap: over };
+        return { tag: a0, ok: cut.length === 0 && inView >= 2, lanes: Math.round(L.width), inView, cut };
     }, tag);
     const laneChecks = [];
     const fill = (sel, value) => ev((a0, a1) => {
@@ -1420,13 +1457,22 @@ try {
         return 'no-run-control';
     };
 
+    const openSlice = async (id) => { await press(`[data-tynn-open="${id}"]`); return await waitFor(`the Slice ${id}`, [(cid) => document.querySelector('[data-tynn-detail]')?.getAttribute('data-tynn-detail') === cid, id], 15_000); };
+    const closeSlice = async () => { await press('[data-tynn-detail-close]'); await waitFor('the board again', `!document.querySelector('[data-tynn-detail]')`, 10_000); };
+    /** Who may do what is asked for with Refresh, on the board; then the Slice is opened again. */
+    const readAgain = async (id) => { await closeSlice(); await press('[data-tynn-refresh]'); await waitFor('the board read again', [(reads) => Boolean(document.querySelector('[data-tynn-read-only]')) === reads, tynn.onlyReads === true], 15_000); return await openSlice(id); };
     await press('[data-tynn-open="s-45"]');
     const panelOpened = await waitFor('the Slice evidence panel', `Boolean(document.querySelector('[data-tynn-detail="s-45"]'))`, 15_000);
     check(Boolean(panelOpened), 'C1-a-card-opens-its-slice-evidence-panel');
-    const ran = await runCard('s-45');
+    // The steps of the card are in its Slice too.
+    const ran = (await press('[data-tynn-detail="s-45"] [data-tynn-step="run"]')) ? 'step' : (await press('[data-tynn-detail="s-45"] [data-tynn-step="claim-start"]')) ? 'claim' : 'no-run-control';
     const running = await waitFor('#45 running', `document.querySelector('[data-tynn-card="s-45"]')?.getAttribute('data-tynn-card-state') === 'running'`, 15_000);
     check(Boolean(running), 'C2-run-moves-the-card-to-running', `run control: ${ran}; state ${await cardState('s-45')}`);
-    await press('[data-tynn-card="s-45"] [data-tynn-verb="slice.submit"]');
+    await waitFor('Submit', `Boolean(document.querySelector('[data-tynn-detail="s-45"] [data-tynn-step="submit"]:not(:disabled)'))`, 15_000);
+    await press('[data-tynn-detail="s-45"] [data-tynn-step="submit"]');
+    await waitFor('the submit form', `Boolean(document.querySelector('[data-tynn-step-form="submit"]'))`, 10_000);
+    await fill('[data-tynn-step-form="submit"] input', 'https://github.com/example/sample-app/pull/140');
+    await send('[data-tynn-step-form="submit"]');
     const waiting = await waitFor('#45 awaiting review', `document.querySelector('[data-tynn-card="s-45"]')?.getAttribute('data-tynn-card-state') === 'awaiting_review' && Boolean(document.querySelector('[data-tynn-detail="s-45"] [data-tynn-review]'))`, 15_000);
     const review = await ev(`(() => {
         const p = document.querySelector('[data-tynn-detail="s-45"]');
@@ -1435,7 +1481,7 @@ try {
         const cardHasAccept = Boolean(document.querySelector('[data-tynn-card="s-45"] [data-tynn-verb="slice.accept"]'));
         return { checks, acceptEnabled: Boolean(accept) && !accept.disabled, reject: Boolean(p?.querySelector('[data-tynn-reject]')), evidence: p?.querySelectorAll('[data-tynn-evidence]').length ?? 0, cardHasAccept };
     })()`);
-    check(Boolean(waiting) && review.acceptEnabled && review.reject && review.evidence === 2 && review.checks.every((c) => c.endsWith('=true')) && !review.cardHasAccept,
+    check(Boolean(waiting) && review.acceptEnabled && review.reject && review.evidence === 3 && tynn.s45.sent.submit?.pr_url === 'https://github.com/example/sample-app/pull/140' && review.checks.every((c) => c.endsWith('=true')) && !review.cardHasAccept,
         'C3-awaiting-review-the-panel-shows-the-checklist-evidence-and-accept-reject-the-card-does-not', JSON.stringify(review));
     await ev(`document.querySelector('[data-tynn-detail="s-45"] [data-tynn-review]')?.scrollIntoView({ block: 'start' })`);
     laneChecks.push(await wholeLanes('8-evidence-panel'));
@@ -1446,14 +1492,14 @@ try {
     const changers = () => ev((list) => list.filter((q) => document.querySelector(q) !== null), CHANGES);
     const offeredBefore = await changers();
     tynn.onlyReads = true;
-    await press('[data-tynn-refresh]');
+    await readAgain('s-45');
     const waitingReads = await waitFor('Read only', `Boolean(document.querySelector('[data-tynn-read-only]')) && Boolean(document.querySelector('[data-tynn-detail="s-45"] [data-tynn-check]'))`, 15_000);
     const offeredAfter = await changers();
     const waitingUnseen = await partSeen('8c-read-only-waiting-slice', '[data-tynn-detail="s-45"] [data-tynn-review]');
     check(Boolean(waitingReads) && ['accept', 'reject', 'assign'].every((k) => offeredBefore.includes(`[data-tynn-${k}]`)) && offeredAfter.length === 0 && waitingUnseen.length === 0,
         'C3b-a-person-who-may-only-read-gets-no-accept-and-no-reject', JSON.stringify({ before: offeredBefore, after: offeredAfter, unseen: waitingUnseen }));
     tynn.onlyReads = false;
-    await press('[data-tynn-refresh]');
+    await readAgain('s-45');
     await waitFor('Accept again', `!document.querySelector('[data-tynn-read-only]') && document.querySelector('[data-tynn-detail="s-45"] [data-tynn-accept]')?.disabled === false`, 15_000);
     await press('[data-tynn-detail="s-45"] [data-tynn-accept]');
     const accepted = await waitFor('#45 accepted', `document.querySelector('[data-tynn-card="s-45"]')?.getAttribute('data-tynn-card-state') === 'accepted'`, 15_000);
@@ -1462,6 +1508,7 @@ try {
     await waitFor('the done Flash to go', `!(document.body.innerText ?? '').includes('Slice accepted')`, 8_000);
     await shot('8b-accepted');
 
+    await closeSlice();
     const ranWip = await runCard('s-46');
     // Read where it was pressed: on card #46, Tynn's words and the rule, and VISIBLY so: its text is on screen (in the lanes'
     // view, and the topmost thing at its own middle), not merely in the DOM.
@@ -1489,6 +1536,7 @@ try {
     const made = await waitFor('the release made', `!document.querySelector('[data-tynn-release-form]')`, 15_000);
     check(Boolean(made) && tynn.releaseSent?.title === '2.6.0' && tynn.releaseSent?.why?.startsWith('Keyboard-first') && tynn.releaseSent?.release_kind === 'roadmap', 'C6-new-release-creates-it', `sent ${JSON.stringify(tynn.releaseSent ?? null)}`);
 
+    await openSlice('s-45');
     await press('[data-tynn-detail="s-45"] [data-tynn-task-new]');
     await waitFor('the task form', `Boolean(document.querySelector('[data-tynn-detail="s-45"] [data-tynn-task-form]'))`, 10_000);
     await fill('[data-tynn-task-form] input[aria-label="Title"]', 'Print the sheet');
@@ -1502,6 +1550,7 @@ try {
 
     // delete-proposed: #48 has history, so Tynn refuses and says to cancel; #47 is fresh and goes.
     const openProposed = async (id) => {
+        if (await ev(`Boolean(document.querySelector('[data-tynn-detail]'))`)) await closeSlice();
         if (!(await ev((cid) => [...document.querySelectorAll('[data-tynn-open]')].some((c) => c.getAttribute('data-tynn-open') === cid), id))) await press('[data-tynn-proposed-toggle]');
         await waitFor(`the proposed card ${id}`, [(cid) => [...document.querySelectorAll('[data-tynn-open]')].some((c) => c.getAttribute('data-tynn-open') === cid), id], 10_000);
         await press(`[data-tynn-open="${id}"]`);
@@ -1519,7 +1568,7 @@ try {
         'C8-deleting-a-slice-with-history-is-refused-naming-cancel-the-confirm-closes', `${String(delRefusal).replace(/\s+/g, ' ')} ${JSON.stringify(afterRefusal)}`);
     laneChecks.push(await wholeLanes('12-delete-refused'));
     await shot('12-delete-refused');
-    check(laneChecks.length === 3 && laneChecks.every((c) => c.ok), 'C11-no-lane-is-cut-beside-the-open-slice-panel', JSON.stringify(laneChecks));
+    check(laneChecks.length === 3 && laneChecks.every((c) => c.ok), 'C11-the-open-slice-covers-the-board-and-no-lane-is-cut-without-one', JSON.stringify(laneChecks));
     const freshOpen = await openProposed('s-47');
     await press('[data-tynn-detail="s-47"] [data-tynn-slice-delete]');
     const asks = await waitFor('the delete confirm', `/Archive[^]*can be restored[^]*with history can't be deleted; cancel it instead/i.test(document.querySelector('[data-tynn-detail="s-47"] [data-tynn-delete-confirm]')?.innerText ?? '')`, 10_000);
@@ -1542,12 +1591,13 @@ try {
     await waitFor('the Slice to read', `Boolean(document.querySelector('[data-tynn-detail="s-45"]'))`, 15_000);
     const before = (await changers()).length;
     tynn.onlyReads = true;
-    await press('[data-tynn-refresh]');
+    await readAgain('s-45');
     const onlyReads = await waitFor('Read only', `Boolean(document.querySelector('[data-tynn-read-only]')) && Boolean(document.querySelector('[data-tynn-detail="s-45"]'))`, 15_000);
     const after = (await changers()).length;
     check(before > 0 && Boolean(onlyReads) && after === 0, 'C12-a-person-who-may-only-read-sees-nothing-that-changes-something', `before ${before}, after ${after}`);
     await shot('12d-read-only-slice');
     tynn.onlyReads = false;
+    await closeSlice();
     await press('[data-tynn-refresh]');
     await waitFor('the board to change again', `!document.querySelector('[data-tynn-read-only]')`, 15_000);
 

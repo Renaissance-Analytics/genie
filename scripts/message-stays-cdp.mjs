@@ -91,21 +91,30 @@ const go = (page, route) => page.evaluate((r) => { window.location.hash = r; ret
 const onDesktop = (id) => { const chat = `[data-chat="pinned"][data-chat-subject="${id}"]`, box = `${chat} [data-chat-composer] [data-react-fancy-prompt-input]`; return { chat, field: `${box} textarea, ${box} [contenteditable="true"]`, send: `${box} [data-react-fancy-prompt-input-send]`, scroll: `${chat} [data-chat-scroll]` }; };
 const ON_PHONE = { chat: '[data-mobile-panel="chat"]', field: '[data-mobile-composer] textarea', send: '[data-mobile-composer] [data-action="send-prompt"]', scroll: '[data-mobile-panel="chat"]' };
 
-/** Looks at every frame this page draws, for the message with these words: what there is of it, from when on. */
+/**
+ * Looks at every frame this page draws, for the message with these words: what there is of it, from when on. Read right AFTER the frame is drawn
+ * (a message posted in it is the next thing the page does). Before, it was read as the frame began: where the window had become lower, or a
+ * card had come under the chat, that is the chat before the page answered it, which happens later in the same frame and is never on the
+ * screen. It counted as out of view for one frame, and on a slow machine one frame is longer than the 250 ms allowed.
+ */
 function look(mark, at) {
     window.__stays?.stop();
     const from = performance.now(), log = [];
     let on = true;
-    const frame = () => {
+    const after = new MessageChannel();
+    after.port1.onmessage = () => {
         if (!on) return;
         const chat = document.querySelector(at.chat), box = document.querySelector(at.field), view = document.querySelector(at.scroll)?.getBoundingClientRect();
         const its = [...(chat?.querySelectorAll('[data-chat-message][data-who="you"]') ?? [])].filter((m) => m.querySelector('[data-chat-user-text]')?.textContent.includes(mark));
         const r = its[0]?.getBoundingClientRect(), least = Math.min(24, (r?.height ?? 0) / 2), seen = Boolean(r && view && r.height > 0 && r.bottom >= view.top + least && r.top <= Math.min(view.bottom, window.innerHeight) - least);
         const line = chat?.parentElement?.querySelector('[data-sent-place]'), named = Boolean(line?.textContent.includes(mark.slice(0, 20)) || document.querySelector('[data-chat-jump]')?.textContent.includes('Your message is below'));
         const state = !chat ? 'no chat' : [(box?.value ?? box?.textContent ?? '').includes(mark) ? 'box' : '', its.length > 0 ? `${its.length}${seen ? (named ? ' seen, and said again' : ' seen') : named ? ' named' : ' off'}${its[0].hasAttribute('data-chat-held') ? ` ${its[0].querySelector('[data-chat-send-state]')?.dataset.chatSendState ?? 'copy'}` : ' row'}` : ''].filter(Boolean).join('+') || 'NOWHERE';
-        if (log.at(-1)?.[1] !== state) log.push([Math.round(performance.now() - from), state]);
+        // Out of view and not named: with it, where everything was, for whoever reads why.
+        const where = () => { const el = document.querySelector(at.scroll), rows = [...(chat?.querySelectorAll('[data-chat-message]') ?? [])]; return { row: r ? [Math.round(r.top), Math.round(r.height)] : null, view: view ? [Math.round(view.top), Math.round(view.height)] : null, scroll: el ? [Math.round(el.scrollTop), el.scrollHeight, el.clientHeight] : null, rows: rows.length, after: rows.slice(rows.indexOf(its[0]) + 1).map((m) => `${m.dataset.who} ${Math.round(m.getBoundingClientRect().height)}`).slice(0, 8), busy: chat?.dataset.chatBusy ?? null, jump: document.querySelector('[data-chat-jump]') !== null }; };
+        if (log.at(-1)?.[1] !== state) log.push([Math.round(performance.now() - from), state, ...(/ off|NOWHERE/.test(state) ? [where()] : [])]);
         requestAnimationFrame(frame);
     };
+    const frame = () => { after.port2.postMessage(0); };
     requestAnimationFrame(frame);
     window.__stays = { log, t0: Date.now(), stop: () => { on = false; } };
     return true;
@@ -147,14 +156,15 @@ async function reload(page, at, meanwhile = () => {}) {
 }
 /** A refused one is taken back into the box, and the page is loaded again before it is sent: it stands in the chat again, as it was. */
 async function editAndReload(page, name, mark, at, meanwhile) {
-    await press(page, at, 'edit-send');
+    await press(page, at, 'edit-send', mark);
     const edited = await until(async () => { const now = await standing(page, mark, at); return now?.rows === 0 && now.box ? now : null; }, 20_000, 200);
     check(Boolean(edited), `${name}-CONTROL-edit-puts-it-in-the-box`, edited ?? await standing(page, mark, at));
     check(await reload(page, at, meanwhile), `${name}-CONTROL-the-page-is-there-after-edit`);
     const back = await until(async () => { const now = await standing(page, mark, at); return now?.rows === 1 ? now : null; }, 20_000, 200);
     check(back?.state === 'refused' && !back.box, `${name}-loaded-again-while-it-was-edited-it-stands-there`, back ?? await standing(page, mark, at));
 }
-const press = (page, at, action) => page.evaluate((s) => { const b = document.querySelector(s); if (!b || b.disabled) return false; b.click(); return true; }, `${at.chat} [data-action="${action}"]`);
+/** The button under the message with these words: another one may stand there unsent too. */
+const press = (page, at, action, mark) => page.evaluate((s, a, words) => { const b = [...document.querySelectorAll(`${s} [data-chat-message][data-who="you"]`)].find((m) => m.querySelector('[data-chat-user-text]')?.textContent.includes(words))?.querySelector(`[data-action="${a}"]`); if (!b || b.disabled) return false; b.click(); return true; }, at.chat, action, mark);
 const reached = (mark) => received().filter((r) => r.text.includes(mark)).length;
 /** From the press on: there in every frame, once, and at the end the host's own row. */
 async function judge(page, name, mark, { watch = 8_000, ms = 60_000, off = false, reached: arrives = true } = {}) {
@@ -171,7 +181,7 @@ async function judge(page, name, mark, { watch = 8_000, ms = 60_000, off = false
     check(lost.length === 0, `${name}-in-view-or-said-where-it-is`, lost);
     const beside = there.filter(([at, s], i) => s.includes('said again') && (there[i + 1]?.[0] ?? at + 1_000) - at > 250);
     check(beside.length === 0, `${name}-no-line-beside-the-message-itself`, beside);
-    if (arrives) check(reached(mark) === 1, `${name}-CONTROL-it-reached-the-agent-once`);
+    if (arrives) check(reached(mark) === 1, `${name}-CONTROL-it-reached-the-agent-once`, received().filter((r) => r.text.includes(mark)).map((r) => r.at - t0));
     return log;
 }
 
@@ -208,8 +218,11 @@ try {
     check(Boolean(await until(() => taken.includes('sent'), 20_000, 200)), '0-CONTROL-the-mail-arrives', taken);
 
     // What each frame shows is looked at, so there must be frames.
-    const frames = await inFront(g.host.port, p, say);
+    // A machine still busy with the start draws few: it is measured again. One that stays so says nothing about a message, and nothing is judged on it.
+    let frames = 0;
+    for (let i = 0; i < 12 && frames < 10; i += 1) { if (i > 0) await sleep(5_000); frames = await inFront(g.host.port, p, say); }
     check(frames >= 10, '0-CONTROL-the-window-draws', { frames });
+    if (frames < 10) throw new Error(`not measured: this machine draws ${frames} pictures in a second`);
 
     // 1. TO AN AGENT AT WORK, the chat beside its page.
     const atlas = onDesktop(ATLAS), bolt = onDesktop(BOLT);
@@ -265,6 +278,16 @@ try {
     const now = await place();
     check(was !== null && now?.id === was.id && Math.abs(now.y - was.y) <= 1, '2-nothing-moved-for-the-reader', { was, now });
     await picture('2-further-up');
+    // Up from the end, again and again, while the mail comes: each time they stay where they went.
+    const undone = [];
+    for (let i = 0; i < 40; i += 1) {
+        await p.evaluate(() => { document.querySelector('[data-chat-jump]')?.click(); return true; }); await sleep(150);
+        const went = await p.evaluate((s) => { const box = document.querySelector(s); box.scrollTop = box.scrollHeight - box.clientHeight - 2_500; return Math.round(box.scrollTop); }, atlas.scroll);
+        await sleep(250);
+        const left = await p.evaluate((s) => { const box = document.querySelector(s); return Math.round(box.scrollHeight - box.clientHeight - box.scrollTop); }, atlas.scroll);
+        if (left < 2_000) undone.push({ i, went, left });
+    }
+    check(undone.length === 0, '2-who-scrolls-up-is-never-taken-back-to-the-end', undone);
     await p.evaluate(() => { document.querySelector('[data-chat-jump]')?.click(); return true; }); await sleep(800);
     check(await p.evaluate((s, mark) => [...document.querySelectorAll(`${s} [data-chat-user-text]`)].some((m) => m.textContent.includes(mark)), atlas.chat, up), '2-it-is-in-the-chat-further-down');
 
@@ -311,7 +334,7 @@ try {
             const box = (e) => { const r = e.getBoundingClientRect(); return { x: Math.round(r.left), y: Math.round(r.top), r: Math.round(r.right), b: Math.round(r.bottom) }; };
             const meets = (a, b) => a.x < b.r && b.x < a.r && a.y < b.b && b.y < a.b;
             const drawn = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
-            const others = { parked: [...chat.querySelectorAll('[data-chat-context]')], card: [...chat.querySelectorAll('[data-chat-approval]'), ...document.querySelectorAll('[data-approval-option]')], composer: [...chat.querySelectorAll('[data-chat-composer]')], notices: [...document.querySelectorAll('[data-toast-column] > *')] };
+            const others = { parked: [...chat.querySelectorAll('[data-chat-context]')], card: [...chat.querySelectorAll('[data-chat-approval]'), ...document.querySelectorAll('[data-approval-option]')], composer: [...chat.querySelectorAll('[data-chat-composer]')], notices: [...document.querySelectorAll('[data-toast-column] [data-toast-fold], [data-toast-column] [data-alert-toast]')] };
             if (!line) return { line: null };
             const its = box(line), places = Object.fromEntries(Object.entries(others).map(([k, all]) => [k, all.filter(drawn).map(box)]));
             const still = () => JSON.stringify([...chat.querySelectorAll('[data-chat-message], [data-chat-context], [data-chat-approval], [data-chat-composer]')].map(box));
@@ -365,8 +388,13 @@ try {
     await go(p, `#genie://agent/${ATLAS}?tab=stream`); await sleep(800);
     await send(p, long, atlas);
     check(Boolean(await until(() => p.evaluate((s) => document.querySelector(s)?.dataset.chatBusy === 'true', atlas.chat), 60_000, 200)), '4-CONTROL-the-agent-is-at-work-again');
+    // Mail may have it at work already, and then this one can be taken back too: the next is for an agent that has this one. Nor does it begin at once: a
+    // turn that mail started ends first, and between the two the agent is at rest and has a message at once. At work for 1.5 s without a break: the long one.
+    let begun = null;
+    check(Boolean(await until(async () => { const busy = await p.evaluate((s) => document.querySelector(s)?.dataset.chatBusy === 'true', atlas.chat); begun = reached(long) === 1 && busy ? begun ?? Date.now() : null; return begun !== null && Date.now() - begun > 1_500; }, 60_000, 50)), '4-CONTROL-the-agent-has-the-long-turn');
     await send(p, early, atlas);
-    check((await last(p)).includes('held'), '4-CONTROL-it-could-still-be-taken-back', await last(p));
+    // The press is drawn with the next frame: read at once, the words still stood in the box alone.
+    check(Boolean(await until(async () => (await last(p)).includes('held'), 2_000, 50)), '4-CONTROL-it-could-still-be-taken-back', await last(p));
     check(await reload(p, atlas), '4-CONTROL-the-page-is-there-again');
     await sleep(7_000);
     const stood = await standing(p, early, atlas);
@@ -374,7 +402,7 @@ try {
     check(reached(early) === 0, '4-and-was-not-sent-by-itself');
     await picture('4-loaded-again-before-it-went');
     await p.evaluate(look, early, atlas);
-    check(await press(p, atlas, 'send-again'), '4-CONTROL-send-again-is-pressed');
+    check(await press(p, atlas, 'send-again', early), '4-CONTROL-send-again-is-pressed');
     check(Boolean(await until(async () => / row$/.test(await last(p)) && reached(early) === 1, 30_000, 200)), '4-sent-again-it-arrives-once', { log: await logOf(p), times: reached(early) });
     // Refused by rook: its provider takes no command it did not offer.
     await go(p, `#genie://agent/${ROOK}?tab=stream`); await sleep(800);
@@ -384,7 +412,7 @@ try {
     const kept = await until(async () => { const now = await standing(p, no, rook); return now?.rows === 1 ? now : null; }, 20_000, 200);
     check(kept?.state === 'refused' && (kept.says ?? '').includes('was not sent') && !kept.box, '4-loaded-again-a-refused-one-stands-there-with-its-reason', kept);
     await picture('4-loaded-again-after-a-refusal');
-    await press(p, rook, 'remove-send');
+    await press(p, rook, 'remove-send', no);
     check(await reload(p, rook) && (await sleep(2_000), (await standing(p, no, rook))?.rows === 0), '4-removed-it-does-not-come-back', await standing(p, no, rook));
     await inFront(g.host.port, p, say);
 
@@ -469,7 +497,7 @@ try {
     await sleep(3_000);
     check(reached(untold) === 0, '5-and-sends-nothing-by-itself');
     await picture('5-loaded-again-and-cannot-tell', remote);
-    await press(remote, bolt, 'remove-send');
+    await press(remote, bolt, 'remove-send', untold);
     const edited = '/nosuch from another computer';
     await go(remote, `#genie://agent/${ROOK}?tab=stream`); await sleep(1_500);
     await send(remote, edited, rook);
@@ -479,18 +507,90 @@ try {
 
     // 6. A PHONE.
     if (phone) {
-        // One computer drives at a time: the other one's window goes, and the phone comes in anew.
-        await remote.evaluate(() => { setTimeout(() => window.close(), 50); return true; });
-        await sleep(2_000);
+        // It comes in while the other computer is driving (Tynn #1728).
+        const phoneIn = async () => Boolean(await until(() => phone.evaluate((s, chat) => { if (document.querySelector(chat)) return true; document.querySelector(s)?.click(); return false; }, `[data-mobile-agent="${BOLT}"]`, ON_PHONE.field).catch(() => false), 60_000, 1_000));
         await phone.evaluate(() => { setTimeout(() => window.location.reload(), 50); return true; });
         await sleep(2_000);
-        check(Boolean(await until(() => phone.evaluate((s, chat) => { if (document.querySelector(chat)) return true; document.querySelector(s)?.click(); return false; }, `[data-mobile-agent="${BOLT}"]`, ON_PHONE.field), 60_000, 1_000)), '6-CONTROL-the-phone-is-in-again');
+        check(await phoneIn(), '6-CONTROL-the-phone-is-in-again');
         await sleep(1_500);
+        // One is refused while the other one drives: in plain words, with the one button that takes control and sends it.
+        const refusedFor = async (page, mark, at, name, may = true) => {
+            await send(page, mark, at);
+            const now = await until(async () => { const s = await standing(page, mark, at); return s?.state === 'refused' ? s : null; }, 20_000, 200);
+            const all = await page.evaluate(() => ({ baton: /baton/i.test(document.body.innerText), buttons: [...document.querySelectorAll('[data-action="take-control"], [data-action="send-again"]')].filter((b) => /take control/i.test(b.textContent)).length }));
+            check(now?.rows === 1 && !all.baton && all.buttons > 0, `${name}-is-said-in-plain-words-with-its-button`, { now, ...all });
+            await picture(name, page);
+            if (page === phone) {
+                // The message is on its agent's page only: what is refused is said on another agent's page too, with the button.
+                const wide = async (w) => { await phone.send('Emulation.setDeviceMetricsOverride', { width: w, height: 844, deviceScaleFactor: 2, mobile: true }); await sleep(800); };
+                const to = async (id) => { await phone.evaluate(() => { document.querySelector('[data-action="back"]')?.click(); return true; }); return Boolean(await until(() => phone.evaluate((s) => { const b = document.querySelector(s); if (!b) return false; b.click(); return true; }, `[data-mobile-agent="${id}"]`), 30_000, 500)); };
+                await wide(480); await picture(`${name}-480`, phone);
+                check(await to(ROOK), `${name}-CONTROL-another-agents-page`);
+                const bar = await until(() => phone.evaluate((chat) => {
+                    const b = document.querySelector('[data-remote-refusal]'), t = b?.querySelector('[data-action="take-control"]'), r = t?.getBoundingClientRect();
+                    return document.querySelector(chat) && r ? { says: b.innerText, high: Math.round(r.height), inside: r.left >= 0 && r.right <= innerWidth, cut: b.scrollWidth > b.clientWidth + 1 } : null;
+                }, ON_PHONE.field), 15_000, 200);
+                check(Boolean(bar) && /is driving/.test(bar.says) && bar.high >= 44 && bar.inside && !bar.cut, `${name}-is-said-on-another-agents-page`, bar);
+                await picture(`${name}-another-agent-480`, phone);
+                await wide(390); await picture(`${name}-another-agent`, phone);
+                check(await to(BOLT) && Boolean(await until(async () => (await standing(phone, mark, at))?.state === 'refused', 20_000, 200)), `${name}-CONTROL-back-at-the-message`);
+                await sleep(1_000);
+            }
+            await press(page, at, 'send-again', mark);
+            if (may) { check(Boolean(await until(() => reached(mark) === 1, 20_000, 200)), `${name}-one-press-takes-control-and-sends-it`, await standing(page, mark, at)); return; }
+            // Who drives has full control and this one has not: it cannot be taken, and that is said in place of a button that does nothing.
+            const told = await until(async () => { const s = await standing(page, mark, at); return (s?.says ?? '').includes('only someone with full control') ? s : null; }, 20_000, 200);
+            const left = await page.evaluate((s) => ({ button: document.querySelector(s)?.textContent ?? null, bar: document.querySelector('[data-remote-refusal]')?.textContent ?? null, dead: document.querySelector('[data-remote-refusal] [data-action="take-control"]') !== null }), `${at.chat} [data-action="send-again"]`);
+            check(told?.rows === 1 && left.button === 'Send again' && !left.dead && reached(mark) === 0, `${name}-it-cannot-be-taken-and-it-says-why`, { told, ...left });
+            await picture(`${name}-and-it-cannot-be-taken`, page);
+            // The phone leaves: Send again is all it takes, and the other computer drives from then on.
+            const phoneAt = await phone.evaluate(() => window.location.href);
+            await phone.send('Page.navigate', { url: 'about:blank' });
+            await sleep(2_000);
+            await press(page, at, 'send-again', mark);
+            check(Boolean(await until(() => reached(mark) === 1, 20_000, 200)), `${name}-the-phone-leaves-and-send-again-sends-it`, await standing(page, mark, at));
+            // By its first page, as a person opens it: Back from the agent leads there, and not to the empty page it left for.
+            await phone.send('Page.navigate', { url: phoneAt.split('#')[0] });
+            await sleep(2_000);
+            check(await phoneIn(), `${name}-CONTROL-the-phone-is-back`);
+            await sleep(1_500);
+            check(!(await page.evaluate(() => document.querySelector('[data-action="take-control"]') !== null)), `${name}-CONTROL-the-other-computer-drives`);
+        };
+        await refusedFor(phone, 'Asked while the other computer drives.', ON_PHONE, '6-another-one-drives');
+        await inFront(g.viewer.port, remote, say);
+        // It was last at the agent that refuses slash commands.
+        await remote.evaluate((id) => { window.location.hash = `#genie://agent/${id}?tab=stream`; return true; }, BOLT);
+        check(Boolean(await until(() => remote.evaluate((q) => document.querySelector(q) !== null, bolt.chat), 30_000, 200)), '6-CONTROL-the-other-computer-is-at-the-same-agent');
+        await refusedFor(remote, 'Asked while the phone drives.', bolt, '6-the-phone-drives', false);
+        // The link of the one that drives is lost: what is written on the phone goes, with no step and no reload.
+        g.relay.away();
+        await sleep(2_000);
+        await send(phone, 'Asked after its link was lost.', ON_PHONE);
+        await judge(phone, '6-the-drivers-link-was-lost', 'Asked after its link was lost.');
+        check(reached('Asked after its link was lost.') === 1, '6-and-the-agent-has-that-once', reached('Asked after its link was lost.'));
+        g.relay.back();
+        check(await g.allow(), '6-CONTROL-the-other-computer-is-let-in-again');
+        await until(() => remote.evaluate((s) => document.querySelector(s) !== null, bolt.chat), 60_000);
+        await sleep(2_000);
+        await refusedFor(remote, 'It drives once more.', bolt, '6-it-drives-once-more', false);
+        // And it leaves.
+        await remote.evaluate(() => { setTimeout(() => window.close(), 50); return true; });
+        await sleep(2_000);
         await send(phone, 'Asked from the phone.', ON_PHONE);
         await judge(phone, '6-phone', 'Asked from the phone.');
         await picture('6-phone', phone);
         const again = await phone.evaluate((s) => document.querySelector(s)?.value ?? null, ON_PHONE.field);
         check(again === '', '6-the-phones-box-is-empty', again);
+        // AN AGENT'S MAIL CAN BE READ THERE (Tynn #1772): the phone has no AgentInbox, so an entry of the list opens in place.
+        await phone.evaluate(() => { document.querySelector('[data-action="back"]')?.click(); return true; });
+        check(Boolean(await until(() => phone.evaluate((s, chat) => { if (document.querySelector(`${chat} [data-mail-line]`)) return true; document.querySelector(s)?.click(); return false; }, `[data-mobile-agent="${ATLAS}"]`, ON_PHONE.chat), 60_000, 1_000)), '6-CONTROL-the-agent-with-mail');
+        await phone.evaluate((chat) => { [...document.querySelectorAll(`${chat} [data-action="mail-line"]`)].at(-1)?.click(); return true; }, ON_PHONE.chat); await sleep(400);
+        await picture('6-mail-list', phone);
+        await phone.evaluate((chat) => { document.querySelector(`${chat} [data-mail-entry] [data-action="mail-entry"]`)?.click(); return true; }, ON_PHONE.chat); await sleep(600);
+        const read = await phone.evaluate((chat) => { const w = document.querySelector(`${chat} [data-mail-whole-words]`), list = w?.closest('[data-mail-list]'), all = document.querySelector(chat); return w ? { letters: w.textContent.length, cut: w.scrollHeight > w.clientHeight + 1, inList: list.scrollHeight > list.clientHeight + 1, sideways: all.scrollWidth - all.clientWidth } : null; }, ON_PHONE.chat);
+        check(read?.letters === 3_000 && !read.cut && !read.inList && read.sideways <= 0, '6-an-agents-mail-is-read-whole-on-the-phone', read);
+        await phone.evaluate((chat) => { document.querySelector(`${chat} [data-mail-whole]`)?.closest('[data-mail-entry]').scrollIntoView({ block: 'start' }); return true; }, ON_PHONE.chat); await sleep(300);
+        await picture('6-mail-read', phone);
         const refusedThere = '/nosuch from the phone';
         await phone.evaluate(() => { document.querySelector('[data-action="back"]')?.click(); return true; });
         check(Boolean(await until(() => phone.evaluate((s) => { const b = document.querySelector(s); if (!b) return false; b.click(); return true; }, `[data-mobile-agent="${ROOK}"]`), 30_000, 500)), '6-CONTROL-the-agent-that-refuses-it');

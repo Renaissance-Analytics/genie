@@ -124,7 +124,7 @@ describe('family 10 keeps local caller values and visible failures', () => {
 });
 
 describe('family 10 keeps its existing non-local capabilities', () => {
-    it.each(['remote owner', 'relay owner', 'phone owner'] as const)('%s keeps reads and baton-gated writes for all six operations', async kind => {
+    it.each(['remote owner', 'relay owner'] as const)('%s keeps reads and baton-gated writes for all six operations', async kind => {
         const source = fixture(), client = await source.connect(kind);
         for (const row of rows) {
             expect(capabilityOf(row.method as RemoteMethod)).toBe(row.capability);
@@ -139,6 +139,31 @@ describe('family 10 keeps its existing non-local capabilities', () => {
         expect(source.selected().map(([method, args]) => [method, args])).toEqual([
             ...rows.filter(row => row.capability === 'read'), ...rows.filter(row => row.capability === 'write'),
         ].map(row => [row.method, [...row.args]]));
+    });
+
+    // A phone has one person at it, and what they do is the asking: where nobody drives, the first write takes control (Tynn #1728).
+    it('phone owner keeps reads, and where nobody drives a write goes through and the phone then drives', async () => {
+        const source = fixture(), client = await source.connect('phone owner');
+        for (const row of rows.filter(row => row.capability === 'read')) expect(await call(client.bridge, row)).toEqual(value(row.method));
+        expect([client.state().driving, client.state().driver], 'CONTROL: reading takes nothing').toEqual([false, null]);
+        for (const row of rows.filter(row => row.capability === 'write')) expect(await call(client.bridge, row)).toEqual(value(row.method));
+        await vi.waitFor(() => expect([client.state().driving, client.state().driver]).toEqual([true, 'phone owner']));
+        expect(source.selected().map(([method, args]) => [method, args])).toEqual([
+            ...rows.filter(row => row.capability === 'read'), ...rows.filter(row => row.capability === 'write'),
+        ].map(row => [row.method, [...row.args]]));
+    });
+
+    it('phone owner: while somebody else drives every write is refused with who it is, never reaches the API, and takes nothing from them', async () => {
+        const source = fixture(), other = await source.connect('relay owner');
+        expect(await other.takeBaton()).toEqual({ ok: true });
+        const phone = await source.connect('phone owner');
+        for (const row of rows.filter(row => row.capability === 'write')) {
+            expect(await call(phone.bridge, row)).toEqual({ ok: false, reason: 'relay owner is driving. Take control to make changes.' });
+        }
+        expect(source.selected()).toEqual([]);
+        // CONTROL: the other one drives still.
+        for (const row of rows.filter(row => row.capability === 'write')) expect(await call(other.bridge, row)).toEqual(value(row.method));
+        expect(phone.state().driving).toBe(false);
     });
 
     it('a workspace guest keeps its shared folder and cannot change the workstation roster or another folder', async () => {

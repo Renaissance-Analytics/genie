@@ -1,6 +1,7 @@
 import type { Resolution } from '../core/inbox.js';
 import { BuiltinFlows, builtinPorts, type BuiltinFlowsDeps } from './builtin-flows.js';
 import { fileMover } from './flow-file-move.js';
+import type { AgentHomes } from './placed-file.js';
 import { startFileSource, type RawWatchEvent } from './flow-file-source.js';
 import { FileTriggerWatches, nodeWatch } from './flow-file-watch.js';
 import { agentPrompter, createFlowRunner, deliverKeptOnNextRun, flowSender, supervisedCommand, type AgentSessionsPort } from './flow-runner.js';
@@ -20,6 +21,8 @@ export interface FlowsEngineDeps {
     readonly now: () => number;
     readonly asleep: (workspaceId: string) => boolean;
     readonly workspacePath: (workspaceId: string) => string | null;
+    /** The folders of every account of this Genie: "Move a file" puts nothing where one of them starts something from. */
+    readonly agentHomes?: () => AgentHomes;
     readonly sessions: AgentSessionsPort;
     readonly resolve: (address: string) => Resolution;
     readonly agent: (id: string) => { name: string; workspaceId: string } | null;
@@ -79,7 +82,7 @@ export function startFlowsEngine(deps: FlowsEngineDeps): FlowsEngine {
                 // The person armed it (an agent never can), so what it writes is theirs.
                 addKnowledge: async (entry) => deps.addKnowledge({ ...entry, source: 'user' }),
                 // genie#1204: no shell; its own arrival is told to the file source first, so the move does not start the flow again.
-                moveFile: fileMover({ workspacePath: deps.workspacePath, expectArrival: (path) => expectArrival(path) }),
+                moveFile: fileMover({ workspacePath: deps.workspacePath, expectArrival: (path) => expectArrival(path), ...(deps.agentHomes ? { agentHomes: deps.agentHomes } : {}) }),
                 // A step that comes before the tools are built WAITS for them (the runs resumed at boot, found by the Flows
                 // acceptance suite).
                 callTool: async (tool, args) => (toolCall ?? (await toolsReady))(flow, tool, args),

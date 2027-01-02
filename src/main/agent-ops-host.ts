@@ -296,14 +296,14 @@ export async function putBackCodexEntryFor(ports: Pick<AgentOpsPorts, 'log' | 'c
     return answer;
 }
 
-async function planFor(ports: AgentOpsPorts, record: AgentRecord, outcome: 'unmount' | 'delete', alsoRemoveFrom: readonly string[]): Promise<{ ok: true; plan: DeletePlan } | Refusal> {
+async function planFor(ports: AgentOpsPorts, record: AgentRecord, outcome: 'unmount' | 'delete', alsoRemoveFrom: readonly string[], leaveInTynn: boolean): Promise<{ ok: true; plan: DeletePlan } | Refusal> {
     let tynnKey: boolean, outlook: ArchiveOutlook = null;
     // What cannot be read cannot be given back either: said before anything is stopped.
     try { tynnKey = await ports.hasTynnKey?.(record.id) ?? false; } catch (error) { return { ok: false, reason: notLeft(record.name, error) }; }
     // Tynn's word on it is for the question: a delete goes on without it, and what is owed waits.
     if (outcome === 'delete') outlook = await ports.archive?.outlook(record.id).catch(() => 'no-answer' as const) ?? null;
     try {
-        return { ok: true, plan: deletePlan({ outcome, agentName: record.name, personaDir: `.agents/${record.name}`, linkedSystems: ports.linkedSystems(record), alsoRemoveFrom, tynnKey, outlook }) };
+        return { ok: true, plan: deletePlan({ outcome, agentName: record.name, personaDir: `.agents/${record.name}`, linkedSystems: ports.linkedSystems(record), alsoRemoveFrom, tynnKey, outlook, leaveInTynn }) };
     } catch (error) {
         return { ok: false, reason: error instanceof Error ? error.message : String(error) };
     }
@@ -338,14 +338,14 @@ async function personaFolderToRemove(ports: AgentOpsPorts, record: AgentRecord):
 }
 
 /** What a delete WOULD do — shown before the person confirms. Touches nothing; a folder delete may not remove is refused here too. */
-export async function previewDelete(ports: AgentOpsPorts, agentId: string, outcome: 'unmount' | 'delete', alsoRemoveFrom: readonly string[]): Promise<{ ok: true; plan: DeletePlan } | Refusal> {
+export async function previewDelete(ports: AgentOpsPorts, agentId: string, outcome: 'unmount' | 'delete', alsoRemoveFrom: readonly string[], leaveInTynn = false): Promise<{ ok: true; plan: DeletePlan } | Refusal> {
     const record = ports.registry.find(agentId);
     if (!record) return UNKNOWN;
     if (outcome === 'delete') {
         const folder = await personaFolderToRemove(ports, record);
         if (!folder.ok) return folder;
     }
-    return planFor(ports, record, outcome, alsoRemoveFrom);
+    return planFor(ports, record, outcome, alsoRemoveFrom, leaveInTynn);
 }
 
 /** How the handoff ask went: `landed` in time, `missing` (asked, none in time), `not-running` (nobody to ask), `not-asked`. */
@@ -385,12 +385,15 @@ export async function stillRunning(host: Pick<AgentOpsPorts['host'], 'ended'>, r
  * UNMOUNT AND DELETE. An unmount takes the agent off this computer. A delete moves its files to the workspace's .trash first: when
  * that fails (a file in use on Windows) nothing is deleted or archived, and the person reads why. Then what Tynn is owed is written
  * down, its key here and its archive for everyone (Tynn #1275), and only then it leaves the list.
+ * `leaveInTynn`: whoever asks may not use the owner's Tynn (core/owners-tynn.ts), so a delete archives nothing there; an agent that
+ * is in Tynn leaves as by an unmount, with its files where they are, and the owner can mount it again.
  */
-export async function deleteAgent(ports: AgentOpsPorts, agentId: string, outcome: 'unmount' | 'delete', alsoRemoveFrom: readonly string[], options: { handoff?: boolean } = {}): Promise<{ ok: true; plan: DeletePlan; handoff: HandoffAsk } | Refusal> {
+export async function deleteAgent(ports: AgentOpsPorts, agentId: string, asked: 'unmount' | 'delete', alsoRemoveFrom: readonly string[], options: { handoff?: boolean; leaveInTynn?: boolean } = {}): Promise<{ ok: true; plan: DeletePlan; handoff: HandoffAsk } | Refusal> {
     const record = ports.registry.find(agentId);
     if (!record) return UNKNOWN;
-    const planned = await planFor(ports, record, outcome, alsoRemoveFrom);
+    const planned = await planFor(ports, record, asked, alsoRemoveFrom, options.leaveInTynn === true);
     if (!planned.ok) return planned;
+    const outcome = planned.plan.inTynn ? 'unmount' : asked;
     // Checked BEFORE the stop: a refused delete leaves the agent running and registered, exactly as it was.
     const folder = outcome === 'delete' ? await personaFolderToRemove(ports, record) : ({ ok: true, folder: null } as const);
     if (!folder.ok) return folder;
@@ -411,7 +414,7 @@ export async function deleteAgent(ports: AgentOpsPorts, agentId: string, outcome
         catch (error) { return { ok: false, reason: `${reason} Its files are in the workspace’s .trash: ${error instanceof Error ? error.message : String(error)}` }; }
     };
     let archived: { done(): void; undo(): Promise<void> } | undefined;
-    try { if (outcome === 'delete') archived = await ports.archive?.begin(record); }
+    try { if (outcome === 'delete' && options.leaveInTynn !== true) archived = await ports.archive?.begin(record); }
     catch (error) { return stays(`${record.name} stays here: Genie could not write down that it is to be archived in Tynn. ${error instanceof Error ? error.message : String(error)}`); }
     // Its Tynn key here is owed before it is off the list (Tynn #1016): a crash between the two loses neither.
     let left: LeftTynn | void;

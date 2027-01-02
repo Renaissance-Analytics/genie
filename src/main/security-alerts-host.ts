@@ -1,4 +1,5 @@
 import type { HandEvent, HandledMark, SecurityAlert, SecurityNoticeBook } from '../core/security-notices.js';
+import { OS_WORKSPACE } from '../core/os-agent.js';
 import type { IssueWatchSecurity } from './issue-watch-host.js';
 
 /** How often GitHub is asked about every alert it has not closed. */
@@ -13,6 +14,8 @@ export interface SecurityAlertsPorts {
     /** The Tynn projects with an awake workspace here (main/awake-projects.ts, Tynn #1662). Absent = every project is here. */
     readonly awake?: () => ReadonlySet<string>;
     readonly every?: (run: () => void, ms: number) => () => void;
+    /** The Tynn project of a workspace; `null` = it is in none. */
+    readonly projectOf: (workspaceId: string) => string | null;
 }
 
 /**
@@ -82,11 +85,18 @@ export class SecurityAlertsHost implements IssueWatchSecurity {
         return this.#ports.book.unheld();
     }
 
-    /** An agent's word on an alert (`checkIssues` handled): shown beside it, and GitHub is asked. */
-    handled(ref: string, mark: HandledMark): boolean | 'ambiguous' {
-        const hit = this.#ports.book.handled(ref, mark);
+    /**
+     * An agent's word on an alert (`checkIssues` handled): shown beside it, and GitHub is asked. It answers for its own workspace's alerts
+     * (Tynn #1762): those of the workspace's Tynn project; one whose project is not known yet, when it was given to this agent. Genie's own
+     * assistant looks after every workspace and answers for any.
+     */
+    handled(ref: string, mark: HandledMark, by: { readonly workspaceId: string; readonly agentId: string }): boolean | 'ambiguous' {
+        const project = by.workspaceId === OS_WORKSPACE ? null : this.#ports.projectOf(by.workspaceId);
+        const own = (alert: SecurityAlert): boolean => by.workspaceId === OS_WORKSPACE
+            || ((alert.projects ?? []).length > 0 ? project !== null && alert.projects!.includes(project) : (alert.hands ?? []).some((h) => h.id === by.agentId));
+        const hit = this.#ports.book.handled(ref, mark, own);
         if (hit === null) return false;
-        if (hit === 'ambiguous') return hit;
+        if (typeof hit === 'string') return hit;
         this.#reread([hit.key]);
         return true;
     }

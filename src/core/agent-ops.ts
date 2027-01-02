@@ -16,7 +16,7 @@
  *   provider reports no cost it says `unenforceable` instead of silently never firing.
  */
 
-import { forEveryone, outlookWords, type ArchiveOutlook } from './agent-archive.js';
+import { forEveryone, outlookWords, STAYS_IN_TYNN, type ArchiveOutlook } from './agent-archive.js';
 
 const RESUMABLE = /^[A-Za-z0-9._:-]{1,200}$/;
 
@@ -71,28 +71,31 @@ export interface DeletePlan {
     readonly keeps: string[];
     /** Does everyone lose it: archived in Tynn, now or once it can be? Absent = on this computer only. */
     readonly everyone?: true;
+    /** A delete that leaves it in Tynn, and its files here to mount it again with (Tynn #1832). */
+    readonly inTynn?: true;
     /** What to know about Tynn before the yes (Tynn #1275). */
     readonly note?: string;
     readonly external: Array<{ system: string; action: 'kept'; optIn: string } | { system: string; action: 'removed' }>;
 }
 
-export function deletePlan(input: { outcome: 'unmount' | 'delete'; agentName: string; personaDir: string; linkedSystems: readonly string[]; alsoRemoveFrom?: readonly string[]; /** It has a Tynn key here (Tynn #1016). */ tynnKey?: boolean; /** A delete: what it does in Tynn. */ outlook?: ArchiveOutlook }): DeletePlan {
+export function deletePlan(input: { outcome: 'unmount' | 'delete'; agentName: string; personaDir: string; linkedSystems: readonly string[]; alsoRemoveFrom?: readonly string[]; /** It has a Tynn key here (Tynn #1016). */ tynnKey?: boolean; /** A delete: what it does in Tynn. */ outlook?: ArchiveOutlook; /** It may not be archived there by whoever asks. */ leaveInTynn?: boolean }): DeletePlan {
     const optIn = input.alsoRemoveFrom ?? [];
     for (const s of optIn) {
         if (!input.linkedSystems.includes(s)) throw new Error(`${input.agentName} is not linked to ${s}; nothing to remove there`);
     }
     const removes = ['the agent record in Genie', 'its inbox registration', ...(input.tynnKey ? [KEY_HERE] : [])];
     const keeps = ['its thread history on the provider'];
-    const outlook = input.outcome === 'delete' ? input.outlook ?? null : null, note = outlookWords(outlook), everyone = forEveryone(outlook);
+    const outlook = input.outcome === 'delete' ? input.outlook ?? null : null, inTynn = input.leaveInTynn === true && forEveryone(outlook), note = inTynn ? STAYS_IN_TYNN : outlookWords(outlook), everyone = forEveryone(outlook) && !inTynn;
     if (everyone) removes.unshift('the agent in Tynn, archived for everyone');
-    if (input.outcome === 'delete') removes.push(`${input.personaDir}/ (every file), to this workspace’s .trash`, STORED_HANDOFF);
+    if (inTynn) keeps.unshift('the agent in Tynn');
+    if (input.outcome === 'delete' && !inTynn) removes.push(`${input.personaDir}/ (every file), to this workspace’s .trash`, STORED_HANDOFF);
     else keeps.unshift(`${input.personaDir}/ (every file)`);
     const external = input.linkedSystems.map((system) =>
         optIn.includes(system)
             ? ({ system, action: 'removed' } as const)
             : ({ system, action: 'kept', optIn: `alsoRemoveFrom: [${JSON.stringify(system)}]` } as const),
     );
-    return { outcome: input.outcome, removes, keeps, ...(everyone ? { everyone } : {}), ...(note === null ? {} : { note }), external };
+    return { outcome: input.outcome, removes, keeps, ...(everyone ? { everyone } : {}), ...(inTynn ? { inTynn } : {}), ...(note === null ? {} : { note }), external };
 }
 
 /**

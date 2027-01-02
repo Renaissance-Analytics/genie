@@ -30,12 +30,13 @@ import { useNow } from '../use-now.js';
 import { ApprovalCard } from './ApprovalCard.js';
 import { DeployPlanCard } from './DeployPlanCard.js';
 import { MobileKeep, type MobileKeepProps } from './MobileKeep.js';
+import { RemoteRefusalBar } from './RemoteRefusalBar.js';
 import { ChatActivityLine } from './ChatActivityLine.js';
 import { PinnedTab } from './PinnedTab.js';
 import { usePinned } from '../use-pins.js';
 import { pinsFresh, pinsShown } from '../../core/pins.js';
 import { ChatEarlier, ChatMessages, type ChatThreadMessage } from './ChatFlyout.js';
-import { useStartedSince, type SendActions } from './ChatHeldSend.js';
+import { TakeControlContext, useStartedSince, type SendActions } from './ChatHeldSend.js';
 import { SentPlaceLine, useSentPlace } from './SentPlace.js';
 import { SendGrace, type HeldSend } from '../../core/send-grace.js';
 import { seenNow, sentRows, withSends } from '../../core/sent-rows.js';
@@ -95,11 +96,16 @@ export interface MobileAgentsSection {
     onOpen: (agentId: string) => void;
 }
 
+/** Something this screen did was refused for lack of control: who has it, and what takes it. */
+export interface PhoneControl { refusal: string; driver: string | null; onTakeControl: () => void; onDismiss: () => void }
+
 export interface MobileShellProps {
     host: string;
     locked: boolean;
     /** The host's last refusal of something this screen did (a write without the baton, changes blocked there). */
     refusal: string | null;
+    /** It was for lack of control: who has it, and the button that takes it (Tynn #1728). */
+    control?: PhoneControl | null;
     /** The last answer waits for its agent, which the person stopped (Tynn #1771). */
     kept?: KeptAnswerProps | null | undefined;
     /** `null` until the first snapshot arrived. */
@@ -126,6 +132,7 @@ export interface MobileShellProps {
     onOpenCouncils?: ((route: string) => void) | undefined;
     /** What is pinned for the person (Tynn #1611): a button with its own count, where the host shows its pins. */
     onOpenPinned?: (() => void) | undefined;
+    onOpenDeployment?: ((workspaceId: string) => void) | undefined;
     onOpenCompliance?: ((workspaceId: string) => void) | undefined;
     /** The socket dropped and the phone is dialing again: said over this screen. */
     reconnecting?: boolean | undefined;
@@ -177,7 +184,7 @@ function Reconnecting() {
     );
 }
 
-export function MobileShell({ host, locked, refusal, kept = null, items: reportedItems, answering, refusedAnswer, onAnswer, onAnswerForm, onTell, onDisconnect, agents, workspaces: registeredWorkspaces, selectedWorkspace: requestedWorkspace = null, onSelectWorkspace, onOpenFiles, onOpenCouncils, onOpenPinned, onOpenCompliance, reconnecting = false, keep = null }: MobileShellProps) {
+export function MobileShell({ host, locked, refusal, control = null, kept = null, items: reportedItems, answering, refusedAnswer, onAnswer, onAnswerForm, onTell, onDisconnect, agents, workspaces: registeredWorkspaces, selectedWorkspace: requestedWorkspace = null, onSelectWorkspace, onOpenFiles, onOpenCouncils, onOpenPinned, onOpenDeployment, onOpenCompliance, reconnecting = false, keep = null }: MobileShellProps) {
     const hibernated = new Set((registeredWorkspaces ?? []).filter((workspace) => workspace.asleep === true).map((workspace) => workspace.id));
     const workspaces = registeredWorkspaces?.filter((workspace) => !hibernated.has(workspace.id)) ?? registeredWorkspaces;
     const selectedWorkspace = requestedWorkspace !== null && hibernated.has(requestedWorkspace) ? null : requestedWorkspace;
@@ -200,7 +207,7 @@ export function MobileShell({ host, locked, refusal, kept = null, items: reporte
                 <p data-locked className="shrink-0 border-b border-[var(--border-1)] px-4 py-2 text-xs text-[var(--warning)]">Changes are blocked on {host}: every change from here is refused until somebody there allows them again. You can still look.</p>
             ) : null}
             {locked ? null : <OnlyLookLine className="shrink-0 border-b border-[var(--border-1)] px-4 py-2" />}
-            {refusal ? (
+            {control ? <RemoteRefusalBar {...control} needsBaton touch /> : refusal ? (
                 <p data-refusal className="shrink-0 border-b border-[var(--border-1)] px-4 py-2 text-xs text-[var(--danger)]">{refusal}</p>
             ) : null}
             {kept ? <KeptAnswer {...kept} touch /> : null}
@@ -211,12 +218,18 @@ export function MobileShell({ host, locked, refusal, kept = null, items: reporte
 
             <main data-mobile-scroll className={`${SCROLL} flex flex-col gap-3 px-4 pt-3 ${SAFE_BOTTOM}`}>
                 {keep ? <MobileKeep {...keep} /> : null}
-                {selectedWorkspace !== null && (onOpenFiles || onOpenCompliance) ? (
+                {selectedWorkspace !== null && (onOpenFiles || onOpenDeployment || onOpenCompliance) ? (
                     <div className="flex flex-wrap gap-2">
                         {onOpenFiles ? (
                             <Button size="xs" labelClassName="contents" type="button" data-action="open-files" onClick={() => onOpenFiles(selectedWorkspace)} className={`${BUTTON} flex items-center gap-2`}>
                                 <Icon name="folder-open" size="sm" />
                                 Files in {wsLabel(selectedWorkspace)}
+                            </Button>
+                        ) : null}
+                        {onOpenDeployment ? (
+                            <Button size="xs" labelClassName="contents" type="button" data-action="open-deployment" onClick={() => onOpenDeployment(selectedWorkspace)} className={`${BUTTON} flex items-center gap-2`}>
+                                <Icon name="rocket" size="sm" />
+                                Deployment
                             </Button>
                         ) : null}
                         {onOpenCompliance ? (
@@ -427,6 +440,8 @@ export function MobileAgentList({ rows, onOpen, workspaces, current = null }: { 
 }
 
 export interface MobileAgentProps {
+    /** To one place of its workspace's Deployment, from a card in the chat (Tynn #883). */
+    onOpenDeployment?: ((placeId: string) => void) | undefined;
     /** `null` while the host has not answered. */
     detail: AgentDetail | null;
     /** What is in the box when it opens: written for the person, who sends it (Tynn #867). */
@@ -448,6 +463,10 @@ export interface MobileAgentProps {
     onRenewTynnKey?: ((revokeUnused: boolean) => Promise<RenewTynnKeyAnswer>) | undefined;
     /** Whose value of a setting is used, the host's or Tynn's (Tynn #1005). */
     onSettleSync?: SettleSync | undefined;
+    /** Yes or no to what came for it from elsewhere (Tynn #1277). */
+    onDecideSync?: SettleSync | undefined;
+    /** What of these only the computer's owner may press (Tynn #1832). */
+    tynnOwnersOnly?: boolean | undefined;
     /** The machine Genie runs on, by name: where a signed-out Claude Code is signed in again (Tynn #1220). */
     hostName?: string | undefined;
     /** Whether it has full control of that machine (core/full-control.ts): a one-workspace guest's may not change it (Tynn #1226). Absent = it has. */
@@ -464,6 +483,8 @@ export interface MobileAgentProps {
     onAnswer?: ((item: DeckItem, optionId: string, note?: string) => unknown) | undefined;
     /** Why the last send did not land, in words (the message and its files are kept to send again). */
     sendRefusal?: string | null | undefined;
+    /** Refused for lack of control (Tynn #1728): said with its button here, or under the message it was, which then takes control and goes. */
+    control?: PhoneControl | null | undefined;
     /** The last answer waits for this agent, which the person stopped (Tynn #1771). */
     kept?: KeptAnswerProps | null | undefined;
     reconnecting?: boolean | undefined;
@@ -547,7 +568,7 @@ function ownsSideways(target: EventTarget | null, stop: Element): boolean {
  *
  * Only the panel in view is drawn, so the screen keeps its one bounded scroller (mobile-scroll.test.tsx).
  */
-export function MobileAgent({ detail, kept = null, coming: comingSaid = null, sending, onBack, onSend, sends, onStart, onFixStart, onRenewTynnKey, onSettleSync, hostName, fullControl = true, readOnly = false, onResumeLimit, needs = [], refusedAnswer, answering = null, onAnswer, onAnswerForm, onTell, sendRefusal = null, reconnecting = false, agents, workspaces, initialPanel = 'chat', loadToolOutput, loadAttachment, older, readProblem, draft = '', onDraftTaken }: MobileAgentProps) {
+export function MobileAgent({ detail, kept = null, coming: comingSaid = null, sending, onBack, onSend, sends, onStart, onFixStart, onRenewTynnKey, onSettleSync, onDecideSync, tynnOwnersOnly = false, hostName, fullControl = true, readOnly = false, onResumeLimit, needs = [], refusedAnswer, answering = null, onAnswer, onAnswerForm, onTell, sendRefusal = null, control = null, reconnecting = false, agents, workspaces, initialPanel = 'chat', loadToolOutput, loadAttachment, onOpenDeployment, older, readProblem, draft = '', onDraftTaken }: MobileAgentProps) {
     const [pending, setPending] = useState<File[]>([]);
     // THE UNSENT MESSAGE STAYS (Tynn #1159, #1718): in the chat, from the press on, with why it was not sent. `unsent` = words that
     // came back into the box, which is then on screen though the agent is not running.
@@ -585,7 +606,7 @@ export function MobileAgent({ detail, kept = null, coming: comingSaid = null, se
     const openHelper = (id: string) => { if (detail) setOpened({ agentId: detail.agent.id, id }); setPanel('work'); };
     const touchFrom = useRef<{ x: number; y: number } | null>(null);
     const chatScroll = useRef<HTMLElement | null>(null);
-    const { on: following, toEnd, scrolled, hold } = useFollowEnd(chatScroll);
+    const { on: following, follow, scrolled, hold } = useFollowEnd(chatScroll);
     const place = useRef<Place>([]);
     const agentRows = agents?.rows ?? null;
     // Keyed on what the thread reads of the agents (ids, names, fidelity), not on the snapshot's array, which is new
@@ -606,7 +627,7 @@ export function MobileAgent({ detail, kept = null, coming: comingSaid = null, se
     useLayoutEffect(() => {
         const el = chatScroll.current;
         if (!el) return;
-        if (following.current) { toEnd(); return; }
+        if (follow()) return;
         // OLDER MESSAGES ABOVE (Tynn #1254): the one being read stays where it is, as on the desktop (reader-place.ts).
         const moved = movedBy(el, place.current);
         if (Math.abs(moved) >= 1) el.scrollTop += moved;
@@ -628,7 +649,9 @@ export function MobileAgent({ detail, kept = null, coming: comingSaid = null, se
     // The list's own word for it (Tynn #1164); the row can lag a session that runs.
     const coming = comingSaid && detail.session?.running !== true ? comingStatus(comingSaid).cell : null;
     // Its last turn failed, or it never got through its start: the list's word, never the green one.
-    const broken = !coming && detail.session?.turnState === 'failed';
+    /** Stopped by its provider, and it goes on with its next message (Tynn #1804): said, and no fault. */
+    const goesOn = !coming && detail.session?.providerStop?.next === 'goes-on' && detail.session.turnState !== 'working';
+    const broken = !coming && !goesOn && detail.session?.turnState === 'failed';
     /** Claude Code did not start: the desktop chat's own card, above the composer where it is always in view. */
     const start = coming ? null : detail.session?.failure?.start ?? null;
     const heldWords = detail.refusal && detail.refusalHeld === true ? detail.refusal : coming && comingSaid?.phase !== 'not-started' && !detail.refusal ? coming.detail : null;
@@ -640,7 +663,7 @@ export function MobileAgent({ detail, kept = null, coming: comingSaid = null, se
     // Held by its provider's limit (Tynn #794): the same words as every surface, and Resume now.
     const held = limitWords(detail.session?.limit);
     /** Any other failure, as the desktop's chat says it (Tynn #1220): the header has only the word. A limit has its own line. */
-    const failed = broken && !start && !held && detail.session?.failure ? chatContext(detail) : null;
+    const failed = (goesOn || (broken && detail.session?.failure)) && !start && !held ? chatContext(detail) : null;
     const step = (s: -1 | 0 | 1) => { if (s !== 0) setPanel((p) => panelAfter(p, s)); };
     const pick = (e: ChangeEvent<HTMLInputElement>) => {
         const files = e.currentTarget.files ? [...e.currentTarget.files] : [];
@@ -672,6 +695,7 @@ export function MobileAgent({ detail, kept = null, coming: comingSaid = null, se
             });
         },
         onSendNow: (id) => { grace.sendNow(id, deliver); },
+        onNotSent: (id, reason) => { grace.notSent(id, reason); },
         onRemove: (id) => { grace.undo(id); },
     };
     return (
@@ -717,9 +741,11 @@ export function MobileAgent({ detail, kept = null, coming: comingSaid = null, se
                 </Tabs>
             </nav>
             {reconnecting ? <Reconnecting /> : null}
-            <TynnKeyStrip key={detail.agent.id} state={detail.tynnKey} onRenew={readOnly ? undefined : onRenewTynnKey} className="px-4 py-2" touch={TOUCH} />
-            <TynnSyncStrip key={`${detail.agent.id} sync`} agentId={detail.agent.id} sync={detail.tynnSync} onSettle={readOnly ? undefined : onSettleSync} className="px-4 py-2" touch={TOUCH} />
+            <TynnKeyStrip key={detail.agent.id} state={detail.tynnKey} onRenew={readOnly ? undefined : onRenewTynnKey} ownersOnly={tynnOwnersOnly} className="px-4 py-2" touch={TOUCH} />
+            <TynnSyncStrip key={`${detail.agent.id} sync`} agentId={detail.agent.id} sync={detail.tynnSync} onSettle={readOnly ? undefined : onSettleSync} onDecide={readOnly ? undefined : onDecideSync} ownersOnly={tynnOwnersOnly} className="px-4 py-2" touch={TOUCH} />
             {kept ? <KeptAnswer {...kept} touch /> : null}
+            {/* Said once: a refused message in sight says it itself, with the same button. */}
+            {control && !(panel === 'chat' && grace.held(detail.agent.id).some((h) => h.stage === 'refused' && h.reason === control.refusal)) ? <RemoteRefusalBar {...control} needsBaton touch /> : null}
             {heldWords ? <StartHeld words={heldWords} spin={detail.refusalHeld === true || comingSaid?.phase === 'starting' || comingSaid?.phase === 'ending'} className="shrink-0 border-b border-[var(--border-1)] px-4 py-2" />
                 : detail.refusal ? <p data-refusal className="shrink-0 border-b border-[var(--border-1)] px-4 py-2 text-xs text-[var(--danger)]">{detail.refusal}</p> : null}
             {held ? (
@@ -766,7 +792,7 @@ export function MobileAgent({ detail, kept = null, coming: comingSaid = null, se
                     ) : (
                         <div data-chat-log="" className="flex min-h-full min-w-0 flex-col justify-end gap-3 px-3 py-3 text-[14px] [overflow-wrap:anywhere]">
                             <ChatEarlier thread={thread} undrawn={0} behind={thread?.earlier === true} onShow={() => older?.showEarlier()} onRetry={older?.retry} touch />
-                            <ChatMessages messages={messages} thread={thread} refs={PHONE_CHAT_REFS} mailOnly={thread?.fidelity === 'observed'} loadAttachment={loadAttachment} onHold={(draw) => { hold(draw); if (chatScroll.current) place.current = following.current ? [] : messagesInView(chatScroll.current); }} onOpenHelper={openHelper} sendActions={sendActions} startedSince={startedSince} startRefusal={detail.refusalHeld === true ? null : detail.refusal} touch />
+                            <ChatMessages messages={messages} thread={thread} refs={PHONE_CHAT_REFS} mailOnly={thread?.fidelity === 'observed'} loadAttachment={loadAttachment} onHold={(draw) => { hold(draw); if (chatScroll.current) place.current = following.current ? [] : messagesInView(chatScroll.current); }} onOpenHelper={openHelper} onOpenDeployment={onOpenDeployment} sendActions={sendActions} startedSince={startedSince} startRefusal={detail.refusalHeld === true ? null : detail.refusal} touch />
                             <ChatActivityLine activity={thread?.activity} />
                         </div>
                     )}
@@ -797,8 +823,8 @@ export function MobileAgent({ detail, kept = null, coming: comingSaid = null, se
                 </section>
             ) : null}
             {panel === 'chat' && failed ? (
-                <section data-mobile-failure="" className="flex max-h-[40dvh] shrink-0 items-start gap-2 overflow-y-auto overscroll-contain border-t border-[var(--danger)] px-4 py-3 text-[13px] text-[var(--danger)] [overflow-wrap:anywhere]">
-                    <FailureLine context={failed} />
+                <section data-mobile-failure="" className={`flex max-h-[40dvh] shrink-0 items-start gap-2 overflow-y-auto overscroll-contain border-t px-4 py-3 text-[13px] [overflow-wrap:anywhere] [&_button]:min-h-11 [&_button]:px-4 [&_button]:text-sm ${goesOn ? 'border-[var(--warning)] text-[var(--warning)]' : 'border-[var(--danger)] text-[var(--danger)]'}`}>
+                    <FailureLine context={failed} agentId={detail.agent.id} onFresh={onFixStart && !readOnly ? () => onFixStart('new-conversation') : undefined} />
                 </section>
             ) : null}
             {panel !== 'agents' && needs.length > 0 ? (
@@ -812,7 +838,7 @@ export function MobileAgent({ detail, kept = null, coming: comingSaid = null, se
                 </section>
             ) : null}
             {/* What its helpers are doing (Tynn #1426), right above the box; a chat read at its end stays there as the panel grows. */}
-            {panel === 'chat' ? <ChatHelpers agentId={detail.agent.id} helpers={detail.session?.helpers} phone onOpen={openHelper} onDrawn={() => { if (following.current) toEnd(); }} /> : null}
+            {panel === 'chat' ? <ChatHelpers agentId={detail.agent.id} helpers={detail.session?.helpers} phone onOpen={openHelper} onDrawn={follow} /> : null}
             {panel !== 'agents' && (running || unsent || startHere || readOnly) ? (
                 <footer className="shrink-0 border-t border-[var(--border-1)] p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
                     <OnlyLookLine className="mb-2" />
@@ -851,6 +877,21 @@ export function MobileAgent({ detail, kept = null, coming: comingSaid = null, se
                     {!startHere ? null : <HostButton action="agent.start" of={detail.agent.id} during={detail.session?.startedAt} size="xs" color="blue" type="button" data-action="start-agent" run={onStart} className={`w-full min-h-11 ${unsent ? 'mt-2 ' : ''}${PRIMARY}`}>Start {detail.agent.name}</HostButton>}
                 </footer>
             ) : null}
+        </div>
+    );
+}
+
+/** Where a workspace's repositories run, on the phone (Tynn #883): the same page on a screen of its own. */
+export function MobileDeployment({ workspaceName, onBack, reconnecting = false, children }: { workspaceName: string; onBack: () => void; reconnecting?: boolean; children: ReactNode }) {
+    return (
+        <div data-mobile-deployment="" className={SCREEN}>
+            <header className={`flex shrink-0 flex-wrap items-center gap-x-2 border-b border-[var(--border-1)] bg-[var(--bg-0)] px-4 pb-3 ${SAFE_TOP}`}>
+                <Button size="xs" type="button" data-action="back" onClick={onBack} className="py-1 pr-2 text-sm text-[var(--fg-3)]">← back</Button>
+                <h1 className="text-sm font-semibold">Deployment</h1>
+                <span className="min-w-0 truncate text-sm text-[var(--fg-3)]">{workspaceName}</span>
+            </header>
+            {reconnecting ? <Reconnecting /> : null}
+            <main data-mobile-scroll className={`${SCROLL} ${SAFE_BOTTOM}`}>{children}</main>
         </div>
     );
 }

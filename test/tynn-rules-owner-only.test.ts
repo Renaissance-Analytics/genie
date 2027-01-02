@@ -14,7 +14,7 @@ import { allowEveryPairing } from './support/allow-every-pairing.js';
  * THE RULES ARE THE OWNER'S, ON ANY OF THE OWNER'S DEVICES (PM GC-4, Tynn #935; pm-cutover §4.2, §6.3).
  *
  * The Rules page rides the Tynn tab's existing page doors (`workspaces.tynnPage` / `workspaces.tynnPageAction`): it adds
- * no wire method, so the split's protocol is untouched, and those two are host-owner-only (remote-host.ts OWNER_ONLY).
+ * no wire method, so the split's protocol is untouched, and those two are the owner's alone (core/owners-tynn.ts).
  * Measured here over the relay, with the host's own gate:
  *  - a Tynn share-link guest of the workspace (control or read-only) asking for the rules, or making any rules write,
  *    is refused BEFORE the host is asked;
@@ -81,6 +81,7 @@ afterEach(async () => {
 });
 
 const GUEST: PreAuth = { label: 'wren', isOwner: false, workspaceId: 'tynn', readonly: false };
+const WHOLE_GUEST: PreAuth = { label: 'wren', isOwner: false, workspaceId: null, readonly: false };
 const READONLY_GUEST: PreAuth = { label: 'wren', isOwner: false, workspaceId: 'tynn', readonly: true };
 const OWNER: PreAuth = { label: 'owner-laptop', isOwner: true, station: 'ws_laptop', workspaceId: null, readonly: false };
 
@@ -116,8 +117,8 @@ describe('the Rules add no wire method: the page and its writes ride the tab\'s 
 });
 
 describe('a share-link guest is refused the Rules before the host is asked; the owner\'s paired device reaches it', () => {
-    for (const who of [GUEST, READONLY_GUEST]) {
-        const kind = who.readonly ? 'a read-only guest' : 'a control guest';
+    for (const who of [GUEST, WHOLE_GUEST, READONLY_GUEST]) {
+        const kind = who.readonly ? 'a read-only guest' : who.workspaceId === null ? 'a control guest of the whole computer' : 'a control guest';
         it(`${kind}: reading the rules is refused`, async () => {
             const c = await admitted(who);
             const r = await c.call('workspaces.tynnPage', 'tynn', 'rules', {});

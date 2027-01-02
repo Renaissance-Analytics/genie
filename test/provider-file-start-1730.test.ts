@@ -55,9 +55,28 @@ describe('Codex as a script, on Windows', () => {
 
     it('with no Node to start it: refused in words, and nothing is handed to Windows', async () => {
         const r = await signIn(script, machine({ [script]: '' }));
-        expect(r.said).toEqual({ ok: false, reason: `The Codex login could not start: ${script} runs with Node.js, and Genie found none on this computer. Install Node.js, then try again.` });
+        expect(r.said).toEqual({ ok: false, reason: `The Codex login could not start: Codex needs Node.js, and Genie found none on this computer. Install Node.js, then try again.`, needs: 'node' });
         expect([r.opened, r.asked]).toEqual([[], []]);
         expect(statusCommandFor('codex', script, machine({ [script]: '' }))).toBeNull();
+    });
+
+    /** What `npm install -g` leaves: its batch file beside the package, which takes the node beside it or the one on PATH. */
+    const npm = `${HOME}\\npm`, npms = `${npm}\\node_modules\\@openai\\codex\\bin\\codex.js`;
+    const shim = ['@ECHO off', 'GOTO start', ':find_dp0', 'SET dp0=%~dp0', 'EXIT /b', ':start', 'SETLOCAL', 'CALL :find_dp0', '', 'IF EXIST "%dp0%\\node.exe" (', '  SET "_prog=%dp0%\\node.exe"', ') ELSE (', '  SET "_prog=node"', '  SET PATHEXT=%PATHEXT:;.JS;=;%', ')', '', 'endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\node_modules\\@openai\\codex\\bin\\codex.js" %*', ''].join('\r\n');
+    const npmMachine = (more: Record<string, string> = {}) => { const m = machine({ [`${npm}\\codex.cmd`]: shim, [npms]: '', ...more }); return { ...m, env: { ...m.env, PATH: `${npm};${m.env['PATH']}` } }; };
+    const MISSING = 'Codex needs Node.js, and Genie found none on this computer. Install Node.js, then try again.';
+
+    it('npm’s own codex and no Node.js: the sign-in is refused and leads to it, and no terminal opens on cmd’s words', async () => {
+        const r = await signIn(null, npmMachine());
+        expect(r.said).toEqual({ ok: false, reason: `The Codex login could not start: ${MISSING}`, needs: 'node' });
+        expect([r.opened, r.asked]).toEqual([[], []]);
+    });
+    it('npm’s own codex and no Node.js: Take Over too; with one, on PATH or beside it, it opens', async () => {
+        const record = agentRecord({ id: mintAgentId(), workspaceId: 'w', provider: 'codex', name: 'fixture' });
+        const launch = (lookup: ReturnType<typeof machine>) => takeOverLaunch(record, { configured: () => undefined, lookup, tynn: async () => ({ server: null, why: null }), places: [scratch], restrict: async () => {} });
+        expect(await launch(npmMachine())).toEqual({ ok: false, reason: `Take Over did not open: ${MISSING}`, needs: 'node' });
+        expect(await launch(npmMachine({ [NODE]: '' }))).toMatchObject({ ok: true, command: `${NODE} "${npms}"` });
+        expect(await launch(npmMachine({ [`${npm}\\node.exe`]: '' }))).toMatchObject({ ok: true, command: `"${npm}\\node.exe" "${npms}"` });
     });
 
     it('a file Genie does not know how to start: refused in words', async () => {
@@ -70,7 +89,7 @@ describe('Codex as a script, on Windows', () => {
         const record = agentRecord({ id: mintAgentId(), workspaceId: 'w', provider: 'codex', name: 'fixture' });
         const launch = (lookup: ReturnType<typeof machine>) => takeOverLaunch(record, { configured: () => script, lookup, tynn: async () => ({ server: null, why: null }), places: [scratch], restrict: async () => {} });
         expect(await launch(withNode(script))).toMatchObject({ ok: true, command: `${NODE} "${script}"` });
-        expect(await launch(machine({ [script]: '' }))).toEqual({ ok: false, reason: `Take Over did not open: ${script} runs with Node.js, and Genie found none on this computer. Install Node.js, then try again.` });
+        expect(await launch(machine({ [script]: '' }))).toEqual({ ok: false, reason: `Take Over did not open: Codex needs Node.js, and Genie found none on this computer. Install Node.js, then try again.`, needs: 'node' });
     });
 
     it('who is signed in is read from the file Genie found, not from another copy on PATH', async () => {

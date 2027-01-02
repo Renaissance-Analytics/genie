@@ -84,6 +84,16 @@ async function joined(name, cap, scope) {
 }
 
 const HOME = `genie://workspace/${WORKSPACE}`;
+/** What an agent's menu has, by its own handles: it writes too, and nobody sees it before it is opened (Tynn #1664). */
+const MENU_WRITES = ['restart', 'share-workspace', 'stop-agent', 'restart-fresh', 'diagnose', 'delete-unmount', 'delete-delete'];
+async function menuOf(page) {
+    const MORE = '[data-surface="agent"] [data-action="agent-more"]';
+    if (!(await has(page, MORE, 500)) || !(await click(page, MORE))) return null;
+    await has(page, '[data-menu-item]', 5_000);
+    const items = await page.evaluate(() => [...document.querySelectorAll('[data-menu-item]')].map((el) => el.getAttribute('data-menu-item')));
+    await click(page, MORE);
+    return items;
+}
 const PAGES = {
     whole: [['dashboard', 'genie://dashboard'], ['workspace', HOME], ['workspace-settings', `${HOME}?view=settings`], ['agent-settings', `genie://agent/${ATLAS}?tab=settings`], ['settings', 'genie://settings/general'], ['compliance', `${HOME}?view=compliance`], ['processes', 'genie://hosting?tab=processes'], ['services', 'genie://hosting?tab=services']],
     one: [['workspace', HOME], ['compliance', `${HOME}?view=compliance`], ['workspace-settings', `${HOME}?view=settings`], ['agent-settings', `genie://agent/${ATLAS}?tab=settings`]],
@@ -95,7 +105,7 @@ async function pages(page, part, mode) {
     for (const [name, route] of PAGES[part]) {
         await go(page, route);
         await page.shot(join(OUT, `${part}-${mode}-${name}.png`));
-        seen[name] = { live: await live(page), says: await reasons(page), updates: await page.evaluate(() => document.querySelector('[data-update-status]')?.textContent ?? null) };
+        seen[name] = { live: await live(page), says: await reasons(page), menu: await menuOf(page), updates: await page.evaluate(() => document.querySelector('[data-update-status]')?.textContent ?? null) };
     }
     return seen;
 }
@@ -123,6 +133,8 @@ async function both(part, scope) {
     const view = await pages(page, part, 'view');
     const left = Object.entries(view).filter(([, v]) => v.live.length > 0).map(([n, v]) => `${n}: ${v.live.join(', ')}`);
     check(left.length === 0, `${part}-5-View-has-none`, left.join(' | '));
+    const wrote = (seen) => MENU_WRITES.filter((id) => seen['agent-settings'].menu?.includes(id));
+    check(wrote(control).length > 0 && wrote(view).length === 0, `${part}-5b-nor-does-the-agents-menu`, JSON.stringify({ control: control['agent-settings'].menu, view: view['agent-settings'].menu }));
     const silent = Object.entries(view).filter(([, v]) => !v.says.some((t) => /you can look, not change anything/.test(t))).map(([n]) => n);
     check(silent.length === 0, `${part}-6-each-page-says-why`, silent.length ? `silent: ${silent.join(', ')}` : JSON.stringify(view.workspace.says));
     if (part === 'whole') check(view.settings.updates !== null && view.settings.updates === control.settings.updates, `${part}-6b-Settings-still-reads-its-values`, JSON.stringify([control.settings.updates, view.settings.updates]));

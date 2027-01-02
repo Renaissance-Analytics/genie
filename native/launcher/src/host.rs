@@ -14,6 +14,11 @@ pub const HOST_READY: Duration = Duration::from_secs(60);
 /// saves, 160 s together when a busy disk holds the copy back (Tynn #1684). Ending the processes and the hosting is not in those 160 s.
 pub const HOST_GONE: Duration = Duration::from_secs(180);
 
+/// `HOST_GONE`, or GENIE_LAUNCHER_HOST_GONE_MS (a test's).
+pub fn host_gone() -> Duration {
+    env_ms("GENIE_LAUNCHER_HOST_GONE_MS").unwrap_or(HOST_GONE)
+}
+
 /// `<data root>/runtime/host.json`, as genie-host writes it (`src/core/engine-protocol.ts` `HostRecord`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HostRecord {
@@ -204,6 +209,12 @@ pub fn call(roots: &Roots, method: &str, args: Value, timeout: Duration) -> Resu
 
 /// `ensure_host`, a new host waited for within `bounds`.
 pub fn ensure_host_within(roots: &Roots, keys: &[VerifyingKey], bounds: StartBounds) -> Result<Value, StartError> {
+    ensure_host_noted(roots, keys, bounds, None, &mut |_| {})
+}
+
+/// The same for a start that another launcher may have to go on with (Tynn #1146): `note` hears its pid, and `starting` is the one a
+/// launcher before this one started, which still starts: that one is waited for, and no second one is started beside it.
+pub fn ensure_host_noted(roots: &Roots, keys: &[VerifyingKey], bounds: StartBounds, starting: Option<u32>, note: &mut dyn FnMut(u32)) -> Result<Value, StartError> {
     if let Some(rec) = read_record(roots).filter(|r| pid_alive(r.pid)) {
         let token = read_token(roots)?;
         return match hello(&rec, &token, Duration::from_secs(10)) {
@@ -243,7 +254,14 @@ pub fn ensure_host_within(roots: &Roots, keys: &[VerifyingKey], bounds: StartBou
     ];
     let log = host_log(roots);
     let launched = unix_ms();
-    let pid = start_detached(&program, &[entry.display().to_string()], &env, &log)?;
+    let pid = match starting {
+        Some(pid) => pid,
+        None => {
+            let pid = start_detached(&program, &[entry.display().to_string()], &env, &log)?;
+            note(pid);
+            pid
+        }
+    };
     let t = Instant::now();
     let mut moved = Instant::now();
     let mut last: Option<String> = None;
@@ -393,6 +411,13 @@ const TOLD_TO_STOP: &str = "a window asked";
 pub fn stopped_since(roots: &Roots, since: u64) -> bool {
     let marker = std::fs::read_to_string(roots.runtime_dir().join(CLEAN_EXIT_FILE)).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok());
     marker.map_or(false, |v| v["boot"].is_null() && v["reason"] == TOLD_TO_STOP && v["at"].as_u64().map_or(false, |at| at >= since))
+}
+
+/// A HOST THAT STOPS FOR AN UPDATE AND THAT THIS LAUNCHER ENDED IS NO CRASH (Tynn #1146): it stood still in its stop, after it had
+/// recorded who comes back. Its clean end is written for it, so that the host after it starts them instead of its safe mode.
+pub fn ended_for_update(roots: &Roots, pid: u32) {
+    let marker = json!({"at": unix_ms(), "reason": "the launcher ended it for an update", "pid": pid});
+    write_whole(&roots.runtime_dir().join(CLEAN_EXIT_FILE), &marker.to_string());
 }
 
 /// The agents the last host's end recorded, for the next to start again (src/main/store.ts).
@@ -565,6 +590,11 @@ pub const STOP_PROGRESS_FILE: &str = "host-stopping.json";
 fn read_progress(file: &std::path::Path) -> Option<(u32, String, u64)> {
     let v: Value = serde_json::from_str(&std::fs::read_to_string(file).ok()?).ok()?;
     Some((u32::try_from(v["pid"].as_u64()?).ok()?, v["step"].as_str()?.to_string(), v["remaining"].as_u64().unwrap_or(0)))
+}
+
+/// Where the host's stop is, read from its own file: `None` while it has written none, or another process did.
+pub fn stop_progress(roots: &Roots, pid: u32) -> Option<(String, u64)> {
+    read_progress(&roots.runtime_dir().join(STOP_PROGRESS_FILE)).filter(|(p, _, _)| *p == pid).map(|(_, step, left)| (step, left))
 }
 
 /// What the host `pid` says it is at while it stops, for the person who waits (Tynn #1684); `None` when it says nothing.

@@ -1,5 +1,8 @@
+import type { BesideKind } from '../core/deploy-page.js';
+import type { Shown } from '../core/deploy-view.js';
 import type { AccountIdentity, ConnectHow, ScopeReading } from '../core/deploy-account.js';
 import type { Money, StepPrice } from '../core/deploy-estimate.js';
+import type { Runs } from '../core/deploy-stack.js';
 import type { CloudProvider, PlanStep, ResourceKind } from './deploy-plan.js';
 
 export type { AccountIdentity, Capability, CapabilityReading, ConnectHow, ScopeReading } from '../core/deploy-account.js';
@@ -62,6 +65,8 @@ export type Failure = {
     /** `no-access`: the scopes it wants, in the provider's own names, when it says them. */
     readonly needs?: readonly string[];
     readonly requestId?: string;
+    /** `sign-in-again`: it was not refused, it is for another account now. The name of that one. */
+    readonly other?: string;
 };
 export type Reply<T> = ({ readonly ok: true } & T) | Failure;
 
@@ -148,9 +153,15 @@ export interface ChoiceQuestion { readonly field: string; readonly picked: Reado
 export interface Choice { readonly value: string; readonly label: string; readonly price: Money | null; readonly priceUnit: string | null }
 /** `listed: false`: the provider has no such list, so the person types it. */
 export type Choices = { readonly listed: true; readonly choices: readonly Choice[]; readonly source: string; readonly readAt: number } | { readonly listed: false };
-export interface FieldAsked { readonly field: string; readonly label: string; readonly kind: 'choice' | 'number' | 'text' | 'yes-no'; readonly needed: boolean }
+/**
+ * THE NAMES THAT ARE THE SAME AT EVERY PROVIDER, so that the form can start filled in from the repository (core/deploy-stack.ts): `runtime`,
+ * `framework`, `php_version`, `node_version` (each `<what runs>_version`), and `variable`, the variable that gets the address of a database or cache.
+ */
+export interface FieldAsked { readonly field: string; readonly label: string; readonly kind: 'choice' | 'number' | 'text' | 'yes-no'; readonly needed: boolean; /** What it means to leave it empty, where that is more than the default. */ readonly empty?: string }
 
 export interface WantedResource { readonly kind: ResourceKind; readonly name: string; readonly fields: Readonly<Record<string, string>> }
+/** A queue worker beside a site or API, of the same repository, branch and folder, with the same variables. `fields`: as `fields(s, 'worker')` asked for them. */
+export interface WantedWorker { readonly name: string; readonly start: string; readonly fields: Readonly<Record<string, string>> }
 export interface TargetSpec {
     readonly name: string;
     readonly environment: string;
@@ -162,21 +173,46 @@ export interface TargetSpec {
     /** The provider's own fields, as `fields()` asked for them and `choices()` gave them. */
     readonly fields: Readonly<Record<string, string>>;
     readonly resources: readonly WantedResource[];
-    /** By name only. The values wait in the host; `mark` is a keyed digest, so another value is another plan. */
+    /** Beside `web` only, and only where the adapter says it can (`ProviderAdapter.workers`). */
+    readonly workers?: readonly WantedWorker[];
+    /** By name only, for the provider's part. The values wait in the host, which says them on the card; `mark` is a keyed digest, so another value is another plan. */
     readonly env: readonly { readonly name: string; readonly mark: string; readonly secret: boolean }[];
 }
 
+/**
+ * `workers`: the services of their own that run its workers, put there by the host from what it wrote down when they were made; never the
+ * asker's word. A deploy, a change and going back are of all of them, a step for each. Left out: there are none, or the service itself has them.
+ */
 export type Want =
-    | { readonly kind: 'be'; readonly spec: TargetSpec }
-    | { readonly kind: 'deploy'; readonly commit: string }
-    | { readonly kind: 'go-back'; readonly deployId: string }
+    | { readonly kind: 'be'; readonly spec: TargetSpec; readonly workers?: readonly ProviderRef[] | undefined }
+    | { readonly kind: 'deploy'; readonly commit: string; readonly workers?: readonly ProviderRef[] | undefined }
+    | { readonly kind: 'go-back'; readonly deployId: string; readonly workers?: readonly ProviderRef[] | undefined }
     | { readonly kind: 'destroy'; readonly refs: readonly ProviderRef[] };
 
-/** `with`: exactly what `apply` sends, without secret values. It is part of the hash: what the person approved is what is sent. */
-export interface ProviderStep extends PlanStep { readonly with: Json; /** The variables whose values `apply` asks for with `secret`. All of them must be there before the first step of the plan is sent. Left out counts as every variable of the plan; one that is not named here is not given. */ readonly asks?: readonly string[]; /** What goes with it when it is destroyed, in plain words. */ readonly loses?: string; /** What else it brings about there ("It stops deploying by itself"), shown before the approval. */ readonly alsoMeans?: readonly string[]; readonly price: StepPrice }
+/**
+ * One thing that was asked for and that a step sends, as it stands in the `TargetSpec`. `resource`: a field of that wanted resource. `worker`: of that wanted worker.
+ * The host says each on the card, name and value, from what was asked. A variable is said by `asks`.
+ */
+export type Given = { readonly of: 'build' } | { readonly of: 'start'; readonly worker?: string } | { readonly of: 'field'; readonly field: string; readonly resource?: string; readonly worker?: string };
+/**
+ * `with`: exactly what `apply` sends, without secret values. It is part of the hash: what the person approved is what is sent.
+ * `gives`: every command and field of the want that this step sends, in whatever words the provider has for it. It is not optional: a plan
+ * that holds one of them and does not say so is refused (main/deploy-shown.ts), and so is a provider's part in its own tests
+ * (test/helpers/deploy-says-all.ts). So no `detail` needs to say them again. `shows` is the host's: what a part puts there is replaced.
+ */
+export interface ProviderStep extends PlanStep { readonly with: Json; /** It makes a service that is a worker of this one, and not the service itself. */ readonly worker?: true; readonly gives: readonly Given[]; readonly shows?: readonly Shown[]; /** The variables whose values `apply` asks for with `secret`. All of them must be there before the first step of the plan is sent. Left out counts as every variable of the plan; one that is not named here is not given. */ readonly asks?: readonly string[]; /** The ids of what goes with it when it is destroyed. */ readonly takes?: readonly string[]; /** What goes with it when it is destroyed, in plain words. */ readonly loses?: string; /** What else it brings about there ("It stops deploying by itself"), shown before the approval. */ readonly alsoMeans?: readonly string[]; readonly price: StepPrice }
 /** What only the person can do, at the provider's page. The plan cannot be approved before it is done, and reading again says so. */
 export interface PersonFirst { readonly what: string; readonly pageUrl: string | null }
-export interface PlanReading { readonly steps: readonly ProviderStep[]; /** What the provider's own trial run said, for the person. */ readonly trial: string | null; readonly first: readonly PersonFirst[] }
+/** A step as an adapter plans it: one that destroys says whether data goes with it. */
+export type PlannedStep = ProviderStep & ({ readonly kind: Exclude<ProviderStep['kind'], 'destroy'> } | { readonly kind: 'destroy'; readonly data: boolean });
+export interface PlanReading { readonly steps: readonly PlannedStep[]; /** What the provider's own trial run said, for the person. */ readonly trial: string | null; readonly first: readonly PersonFirst[] }
+
+/**
+ * An asker's text in what the person reads (a step's `detail`, `alsoMeans` and `loses`, a `first`, a reason) goes through `quote`
+ * (core/deploy-words.ts), so that it never reads as Genie's own. A name that is taken there is `NAME_TAKEN`: Genie says the same of a name that
+ * another workspace has, and nobody learns from it whose it is.
+ */
+export const NAME_TAKEN = 'This name is taken at this account. Take another one.';
 
 /* ---------- doing it ---------- */
 
@@ -199,11 +235,17 @@ export interface ApplyPorts {
  * `unknown` (no answer came). The host never sends an `unknown` one again by itself: it reads first.
  */
 export type Applied =
-    | { readonly ok: true; readonly state: 'done' | 'begun'; readonly made: ProviderRef | null; readonly requestId: string | null; /** After a destroy: what stays there, and may cost. */ readonly stays?: readonly string[] }
+    | { readonly ok: true; readonly state: 'done' | 'begun'; readonly made: ProviderRef | null; readonly requestId: string | null; /** After a destroy: what stays there, and may cost. */ readonly stays?: readonly string[]; /** What serves the place from now on, when that is not `made` itself: the environment an application came with. */ readonly serves?: ProviderRef }
     | (Failure & { readonly made: 'nothing' | 'unknown' });
 export type Followed = { readonly state: 'working' | 'done' } | { readonly state: 'failed'; readonly reason: string };
 
 /* ---------- money and logs ---------- */
+
+/**
+ * The parts of the account that the sign-in may not see, a plain sentence each with the reason; absent: all of it was read. A total is then at least so
+ * much, and what is not in a list is not known to be gone. Everything else that goes wrong fails the whole reading; so does it when no part was read.
+ */
+export type NotRead = readonly string[];
 
 export interface CostReading {
     readonly from: string;
@@ -213,11 +255,23 @@ export interface CostReading {
     readonly asOf: string | null;
     /** `estimate`: worked out by Genie, and always said so. */
     readonly kind: 'billed' | 'running' | 'estimate';
+    readonly notRead?: NotRead;
 }
 export interface LogPage { readonly lines: readonly { readonly at: number | null; readonly text: string }[]; readonly next: string | null }
 
 /** What the provider's API has. False: the host shows no such button (no option that does nothing). */
 export interface ProviderCan { readonly goBack: 'own' | 'redeploy' | false; readonly costs: boolean; readonly trialRun: boolean; readonly buildLogs: boolean; readonly runLogs: boolean }
+
+/**
+ * What stands beside a service (Tynn #883). `there` lists the databases and caches of the account; `fields` name one so that a plan with it
+ * makes none, and connects this one. `asks`: what has to be said to connect it, such as the name of the variable that gets its address.
+ */
+export interface BesideThere { readonly ref: ProviderRef; /** "Postgres 17, Frankfurt". */ readonly says: string | null; readonly fields: Readonly<Record<string, string>>; readonly asks: readonly FieldAsked[] }
+export interface ProviderBeside {
+    /** What a plan can make there. */
+    readonly makes: readonly BesideKind[];
+    there(s: ProviderSession): Promise<Reply<{ readonly there: readonly BesideThere[] }>>;
+}
 
 export interface ProviderAdapter {
     readonly provider: CloudProvider;
@@ -233,15 +287,28 @@ export interface ProviderAdapter {
      */
     readonly hook?: { readonly field: string; readonly commitIn: string };
     readonly can: ProviderCan;
+    /** What the service of a place is there, when it is neither an app nor a service: what is deployed, read and destroyed afterwards. */
+    readonly serviceIs?: ResourceKind;
+    /** Workers beside a site or API, in one plan with it. `can: false`: said to the person, in words. Absent: it is not offered. */
+    readonly workers?: { readonly can: true } | { readonly can: false; readonly why: string };
+    /** What no site, API or worker there can run without a container of its own in the repository (a Dockerfile), each in one sentence for the person, with what to do instead. */
+    readonly cannotRun?: Readonly<Partial<Record<Runs, string>>>;
+    /** What the person has to know where only the repository's own container makes it run there: that the provider calls it a beta. One sentence. */
+    readonly container?: string;
+    /** Absent: a service stands there alone. */
+    readonly beside?: ProviderBeside;
     /** One plain sentence where variables are typed, when the provider keeps them otherwise than a person would think, as when it does not hide them. */
     readonly variables?: string;
+    /** What a person types there is never sent, so no field is shown for it. `variables` says where it is set. */
+    readonly noVariables?: true;
     /** The least time between two readings of the costs, as the provider's own refresh and price ask for, and what one reading costs. */
-    readonly costsEvery: { readonly ms: number; readonly price: Money | null };
+    /** `per`: whom the provider counts the questions of, when that is more than the one account: its tenant, its account number. */
+    readonly costsEvery: { readonly ms: number; readonly price: Money | null; readonly per?: (identity: AccountIdentity) => string };
 
     identity(s: ProviderSession): Promise<Reply<{ readonly identity: AccountIdentity }>>;
     probeScopes(s: ProviderSession): Promise<Reply<{ readonly scopes: ScopeReading }>>;
 
-    services(s: ProviderSession): Promise<Reply<{ readonly services: readonly ServiceReading[] }>>;
+    services(s: ProviderSession): Promise<Reply<{ readonly services: readonly ServiceReading[]; readonly notRead?: NotRead }>>;
     live(s: ProviderSession, service: ProviderRef | null, want: Want): Promise<Reply<{ readonly live: LiveState }>>;
     deploys(s: ProviderSession, service: ProviderRef): Promise<Reply<{ readonly deploys: readonly DeployReading[] }>>;
     health(s: ProviderSession, service: ProviderRef): Promise<Reply<{ readonly health: HealthReading }>>;

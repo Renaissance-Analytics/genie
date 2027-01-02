@@ -85,14 +85,15 @@ describe('pulseTickMs: a clock only while something can move', () => {
 });
 
 describe('<AgentPulse>', () => {
-    it('keeps its fixed slot when quiet (no layout jump) and draws no line', () => {
+    it('keeps its place when quiet (no layout jump): a flat line, as wide as the place', () => {
         const html = renderToStaticMarkup(<AgentPulse rows={[]} working={false} now={() => NOW} />);
-        expect(html).toMatch(/data-agent-pulse="quiet"[^>]*class="[^"]*w-\[120px\][^"]*h-5/);
+        expect(html).toMatch(/data-agent-pulse="quiet"[^>]*class="[^"]*h-5[^"]*flex-1/);
         expect(html).not.toContain('<svg');
+        expect(html).toContain('h-px w-full');
     });
     it('draws the minute with react-fancy’s sparkline, and the markers on it', () => {
         const html = renderToStaticMarkup(<AgentPulse rows={[tool('a', NOW - 5_000), edit('e', NOW - 1_000)]} working now={() => NOW} />);
-        expect(html).toMatch(/data-agent-pulse="working"[^>]*class="[^"]*w-\[120px\][^"]*h-5/);
+        expect(html).toMatch(/data-agent-pulse="working"[^>]*class="[^"]*h-5[^"]*flex-1/);
         expect(html).toContain('data-react-fancy-chart-sparkline');
         expect(html).toMatch(/data-pulse-marker="edit"[^>]*data-count="1"/);
     });
@@ -116,7 +117,7 @@ describe('the agent view', () => {
         // The chips row (the lane filter) stays.
         expect(html).toContain('data-chips');
     });
-    it('the pulse sits in the tab row, on every tab', () => {
-        for (const tab of ['stream', 'shells'] as const) expect(view(tab)).toMatch(/role="tablist"[\s\S]*data-agent-pulse="working"/);
+    it('the pulse sits in the row over the work, on every one of its views', () => {
+        for (const tab of ['stream', 'shells'] as const) expect(view(tab)).toMatch(/data-agent-row=""[\s\S]*data-agent-pulse="working"[\s\S]*data-view-body/);
     });
 });

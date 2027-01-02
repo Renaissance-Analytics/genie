@@ -1,6 +1,6 @@
 import { HostButton } from './HostButton.js';
 import { Avatar, Badge, Button, Callout, Icon, Popover, Progress } from '@particle-academy/react-fancy';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { holdWords, MOVE_NOW_TITLE, switchingWords, type MoveAfter } from '../../core/account-move.js';
 import { activeAccountOf, chooseWords, type AccountView, type AccountWindowRow, type ProviderAccountsView } from '../../core/accounts-view.js';
 import { clockOrDay, shortDateTime } from '../../core/clock-words.js';
@@ -17,6 +17,7 @@ import { AddAccountForm } from './AddAccountForm.js';
 import { LiveBadge, SignInPending, signInWords } from './ClaudeSignIn.js';
 import { PANEL_RECHECK_MS } from '../../core/usage-probe.js';
 import { MoveFreshConfirm } from './MoveFreshConfirm.js';
+import { HeldStill } from './HeldStill.js';
 import { NoticePlaces } from './NoticePlaces.js';
 import { CloudAccountTry, PaidUsageRead, PerUseBadge, PerUseConfirm, perUseName, usageReadPaid } from './PerUseConfirm.js';
 import { askedOf, confirmedAction, isYes, type AccountsAction, type AccountsActResult } from '../../core/account-settings.js';
@@ -24,6 +25,7 @@ import type { ClaudeSignInFailure, ClaudeSignInView } from '../../core/claude-ac
 import { ProviderLogo, providerName } from './ProviderLogo.js';
 import { Acts } from '../only-look.js';
 import { LESS } from './title-less.js';
+import { USAGE_FAILURE } from '../../core/usage-failure.js';
 import { UsageLine } from './UsageFailureNote.js';
 
 /**
@@ -121,10 +123,8 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, onAcc
     const news = view.activeOut && { ...view.activeOut, words: readTimed(view.activeOut.words, view.activeOut.times) }, beside = news?.switchTo && perform ? { ...news, switchTo: news.switchTo } : null;
     /** Agents wait and there is nothing to press: the pill says that something is wrong. */
     const stuck = news !== undefined && !news.switchTo && !news.calm && !news.moveNow;
-    // Those that follow are named there already.
-    const stillOn = (view.stillOn ?? []).filter((s) => !(wayBack?.moveNow && s.whenQuiet));
-    /** Those that do nothing now: they move with their next work, and nothing is wrong (Tynn #1480). */
-    const idle = stillOn.filter((s) => s.stays === undefined && s.withWork).reduce((sum, s) => sum + s.count, 0);
+    // Those that follow are named there already. One that only waits for work is no news, for days even: its own page says it (Tynn #1749).
+    const stillOn = (view.stillOn ?? []).filter((s) => !(wayBack?.moveNow && s.whenQuiet) && !(s.withWork && s.stays === undefined));
     // A REFUSAL IS SHOWN, WITH RETRY (Tynn #1160): every action of the popover goes through here. It stays until the next action,
     // Dismiss, or another account being the active one (what was refused was about the old one).
     const [refused, setRefused] = useState<{ kind: AccountsAction['kind']; retry: AccountsAction | null; reason: string } | null>(null);
@@ -208,9 +208,8 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, onAcc
              * said, with nothing to press. One whose chat Genie could not look for STAYS, and says why; its Restart starts it fresh
              * on the active account, a new chat, asked first.
              */
-            <Callout color={stillOn.every((s) => (s.withWork || s.holds) && s.stays === undefined) ? 'blue' : 'amber'} icon={<Icon name="info" size="sm" />} data-accounts-still-on="">
-                {[undefined, 'answer', 'message', 'account'].map((after) => { const n = stillOn.filter((s) => s.stays === undefined && !s.whenQuiet && !s.withWork && !s.holds && s.after === after).reduce((sum, s) => sum + s.count, 0); return n > 0 ? <p key={`moves|${after ?? ''}`}>{switchingWords(n, active.label, after as MoveAfter | undefined)}</p> : null; })}
-                {idle > 0 ? <p data-accounts-idle="">{switchingWords(idle, active.label, undefined, 'work')}</p> : null}
+            <Callout color={stillOn.every((s) => s.holds && s.stays === undefined) ? 'blue' : 'amber'} icon={<Icon name="info" size="sm" />} data-accounts-still-on="">
+                {[undefined, 'answer', 'message', 'account'].map((after) => { const n = stillOn.filter((s) => s.stays === undefined && !s.whenQuiet && !s.holds && s.after === after).reduce((sum, s) => sum + s.count, 0); return n > 0 ? <p key={`moves|${after ?? ''}`}>{switchingWords(n, active.label, after as MoveAfter | undefined)}</p> : null; })}
                 {stillOn.map((s) => (s.holds && s.agentId ? (
                     <div key={`holds|${s.agentId}`} data-accounts-holds={s.agentId} className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
                         {/* In a narrow panel the button goes under the words, not over them (Tynn #1643). */}
@@ -281,7 +280,8 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, onAcc
             <Popover.Content role="dialog" aria-label={`${name} accounts`} data-account-popover={provider} data-layout="two-pane"
                 className="w-[40rem] max-w-[calc(100vw-1.5rem)] overflow-hidden border-[var(--border-1)] bg-[var(--surface-raised)] p-0 text-[var(--fg-1)]">
                 <div className="flex max-h-[70vh] text-xs">
-                <div data-accounts-pane="active" className="flex min-w-0 flex-1 flex-col gap-3 overflow-y-auto overflow-x-hidden p-4">
+                {/* The room of its scroll bar is always kept: one that came with a longer notice made the pane narrower, and the buttons went down (Tynn #1738). */}
+                <div data-accounts-pane="active" className="flex min-w-0 flex-1 flex-col gap-3 overflow-y-auto overflow-x-hidden p-4 [scrollbar-gutter:stable]">
                     <div className="flex items-center gap-2">
                         <ProviderLogo provider={provider} size="md" />
                         <span className="text-[var(--fg-3)]">{name}</span>
@@ -360,6 +360,9 @@ export function PlanChip({ plan }: { plan: string | null }) {
     return name ? <Badge size="sm" variant="soft" color="violet" data-account-plan="">{name}</Badge> : null;
 }
 
+/** The line under its figures says that the sign-in is on another account, with why: no badge says it a second time (Tynn #1738). */
+const saidBelow = (a: AccountView): boolean => a.live?.elsewhere === true && a.usage?.state === 'failed' && a.usage.code === USAGE_FAILURE.homeOtherAccount;
+
 /** What the card of an account with an API key asks of the host (Tynn #1452). */
 interface KeyCalls { readonly onKeepKey?: OnKeepKey | undefined; readonly onCheckKey?: (() => unknown) | undefined }
 /** Its held agents go on now (Tynn #1643). */
@@ -382,7 +385,7 @@ function ActiveAccount({ account, now, onSignIn, onCheck, onResume, ...key }: Ke
             <div data-account-badges="" className="flex h-6 items-center gap-1.5 max-sm:h-auto max-sm:flex-col max-sm:items-start max-sm:gap-1">
                 <div className="flex h-6 min-w-0 items-center gap-1.5"><PlanChip plan={account.plan} /><BillingChip account={account} /></div>
                 {/* Only what its provider said of THIS account (Tynn #1325); this pane is the active one, so no "Active" beside it. */}
-                <div className="flex h-6 min-w-0 items-center">{account.live ? <LiveBadge live={account.live} /> : null}</div>
+                <div className="flex h-6 min-w-0 items-center">{account.live && !saidBelow(account) ? <LiveBadge live={account.live} /> : null}</div>
             </div>
             <div className="flex min-w-0 flex-col gap-2.5 border-t border-[var(--border-1)] pt-3">
                 {/* Beside it, not above: it comes and goes with the sign-in, and nothing to press moves for it (Tynn #1579). In a narrow window there is
@@ -391,10 +394,12 @@ function ActiveAccount({ account, now, onSignIn, onCheck, onResume, ...key }: Ke
                     <UsageState account={account} onCheck={onCheck} {...key} />
                     {ownLine || onSignIn ? <div data-account-sign-in-place="" className={`flex ${ownLine ? 'max-sm:order-last max-sm:min-h-7' : ''}`.trim()}>{onSignIn ? <HostButton action="accounts.sign-in" of={account.id} type="button" size="sm" icon="log-in" data-action="account-sign-in" run={onSignIn}>{signInWords(account)}</HostButton> : null}</div> : null}
                 </div>
-                {account.windows.map((w) => <WindowRow key={w.window} w={w} now={now} unavailable={account.usage?.state === 'failed'} of={account.id} onResume={onResume} />)}
+                <Figures account={account} now={now} className="gap-2.5">{account.windows.map((w) => <WindowRow key={w.window} w={w} now={now} unavailable={account.usage?.state === 'failed'} of={account.id} onResume={onResume} />)}</Figures>
                 <UsageSays account={account} asks={onCheck !== undefined} />
-                {account.live?.org ? <span data-account-org="" className="truncate text-[var(--fg-3)]">{account.live.org}</span> : null}
-                {account.live?.loginExpiresAt ? <span data-account-login-expires="" className="text-[11px] text-[var(--fg-4)]">Sign-in good until {shortDateTime(Date.parse(account.live.loginExpiresAt))}</span> : null}
+                <HeldStill line="" className="gap-2.5">
+                    {account.live?.org ? <span data-account-org="" className="truncate text-[var(--fg-3)]">{account.live.org}</span> : null}
+                    {account.live?.loginExpiresAt ? <span data-account-login-expires="" className="text-[11px] text-[var(--fg-4)]">Sign-in good until {shortDateTime(Date.parse(account.live.loginExpiresAt))}</span> : null}
+                </HeldStill>
             </div>
         </section>
     );
@@ -409,18 +414,19 @@ function OtherAccount({ account, rank, now, action, signingIn, onCheck, onResume
                 <span className="min-w-0 flex-1 truncate font-medium" title={[account.label, account.email].filter((x, i, all) => x && all.indexOf(x) === i).join(', ')}>{account.label}</span>
                 <PlanChip plan={account.plan} />
             </div>
+            {/* Two accounts with alike names are told apart by their address (Tynn #1738). Its line is there before it is known. */}
+            <span data-account-email="" title={account.email ?? undefined} className="h-4 truncate text-[11px] text-[var(--fg-3)]">{account.email === account.label ? null : account.email}</span>
             {/* One line for its badge, there before it is known; who pays has one of its own where the badge is a long one (Tynn #1591). */}
-            <div className="flex h-6 min-w-0 items-center gap-1">{account.live ? <LiveBadge live={account.live} /> : null}{account.perUse ? null : <BillingChip account={account} />}</div>
+            <div className="flex h-6 min-w-0 items-center gap-1">{account.live && !saidBelow(account) ? <LiveBadge live={account.live} /> : null}{account.perUse ? null : <BillingChip account={account} />}</div>
             {account.perUse ? <div className="flex h-6 min-w-0 items-center gap-1"><BillingChip account={account} /></div> : null}
             <UsageState account={account} onCheck={onCheck} {...key} />
-            {account.windows.map((w) => <CompactWindow key={w.window} w={w} now={now} unavailable={account.usage?.state === 'failed'} of={account.id} onResume={onResume} />)}
-            {account.read === false && !usageReadPaid(account) && account.method !== 'key' && !account.cloud ? <UsageUnknown reading={account.usage?.state === 'reading'} /> : null}
+            <Figures account={account} now={now} className="gap-1.5">{account.windows.map((w) => <CompactWindow key={w.window} w={w} now={now} unavailable={account.usage?.state === 'failed'} of={account.id} onResume={onResume} />)}</Figures>
             {signingIn
                 ? <span data-account-signing-in="" className="flex h-7 items-center self-end text-[11px] text-[var(--fg-3)]">Signing in…</span>
                 : <Acts><div className="flex h-7 items-center justify-end">{action.kind === 'switch'
                 ? <HostButton action="accounts.switch" of={account.id} type="button" size="xs" icon="arrow-right-left" data-action="account-switch" aria-label={`Switch to ${account.label}`} run={action.run}>Switch</HostButton>
                 : <HostButton action="accounts.sign-in" of={account.id} type="button" size="xs" icon="log-in" data-action="account-sign-in" aria-label={`${signInWords(account)} to ${account.label}`} run={action.run}>{signInWords(account)}</HostButton>}</div></Acts>}
-            <UsageSays account={account} asks={onCheck !== undefined} apart />
+            <UsageSays account={account} asks={onCheck !== undefined} />
         </section>
     );
 }
@@ -449,17 +455,37 @@ function UsageState({ account, onCheck, onKeepKey, onCheckKey }: KeyCalls & { ac
 
 /**
  * What is said of that read, under everything the card can be asked (Tynn #1579), on the one line that is always there (Tynn #1591). Being
- * read replaces "not read yet"; `apart`: that is said in the place of the figures, above.
+ * read replaces "not read yet", which stands in the place of the figures, above.
  */
-function UsageSays({ account, asks, apart = false }: { account: AccountView; asks: boolean; apart?: boolean }) {
+function UsageSays({ account, asks }: { account: AccountView; asks: boolean }) {
     const reading = account.usage?.state === 'reading', paid = usageReadPaid(account), unread = account.read === false;
     if (account.method === 'key' || account.cloud) return null;
     // The button draws the work; the line does only where there is no button.
     const ask = asks && !(paid && account.live?.signedIn === false);
-    return <>
-        {unread && !apart && !paid ? <UsageUnknown reading={reading} /> : null}
-        <UsageLine usage={account.usage} provider={account.provider} reading={unread && !paid ? undefined : <span data-account-usage-reading="" className="flex items-center gap-2 text-[var(--fg-3)]">{ask ? null : <Icon name="loader" size="xs" className="animate-spin" />}<span>Reading usage…</span></span>} />
-    </>;
+    return <UsageLine usage={account.usage} provider={account.provider} reading={unread && !paid ? undefined : <span data-account-usage-reading="" className="flex items-center gap-2 text-[var(--fg-3)]">{ask ? null : <Icon name="loader" size="xs" className="animate-spin" />}<span>Reading usage…</span></span>} />;
+}
+
+/** The tightest first, and what has no figure last: a line that is cut off never loses the limit that counts (Tynn #1738). */
+const byNeed = (windows: readonly AccountWindowRow[], now: number): AccountWindowRow[] => {
+    const near = (w: AccountWindowRow): number => ('unknown' in w || w.refreshed || w.resetsAtMs <= now ? Number.MAX_VALUE : nearness(w));
+    return [...windows].sort((a, b) => near(a) - near(b));
+};
+
+/** One window in a few words. */
+const windowSaid = (w: AccountWindowRow, now: number, failed: boolean): string => `${w.window} ${failed && noFigure(w, now) ? 'unavailable' : 'unknown' in w ? 'unknown' : w.refreshed || w.resetsAtMs <= now ? 'refreshed' : usedWords(w)}`;
+
+/**
+ * WHERE AN ACCOUNT'S FIGURES STAND, at least one line: until the first read that says that the usage is unknown. Read while the panel is open
+ * they push nothing, however many windows there are (Tynn #1738).
+ */
+function Figures({ account, now, className, children }: { account: AccountView; now: number; className: string; children: ReactNode }) {
+    if (account.windows.length === 0 && (account.method === 'key' || account.cloud)) return null;
+    const unread = account.read === false && !usageReadPaid(account) && account.method !== 'key' && !account.cloud;
+    return (
+        <HeldStill className={`min-h-5 ${className}`} line={byNeed(account.windows, now).map((w) => windowSaid(w, now, account.usage?.state === 'failed')).join(' · ')}>
+            {children}{unread ? <UsageUnknown reading={account.usage?.state === 'reading'} /> : null}
+        </HeldStill>
+    );
 }
 
 /** Tynn #1070: an account with no reading of its own yet. Its usage is unknown, also while it is read; no other account's figures stand in for it. */

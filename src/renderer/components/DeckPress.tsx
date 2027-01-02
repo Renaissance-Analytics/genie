@@ -1,5 +1,8 @@
+import { useContext } from 'react';
 import type { DeckItem } from '../../core/deck.js';
 import { pressOfFeature } from '../../core/feature-press.js';
+import { RestsContext } from '../approval-hold.js';
+import { useHeldWords } from '../card-read.js';
 import { Acts } from '../only-look.js';
 import { HostButton } from './HostButton.js';
 
@@ -9,12 +12,12 @@ import { HostButton } from './HostButton.js';
  * button. `null` for any other item, and in a window that may only look.
  */
 export function DeckPress({ item, onAnswer, className = '' }: { readonly item: DeckItem; readonly onAnswer: (item: DeckItem, optionId: string) => unknown; readonly className?: string }) {
-    const press = item.press, option = item.answer.kind === 'inline' ? item.answer.options.find((o) => o.id === press?.option) : undefined;
+    const rests = useContext(RestsContext), held = useHeldWords(), press = item.press, option = item.answer.kind === 'inline' ? item.answer.options.find((o) => o.id === press?.option) : undefined;
     if (press === undefined || option === undefined) return null;
     return (
         <Acts>
             <HostButton {...pressOfFeature({ kind: 'deck.answer', item, optionId: option.id })} underWay={press.words !== undefined} busyWords={press.words} type="button" size="xs" color="blue" icon="key-round"
-                data-approval-option={option.id} className={className} run={() => onAnswer(item, option.id)}>{option.label}</HostButton>
+                data-approval-option={option.id} disabled={rests} {...held} className={className} run={() => onAnswer(item, option.id)}>{option.label}</HostButton>
         </Acts>
     );
 }

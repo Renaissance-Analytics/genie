@@ -115,7 +115,7 @@ describe('wherever the agent is seen', () => {
         expect(agentRowFor(record, live({ accountPaused: PAUSE }), () => 2).accountPaused).toEqual(PAUSE);
         expect(statusOf(row({ accountPaused: PAUSE }))).toEqual({ word: 'Account paused', detail: 'the account is on hold', tone: 'bad' });
         expect(statePill(live({ accountPaused: PAUSE }), () => 0).word).toBe('Account paused · the account is on hold');
-        expect(chatContext({ agent: { fidelity: 'declared', provider: 'claude' }, session: live({ accountPaused: PAUSE }), rows: [] } as never)).toEqual({ text: 'Account paused · the account is on hold', tone: 'bad' });
+        expect(chatContext({ agent: { fidelity: 'declared', provider: 'claude' }, session: live({ accountPaused: PAUSE }), rows: [] } as never)).toEqual({ text: 'Account paused · the account is on hold', short: 'Account paused', tone: 'bad' });
         expect(headerActions(live({ accountPaused: PAUSE }), 'declared').retryAccount).toBe(true);
     });
 

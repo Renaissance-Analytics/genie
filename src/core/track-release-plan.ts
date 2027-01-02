@@ -33,6 +33,7 @@ import type { UpdateChannel } from './update-channel.js';
  * THE OWNER'S RULES ON TOP (2026-11-26): "host updates always come with a UI update", so a changed host brings its
  * client; the browser runs on the client build its manifest names (the host's and the browser's manifests name THIS
  * build's client, scripts/build-track-packages.mjs), so a new client brings a new browser and a new browser its client.
+ * A round that carries the installer (the bridge) releases all four, changed or not: the installer is built from them.
  * Unknown is changed: a track never released, or whose fingerprint cannot be read, is released.
  */
 
@@ -57,6 +58,7 @@ export function parseRoundTag(tag: string): { build: string; channel: UpdateChan
 export function tracksToRelease(
     now: TrackFingerprints,
     last: Partial<Record<PackageTrack, string | null | undefined>>,
+    withInstaller = false,
 ): { release: PackageTrack[]; why: Record<PackageTrack, string> } {
     const changed = (t: PackageTrack) => {
         const was = last[t];
@@ -77,7 +79,19 @@ export function tracksToRelease(
         out.add('browser');
         why.browser = 'unchanged, released with the client it runs on';
     }
+    if (withInstaller) {
+        for (const t of RELEASE_ORDER) {
+            if (out.has(t)) continue;
+            out.add(t);
+            why[t] = 'unchanged, released with the installer, which carries all four';
+        }
+    }
     return { release: RELEASE_ORDER.filter((t) => out.has(t)), why };
+}
+
+/** Whether a round carries the installer: docs/releases/v<version>.bridge holds this round's build alone. */
+export function carriesInstaller(bridgeFile: string | null, build: string): boolean {
+    return bridgeFile !== null && bridgeFile.replace(/\s/g, '') === build;
 }
 
 export interface ReleaseListing {

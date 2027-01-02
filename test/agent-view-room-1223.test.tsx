@@ -3,7 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { agentColumns, WORK_KEEP } from '../src/core/agent-columns.js';
-import { INDEX_COLLAPSED_KEY } from '../src/core/index-column.js';
+import { INDEX_COLLAPSED_KEY, INDEX_NUMBERS_WIDTH } from '../src/core/index-column.js';
 import { PLAN_WIDTH_KEY, PLAN_WIDTH_MIN } from '../src/core/plan-column.js';
 import type { LiveSession } from '../src/core/roster.js';
 import type { StreamEvent } from '../src/core/stream-event.js';
@@ -19,16 +19,21 @@ const AT_1280 = 552, AT_1440 = 712, AT_1920 = 1192;
 describe('who gives way', () => {
     const at = (view: number | null, over: { turns?: boolean; plan?: boolean; strip?: number } = {}) => agentColumns({ view, turns: true, plan: true, strip: 0, ...over });
     /** What the work gets, with the plan at the width it was designed at. */
-    const work = (view: number) => { const c = at(view); return view - (c.turns === 'full' ? 216 : 52) - Math.min(260, c.planRoom ?? 260); };
+    const work = (view: number) => { const c = at(view); return view - (c.turns === 'full' ? 216 : INDEX_NUMBERS_WIDTH) - Math.min(260, c.planRoom ?? 260); };
 
-    it('at 1280 the turns are their numbers and the plan is at its floor: the work has 300 px, not 76', () => {
+    it('at 1280 the turns are their numbers and the plan is at its floor: the work has 304 px, not 76', () => {
         expect(at(AT_1280)).toEqual({ turns: 'numbers', planRoom: PLAN_WIDTH_MIN });
-        expect(work(AT_1280)).toBe(300);
+        expect(work(AT_1280)).toBe(304);
     });
 
-    it('at 1440 the numbers alone are enough: the plan keeps its width and the work has its 400 px', () => {
-        expect(at(AT_1440)).toEqual({ turns: 'numbers', planRoom: 260 });
-        expect(work(AT_1440)).toBe(WORK_KEEP);
+    it('at 1280 with the room of the page’s scroll bar (10) and the closed right column’s strip (32) taken, the work still has 260 px', () => {
+        const view = AT_1280 - 10, c = at(view, { strip: 32 });
+        expect(view - 32 - INDEX_NUMBERS_WIDTH - c.planRoom!).toBeGreaterThanOrEqual(260);
+    });
+
+    it('at 1440 the numbers alone are enough: the plan keeps its width and the work has at least its 400 px', () => {
+        expect(at(AT_1440)).toEqual({ turns: 'numbers', planRoom: 264 });
+        expect(work(AT_1440)).toBe(WORK_KEEP + 4);
     });
 
     it('at 1920 nothing gives way', () => {
@@ -97,7 +102,7 @@ describe('on screen', () => {
         draw(AT_1280, { index, went });
         press('[data-index-toggle="expand"]');
         expect(column()).toBe('');
-        expect(host.querySelector('[data-index-over]')?.className).toContain('w-[52px]');
+        expect(host.querySelector('[data-index-over]')?.className).toContain('w-[48px]');
         expect(host.querySelector('[data-index-over] > [data-index-column]')?.className).toContain('absolute');
         press('[data-index-item="turn:1"]');
         expect(went).toEqual(['genie://agent/a1?tab=stream&at=a1:0']);

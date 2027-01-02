@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { Baton, PairingPins } from '../src/core/remote.js';
-import { capabilityOf, inMemoryPair, REMOTE_METHODS, type ControlMethod, type RemoteMethod, type ServerConnection, type WireMessage } from '../src/core/remote-protocol.js';
+import { capabilityOf, inMemoryPair, REMOTE_METHODS, RESTRICTED_CALL_CONTEXT, type ControlMethod, type RemoteMethod, type ServerConnection, type WireMessage } from '../src/core/remote-protocol.js';
 import { DeviceStore } from '../src/main/remote-devices.js';
 import { RemoteHost } from '../src/main/remote-host.js';
 import { buildHostApi } from '../src/main/host-api.js';
@@ -97,6 +97,9 @@ const ROWS: Partial<Record<RemoteMethod, readonly unknown[]>> = {
     // Compliance (Tynn #510): this host does not answer it, and says so the same both ways.
     'compliance.scope': ['work'], 'compliance.record': ['work', 'OBL-SOC2'], 'compliance.answer': ['work', { 'Q-SOC2-ASKED': 'yes' }],
     'compliance.reviews': ['work'], 'compliance.report': ['work', '2026-12-23-gap-review'], 'compliance.guides': ['work'], 'compliance.run': ['work', 'builtin:gap-review'], 'compliance.stop': ['work', 'run-1'],
+    // Deployment (Tynn #883): this host has none, and says so the same both ways.
+    'deploy.page': ['work'], 'deploy.place': ['work', 'place-1'], 'deploy.costs': ['work', 'acc-1'], 'deploy.logs': ['work', 'place-1', null, null], 'deploy.record': ['work'],
+    'deploy.ask': ['work', { ask: 'services', accountId: 'acc-1' }], 'deploy.act': ['work', { do: 'reject', planId: 'plan-1' }],
     // Who has access (Tynn #1292): only this machine's own window is answered, and neither way here says that it is one.
     'access.read': [], 'access.newLink': [{ workspaceId: 'work', capability: 'readonly', expiresInDays: 7 }], 'access.endLink': ['link_1'], 'access.takeAway': [{ id: 'share_1', by: 'share' }],
     'access.lockMachine': [], 'access.remove': [], 'access.addAgain': [], 'access.cancelAddAgain': [],
@@ -177,7 +180,7 @@ describe('P4 every-method contract: direct HostApi versus the received protocol 
         wireInvocations = [];
         let accept: (connection: ServerConnection) => void = () => {};
         const host = new RemoteHost({
-            api: { ...api, invoke: (method, args) => { wireInvocations.push(method); return api.invoke(method, args); } },
+            api: { ...api, invoke: (method, args) => { wireInvocations.push(method); return api.invoke(method, args, RESTRICTED_CALL_CONTEXT); } },
             devices, hostName: 'contract-host', baton: new Baton(),
             pins: new PairingPins({ now: () => 1, random: () => 0.482913 }), confirm: allowEveryPairing,
             transport: { onConnection: (listener) => { accept = listener; return () => {}; } },
@@ -234,7 +237,7 @@ describe('P4 every-method contract: direct HostApi versus the received protocol 
         const gappRefusal = GAPP_CONNECTION_REFUSALS[method];
         const connectionRefusal = MARKETPLACE_CONNECTION_REFUSALS[method] ?? gappRefusal;
         if (connectionRefusal) {
-            expect(await directResult(() => api.invoke(method, args))).toEqual({ ok: false, reason: `${gappRefusal ? 'GApp' : 'Marketplace'} actions require their authenticated local window connection.` });
+            expect(await directResult(() => api.invoke(method, args, RESTRICTED_CALL_CONTEXT))).toEqual({ ok: false, reason: `${gappRefusal ? 'GApp' : 'Marketplace'} actions require their authenticated local window connection.` });
             expect(await rpc(method, wireArgs)).toEqual({ ok: false, reason: connectionRefusal });
             expect(wireInvocations).not.toContain(method);
             return;
@@ -262,14 +265,14 @@ describe('P4 every-method contract: direct HostApi versus the received protocol 
             const id = (begun.value as { id: string }).id;
             expect((await rpc('localUpload.chunk', [id, 0, 'b2s='])).ok).toBe(true); wireArgs[0] = { staged: id };
         }
-        const expected = await directResult(() => api.invoke(method, args));
+        const expected = await directResult(() => api.invoke(method, args, RESTRICTED_CALL_CONTEXT));
         expect(await rpc(method, wireArgs)).toEqual(expected);
         if (method.startsWith('chatDrafts.')) expect(draftCalls).toEqual([{ method, args }, { method, args }]);
     });
 
     it.each(hostOnlyMethods)('%s keeps its direct API backstop, separate from connection policy', async (method) => {
         const args = ROWS[method]!.map((arg) => arg === ROOT ? dir : arg);
-        expect(await directResult(() => api.invoke(method, args))).toEqual({ ok: false, reason: HOST_ONLY_BACKSTOPS[method] });
+        expect(await directResult(() => api.invoke(method, args, RESTRICTED_CALL_CONTEXT))).toEqual({ ok: false, reason: HOST_ONLY_BACKSTOPS[method] });
     });
 
     it('CONTROL: explicit null and an API refusal stay different', async () => {

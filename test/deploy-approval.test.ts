@@ -117,6 +117,13 @@ describe('who may approve, and what must be typed', () => {
         expect(b.grant(makePlan(input({ steps: [{ kind: 'destroy', resource: { kind: 'database', name: 'shop-db' }, data: false }] })), person).ok).toBe(false);
     });
 
+    it('a name that cannot be typed as it is, is typed as it stands on the card', () => {
+        const { b } = book(), name = `shop”  db${String.fromCodePoint(0x202e)} `, plan = makePlan(input({ steps: [{ kind: 'destroy', resource: { kind: 'database', name } }] }));
+        expect(typedNamesNeeded(plan)).toEqual(['shop" db[U+202E]']);
+        expect(b.grant(plan, person, [name]).ok).toBe(false);
+        expect(b.grant(plan, person, ['shop" db[U+202E]']).ok).toBe(true);
+    });
+
     it('what it says of data is in what was approved; and one name is typed once', () => {
         expect(makePlan(input({ steps: [{ ...app, data: false }] })).hash).not.toBe(makePlan(input({ steps: [{ ...app, data: true }] })).hash);
         expect(typedNamesNeeded(makePlan(input({ steps: [app, { kind: 'destroy', resource: { kind: 'database', name: 'shop' } }] })))).toEqual(['shop']);

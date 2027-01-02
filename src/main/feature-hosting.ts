@@ -18,6 +18,7 @@ import {
 export interface HostingFeatureServices extends HostingServices, Pick<HostingApi,
     'dockerView' | 'externalFrontDoor' | 'hostingProblems' | 'trustCertificate' | 'syncHosts' | 'retryFrontDoor'> {
     trustSteps(): NonNullable<FeatureData['trust']>;
+    leavingOut?(): NonNullable<FeatureData['leavingOut']>;
     workspaceVisible(workspaceId: string): boolean;
 }
 
@@ -153,9 +154,10 @@ async function phpChoices(services: HostingFeatureServices, ports: HostingFeatur
 /** Owned hosting facts plus the requesting view's forms and log selection. No extra store or OS graph. */
 export async function hostingFeatureSnapshot(services: HostingFeatureServices, state: FeatureState, ports: HostingFeaturePorts = {},
     timed: <T>(part: string, work: () => Promise<T>) => Promise<T> = (_part, work) => work(),
-): Promise<Pick<FeatureData, 'trust' | 'hosting' | 'services' | 'browser'>> {
+): Promise<Pick<FeatureData, 'trust' | 'leavingOut' | 'hosting' | 'services' | 'browser'>> {
     return {
         trust: services.trustSteps(),
+        leavingOut: services.leavingOut?.() ?? [],
         // Stopped kept processes remain listed, with the supervisor's bounded output tail.
         hosting: { sites: sitesWithLogs(services), processes: withLogTails(services, ports.processes ? ports.processes.list().filter((p) => services.workspaceVisible(p.workspaceId)) : []), adding: state.siteAdding ?? null, editing: state.siteEditing ?? null, frontDoor: services.externalFrontDoor, problems: services.hostingProblems(), ...(await openProcessLog(state, ports)) },
         // The first status read is real; a later slow read uses the last answer until its change invalidates it.

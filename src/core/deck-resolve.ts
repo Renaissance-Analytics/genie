@@ -1,6 +1,7 @@
 import { COPY_DETAIL_OPTION, deckCopyText, type DeckItem } from './deck.js';
 import { TRUST_DECK_ID } from './gen-ca.js';
 import { ELEVATION_WAITING_DECK_ID } from './elevation-waiting.js';
+import { DEPLOY_NOTICE_PREFIX } from './deploy-notices.js';
 import { KEPT_DISK_DECK_ID } from './kept-files.js';
 import { HOSTS_APPROVAL_DECK_ID, HOSTS_APPROVE_OPTION, HOSTS_LATER_OPTION } from './hosts-approval.js';
 import { MAIN_ERROR_DECK_PREFIX, OPEN_UPDATE_LOG_OPTION, OPEN_UPDATES_OPTION } from './main-errors.js';
@@ -23,7 +24,12 @@ import { MAIL_CLOSED_DECK_ID, MAIL_EMPTY_OPTION } from './mail-closed.js';
 import { MAIL_LOST_DECK_ID, MAIL_LOST_SHOW_OPTION } from './mail-lost.js';
 import { DEVICES_LOST_DECK_ID, DEVICES_OPEN_OPTION, DEVICES_UNREAD_DECK_ID } from './paired-devices-notice.js';
 import { NOT_SAVED_DECK_PREFIX, SAVE_CHAT_OPTION } from './not-saved.js';
+import { SHOW_TERMINAL_OPTION, TERMINAL_ASK_DECK_PREFIX } from './terminal-surface.js';
 import { isAlertUrl, SECURITY_DECK_PREFIX, SECURITY_DISMISS_OPTION, SECURITY_OPEN_OPTION } from './security-notices.js';
+
+/** The Deck id of the one item that stands for every request of a grouped action (main/approval-queue.ts). */
+export const APPROVAL_GROUP_PREFIX = 'appr_group_';
+export const approvalGroupId = (action: string): string => `${APPROVAL_GROUP_PREFIX}${action}`;
 
 /**
  * RESOLVING A DECK ITEM IN PLACE (§4.5) — what pressing an option on each kind MEANS, as a plain
@@ -60,6 +66,8 @@ export type DeckCommand =
     | { kind: 'defer-hosts' }
     /** The disk of the agents' chats is nearly full (core/kept-files.ts, Tynn #1526): said, and not again for a day. */
     | { kind: 'defer-disk-notice' }
+    /** What is wrong with a deployment (core/deploy-notices.ts, Tynn #883): put away. Open is this too, and the window opens the tab. */
+    | { kind: 'dismiss-deployment'; id: string }
     /** "Open <name> in your browser" (core/site-reach.ts, Tynn #743): everything due in one prompt, then the normal browser opens `url`. */
     | { kind: 'open-site'; url: string }
     /** Its Not now: the certificate and the hosts write are both put away. */
@@ -99,6 +107,8 @@ export type DeckCommand =
     /** The list of paired devices (core/paired-devices-notice.ts, Tynn #1733): read it again, or the notice that it was damaged is put away. */
     | { kind: 'read-devices' }
     | { kind: 'dismiss-devices-lost' }
+    /** A terminal that waits for the person (core/terminal-surface.ts, Tynn #1821): they say that it is done. */
+    | { kind: 'terminal-done'; id: string }
     /** A turn Genie ended as stalled (core/hung-call.ts, Tynn #855): Stop the agent, Restart it, or put the item away. */
     | { kind: 'stalled-turn'; agentId: string; action: 'stop' | 'restart' | 'dismiss' }
     /** Open an editable issue draft for an internal error; the diagnostic log stays local (#636). */
@@ -245,6 +255,7 @@ export function resolveDeckAnswer(item: DeckItem, optionId: string, note = ''): 
             // Genie's own asks, by id; one it does not know is refused, never guessed.
             if (item.id === TRUST_DECK_ID) return optionId === 'trust' ? { kind: 'trust-certificate' } : { kind: 'defer-trust-certificate' };
             // Open Storage is this too: the window that was pressed in opens the page.
+            if (item.id.startsWith(DEPLOY_NOTICE_PREFIX)) return { kind: 'dismiss-deployment', id: item.id };
             if (item.id === KEPT_DISK_DECK_ID) return { kind: 'defer-disk-notice' };
             if (item.id === ELEVATION_WAITING_DECK_ID) return { kind: 'sync-hosts' };
             // THE HOSTS FILE ASKS FIRST (Tynn #753): Approve is the person's click, and only it raises the OS prompt.
@@ -278,6 +289,7 @@ export function resolveDeckAnswer(item: DeckItem, optionId: string, note = ''): 
             if (item.id.startsWith(NOT_SAVED_DECK_PREFIX) && optionId === SAVE_CHAT_OPTION) return { kind: 'save-chat', agentId: item.id.slice(NOT_SAVED_DECK_PREFIX.length) };
             if (item.id === MAIL_CLOSED_DECK_ID) return { kind: 'open-mail', empty: optionId === MAIL_EMPTY_OPTION };
             if (item.id === MAIL_LOST_DECK_ID) return { kind: optionId === MAIL_LOST_SHOW_OPTION ? 'show-kept-mail' : 'dismiss-mail-lost' };
+            if (item.id.startsWith(TERMINAL_ASK_DECK_PREFIX)) return optionId === SHOW_TERMINAL_OPTION ? refuse('Open this workspace’s Terminals on a computer with Genie.') : { kind: 'terminal-done', id: item.id };
             if (item.id === DEVICES_UNREAD_DECK_ID) return { kind: 'read-devices' };
             if (item.id === DEVICES_LOST_DECK_ID) return optionId === DEVICES_OPEN_OPTION ? refuse('Open Settings > Remote access on a computer with Genie.') : { kind: 'dismiss-devices-lost' };
             if (item.id.startsWith(PLAYWRIGHT_NOTICE_DECK_PREFIX)) return { kind: 'playwright-install', id: item.id, retry: optionId === 'retry' };

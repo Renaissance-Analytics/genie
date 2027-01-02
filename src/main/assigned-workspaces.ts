@@ -3,6 +3,7 @@ import { basename, dirname, join } from 'node:path';
 import { workspaceFolderName } from '../core/add-workspace.js';
 import { samePath } from './claude-settings-follow.js';
 import type { GitAuth } from './git-ports.js';
+import { whileItIsCloned } from './git-read-policy.js';
 
 /**
  * THE WORKSPACES TYNN ASSIGNS TO A CLOUD WORKSTATION (Tynn #1569). Nobody sits there to add one, so what its owner assigns on
@@ -344,15 +345,17 @@ export class AssignedWorkspaces {
             step = 'submodules';
             await this.#tell(w.id, { step, status: 'running' });
             // Level by level: which repositories are in one is known once it is here, and each may be another account's.
-            for (const levels = [{ at: part, url }]; levels.length > 0;) {
-                const { at, url: parent } = levels.shift()!;
-                const inside = (await this.#p.git.submodulesIn(at)).map((sub) => ({ at: join(at, sub.path), url: besideAddress(parent, sub.url) }));
-                if (inside.length === 0) continue;
-                urls = inside.map((sub) => sub.url);
-                access = gitAccess(credentials, urls);
-                await this.#p.git.checkoutSubmodules(at, access);
-                levels.push(...inside);
-            }
+            await whileItIsCloned(part, async () => {
+                for (const levels = [{ at: part, url }]; levels.length > 0;) {
+                    const { at, url: parent } = levels.shift()!;
+                    const inside = (await this.#p.git.submodulesIn(at)).map((sub) => ({ at: join(at, sub.path), url: besideAddress(parent, sub.url) }));
+                    if (inside.length === 0) continue;
+                    urls = inside.map((sub) => sub.url);
+                    access = gitAccess(credentials, urls);
+                    await this.#p.git.checkoutSubmodules(at, access);
+                    levels.push(...inside);
+                }
+            });
             // Named before it is in its place, so that a folder there always says whose it is.
             const linked = await this.#p.folders.link(part, w);
             if (!linked.ok) throw new Error(linked.reason);

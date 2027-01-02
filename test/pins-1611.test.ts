@@ -370,7 +370,7 @@ describe('who may, over the one protocol', () => {
     it('A WINDOW THAT ONLY LOOKS reads them and changes nothing: one that does not drive, and a guest with View', async () => {
         const { store, id, window, guest } = await served();
         const was = store.list();
-        expect(await (await window(true, false)).act({ kind: 'off', id })).toMatchObject({ ok: false, reason: expect.stringContaining('nobody is driving') });
+        expect(await (await window(true, false)).act({ kind: 'off', id })).toMatchObject({ ok: false, reason: expect.stringContaining('Nobody is driving') });
         const pat = await guest({ readonly: true });
         expect((await pat.call('pins.list')).value.pins).toHaveLength(1);
         expect(await pat.call('pins.act', { kind: 'off', id })).toMatchObject({ ok: false });

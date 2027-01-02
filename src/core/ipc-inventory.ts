@@ -20,7 +20,7 @@ import { LOCAL_FRAME_CHANNELS } from './local-frame.js';
 export const WINDOW_CAPABILITIES = [
     'chrome', // the window's frame: title-bar overlay colours, the question window's drawer
     'clipboard',
-    'one-notice', // which of this Genie's windows has the system say what needs the person (Tynn #1768)
+    'one-notice', // which of this Genie's windows has the system say what needs the person (Tynn #1768), and plays an alert (Tynn #1841)
     'stall-report', // the renderer says it stalled; the window's own health
     'file-dialog', // a native picker on the person's machine
     'os-shell', // open with the OS app, reveal in the file manager: this machine's shell, like the trash
@@ -83,6 +83,7 @@ export const IPC_INVENTORY: readonly IpcInventoryEntry[] = [
     ['genie:window-overlay-colors-current', 'window:chrome'],
     ['genie:window-number', 'window:chrome'],
     ['genie:one-notice', 'window:one-notice'],
+    ['genie:one-alert', 'window:one-notice'],
     ['genie:renderer-stall', 'window:stall-report'],
     // Take over from another machine (Tynn #529 part A): this machine's Take Over window, and its ticket read once.
     ['genie:remote-takeover-open', 'window:take-over-window'],
@@ -100,6 +101,10 @@ export const IPC_INVENTORY: readonly IpcInventoryEntry[] = [
     ['genie:files-popout', 'window:pop-out'],
     ['genie:terminals-popout', 'window:pop-out'],
     ['genie:remote-open-window', 'window:pop-out'],
+    ['genie:remote-window-front', 'window:pop-out'],
+    ['genie:ask-pressed', 'window:pop-out'],
+    ['genie:waits-notice', 'window:pop-out'],
+    ['genie:waits-notice-off', 'window:pop-out'],
     // This window's connection is over for good and it says why: a sign-out does not close it (Tynn #1587).
     ['genie:remote-connection-over', 'window:pop-out'],
     // The connected machine's questions into THIS machine's question window, and how an answer went (Tynn #726).

@@ -1,11 +1,15 @@
 import { useCallback, useRef, useState } from 'react';
+import type { NeedsTool } from '../core/provider-program.js';
 
-/** A Take Over the person asked for. `refused` null: it is being opened; else why it did not open, until they have read it. */
-export interface TakeOverAsk { readonly agentId: string; readonly refused: string | null }
+/**
+ * A Take Over the person asked for. `refused` null: it is being opened; else why it did not open, until they have read it. `needs`: what
+ * they can install for it. `signIn`: it is the provider's sign-in that did not open for that (Tynn #1767).
+ */
+export interface TakeOverAsk { readonly agentId: string; readonly refused: string | null; readonly needs?: NeedsTool; readonly signIn?: true }
 type Opened = { ok: true; terminalId: string; ticket?: string; route?: string };
 
 export interface TakeOverPorts {
-    ask(agentId: string): Promise<Opened | { ok: false; reason: string }>;
+    ask(agentId: string): Promise<Opened | { ok: false; reason: string; needs?: NeedsTool }>;
     opened(answer: Opened): void;
     /** This window shows a refusal somewhere of its own already. */
     saidElsewhere(): boolean;
@@ -25,12 +29,15 @@ export function useTakeOvers(ports: TakeOverPorts) {
         if (going.current.has(agentId)) return;
         going.current.add(agentId);
         put(agentId, { agentId, refused: null });
-        void now.current.ask(agentId).catch((error: unknown) => ({ ok: false as const, reason: error instanceof Error ? error.message : String(error) })).then((answer) => {
+        void now.current.ask(agentId).catch((error: unknown) => ({ ok: false as const, reason: error instanceof Error ? error.message : String(error), needs: undefined })).then((answer) => {
             going.current.delete(agentId);
-            put(agentId, answer.ok || now.current.saidElsewhere() ? null : { agentId, refused: answer.reason });
+            // What can be installed is offered here: where else it is said has no button for that.
+            put(agentId, answer.ok || (answer.needs === undefined && now.current.saidElsewhere()) ? null : { agentId, refused: answer.reason, ...(answer.needs ? { needs: answer.needs } : {}) });
             if (answer.ok) now.current.opened(answer);
         });
     }, [put]);
     const dismiss = useCallback((agentId: string) => put(agentId, null), [put]);
-    return { asks, start, dismiss };
+    /** The provider's sign-in, asked elsewhere, misses what Genie can install. */
+    const signInNeeds = useCallback((agentId: string, refused: string, needs: NeedsTool) => put(agentId, { agentId, refused, needs, signIn: true }), [put]);
+    return { asks, start, dismiss, signInNeeds };
 }

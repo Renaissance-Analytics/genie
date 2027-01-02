@@ -44,7 +44,7 @@ const g = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
 let root: Root, box: HTMLElement;
 beforeEach(() => { g.IS_REACT_ACT_ENVIRONMENT = true; asked = []; box = document.createElement('div'); document.body.append(box); root = createRoot(box); });
 afterEach(async () => { await act(async () => { root.unmount(); }); box.remove(); vi.useRealTimers(); });
-async function open(agents = [row(AGENT, 'atlas')], route = `genie://agent/${AGENT}`, shown = '[data-action="take-over"]'): Promise<void> {
+async function open(agents = [row(AGENT, 'atlas')], route = `genie://agent/${AGENT}`, shown = MORE): Promise<void> {
     window.location.hash = `#${route}`;
     await act(async () => { root.render(<App bridge={bridgeWith(agents)} />); });
     // The page asks for its agent first; a busy machine takes longer than a fixed wait.
@@ -54,47 +54,52 @@ async function open(agents = [row(AGENT, 'atlas')], route = `genie://agent/${AGE
 const one = (selector: string): HTMLElement => { const found = document.querySelector<HTMLElement>(selector); if (!found) throw new Error(`${selector} is not on the screen`); return found; };
 const press = (selector: string) => act(async () => { one(selector).click(); });
 const notice = () => document.querySelector<HTMLElement>('[data-take-over-notice]');
-const BUTTON = '[data-action="take-over"]';
+/** The agent's menu, where Take over stands (Tynn #1664). It closes with the press, so its button shows the work. */
+const MORE = '[data-action="agent-more"]';
+async function entry(): Promise<HTMLElement> {
+    if (document.querySelector('[role="menu"]') === null) await press(MORE);
+    return one('[data-menu-item="take-over"]').closest<HTMLElement>('[role="menuitem"], button')!;
+}
+const off = async (): Promise<boolean> => { const at = await entry(), is = (at as HTMLButtonElement).disabled || at.getAttribute('aria-disabled') === 'true' || at.hasAttribute('data-disabled'); await press(MORE); return is; };
+const takeOver = async (): Promise<void> => { const at = await entry(); await act(async () => { at.click(); }); };
 
 describe('the press', () => {
-    it('shows at once: the button turns and a line names the agent; a second press asks for nothing more and both stay', async () => {
+    it('shows at once: the menu’s button turns and a line names the agent; a second press asks for nothing more and both stay', async () => {
         await open();
-        expect(one(BUTTON).getAttribute('aria-busy'), 'CONTROL').toBeNull();
-        await press(BUTTON);
-        expect(one(BUTTON).getAttribute('aria-busy')).toBe('true');
-        expect(one(BUTTON).querySelector('.animate-spin')).not.toBeNull();
+        expect(one(MORE).getAttribute('aria-busy'), 'CONTROL').toBeNull();
+        await takeOver();
+        expect(one(MORE).getAttribute('aria-busy')).toBe('true');
+        expect(one(MORE).querySelector('.animate-spin')).not.toBeNull();
         expect(notice()?.dataset['takeOverNotice']).toBe('opening');
         expect(notice()?.textContent).toMatch(/Opening atlas.*This can take a few seconds/);
-        await press(BUTTON);
+        await takeOver();
         expect(asked.map((a) => a.agentId)).toEqual([AGENT]);
-        expect(one(BUTTON).getAttribute('aria-busy')).toBe('true');
+        expect(one(MORE).getAttribute('aria-busy')).toBe('true');
         await asked[0]!.answer({ ok: true, terminalId: 'term_1' });
         expect(notice()).toBeNull();
-        expect(one(BUTTON).getAttribute('aria-busy')).toBeNull();
+        expect(one(MORE).getAttribute('aria-busy')).toBeNull();
     });
 
-    it('it is a button that asks the host, like the others: it takes one press, and why it did not open is said in one place', async () => {
+    it('it asks the host, like the others: it takes one press, and why it did not open is said in one place', async () => {
         await open();
-        const button = () => one(BUTTON) as HTMLButtonElement;
-        expect(button().dataset['hostAction']).toBe('agent.take-over');
-        expect(button().disabled, 'CONTROL').toBe(false);
-        await press(BUTTON);
-        expect(button().disabled).toBe(true);
+        expect(await off(), 'CONTROL').toBe(false);
+        await takeOver();
+        expect(await off()).toBe(true);
         await asked[0]!.answer({ ok: false, reason: 'No folder.' });
-        expect(button().disabled).toBe(false);
+        expect(await off()).toBe(false);
         expect(document.querySelectorAll('[data-action-refused]')).toHaveLength(0);
         expect((document.body.textContent ?? '').split('No folder.')).toHaveLength(2);
         expect(one('[data-action="take-over-again"]').dataset['hostAction']).toBe('agent.take-over');
         // Pressed and answered at once, it can be pressed again: an open window is brought up.
         await press('[data-action="take-over-again"]'); await asked[1]!.answer({ ok: true, terminalId: 'term_1' });
-        await press(BUTTON);
+        await takeOver();
         expect(asked).toHaveLength(3);
     });
 
     it('it did not open: why is said whole and stays until it is read, and Try again works once the cause is gone', async () => {
         await open();
         const why = 'Take Over did not open: Genie found no folder for the private files Claude Code starts with. /home/person/.genie: no space left.';
-        await press(BUTTON);
+        await takeOver();
         vi.useFakeTimers();
         await asked[0]!.answer({ ok: false, reason: why });
         await act(async () => { vi.advanceTimersByTime(3_600_000); });
@@ -110,7 +115,7 @@ describe('the press', () => {
 
     it('read: Dismiss takes it away', async () => {
         await open();
-        await press(BUTTON); await asked[0]!.answer({ ok: false, reason: 'No.' });
+        await takeOver(); await asked[0]!.answer({ ok: false, reason: 'No.' });
         await press('[data-action="dismiss-take-over"]');
         expect(notice()).toBeNull();
     });

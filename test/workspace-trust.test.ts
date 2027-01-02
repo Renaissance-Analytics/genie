@@ -71,6 +71,12 @@ describe('the hash', () => {
         expect(trustHash(list(over))).not.toBe(trustHash(empty));
     });
 
+    it('changes with the folders whose git settings could not be read, and not with their order', () => {
+        const none = { sites: [], hooks: [], servers: [], gitKeys: [], approvals: [] };
+        expect(trustHash({ ...none, unread: ['.'] })).not.toBe(trustHash(none)); expect(trustHash({ ...none, unread: [] })).toBe(trustHash(none));
+        expect(trustHash({ ...none, unread: ['.', 'repos/api'] })).toBe(trustHash({ ...none, unread: ['repos/api', '.'] }));
+    });
+
     it('changes when the npm script a site runs changes, with the command the same', () => {
         expect(trustHash(list({ sites: [site] }))).not.toBe(trustHash(list({ sites: [{ ...site, npmScript: 'something else' }] })));
     });
