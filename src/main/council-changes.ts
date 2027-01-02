@@ -316,7 +316,7 @@ export class CouncilChanges implements AskedOfPerson {
             ...c.add.map((a) => ({ to: a.id, mail: { subject: `You are a member of the council ${c.name}`, level: 'info', body: { event: 'council_joined', council, asked_by: asker.name, you_must_vote_on: a.subjects, what_now: 'A person let you in. You are asked from the next round on; one that is open keeps who was asked. `council` `get` shows its rules and members.' } } satisfies CouncilMail as CouncilMail })),
             ...c.remove.filter((r) => r.id !== asker.id).map((r) => ({ to: r.id, mail: { subject: `You are no longer a member of the council ${c.name}`, level: 'info', body: { event: 'council_left', council, asked_by: asker.name, what_now: 'A person approved it. The votes you gave stay; you are asked for no more, and need do nothing.' } } satisfies CouncilMail as CouncilMail })),
         ];
-        return [{ to: asker.id, mail: mine }, ...others];
+        return [{ to: asker.id, mail: { ...mine, decides: true } }, ...others];
     }
 
     /** Looks at what waits again, ends what was done before Genie could say so, and tells who was not told yet. */

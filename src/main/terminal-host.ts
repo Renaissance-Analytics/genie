@@ -170,6 +170,8 @@ export interface Terminal {
     cwd?: string;
     /** When the cwd was last reported — the newest wins for `lastCwd`. */
     cwdAt?: number;
+    /** Its number in the workspace, its own while it lives: the smallest no other had when it was opened (Tynn #1855). Absent = 1. */
+    number?: number;
     /** Not counted against the workspace's limit (`TerminalOptions.limited: false`). */
     unlimited?: true;
     /**
@@ -295,12 +297,21 @@ export class TerminalHost {
         return limitRefusal('terminals', this.#limits.terminals(workspaceId), running.map((t) => `${t.shell.split(/[\\/]/).pop() || t.shell} (pid ${t.pid})`));
     }
 
+    /** The smallest number no terminal of the workspace has, from `from` on. */
+    #freeNumber(workspaceId: string, from = 1): number {
+        const taken = new Set(this.#terminals.filter((t) => t.workspaceId === workspaceId).map((t) => t.number ?? 1));
+        let n = from;
+        while (taken.has(n)) n += 1;
+        return n;
+    }
+
     open(options: TerminalOptions): PtyOpened {
         // THE LIMIT (beta.33): refused before anything is spawned, in the limit's own words.
         if (options.limited !== false) {
             const refused = this.refusal(options.workspaceId);
             if (refused) throw new Error(refused);
         }
+        const number = options.disposable ? 1 : this.#freeNumber(options.workspaceId), numbered = number > 1 ? { number } : {};
         const opened = this.#pty.open({
             ...(options.id ? { id: options.id } : {}),
             cwd: options.cwd,
@@ -312,11 +323,11 @@ export class TerminalHost {
             ...(options.env === undefined ? {} : { env: options.env }),
             ...(options.without === undefined ? {} : { without: options.without }),
             // What it is to the window: the NEXT window adopts it by this (the host split, P2.1) — never a disposable one.
-            tag: { kind: 'terminal', workspaceId: options.workspaceId, shell: options.command ?? '', ...(options.disposable ? { disposable: true as const } : {}) },
+            tag: { kind: 'terminal', workspaceId: options.workspaceId, shell: options.command ?? '', ...(options.disposable ? { disposable: true as const } : {}), ...numbered },
         });
 
         const spec: TerminalSpec = { cwd: options.cwd, ...(options.command ? { command: options.command } : {}), ...(options.personal ? { personal: true } : {}), limited: options.limited !== false };
-        const terminal: Terminal = { id: opened.id, workspaceId: options.workspaceId, pid: opened.pid, shell: opened.shell, ...(options.limited === false ? { unlimited: true as const } : {}), spec };
+        const terminal: Terminal = { id: opened.id, workspaceId: options.workspaceId, pid: opened.pid, shell: opened.shell, ...numbered, ...(options.limited === false ? { unlimited: true as const } : {}), spec };
         if (options.disposable) {
             this.#disposable.set(opened.id, terminal);
             return opened;
@@ -433,7 +444,8 @@ export class TerminalHost {
         // A disposable terminal is never taken back (Tynn story #378): it ended with its window.
         if (pty.tag.disposable) return;
         if (this.#has(pty.id)) return;
-        this.#terminals = [...this.#terminals, { id: pty.id, workspaceId: pty.tag.workspaceId, pid: pty.pid, shell: pty.shell || pty.tag.shell || 'shell' }];
+        const number = this.#freeNumber(pty.tag.workspaceId, pty.tag.number);
+        this.#terminals = [...this.#terminals, { id: pty.id, workspaceId: pty.tag.workspaceId, pid: pty.pid, shell: pty.shell || pty.tag.shell || 'shell', ...(number > 1 ? { number } : {}) }];
         this.#tails.set(pty.id, pty.scrollback.length > TAIL_MAX ? pty.scrollback.slice(-TAIL_MAX) : pty.scrollback);
     }
 

@@ -175,7 +175,7 @@ describe('the person’s answer', () => {
         expect(store.members(c!.id).map((m) => [m.member, m.weight, m.subjects])).toEqual([['agent-a', null, { ui: ['endpoints', 'errors'] }], ['agent-b', 3, { ui: ['endpoints', 'errors'] }], ['agent-c', null, { ui: ['endpoints', 'errors'] }]]);
         expect(await store.verify()).toEqual({ ok: true });
         expect(r.items()).toEqual([]);
-        expect(r.sent).toMatchObject([{ to: 'agent-a', level: 'success', body: { event: 'council_made', council: { id: c!.id, name: 'API design' }, owner_says: 'Good idea.' } }]);
+        expect(r.sent).toMatchObject([{ to: 'agent-a', level: 'success', decides: true, body: { event: 'council_made', council: { id: c!.id, name: 'API design' }, owner_says: 'Good idea.' } }]);
         expect(await r.ask({ name: 'Next' })).toMatchObject({ ok: true });
     });
 

@@ -332,7 +332,7 @@ import { NotStarted } from './not-started.js';
 import { PhpPatchNotices } from './php-patch-keeper.js';
 import { keptProcessesUnder, programsUnder } from './patch-replace.js';
 import { langsOf } from './feature-toolchain.js';
-import { appSenderId, appSenderLabel, type AppMessageMeta, type AppSource } from '../core/app-inbox.js';
+import { appSenderId, appSenderLabel, type AppMessageMeta, type AppSource, restsUntilWork } from '../core/app-inbox.js';
 import { nodePlaywrightFs, readyOnDisk } from './playwright-browsers.js';
 import { PLAYWRIGHT_AUTO_INSTALL_ENV, autoInstallEnabled } from '../core/playwright-managed.js';
 import { applyPlaywrightEnv, nodeToolchainFs, processEnv } from './toolchain-ops.js';
@@ -3396,7 +3396,7 @@ async function main(): Promise<void> {
     councils.asksChange = (me, input) => memberChanges.ask(me, input);
     /*
      * THE COUNCILS' MAIL AND THE PERSON'S DECISIONS (Tynn #866). Its `answer` is handed to the features' deck alone, as
-     * tynnApprovals' is. The mail is Genie's own and wakes its agent as another agent's mail does.
+     * tynnApprovals' is. The mail is Genie's own and starts no agent: it is read with the agent's next work (#1868).
      */
     const councilNotices = new CouncilNotices({
         store: () => councils.existing(),
@@ -3489,7 +3489,7 @@ async function main(): Promise<void> {
     phoneRegistry.setSignals(() => ({
         flowsRunning: hostFlows.list().filter((f) => f.inFlight).length,
         ...flowPillSignals(hostFlows.list(), Date.now()),
-        uncollectedMail: hostRegistry.listAgents().reduce((n, a) => n + own.inbox.unread(a.id).length, 0),
+        uncollectedMail: hostRegistry.listAgents().reduce((n, a) => n + own.inbox.unread(a.id).filter((m) => !restsUntilWork(m.from)).length, 0),
         githubBlocked: (githubAccountNow?.view().signal ?? null) !== null,
         osAgentWorking: (() => { const os = hostRegistry.listAgents().find(isOsAgent); return os ? host.probe(os.id)?.turnState === 'working' : false; })(),
     }));

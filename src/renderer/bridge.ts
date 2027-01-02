@@ -1,3 +1,4 @@
+import type { TerminalPlace } from '../core/terminal-names.js';
 import type { FilesWaiting } from '../core/unsaved-files.js';
 import type { ApprovalAnswered } from '../core/approval-answering.js';
 import type { ComplianceBridge } from '../core/compliance-view.js';
@@ -646,7 +647,7 @@ export interface GenieBridge {
         resize(id: string, cols: number, rows: number): void | Promise<void>;
         close(id: string): void | Promise<void>;
         /** Open terminals in one workspace — so a window that reloads can re-attach (§6.5). */
-        list(workspaceId: string): Promise<readonly { id: string; pid: number; shell: string }[]>;
+        list(workspaceId: string): Promise<readonly ({ id: string; pid: number; shell: string } & TerminalPlace)[]>;
         /**
          * JOIN a running terminal (§6.5 multi-attach): its scrollback so far; the live bytes follow on `onData`. Null when it is
          * gone or not this workspace's. `null` for the workspace means "whichever it is in" — the host's OWN windows may; a remote
