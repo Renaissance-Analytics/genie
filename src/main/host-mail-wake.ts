@@ -1,4 +1,4 @@
-import { appWakeCapOf } from '../core/app-inbox.js';
+import { appWakeCapOf, restsUntilWork } from '../core/app-inbox.js';
 import { agentCapFrom } from '../core/inbox.js';
 import { ReminderBook } from '../core/inbox-reminders.js';
 import type { AgentId, AgentRecord } from '../core/identity.js';
@@ -110,7 +110,7 @@ export function wireHostMailWake(p: {
         return false;
     };
     // Read meanwhile: nothing is left to start it for.
-    p.held?.onWake((agentId) => { if (p.inbox.unread(agentId as AgentId).length > 0 || p.issueWatch?.waits?.(agentId) === true) void wake(agentId); });
+    p.held?.onWake((agentId) => { if (p.inbox.unread(agentId as AgentId).some((m) => !restsUntilWork(m.from)) || p.issueWatch?.waits?.(agentId) === true) void wake(agentId); });
     const offMail = wireInboxPush({
         inbox: p.inbox,
         host: p.host,
