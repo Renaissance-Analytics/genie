@@ -214,7 +214,7 @@ describe('Genie brings the tools back', () => {
         w.recovery.heard('a', [failed()]);
         await w.clock.go(25_999);
         expect(w.restarts).toEqual([]);
-        expect(w.notices).toEqual([['a', 'The tools of tynn are not there yet: too many requests. Genie connects again at 14:05.']]);
+        expect(w.notices).toEqual([['a', 'The tools of tynn are not there yet: too many requests. Genie connects again at Mon, Dec 28, 2:05 PM.']]);
         full = false;
         await w.clock.go(1);
         expect(w.restarts).toEqual([{ id: 'a', at: 26_000 }]);
@@ -234,7 +234,7 @@ describe('Genie brings the tools back', () => {
         const w = world({ inTurn: true, says: () => (full ? { status: 429, header: '40' } : { status: 200 }) });
         w.recovery.heard('a', [failed()]);
         await w.clock.go(39_999);
-        expect([w.notices, w.between]).toEqual([[['a', 'The tools of tynn are not there yet: too many requests. Genie connects again at 14:06, after this turn, or in 5 minutes between two steps.']], []]);
+        expect([w.notices, w.between]).toEqual([[['a', 'The tools of tynn are not there yet: too many requests. Genie connects again at Mon, Dec 28, 2:06 PM, after this turn, or in 5 minutes between two steps.']], []]);
         full = false;
         await w.clock.go(1);
         expect(w.between.map((b) => b.afterMs)).toEqual([TOOLS_BACK_BOUND_MS]);
@@ -500,7 +500,7 @@ describe('the moment it is restarted', { timeout: 30_000 }, () => {
         expect(shown()).toEqual(['The tools of tynn are there again.']);
         const host = await readFile(new URL('../src/main/genie-host.ts', import.meta.url), 'utf8');
         const wired = host.slice(host.indexOf('hostMcpRecovery({')).split('\n').slice(1, 3).join('\n');
-        expect(wired).toContain("host.notice(id as AgentId, text, { chat: true, tools: { state: 'missing', names } })");
+        expect(wired).toContain("host.notice(id as AgentId, text, { chat: true, tools: { state: 'missing', names }, ...(times ? { times, whole: true } : {}) })");
         expect(wired).toContain("host.notice(id as AgentId, toolsBackWords(names), { level: told ? 'info' : 'debug', chat: true, tools: { state: 'back', names } })");
     });
 

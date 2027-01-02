@@ -112,7 +112,7 @@ import { notSavedDeckItem } from '../core/not-saved.js';
 import { AccountStaysNotices, type FailedMove } from '../core/account-stays.js';
 import { SWITCH_OFFER_WINDOWS_SETTING, SwitchOfferService } from '../core/switch-offer.js';
 import { saveNote, saveNoteChoice, SAVE_NOTE_SETTING } from '../core/save-note.js';
-import { accountRoom, activeOutView, ActiveOutService, ACTIVE_OUT_SETTING, SWITCHED_SAID_MS, type AccountRoom, type ActiveOutView } from '../core/active-out.js';
+import { accountRoom, activeOutView, ActiveOutService, ACTIVE_OUT_SETTING, SWITCHED_SAID_MS, asNotice, type AccountRoom, type ActiveOutView } from '../core/active-out.js';
 import { SwitchBackService } from '../core/switch-back.js';
 import { accountsView, type AccountsSnapshot } from '../core/accounts-view.js';
 import { pressOf, type AccountsAction, type AccountsActResult } from '../core/account-settings.js';
@@ -2896,7 +2896,7 @@ async function main(): Promise<void> {
             if (out?.kind === 'switch') setTimeout(() => accountsChangedNow?.(), SWITCHED_SAID_MS + 1_000).unref();
             activeOutHost?.setActiveOut(provider, view);
             // It has happened, so nobody is held on the active account any more: the agents it was made for are told.
-            if (out?.kind === 'switch' && view !== null) for (const id of switchedFor) activeOutHost?.notice(id, view.words);
+            if (out?.kind === 'switch' && view !== null) for (const id of switchedFor) activeOutHost?.notice(id, view.words, asNotice(view));
             accountsChangedNow?.();
         },
         // Tynn #807: "no room" asks for the other accounts' usage again, as the Accounts panel opening does; each reading
@@ -2971,7 +2971,7 @@ async function main(): Promise<void> {
         now: () => Date.now(), later, random: Math.random, log: say,
     });
     const mcpRecovery = hostMcpRecovery({
-        notice: (id, text, names) => { host.notice(id as AgentId, text, { chat: true, tools: { state: 'missing', names } }); },
+        notice: (id, text, names, times) => { host.notice(id as AgentId, text, { chat: true, tools: { state: 'missing', names }, ...(times ? { times, whole: true } : {}) }); },
         back: (id, names, told) => { host.notice(id as AgentId, toolsBackWords(names), { level: told ? 'info' : 'debug', chat: true, tools: { state: 'back', names } }); },
         restart: (id) => trustRestart(id as AgentId, 'mcp-recovery'),
         noteSeen: (id, names) => { void phoneRegistryNow?.noteMcpSeen(id as AgentId, names).catch(() => undefined); },

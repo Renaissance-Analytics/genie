@@ -17,6 +17,7 @@ import type { ToolOutputReply } from '../../core/tool-row-bound.js';
 import type { SilentCall as SilentCallInfo } from '../../core/hung-call.js';
 import { useStreamPrep } from '../use-stream-prep.js';
 import { SilentCall } from './SilentCall.js';
+import { useReadersDay } from '../use-readers-day.js';
 import { StreamRow, type StreamMarkup } from './StreamRow.js';
 
 /**
@@ -118,6 +119,7 @@ export function Stream({ rows, prepared: given, range = null, lanes, only = null
     // Stable, so a memoised row is not drawn again for a new callback (genie#1340).
     const toggle = useCallback((id: string) => setExpanded((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; }), []);
     // A row the push did not change keeps its mapped object (core/stream-view.ts LedgerRowCache): it is not drawn again.
+    const day = useReadersDay();
     const rowCache = useRef<LedgerRowCache | null>(null);
     rowCache.current ??= new LedgerRowCache();
 
@@ -174,11 +176,13 @@ export function Stream({ rows, prepared: given, range = null, lanes, only = null
                         ? { agentName, onPlan }
                         : row.event.kind === 'prompt_delivery'
                           ? { agentName, waits: waitsFor(row, deliveries, coming) }
-                          : { agentName };
+                          : row.event.kind === 'notice'
+                            ? { agentName, day }
+                            : { agentName };
             return rowCache.current!.row(row, context);
         });
         return { rows: mapped, behind: start, toolRows: visible };
-    }, [stream, range, findQuery, lanes, only, diffs, agentName, root, onPlan, calls, coming, at, following, extra, live]);
+    }, [stream, range, findQuery, lanes, only, diffs, agentName, root, onPlan, calls, coming, at, following, extra, live, day]);
     const prepared = view.rows;
     // THE SILENT CALL'S OWN ENTRY (Tynn #950): the shown row that is that call (its updates are folded into one row).
     const silentId = silentCall?.call.toolCallId ?? null;
@@ -266,7 +270,7 @@ export function Stream({ rows, prepared: given, range = null, lanes, only = null
                 onUnseenChange={setUnseen}
                 scrollToId={at}
                 renderRow={(row) => {
-                    const line = <StreamRow row={row} selected={row.id === selectedId} live={row.id === liveId} streaming={row.id === arrivingId} cursor={row.id === cursorId} expanded={expanded.has(row.id)} onToggle={toggle} onSelect={onSelect} markup={markup} loadFull={loadToolOutput} />;
+                    const line = <StreamRow row={row} selected={row.id === selectedId} live={row.id === liveId} streaming={row.id === arrivingId} cursor={row.id === cursorId} expanded={expanded.has(row.id)} onToggle={toggle} onSelect={onSelect} markup={markup} loadFull={loadToolOutput} day={day} />;
                     if (row.id !== silentRowId || !silentCall) return line;
                     return (
                         <div data-silent-row={row.id}>

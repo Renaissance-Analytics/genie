@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { ledgerRow, waitsFor, type ComingBack, type TimedEvent } from '../../core/stream-view.js';
 import { lastTurnAt, openCallState, type CallsNow } from '../../core/call-state.js';
 import type { TurnCard } from '../../core/turn-cards.js';
+import { useReadersDay } from '../use-readers-day.js';
 import { StreamRow } from './StreamRow.js';
 
 /**
@@ -43,6 +44,7 @@ export interface TurnCardsProps {
 }
 
 export function TurnCards({ cards, rows, durations, calls, deliveries = NO_DELIVERIES, coming, activity, agentName, root, onPlan = false, selectedId, onSelect }: TurnCardsProps) {
+    const day = useReadersDay();
     const [toggled, setToggled] = useState<ReadonlySet<number>>(new Set());
     const byId = new Map(rows.map((r) => [r.id, r] as const));
     const turnAt = calls ? lastTurnAt(activity) : null;
@@ -73,7 +75,7 @@ export function TurnCards({ cards, rows, durations, calls, deliveries = NO_DELIV
                                 {card.rowIds.map((id) => {
                                     const row = byId.get(id);
                                     if (!row) return null;
-                                    return <StreamRow key={id} row={ledgerRow(row, { agentName, root, onPlan, durationMs: row.event.kind === 'tool' ? durations.get(row.event.toolCallId) : undefined, open: calls ? openCallState(row, calls, turnAt) : undefined, waits: waitsFor(row, deliveries, coming) })} selected={id === selectedId} onSelect={onSelect} />;
+                                    return <StreamRow key={id} row={ledgerRow(row, { agentName, root, onPlan, durationMs: row.event.kind === 'tool' ? durations.get(row.event.toolCallId) : undefined, open: calls ? openCallState(row, calls, turnAt) : undefined, waits: waitsFor(row, deliveries, coming) })} selected={id === selectedId} onSelect={onSelect} day={day} />;
                                 })}
                             </div>
                         ) : null}

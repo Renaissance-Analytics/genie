@@ -8,7 +8,7 @@ const AT = new Date(2026, 10, 15, 21, 30).getTime();
 
 describe('a run paused at a limit', () => {
     it('says Paused with the time it resumes, or says the time is not stated', () => {
-        expect(pausedWords(AT, AT - 3_600_000)).toBe('Paused · limit, resumes 9:30 PM');
+        expect(pausedWords(AT, AT - 3_600_000)).toBe('Paused · limit, resumes 9:30\u00a0PM');
         expect(pausedWords(null, AT)).toBe('Paused · limit, resume time not stated');
     });
 

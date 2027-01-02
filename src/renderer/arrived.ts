@@ -1,4 +1,5 @@
 import type { DeckItem } from '../core/deck.js';
+import { readTimed } from '../core/timed-text.js';
 import { agoDay } from './day.js';
 import { useNow } from './use-now.js';
 
@@ -12,16 +13,17 @@ function said(text: string, arrivedAt: number | undefined, now: Date): string {
 
 /**
  * A WAITING ITEM AS IT IS READ NOW (Tynn #1693): its `why` and its lines say when what they are about arrived. Read again every
- * minute, so "yesterday" does not stand on a notice that is left open for days. For drawing only: an answer goes with the item as sent.
+ * minute, so "yesterday" does not stand on a notice that is left open for days. The times in its detail are the reader's (Tynn #1735). For drawing only: an answer goes with the item as sent.
  */
 export function useArrived(item: DeckItem): DeckItem {
-    const timed = item.arrivedAt !== undefined || (item.lines?.some((l) => l.arrivedAt !== undefined) ?? false);
+    const timed = item.arrivedAt !== undefined || item.detailTimes !== undefined || (item.lines?.some((l) => l.arrivedAt !== undefined) ?? false);
     const at = useNow(timed, undefined, 60_000);
     if (!timed) return item;
     const now = new Date(at);
     return {
         ...item,
         ...(item.why ? { why: said(item.why, item.arrivedAt, now) } : {}),
+        ...(item.detail ? { detail: readTimed(item.detail, item.detailTimes, at) } : {}),
         ...(item.lines ? { lines: item.lines.map((l) => ({ ...l, text: said(l.text, l.arrivedAt, now) })) } : {}),
     };
 }

@@ -2,6 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { shortDateTime } from '../src/core/clock-words.js';
 import { agentRecord, mintAgentId, type AgentRecord } from '../src/core/identity.js';
 import type { ProcessTree } from '../src/core/process-tree.js';
 import type { DriverEvents, SessionDriverFactory } from '../src/core/session.js';
@@ -90,6 +91,20 @@ describe('one breach holds the whole login', () => {
         host.start(late, dir);
         host.prompt(late.id, 'hi', 'you');
         expect(sent.get('late')).toEqual([]);
+    });
+
+    it('its chat says until when, whole, with the time itself beside the words (Tynn #1735)', () => {
+        const a = record('atlas');
+        host.start(a, dir);
+        host.prompt(a.id, 'build it', 'you');
+        rejected('atlas', now + 60 * MIN);
+        failTurn('atlas');
+        const late = record('late');
+        host.start(late, dir);
+        const at = now + 62 * MIN, said = host.rowsFor(late.id).map((r) => r.event).find((e) => e.kind === 'notice' && e.message.startsWith('Held: '));
+        const notice = said as Extract<typeof said, { kind: 'notice' }>;
+        expect(notice).toMatchObject({ whole: true, message: `Held: the Claude login is at its rate limit. Genie resumes this agent at ${shortDateTime(at)} (resumes in 1h 2m); Resume now starts it at once.` });
+        expect(notice.times!.map((t) => [notice.message.slice(t.from, t.to), t.at])).toEqual([[shortDateTime(at), at]]);
     });
 
     it('resumes ON ITS OWN at the reset plus the margin — not before — and every held agent goes on', () => {

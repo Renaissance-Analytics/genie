@@ -16,6 +16,8 @@ import { here, zoneBack } from './helpers/time-zone.js';
 afterEach(() => { vi.useRealTimers(); zoneBack(); });
 
 const at = (iso: string) => Date.parse(iso);
+/** As the window draws it: a time is never broken over two lines. */
+const nb = (s: string) => s.replace(/ /g, String.fromCharCode(160));
 const room = (resetsAtMs: number, window = '7d'): Headroom => ({ plan: null, window, leftPct: 0, resetsAtMs, over: false, windows: [{ window, usedPct: 100, leftPct: 0, resetsAtMs, over: false }] });
 
 describe('one rule for when', () => {
@@ -25,14 +27,14 @@ describe('one rule for when', () => {
     ] as const)('in %s it is the reader’s own midnight that makes another day, across New Year too', (zone, noon, before, after) => {
         here(zone, noon);
         const now = at('2026-12-31T14:00:00Z');
-        expect(timeOrDate(at('2026-12-31T14:30:00Z'), now)).toBe(before);
-        expect(timeOrDate(at('2026-12-31T15:30:00Z'), now)).toBe(after);
+        expect(timeOrDate(at('2026-12-31T14:30:00Z'), now)).toBe(nb(before));
+        expect(timeOrDate(at('2026-12-31T15:30:00Z'), now)).toBe(nb(after));
     });
     it('the same day of another month or year is another day', () => {
         here('Asia/Tokyo', 21);
         const now = at('2026-12-31T03:00:00Z');
-        expect(timeOrDate(at('2027-12-31T03:00:00Z'), now)).toBe('Fri, Dec 31, 12:00 PM');
-        expect(timeOrDate(at('2027-01-31T03:00:00Z'), now)).toBe('Sun, Jan 31, 12:00 PM');
+        expect(timeOrDate(at('2027-12-31T03:00:00Z'), now)).toBe(nb('Fri, Dec 31, 12:00 PM'));
+        expect(timeOrDate(at('2027-01-31T03:00:00Z'), now)).toBe(nb('Sun, Jan 31, 12:00 PM'));
     });
 });
 
@@ -43,30 +45,30 @@ describe('every place that says when a limit resets', () => {
 
     it('the limit line: five days away with its date, today with the time alone', () => {
         const t = now();
-        expect(headroomLine(room(later), null, t)).toBe(`0% of 7d window left · resets ${DAY}`);
-        expect(headroomLine(room(later), 'the harbour team', t)).toBe(`0% of 7d window left on the harbour team · resets ${DAY}`);
-        expect(headroomLine(room(soon, '5h'), null, t)).toBe('0% of 5h window left · resets 2:26 PM');
+        expect(headroomLine(room(later), null, t)).toBe(`0% of 7d window left · resets ${nb(DAY)}`);
+        expect(headroomLine(room(later), 'the harbour team', t)).toBe(`0% of 7d window left on the harbour team · resets ${nb(DAY)}`);
+        expect(headroomLine(room(soon, '5h'), null, t)).toBe(`0% of 5h window left · resets ${nb('2:26 PM')}`);
     });
     it('its row in the stream, which is never cut: the date stands at its end', () => {
         vi.useFakeTimers({ toFake: ['Date'], now: now() });
         const row = ledgerRow({ id: 'n', at: Date.now(), event: { kind: 'notice', level: 'warning', message: 'x', headroom: room(later) } } as never);
-        expect([row.main, row.clamp]).toEqual([`0% of 7d window left · resets ${DAY}`, false]);
+        expect([row.main, row.clamp]).toEqual([`0% of 7d window left · resets ${nb(DAY)}`, false]);
         const other = ledgerRow({ id: 'm', at: Date.now(), event: { kind: 'notice', level: 'warning', message: 'x' } } as never);
         expect(other.clamp, 'CONTROL: any other notice is one line, as before').toBe(true);
     });
     it('what running agents are told after a switch, by the nearest window', () => {
         const t = now(), both = (first: number): Headroom => ({ ...room(later), windows: [room(first, '5h').windows[0]!, room(later + 1).windows[0]!] });
         expect(accountSwitchNote('Lab', both(later), t)).toContain(`, resets ${DAY}. `);
-        expect(accountSwitchNote('Lab', both(soon), t)).toContain(', resets 2:26 PM. ');
+        expect(accountSwitchNote('Lab', both(soon), t)).toContain(', resets Thu, Dec 31, 2:26 PM. ');
     });
     it('an alert that fired', () => {
-        const fired = { alert: { thresholdPct: 90 }, usedPct: 95, window: '7d', resetsAtMs: later } as never, t = now();
-        expect(limitAlertWords(fired, undefined, t).body).toBe(`Passed your 90% alert. Resets ${DAY}.`);
+        const fired = { alert: { thresholdPct: 90 }, usedPct: 95, window: '7d', resetsAtMs: later } as never; now();
+        expect(limitAlertWords(fired).body).toBe(`Passed your 90% alert. Resets ${DAY}.`);
     });
     it('a flow that waits for its limit', () => {
         const t = now();
-        expect(pausedWords(later, t)).toBe(`Paused · limit, resumes ${DAY}`);
-        expect(pausedWords(soon, t)).toBe('Paused · limit, resumes 2:26 PM');
+        expect(pausedWords(later, t)).toBe(`Paused · limit, resumes ${nb(DAY)}`);
+        expect(pausedWords(soon, t)).toBe(`Paused · limit, resumes ${nb('2:26 PM')}`);
     });
 });
 
