@@ -80,6 +80,7 @@ import { useActivityLog } from './use-activity-log.js';
 import { PinsContext, usePins } from './use-pins.js';
 import { isAlertUrl } from '../core/security-notices.js';
 import { cueHandledOf, SoundCuesContext, type CueHandled, type SoundCuesView } from './sound-cues-context.js';
+import { limitToast } from '../core/limit-alerts.js';
 import { accountSwitchOutcomeOf, accountSwitchToast } from '../core/account-switch.js';
 import type { AccountKeyRequest, KeepKeyResult } from '../core/account-key.js';
 import { PAID_PER_USE, PAYMENT_UNKNOWN } from '../core/account-payment.js';
@@ -108,7 +109,7 @@ import { fromBase64 } from '../core/mobile-wire.js';
 import type { AgentReadProblem } from './components/AgentReadState.js';
 import { deviceAuth, forgetLinkMachines, knownHosts, moveRememberedTokens, openRemoteHost, relayWorkstationOf, remoteFromSearch, remoteNameFromSearch, remoteUrl, rememberedTokens, rememberWorkstation, type KnownHost } from './remote-session.js';
 import { RelayConnecting } from './components/RelayConnecting.js';
-import { afterAccessChange, asksSignIn, connectEnded, dialsOnSignIn, endedView, noAnswer, NOT_ALLOWED, overForGood, saysRestart, withAsking, type RelayConnect } from '../core/relay-connect.js';
+import { afterAccessChange, asksSignIn, connectEnded, YOU_LEFT, dialsOnSignIn, endedView, noAnswer, NOT_ALLOWED, overForGood, saysRestart, withAsking, type RelayConnect } from '../core/relay-connect.js';
 import { channelTransport, watchTynnSignIn, type TynnWorkstationList, type TynnWorkstationRow } from './relay-transport.js';
 import { ShareWorkspaceModal } from './components/ShareWorkspaceModal.js';
 import { renewKeyDoor, settleSyncDoor, shareDoor } from './share-door.js';
@@ -434,7 +435,7 @@ function ownWindowBridge(): GenieBridge | undefined {
  * DRIVING ANOTHER MACHINE (§6.8). One client at a time; its bridge replaces the local one while
  * connected; the token a PIN pairing mints is remembered per host in this device's own storage.
  */
-function useRemote(): { client: RemoteClient | null; shownAt: string | null; state: RemoteState | null; remembered: string[]; known: KnownHost[]; bound: string | null; boundEntered: string | null; connect: (input: { host: string; pin: string; label: string; entered?: string }) => Promise<boolean>; disconnect: () => void; reconnect: () => void; /** Why the connection ended that is being made again; `null` when none is. */ returning: string | null; lockedOut: LockedOut | null; forget: (url: string) => void; upgrade: HostUpgradeStep | null; upgradeHost: () => void; hostUpdate: RemoteHostUpdate; tynnWorkstations: TynnWorkstationList | null; reloadTynnWorkstations: () => void; recheckTynnWorkstations: () => void; tynnRefresh: ConnectProgress; boundName: string | null; relayConnect: RelayConnect; takeControl: () => Promise<void>; clearRefusal: () => void; url: string | null; agentMail: AskAgentMail | undefined } {
+function useRemote(): { client: RemoteClient | null; shownAt: string | null; state: RemoteState | null; remembered: string[]; known: KnownHost[]; bound: string | null; boundEntered: string | null; connect: (input: { host: string; pin: string; label: string; entered?: string }) => Promise<boolean>; disconnect: () => void; reconnect: () => void; /** Why the connection ended that is being made again; `null` when none is. */ returning: string | null; lockedOut: LockedOut | null; forget: (url: string) => void; upgrade: HostUpgradeStep | null; upgradeHost: () => void; hostUpdate: RemoteHostUpdate; tynnWorkstations: TynnWorkstationList | null; reloadTynnWorkstations: () => void; recheckTynnWorkstations: () => void; tynnRefresh: ConnectProgress; boundName: string | null; relayConnect: RelayConnect; takeControl: () => Promise<void>; clearRefusal: () => void; url: string | null; agentMail: AskAgentMail | null | undefined } {
     const [client, setClient] = useState<RemoteClient | null>(null);
     // The address `client` was dialled at.
     const [clientAt, setClientAt] = useState<string | null>(null);
@@ -814,9 +815,11 @@ function useRemote(): { client: RemoteClient | null; shownAt: string | null; sta
         wasConnected.current = false;
         // A call it refused as not a bridge method, after the welcome: the same skew (remote-bridge.ts `minBuild`).
         if (state?.skew) { hostSkewed(state.skew.build, 'that machine runs an older Genie'); return; }
+        // The person ended it here: that is said, and no reason is looked for (Tynn #1737).
+        if (leaving.current) { setRelayConnect(YOU_LEFT); return; }
         const why = endedBecause.current ?? state?.lastRefusal ?? 'The connection dropped.';
         setRelayConnect(connectEnded(why));
-        if (leaving.current || companionTicket.current !== null) return;
+        if (companionTicket.current !== null) return;
         // Tynn's no may be a changed role: asked once for a new way in (Tynn #1587). Over for good is said; anything else is dialled again, and only a lost line is called a restart.
         if (why === NOT_ALLOWED) { hostRedial.accessChanged(); return; }
         if (overForGood(why)) return;
@@ -862,7 +865,8 @@ function useRemote(): { client: RemoteClient | null; shownAt: string | null; sta
         // The machine `client` reads, whatever is being dialled now.
         shownAt: client === null ? bound : clientAt,
         clearRefusal: () => client?.clearRefusal(),
-        agentMail,
+        // Let in through Tynn, and its channel cannot be asked for a moment yet: the button stands already (Tynn #1737).
+        agentMail: agentMail ?? (net?.agentMail && state?.connected === true && companionTicket.current === null && clientAt !== null && relayWorkstationOf(clientAt) !== null ? null : undefined),
     };
 }
 
@@ -1652,7 +1656,7 @@ function DesktopApp({ bridge }: AppProps) {
             // A RATE-LIMIT ALERT the person set (Tynn #748): its own sound, held by Do not disturb, and a notice naming the account.
             if (action.kind === 'limit-alert' && action.title && action.body) {
                 // Its notice is a toast of its own (Tynn #1068): with Genie in front, no second, passing one.
-                raise({ sound: { limit: action.sound ?? 'synth' }, toast: { title: action.title, body: action.body, osOnly: true } });
+                raise({ sound: { limit: action.sound ?? 'synth' }, toast: limitToast({ title: action.title, body: action.body, times: action.times }) });
                 return;
             }
             // MAIL FROM ANOTHER WORKSTATION (Tynn #1111): the exchange shows on the title bar's right side; its sound below.
@@ -2886,7 +2890,7 @@ function DesktopApp({ bridge }: AppProps) {
                 // Disconnect is the host badge's (Tynn #640), no longer Settings → Remote access.
                 onDisconnect: remote.disconnect,
                 // The visitor's agents and the ones there (Tynn #1268); never for the owner's own machine.
-                ...(remote.agentMail && !remote.state.isOwner ? { agentMail: remote.agentMail } : {}),
+                ...(remote.agentMail !== undefined && !remote.state.isOwner ? { agentMail: remote.agentMail } : {}),
                 // The host's menu and the prompt (Tynn #1108): with full control only; the host refuses its update to anyone else. None for a cloud workstation.
                 ...(hostUpdatesFromHere(remote.state) ? {
                     update: { behind: remote.hostUpdate.behind, hostBuild: remote.state.hostBuild ?? null, step: remote.hostUpdate.step, onUpdate: remote.hostUpdate.start },

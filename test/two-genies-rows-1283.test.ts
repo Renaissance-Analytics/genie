@@ -12,7 +12,7 @@ import { linuxRow, linuxRows, linuxSh, windowsFunction, windowsPs1, windowsRows 
 const scripts = join(__dirname, '..', 'scripts');
 const read = (file: string) => readFileSync(join(scripts, file), 'utf8').replace(/\r\n/g, '\n');
 const pairs = readdirSync(scripts).filter((f) => f.endsWith('-cdp.mjs') && /import \{[^}]*\btwoGenies\b[^}]*\} from '\.\/two-genies-relay\.mjs'/.test(read(f))).map((f) => f.slice(0, -'-cdp.mjs'.length));
-const phones = ['phone-pages', 'phone-start', 'phone-pinned'];
+const phones = ['phone-pages', 'phone-start', 'phone-pinned', 'phone-why'];
 
 /** The seconds after which the script ends itself: its own `NN * 60_000` cap. */
 const cap = (row: string) => Number(/\b(\d+) \* 60_000\)\.unref\(\)/.exec(read(`${row}-cdp.mjs`))?.[1] ?? NaN) * 60;

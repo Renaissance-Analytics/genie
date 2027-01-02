@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { holdWords, MOVE_NOW_TITLE, switchingWords, type MoveAfter } from '../../core/account-move.js';
 import { activeAccountOf, chooseWords, type AccountView, type AccountWindowRow, type ProviderAccountsView } from '../../core/accounts-view.js';
 import { clockOrDay, shortDateTime } from '../../core/clock-words.js';
+import { readTimed } from '../../core/timed-text.js';
 import { apartOf, noneWords, type PerUseQuestion } from '../../core/account-payment.js';
 import { limitLevel, nearness, usedPct, usedSaid, usedWords, resetsIn, windowWords, type LimitLevel, type WindowReading } from '../../core/headroom.js';
 import { offerWords, targetWords, type SwitchOffer } from '../../core/switch-offer.js';
@@ -117,7 +118,7 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, onAcc
     /** What there is to say of the way back (Tynn #1428): everything that is not that the active account ran out. */
     const wayBack = view.activeOut && (view.activeOut.back || view.activeOut.moveNow || view.activeOut.calm) ? view.activeOut : null;
     // A LINE BESIDE THE CHIP ONLY WHERE IT HAS A BUTTON THAT DECIDES SOMETHING (Tynn #1643). The panel says all there is to say.
-    const news = view.activeOut, beside = news?.switchTo && perform ? { ...news, switchTo: news.switchTo } : null;
+    const news = view.activeOut && { ...view.activeOut, words: readTimed(view.activeOut.words, view.activeOut.times) }, beside = news?.switchTo && perform ? { ...news, switchTo: news.switchTo } : null;
     /** Agents wait and there is nothing to press: the pill says that something is wrong. */
     const stuck = news !== undefined && !news.switchTo && !news.calm && !news.moveNow;
     // Those that follow are named there already.
@@ -267,10 +268,10 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, onAcc
                         <ProviderLogo provider={provider} size="xs" className="text-[var(--fg-3)]" quiet={open} />
                         <span data-account-chip-label="" title={open ? undefined : active.email ?? active.label} className={`min-w-8 max-w-[10rem] truncate ${LESS.small} ${stuck && !tight ? LEVEL_TEXT.danger : 'text-[var(--fg-2)]'}`}>{active.label}</span>
                         {active.perUse ? <PerUseBadge perUse={active.perUse} /> : null}
-                        {tight ? <span data-account-chip-used="" className={`min-w-[4.4rem] shrink-0 text-right tabular-nums ${LEVEL_TEXT[level]}`}>{usedWords(tight)}</span> : null}
+                        {tight ? <span data-account-chip-used="" className={`min-w-[4.4rem] shrink-0 text-right tabular-nums ${LESS.figures} ${LEVEL_TEXT[level]}`}>{usedWords(tight)}</span> : null}
                         {tight ? <span data-account-chip-window="" className={`shrink-0 text-[11px] text-[var(--fg-4)] ${LESS.small}`}>{tight.window}</span> : null}
                         {/* Its reading is still to come: its room is kept, so that nothing beside it moves then (Tynn #1643). */}
-                        {!tight && !active.perUse && !active.cloud && active.method !== 'key' ? <span data-account-chip-room="" aria-hidden="true" className="w-[5.6rem] shrink-0" /> : null}
+                        {!tight && !active.perUse && !active.cloud && active.method !== 'key' ? <span data-account-chip-room="" aria-hidden="true" className={`w-[5.6rem] shrink-0 ${LESS.figures}`} /> : null}
                         {offer ? <Icon name="arrow-right-left" size="xs" className="shrink-0 text-[var(--warning)]" /> : null}
                     </span>
                 </Button>

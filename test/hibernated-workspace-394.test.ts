@@ -82,11 +82,13 @@ describe('story 394: a hibernated workspace supplies no data', () => {
         registry.setDeckSource(() => [
             { id: 'active-question', workspaceId: 'awake', agentId: awake.id },
             { id: 'ghost-question', workspaceId: 'ghost', agentId: ghost.id },
+            // Its move was cut off, and it sleeps until that is answered (Tynn #1778).
+            { id: 'ghost-move', workspaceId: 'ghost', agentId: null, whileAsleep: true },
         ] as never);
         probe.mockClear(); observed.mockClear(); handoff.mockClear();
         const snapshot = registry.snapshot();
         expect(snapshot.agents.map((a) => a.id)).toEqual([awake.id]);
-        expect(snapshot.deckItems?.map((d) => d.id)).toEqual(['active-question']);
+        expect(snapshot.deckItems?.map((d) => d.id)).toEqual(['active-question', 'ghost-move']);
         for (const read of [probe, observed, handoff]) expect(read.mock.calls.flat()).not.toContain(ghost.id);
     });
     it('keeps only sidebar ghost metadata, without consulting project files for names or colours', () => {

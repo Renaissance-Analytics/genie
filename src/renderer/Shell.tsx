@@ -1118,7 +1118,7 @@ function ShellBody({
                     onAction={updateStep}
                 />
             ) : null}
-            {restartScreen && !scoped ? <InstallScreen screen={restartScreen} onForce={() => updates.forceDrain?.()} /> : null}
+            {restartScreen && !scoped ? <InstallScreen screen={restartScreen} onForce={() => updates.forceDrain?.()} onCancelMove={() => updates.forceDrain?.('cancel-moves')} /> : null}
             {/* A workspace's background processes or sites, from its row's indicator (Genie 1's modals). */}
             {runtimeModal && runtimeWorkspace && (!scoped || runtimeModal.kind === 'sites') ? (
                 <WorkspaceRuntimeModal guest={siteGuest} shared={scoped ? sharedSites ?? { sites: [], refusal: null } : undefined} kind={runtimeModal.kind} workspace={runtimeWorkspace} data={features} onAction={onFeature} onClose={() => setRuntimeModal(null)} />

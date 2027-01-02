@@ -50,7 +50,14 @@ fn a_failure_says_what_to_do_in_plain_words_and_keeps_the_launchers_own_for_deta
     assert_eq!(damaged["retry"], false);
     assert_eq!(damaged["get"], true);
     assert_eq!(failure_view("This update's signature is not Genie's. Nothing was installed. (no trusted key signed it)")["get"], true);
+    // What failed is the check, however far the steps had got (Tynn #1777): never "Checked that everything is from
+    // Genie" above "This installer is damaged". Any other failure is the step that was running.
+    let signature = failure_view("This update's signature is not Genie's. Nothing was installed. (no trusted key signed it)");
+    for v in [&v, &damaged, &signature] {
+        assert_eq!(v["step"], "check", "{}", v["title"]);
+    }
     let other = failure_view("the programs folder could not be made");
+    assert!(other["step"].is_null(), "the page marks the step that was running");
     assert_eq!(other["retry"], true);
     assert_eq!(other["get"], false);
     assert_eq!(genie_launcher::ui::DOWNLOAD_URL, "https://github.com/Renaissance-Analytics/genie/releases/latest");

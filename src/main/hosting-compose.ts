@@ -6,7 +6,6 @@ import { mailToolPort, type MailPort } from './mcp-tools-mail.js';
 import { phpWorkerEnvWithTrust } from './php-trust-host.js';
 import { randomBytes } from 'node:crypto';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { rename } from 'node:fs/promises';
 import { join } from 'node:path';
 import { asleepOnlyEngine, enginesToRelease, enginesToResume } from '../core/hibernate-engines.js';
 import { DockerKeeper } from '../core/docker-keeper.js';
@@ -40,6 +39,7 @@ import { ownTrust, type TrustApi } from './hosting-trust.js';
 import { SiteManager, type PhpCgiResolution } from './site-manager.js';
 import { EnvelopeSites, nodeEnvelopeFs, type WorkspaceRef } from './envelope-sites-host.js';
 import { readJson, writeJsonAtomic } from './store.js';
+import { readTrustRecord } from './trust-record.js';
 import { execFileRunner, lineStreamRunner } from './toolchain-runner.js';
 import type { SettingsApi } from './agent-stores-api.js';
 import type { HostingApi } from './hosting-host.js';
@@ -741,16 +741,7 @@ export async function composeHosting(input: HostingComposeInput): Promise<Hostin
             save: (stopped) => writeJsonAtomic(siteRunState, { stopped }),
         },
         trust: {
-            // A record that cannot be read is moved aside whole, for a person to look at; envelope-sites-host.ts writes a new one.
-            load: async () => {
-                const file = join(runtimeDir(input.userData), 'workspace-trust.json');
-                try {
-                    return await readJson<unknown>(file, null);
-                } catch (error) {
-                    await rename(file, `${file}.unreadable`).catch(() => undefined);
-                    throw error;
-                }
-            },
+            load: () => readTrustRecord(join(runtimeDir(input.userData), 'workspace-trust.json')),
             save: (book) => writeJsonAtomic(join(runtimeDir(input.userData), 'workspace-trust.json'), book),
         },
         envFor: (workspaceId) => engines.envFor(workspaceId),
@@ -822,6 +813,7 @@ export async function composeHosting(input: HostingComposeInput): Promise<Hostin
         watchFolders: input.trustWatchFolders,
         verdictMoved: input.onTrustVerdict,
     });
+    envelopeSites.onTrustBack(() => trust.workspacesChanged());
     // Each site repo's `.env` follows the workspace's engines: after the sites are known, and on every engine or site change.
     const envFiles = new DotEnvSync({
         envFor: (workspaceId) => engines.envFor(workspaceId),

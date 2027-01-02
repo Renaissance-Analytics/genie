@@ -30,6 +30,19 @@ describe('the visible safe-point wait (#616)', () => {
         } finally { await act(async () => root.unmount()); }
     });
 
+    it('a move that is waited for can be cancelled there, beside going on at once (Tynn #1778)', async () => {
+        const force = vi.fn(), cancel = vi.fn(); const box = document.createElement('div'); document.body.append(box);
+        const root = createRoot(box);
+        const screen = installScreen({ phase: 'installing', version: null, installing: { step: 'waiting', agents: 0, left: 0, reason: 'quit', waiting: [], moving: ['orbit'], movesCancel: true, deadline: 0 } }, false)!;
+        try {
+            await act(async () => { root.render(<InstallScreen screen={screen} onForce={force} onCancelMove={cancel} />); });
+            const buttons = [...box.querySelectorAll('button')];
+            expect(buttons.map((b) => b.textContent)).toEqual(['Cancel the move', 'Quit now']);
+            await act(async () => { buttons[0]!.click(); });
+            expect([cancel.mock.calls.length, force.mock.calls.length]).toEqual([1, 0]);
+        } finally { await act(async () => root.unmount()); }
+    });
+
     it('once stopping begins the escape is gone and any interrupted names are said plainly', () => {
         const screen = installScreen({ phase: 'installing', version: '2.0.0-beta.62', installing: { step: 'agents', agents: 1, left: 1, interrupted: [{ id: 'a', name: 'atlas' }] } }, false)!;
         expect(screen.detail).toMatch(/mid-turn.*atlas|atlas.*mid-turn/i);

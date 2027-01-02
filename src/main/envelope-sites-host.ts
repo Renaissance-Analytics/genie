@@ -1,5 +1,6 @@
 import { renameOver } from '../core/atomic-rename.js';
 import { StopMarks, stoppedFirst } from './stop-marks.js';
+import { RecordStays } from './trust-record.js';
 import { rm, stat, writeFile } from 'node:fs/promises';
 import { basename, join, relative } from 'node:path';
 import { insideOrRoot } from './workspace-confine.js';
@@ -34,6 +35,9 @@ import type { CreateSiteInput, SiteInfo, SiteManager } from './site-manager.js';
  *   is told to convert first, the same refusal the repo operations give.
  */
 
+/** How long until a record of trust that could not be read is tried again by itself. */
+const TRUST_AGAIN_MS = 30_000;
+
 export interface EnvelopeSitesPorts {
     readonly fs: {
         /** The file's text, or `null` when it does not exist. */
@@ -44,8 +48,8 @@ export interface EnvelopeSitesPorts {
     };
     /** The person's machine-local stops, as `<workspaceId>/<key>` ids. */
     readonly runState: { load(): Promise<readonly string[]>; save(stopped: readonly string[]): Promise<void> };
-    /** The record of what the person has let run on this machine. `load`: `null` when there is none yet; throws when it cannot be read. */
-    readonly trust: { load(): Promise<unknown>; save(book: TrustBook): Promise<void> };
+    /** The record of what the person has let run on this machine. `load`: `null` when there is none yet; throws when it cannot be read, `RecordStays` when it must not be written over either. */
+    readonly trust: { load(): Promise<unknown>; save(book: TrustBook): Promise<void>; /** Absent = `TRUST_AGAIN_MS`. */ readonly againMs?: number };
     /** The workspace's service env (its engines + the shared ones), for every process of its sites. */
     readonly envFor: (workspaceId: string) => Readonly<Record<string, string>>;
     readonly log?: (line: string) => void;
@@ -123,6 +127,11 @@ export class EnvelopeSites {
     readonly #stopMarks = new StopMarks();
     #stopped: Set<string> | null = null;
     #trust: TrustBook | null = null;
+    /** Why the record could not be read and must not be written over: `#trust` is this run's alone until it can be (Tynn #1847). */
+    #trustStays: RecordStays | null = null;
+    /** Workspaces removed while it could not be: what it says of them is not taken over. */
+    readonly #removed = new Set<string>();
+    #trustBack: () => void = () => {};
     /** Workspace yeses being saved, with what each said before. */
     readonly #unsaved = new Map<string, string | undefined>();
     #queue: Promise<void> = Promise.resolve();
@@ -131,6 +140,9 @@ export class EnvelopeSites {
         this.#sites = sites;
         this.#ports = ports;
     }
+
+    /** Told once a record of trust that could not be read has been read after all: every verdict read from it is to be read again. */
+    onTrustBack(listener: () => void): void { this.#trustBack = listener; }
 
     /**
      * Bring the site manager in line with the registered workspaces: load the sites of a workspace seen for
@@ -195,6 +207,7 @@ export class EnvelopeSites {
         } catch (error) {
             this.#ports.log?.(`[sites] the record of sites started here could not be read; each site waits for its first start: ${error instanceof Error ? error.message : String(error)}`);
             this.#trust = empty([]);
+            if (error instanceof RecordStays) { this.#trustStays = error; this.#trustAgain(); return; }
             await this.#saveTrust();
             return;
         }
@@ -213,8 +226,55 @@ export class EnvelopeSites {
         this.#trust = book;
     }
 
+    /**
+     * Before anything is saved: a record that could not be read is tried again, and what was let run meanwhile is added to what it says.
+     * Throws while it still cannot be.
+     */
+    async #wholeTrust(): Promise<void> {
+        if (this.#trustStays === null) return;
+        let loaded: unknown = null;
+        try { loaded = await this.#ports.trust.load(); }
+        // Set aside now, whole: what this run knows is the new record.
+        catch (error) { if (error instanceof RecordStays) { this.#trustStays = error; throw error; } this.#ports.log?.(`[sites] the record of sites started here could not be read: ${error instanceof Error ? error.message : String(error)}`); }
+        // Another save was first.
+        if (this.#trustStays === null) return;
+        this.#trustStays = null;
+        const was = parseTrustBook(loaded), book = this.#trust!, removed = [...this.#removed];
+        this.#removed.clear();
+        if (was === null) return;
+        const here = (id: string): boolean => !removed.some((gone) => id === gone || id.startsWith(`${gone}/`));
+        const of = (all: Readonly<Record<string, string>>) => Object.fromEntries(Object.entries(all).filter(([id]) => here(id)));
+        book.carried = was.carried.filter(here);
+        book.pendingCarry = was.pendingCarry.filter(here);
+        book.sites = { ...of(was.sites), ...book.sites };
+        book.workspaces = { ...of(was.workspaces), ...book.workspaces };
+        // Whoever asked goes first: what the person trusts is trusted, and its sites start as at a launch.
+        this.#later(0, async () => {
+            for (const id of this.#workspaces.keys()) if (this.#workspaceTrusted(id)) await this.approveSites(id);
+            this.#trustBack();
+        });
+    }
+
+    /** Nobody saves anything, and the file is free again: it is read, and the record written at once. */
+    #trustAgain(): void {
+        this.#later(this.#ports.trust.againMs ?? TRUST_AGAIN_MS, async () => {
+            if (this.#trustStays === null) return;
+            try { await this.#wholeTrust(); } catch { this.#trustAgain(); return; }
+            await this.#saveTrust();
+        });
+    }
+
+    /** After `ms`, in its turn with the syncs. */
+    #later(ms: number, job: () => Promise<void>): void {
+        const timer = setTimeout(() => {
+            this.#queue = this.#queue.then(job).catch((error: unknown) => { this.#ports.log?.(`[sites] ${error instanceof Error ? error.message : String(error)}`); });
+        }, ms);
+        timer.unref?.();
+    }
+
     async #saveTrust(): Promise<void> {
         try {
+            await this.#wholeTrust();
             await this.#ports.trust.save(this.#trust!);
         } catch (error) {
             this.#ports.log?.(`[sites] the record of sites started here could not be saved: ${error instanceof Error ? error.message : String(error)}`);
@@ -233,6 +293,7 @@ export class EnvelopeSites {
     }
 
     async #forgetWorkspace(workspaceId: string): Promise<void> {
+        if (this.#trustStays !== null) this.#removed.add(workspaceId);
         const book = this.#trust!;
         const prefix = `${workspaceId}/`;
         const kept = Object.entries(book.sites).filter(([id]) => !id.startsWith(prefix));
@@ -400,6 +461,7 @@ export class EnvelopeSites {
     /** The person's Untrust: the workspace's yes is gone, carried or said. Its sites' own records stay: what already runs here keeps running. Throws when it can't be kept, and it stays trusted. */
     async forgetWorkspaceTrust(workspaceId: string): Promise<void> {
         if (this.#trust === null) throw new Error('the record of what runs here has not been read yet');
+        await this.#wholeTrust();
         const book = this.#trust;
         const before = { hash: book.workspaces[workspaceId], carried: book.carried };
         delete book.workspaces[workspaceId];
@@ -416,6 +478,7 @@ export class EnvelopeSites {
     /** The person's yes to a workspace: being recorded here is the yes. Throws when it can't be kept: the person is told, and it stays as it was. */
     async recordWorkspace(workspaceId: string, hash: string): Promise<void> {
         if (this.#trust === null) throw new Error('the record of what runs here has not been read yet');
+        await this.#wholeTrust();
         const book = this.#trust;
         const before = book.workspaces[workspaceId];
         // In the book at once, so any other save made meanwhile keeps it; hidden from readers until it is on disk.

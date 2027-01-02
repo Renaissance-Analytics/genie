@@ -3,7 +3,7 @@ import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'r
 import { readBoardChoice, writeBoardChoice, type BoardOp, type LiveState } from '../../core/tynn-board.js';
 import type { ReleaseKind } from '../../core/release-kind.js';
 import type { ActOutcome } from '../features.js';
-import { PageFollower, readTynnSection, writeTynnSection, TYNN_FIRST_SECTION, TYNN_SECTIONS, type HomeView, type ReleasesView, type TynnPageActionInput, type TynnPageQuery, type TynnPageState, type TynnSectionId, type TynnTabHost } from '../../core/tynn-pages.js';
+import { MARK_PUBLISHED, markPublishedBody, PageFollower, readTynnSection, writeTynnSection, TYNN_FIRST_SECTION, TYNN_SECTIONS, type HomeView, type PublishedEarlier, type ReleasesView, type TynnPageActionInput, type TynnPageQuery, type TynnPageState, type TynnSectionId, type TynnTabHost } from '../../core/tynn-pages.js';
 import { FormsOfWorkspace, wasSaved, whenDeleted } from '../kept-forms.js';
 import { deviceStore } from '../device-store.js';
 import { useReleaseList } from '../release-list.js';
@@ -11,7 +11,7 @@ import { TynnBoardTab } from './TynnBoardPanel.js';
 import { TynnFeaturesPanel } from './TynnFeaturesPanel.js';
 import { TynnHomePanel } from './TynnHomePanel.js';
 import type { FeaturesView } from '../../core/tynn-features.js';
-import { TynnReleasesPanel } from './TynnReleasesPanel.js';
+import { TynnReleasesPanel, type PublishedOp } from './TynnReleasesPanel.js';
 import { TynnSpikesPanel, type SpikeDecideOp } from './TynnSpikesPanel.js';
 import type { SpikesView } from '../../core/tynn-spikes.js';
 import { TynnRulesPanel, type RulesOp } from './TynnRulesPanel.js';
@@ -194,7 +194,18 @@ export function TynnReleasesTab({ workspaceId, host }: { workspaceId: string; ho
         });
         return () => { stop(); follower.stop(); setLive(undefined); };
     }, [host, workspaceId, read]);
-    return <TynnReleasesPanel state={state} live={live} onKind={setKind} />;
+    const [marking, setMarking] = useState<PublishedOp | null>(null);
+    // One press marks exactly the releases that were shown (Tynn #1819). However it ends, the page is read again before the next one.
+    const mark = async (shown: readonly PublishedEarlier[]) => {
+        if (!host.pageAct) { setMarking({ phase: 'refused', reason: 'This Genie cannot write to Tynn here.' }); return; }
+        setMarking({ phase: 'running' });
+        const r = await host.pageAct(workspaceId, { action: MARK_PUBLISHED, body: markPublishedBody(shown) })
+            .catch(() => ({ ok: false, state: 'error', reason: 'No answer came. Look at what is unfinished here now.' }) as const);
+        await read().catch(() => {});
+        if (!r.ok) setMarking({ phase: 'refused', reason: r.reason });
+        else setMarking(r.page === null && r.marked ? { phase: 'done', did: r.marked } : null);
+    };
+    return <TynnReleasesPanel state={state} live={live} onKind={setKind} marking={marking} onMarkPublished={(shown) => { void mark(shown); }} />;
 }
 
 /**

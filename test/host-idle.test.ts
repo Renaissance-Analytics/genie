@@ -8,7 +8,7 @@ import { DEFAULT_HOST_IDLE_MS, hostIdleMs, hostIdleStep, type HostHolds } from '
  */
 
 const IDLE = 600_000;
-const nothing: HostHolds = { agents: 0, windows: 0, ptys: 0, armedFlows: 0, scheduledTasks: 0 };
+const nothing: HostHolds = { agents: 0, windows: 0, ptys: 0, armedFlows: 0, scheduledTasks: 0, moves: 0 };
 
 describe('hostIdleStep', () => {
     it('nothing held, before the limit: stays, and the clock is not moved', () => {
@@ -19,7 +19,7 @@ describe('hostIdleStep', () => {
         expect(hostIdleStep(nothing, 1_000, 1_000 + IDLE, IDLE)).toEqual({ lastBusy: 1_000, exit: true });
     });
 
-    it.each<[keyof HostHolds]>([['agents'], ['windows'], ['ptys'], ['armedFlows'], ['scheduledTasks']])('%s alone holds the host and resets the clock, long past the limit', (kind) => {
+    it.each<[keyof HostHolds]>([['agents'], ['windows'], ['ptys'], ['armedFlows'], ['scheduledTasks'], ['moves']])('%s alone holds the host and resets the clock, long past the limit', (kind) => {
         const now = 1_000 + 10 * IDLE;
         expect(hostIdleStep({ ...nothing, [kind]: 1 }, 1_000, now, IDLE)).toEqual({ lastBusy: now, exit: false });
     });

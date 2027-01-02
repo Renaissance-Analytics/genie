@@ -17,6 +17,10 @@ import { Store } from '../src/main/store.js';
 import type { PtyPort } from '../src/main/terminal-host.js';
 import { composeServices } from './helpers/compose-alone.js';
 import { summarizeInboxPrompt } from './helpers/inbox-delivery.js';
+import { waitsForTheCopy } from './helpers/mail.js';
+
+/** These tests start the worker that copies the mail. */
+waitsForTheCopy();
 
 /**
  * THE APP WAKE CAP IS THE AGENT'S OWN SETTING (Tynn #1053). Mail from an app (a site, a process or a script of the

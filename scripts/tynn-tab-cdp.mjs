@@ -301,6 +301,8 @@ const tynn = {
         /** Who can be named to sign a release (Tynn #1820); null = a Tynn that does not say. */
         signers: null,
     },
+    /** Null = a Tynn without the door for published releases. */
+    published: null,
     releases: [
         { id: 'rel-24', number: '2.4.0', title: 'Winter release', status: 'active', release_kind: 'roadmap', updated_at: isoIn(-1) },
         { id: 'rel-25', number: '2.5.0', title: 'Spring planning', status: 'accepted', release_kind: 'roadmap', updated_at: isoIn(-1) },
@@ -477,6 +479,16 @@ function tynnAnswers(req, res) {
         const base = `/api/v1/projects/${PROJECT}`;
         if (req.method === 'GET' && path === `${base}/home`) return reply(200, homeBody(url.searchParams.get('section') === 'details' ? 'details' : 'dashboard'));
         if (req.method === 'GET' && path === `${base}/releases/overview`) return reply(200, RELEASES);
+        // What GitHub has published that is still unfinished (Tynn #1819): an older Tynn has no such door, and answers 404 like any other.
+        if (path === `${base}/releases/published` && tynn.published) {
+            const shown = (r) => ({ id: r.id, number: r.number, at: r.at, url: `https://github.com/sample/app/releases/tag/v${r.number}`, numbered_at: r.numbered_at ?? null, number_before: r.number_before ?? null, title: r.title, gone: r.gone === true });
+            if (req.method === 'GET') return reply(200, { schema: 'release.published_earlier.v1', can_mark: true, at_once: 25, releases: tynn.published.map(shown) });
+            const named = Array.isArray(body?.releases) ? body.releases.map((r) => r.id) : [];
+            const done = tynn.published.filter((r) => named.includes(r.id) && !r.gone && !r.moved);
+            const not = tynn.published.filter((r) => named.includes(r.id) && r.moved);
+            tynn.published = tynn.published.filter((r) => !done.includes(r));
+            return reply(200, { schema: 'release.published_marked.v1', marked: done.map(({ id, number }) => ({ id, number })), not_marked: not.map((r) => `Release ${r.number} was not marked: what GitHub says of it is not what was shown here. Look again.`), left: 0 });
+        }
         if (req.method === 'GET' && path === `${base}/issues`) return reply(200, issuesBody(url.searchParams.get('status') ?? 'open'));
         // The triage door (workspace-ux 0.15.0): Propose answers the issue as Tynn now has it, with the Slice it became; from
         // then on the queue has it under Proposed, as Tynn's does.
@@ -947,6 +959,47 @@ try {
         'D6-the-release-just-signed-shows-its-signer-and-date-and-no-sign-link', JSON.stringify(w26After ?? null));
     await ev(`document.querySelector('[data-release-waiting="rel-26"]')?.scrollIntoView({ block: 'start' })`); await sleep(300);
     await shot('3c-release-just-signed');
+
+    // ── P. RELEASES GITHUB HAS PUBLISHED THAT ARE STILL UNFINISHED HERE (Tynn #1819, #1839). Until now this Tynn had no such
+    //    door: the page was as ever. Then it has: named above the rest, marked by one press, exactly the ones that were shown. ──
+    const publishedAsked = () => tynn.log.filter((e) => e.path.endsWith('/releases/published'));
+    check(publishedAsked().length > 0 && publishedAsked().every((e) => e.method === 'GET' && e.status === 404) && await ev(`!document.querySelector('[data-published-earlier], [data-published-said], [data-published-refused]')`),
+        'P1-a-tynn-without-the-door-leaves-the-page-as-it-was', publishedAsked().map((e) => `${e.method} ${e.status}`).join(','));
+    tynn.published = [
+        { id: 'rel-31', number: '2.1.0', title: 'Invoices by e-mail', at: isoIn(-80) },
+        { id: 'rel-32', number: '2.1.1', title: 'A longer name for a small fix: totals stay right when a customer changes the currency halfway', at: isoIn(-76) },
+        { id: 'rel-33', number: '2.1.2', title: 'Faster search', at: isoIn(-70), numbered_at: isoIn(-3), number_before: '2.9.0' },
+        { id: 'rel-34', number: '2.1.3', title: 'Calendar sync', at: isoIn(-66), moved: true },
+        { id: 'rel-35', number: '2.0.9', title: 'Old importer', at: isoIn(-90), gone: true },
+    ];
+    await section('home'); await settled('Home');
+    await section('releases');
+    await waitFor('the published releases', `document.querySelectorAll('[data-earlier]').length === 5`, 30_000);
+    const publishedSeen = () => ev(() => {
+        const t = (q) => (document.querySelector(q)?.innerText ?? '').split(String.fromCharCode(10)).join(' ').trim();
+        return {
+            title: t('[data-published-earlier] h2'), button: t('[data-mark-published]'), rows: [...document.querySelectorAll('[data-earlier]')].map((e) => e.getAttribute('data-earlier')),
+            later: t('[data-numbered-later]'), gone: t('[data-tag-gone]'), said: t('[data-published-said]'), refused: t('[data-published-refused]'), link: document.querySelector('[data-earlier="rel-31"] a')?.getAttribute('href') ?? null,
+            first: document.querySelector('[data-tynn-page="releases"]')?.querySelector('[data-published-earlier], [data-release-waiting], [data-release]')?.hasAttribute('data-published-earlier') ?? false,
+        };
+    });
+    const five = await publishedSeen();
+    check(five.title === 'These 5 releases are already published on GitHub' && five.button === 'Mark 4 as released' && five.first && five.link === 'https://github.com/sample/app/releases/tag/v2.1.0'
+        && five.later.startsWith('Its number was changed here from 2.9.0 on ') && five.gone.startsWith('Its tag is not on GitHub any more'), 'P2-the-published-releases-stand-first-each-with-what-is-to-know', JSON.stringify(five));
+    const publishedUnseen = await partSeen('3p-published', '[data-published-earlier]', ['[data-mark-published]']);
+    check(publishedUnseen.length === 0, 'P3-the-whole-card-and-its-button-are-in-sight-wide-and-at-480', publishedUnseen.join(' | '));
+    // GitHub publishes one more before the press: nobody has seen it, so it is not marked.
+    tynn.published.push({ id: 'rel-36', number: '2.1.4', title: 'Seen by nobody yet', at: isoIn(-0.01) });
+    await ev(`document.querySelector('[data-mark-published]')?.click()`);
+    await waitFor('what was marked', `Boolean(document.querySelector('[data-published-said]'))`, 30_000);
+    const posted = publishedAsked().filter((e) => e.method === 'POST'), left = await publishedSeen();
+    check(posted.length === 1 && posted[0].body.releases.map((r) => r.id).join(',') === 'rel-31,rel-32,rel-33,rel-34' && posted[0].body.releases.every((r) => Object.keys(r).join(',') === 'id,number,at,numbered_at') && posted[0].body.releases[2].numbered_at !== null,
+        'P4-one-press-sends-exactly-the-ones-that-were-shown', JSON.stringify(posted.map((e) => e.body)));
+    check(left.said === 'Marked as released: 2.1.0, 2.1.1, 2.1.2.' && left.refused.startsWith('Release 2.1.3 was not marked') && left.rows.join(',') === 'rel-34,rel-35,rel-36',
+        'P5-it-says-what-it-did-and-why-not-and-they-leave-without-a-reload', JSON.stringify(left));
+    const saidUnseen = await partSeen('3q-published-marked', '[data-published-said]');
+    check(saidUnseen.length === 0, 'P6-what-it-did-is-in-sight-wide-and-at-480', saidUnseen.join(' | '));
+    tynn.published = null;
 
     // ── E. SPIKES (PM GC-3, Tynn #936): tynn.ai's Spike page in the tab — the groups, a group's Spikes side by side with
     //    their measured results, a group held up by a running Spike, and decide: the body Tynn receives, then the draft memo

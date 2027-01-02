@@ -7,6 +7,9 @@
  * characters.
  */
 
+/** No line breaks inside it: "resets Sun, Jan" at the end of a line and "3, 4:02 PM" on the next is no date (Tynn #1735). */
+const whole = (s: string) => s.replace(/ /g, '\u00a0');
+
 const plain = (s: string) => s.replace(/ /g, ' ');
 
 /** `2:31 PM`, `9:05 AM`, `12:00 AM`. */
@@ -26,13 +29,18 @@ export function clockOrDay(at: number, now: number): string {
 
 /**
  * WHEN SOMETHING WILL BE, IN WORDS (Tynn #1089, #1735): `3:40 PM` when that is today, `Sat, Oct 31, 3:40 PM` on any other day. A weekly
- * limit's "resets 7:15 PM" read as minutes away, six days early. Every reset of a limit is said by this.
+ * limit's "resets 7:15 PM" read as minutes away, six days early. Every reset of a limit is said by this. It never breaks inside.
  */
 export function timeOrDate(at: number, now: number): string {
-    return new Date(at).toDateString() === new Date(now).toDateString() ? clockAmPm(at) : shortDateTime(at);
+    return new Date(at).toDateString() === new Date(now).toDateString() ? whole(clockAmPm(at)) : whole(shortDateTime(at));
 }
 
 /** `Sat, Oct 31, 3:40 PM` — the exact time set small under a relative one. */
 export function shortDateTime(at: number): string {
     return plain(new Date(at).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true }));
+}
+
+/** The reader's day and time zone, as one word: what was written for another one is written again (Tynn #1735). */
+export function readersDay(now: number = Date.now()): string {
+    return `${new Date(now).toDateString()} ${Intl.DateTimeFormat().resolvedOptions().timeZone}`;
 }

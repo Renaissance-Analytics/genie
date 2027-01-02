@@ -75,6 +75,8 @@ export interface InstallProgress {
     left: number;
     reason?: ShutdownReason;
     waiting?: AgentDrainProgress['waiting'];
+    moving?: AgentDrainProgress['moving'];
+    movesCancel?: AgentDrainProgress['movesCancel'];
     deadline?: number;
     interrupted?: AgentDrainOutcome['interrupted'];
 }
@@ -124,7 +126,8 @@ export interface DrainAgentsPort {
     /** End every session; resolves once each stop has ended, reporting how many are still stopping as they do. */
     stopAll(onLeft?: (left: number) => void): Promise<void> | void;
     waitForSafe?(reason: ShutdownReason, progress: (state: AgentDrainProgress) => void): Promise<AgentDrainOutcome>;
-    force?(): boolean;
+    /** The person will not wait; `cancel-moves`: only the moves that are waited for are ended, and the wait goes on. */
+    force?(how?: 'cancel-moves'): boolean;
     release?(): void;
 }
 
@@ -234,7 +237,7 @@ export class UpdateHost {
     prepareQuit(): Promise<AgentDrainOutcome> {
         return this.waitForAgents('quit').catch((error: unknown) => { this.cancelDrain(); throw error; });
     }
-    forceDrain(): boolean { return this.drainReturnState !== null && (this.options.agents?.force?.() ?? false); }
+    forceDrain(how?: 'cancel-moves'): boolean { return this.drainReturnState !== null && (this.options.agents?.force?.(how) ?? false); }
     /** Shutdown failed/was abandoned, or its exit hook returned because this host survived. */
     cancelDrain(): void {
         const previous = this.drainReturnState;
@@ -335,6 +338,8 @@ export class UpdateHost {
 
     /** Explicit checks (including tray/IPC) retain attention on failure; the scheduler opts out. */
     check(userInitiated = true): Promise<UpdateState> {
+        // While a quit or an upgrade waits, its screen stays: it holds the ways out (Tynn #1778).
+        if (this.drainReturnState !== null) return Promise.resolve(this.current);
         this.retryInstallState = null;
         if (this.inFlight) {
             // A person can join a scheduled check. Keep its single library call, but own the answer as requested.
@@ -353,16 +358,16 @@ export class UpdateHost {
                     // What it changes (Tynn #413): the window alone, or genie-host too. Said with the offer, kept until it is installed.
                     // A launcher states it (L6: it knows whether the host is on offer); the feed's hash says it otherwise.
                     const scope = found.scope ?? classifyUpdate(found, this.options.running);
-                    this.set({ phase: 'available', version: found.version, percent: null, error: null, checkedAt, scope, ...(found.launcher ? { launcher: found.launcher } : {}), ...fetching });
+                    this.answered({ phase: 'available', version: found.version, percent: null, error: null, checkedAt, scope, ...(found.launcher ? { launcher: found.launcher } : {}), ...fetching });
                     if ('changelog' in fetching) void this.#fetchChangelog(found.version);
                 }
-                else this.set({ phase: 'none', version: null, percent: null, error: null, checkedAt });
+                else this.answered({ phase: 'none', version: null, percent: null, error: null, checkedAt });
                 return this.current;
             },
             (error: unknown) => {
                 const message = error instanceof Error ? error.message : String(error);
                 // Read the current intent, so a user who joined this background check is not lost.
-                this.set({ phase: 'error', ...heldOffer, percent: null, error: message, checkedAt: this.clock(), ...(this.current.userInitiated ? { userInitiated: true } : {}) });
+                this.answered({ phase: 'error', ...heldOffer, percent: null, error: message, checkedAt: this.clock(), ...(this.current.userInitiated ? { userInitiated: true } : {}) });
                 return this.current;
             },
         ).finally(() => { this.inFlight = null; });
@@ -500,6 +505,12 @@ export class UpdateHost {
         const result: InstallResult = { killed: [], report: `Not installed: ${message}.${beforeStop ? ' Nothing was stopped.' : ''}` };
         this.last = result;
         return result;
+    }
+
+    /** What a check found. One that began before a quit or an upgrade waits leaves that screen alone; its answer stands after the wait. */
+    private answered(next: UpdateState): void {
+        if (this.drainReturnState !== null) this.drainReturnState = next;
+        else this.set(next);
     }
 
     private set(next: UpdateState): void {

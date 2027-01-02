@@ -2,6 +2,8 @@ import { callsNow, lastTurnAt, openCallState, type OpenCallState } from './call-
 import type { LiveSession } from './roster.js';
 import { mayBeNoReply, unaskedNothingFrom } from './no-reply.js';
 import { wholeReplies } from './whole-replies.js';
+import { headroomTimed } from './headroom.js';
+import { firstLineOf, type TimeInText } from './timed-text.js';
 import { editCountsFor, editLineCounts, joinToolCalls, ledgerRow, type TimedEvent } from './stream-view.js';
 
 /**
@@ -40,6 +42,8 @@ export interface FeedItem {
     kind: FeedKind;
     /** One line. */
     text: string;
+    /** The times in `text`, which the window words for its reader (core/timed-text.ts, Tynn #1735). Absent = none, or an older host. */
+    times?: readonly TimeInText[];
     /** Who sent a prompt: `you`, or the peer's name. `null` on anything else. */
     by: string | null;
     /** An edit's line counts, from a real diff only; a zero side is `null`, never `+0`. */
@@ -80,7 +84,7 @@ export interface ActivityFeed {
 /** Rows that say where a run or a window begins — Genie's markers, not something the agent did. */
 const isMarker = (row: TimedEvent): boolean => row.event.kind === 'run' || row.event.kind === 'earlier';
 
-const firstLine = (text: string): string => (text.split('\n').map((l) => l.trim()).find((l) => l.length > 0) ?? '').slice(0, 200);
+const firstLine = (text: string): string => firstLineOf({ text }, 200).text;
 
 /** Diffs are an LCS each: computed once per edit's input, not once per push (the input object is kept through joins). */
 const diffs = new WeakMap<object, ReturnType<typeof editLineCounts>>();
@@ -123,8 +127,12 @@ function itemOf(row: TimedEvent, open: OpenCallState | undefined): FeedItem | nu
             return { ...base, kind: 'stopped', text: e.by === null ? 'Stopped' : `Stopped by ${e.by}` };
         case 'approval':
             return { ...base, kind: 'approval', text: ledgerRow(row).main };
-        case 'notice':
-            return e.level === 'warning' || e.level === 'error' ? { ...base, kind: 'notice', text: firstLine(ledgerRow(row).main) } : null;
+        case 'notice': {
+            if (e.level !== 'warning' && e.level !== 'error') return null;
+            // Not as the stream words it: this is made on the host, which does not know who reads it.
+            const { text, times } = firstLineOf(e.headroom ? headroomTimed(e.headroom, e.account ?? null) : { text: e.message, times: e.times }, 200);
+            return { ...base, kind: 'notice', text, ...(times.length > 0 ? { times } : {}) };
+        }
         default:
             return null;
     }

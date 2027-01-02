@@ -11,6 +11,7 @@ import { costWords } from './cost-words.js';
 import type { OpenCallState } from './call-state.js';
 import type { PromptDelivery } from './prompt-delivery.js';
 import type { LiveSession } from './roster.js';
+import { readTimed } from './timed-text.js';
 
 /**
  * HOW THE STREAM IS READ — the ledger's presentation decisions, with no React in sight.
@@ -153,6 +154,8 @@ export interface RowContext {
     agentName?: string | undefined;
     /** The workspace's folder: an edited file in it is said by its path from there (Tynn #1306). */
     root?: string | undefined;
+    /** On a notice: the reader's day and zone (clock-words.ts `readersDay`), which its times were worded for (Tynn #1735). */
+    day?: string | undefined;
     /**
      * For a compaction divider: the highest turn that had STARTED before it (the board's `turns 1–11 summarised`).
      * Derived from the ledger's turn markers by the caller, not reported — a compaction summarises the whole context
@@ -568,8 +571,9 @@ export function ledgerRow(row: TimedEvent, context: RowContext = {}): LedgerRow 
 
         case 'notice':
             // A rate-limit notice reads as its headroom line, never the provider's raw sentence with an ISO date.
-            // It is never cut: when it resets stands at its end (Tynn #1735). Any other too long for its line opens on a click: what the person can do stands there (Tynn #1315).
-            return { ...base, icon: 'info', tone: 'amber', main: row.event.headroom ? headroomLine(row.event.headroom, row.event.account ?? null) : row.event.message, lane: null, ...(row.event.headroom ? { clamp: false } : {}), ...(!row.event.headroom && !row.event.commandRun && row.event.message.length > NOTICE_LINE ? { expandable: true, full: row.event.message } : {}), ...(row.event.commandRun ? { commandRun: row.event.commandRun } : {}) };
+            // It is never cut: when it resets stands at its end (Tynn #1735), nor is one that says what becomes of what was sent. Any other too long for its line opens on a click: what the person can do stands there (Tynn #1315).
+            // What follows that sentence can be another program's own words, of any length: they open on a click.
+            return { ...base, icon: 'info', tone: 'amber', lane: null, ...noticeWords(row.event), ...(row.event.commandRun ? { commandRun: row.event.commandRun } : {}) };
 
         case 'approval': {
             // The decision, in one line: `allowed · php artisan migrate --force`. The tool, when the request named one.
@@ -589,6 +593,17 @@ export function ledgerRow(row: TimedEvent, context: RowContext = {}): LedgerRow 
                 main: `(unmapped: ${row.event.sessionUpdate})`, mono: true, lane: null,
             };
     }
+}
+
+function noticeWords(e: Extract<StreamEvent, { kind: 'notice' }>): Pick<LedgerRow, 'main'> & Partial<LedgerRow> {
+    if (e.headroom) return { main: headroomLine(e.headroom, e.account ?? null), clamp: false };
+    const full = readTimed(e.message, e.times), from = e.foreignFrom;
+    // Genie's own words stand; a long text of another program after them opens (Tynn #1735).
+    if (e.whole && from !== undefined && e.message.length - from > NOTICE_LINE) {
+        return { main: `${readTimed(e.message.slice(0, from).trimEnd(), (e.times ?? []).filter((t) => t.to <= from))} …`, clamp: false, expandable: true, full };
+    }
+    if (e.whole) return { main: full, clamp: false };
+    return { main: full, ...(!e.commandRun && e.message.length > NOTICE_LINE ? { expandable: true, full } : {}) };
 }
 
 export function laneOf(event: StreamEvent): Lane | null {
@@ -625,18 +640,21 @@ export function visibleRows(rows: readonly TimedEvent[], lanes: readonly StreamF
     });
 }
 
+/** A date does not break inside (core/clock-words.ts), and is typed with the space bar. */
+const plainSpaces = (s: string): string => s.replace(/[\u00a0\u202f]/g, ' ');
+
 /**
  * FIND IN STREAM (`/`): the rows that SAY the query — the ledger's main text, the speaker, the kind column —
  * case-insensitively. Structure rows (turn markers, the compaction divider) always stay, for the reason they survive a
  * lane filter. A blank query is no find at all and returns the rows untouched.
  */
 export function findRows(rows: readonly TimedEvent[], query: string): readonly TimedEvent[] {
-    const q = query.trim().toLowerCase();
+    const q = plainSpaces(query).trim().toLowerCase();
     if (q === '') return rows;
     return rows.filter((row) => {
         if (row.event.kind === 'divider' || row.event.kind === 'turn') return true;
         const r = ledgerRow(row);
-        return [r.main, r.who?.label ?? '', r.kind ?? ''].some((s) => s.toLowerCase().includes(q));
+        return [r.main, row.event.kind === 'notice' ? r.full ?? '' : '', r.who?.label ?? '', r.kind ?? ''].some((s) => plainSpaces(s).toLowerCase().includes(q));
     });
 }
 
@@ -862,19 +880,19 @@ function editCountsOf(rawInput: unknown): ReturnType<typeof editLineCounts> {
  * THE STREAM'S ROWS ACROSS PUSHES (genie#1340): a row the push did not change is the SAME object it was, so a memoised
  * row does not draw again. The host keeps a ledger row's object while it is unchanged and replaces it when it changes
  * (core/agent-push-wire.ts), and StreamPrep keeps its rows the same way; so a row is mapped again only when its object or
- * what its context says (duration, diff, agent name, workspace, summarised turns, whether the account is on a plan, where an open call stands, what a kept message waits for) changed. An edit's diff, when not given, is
+ * what its context says (duration, diff, agent name, workspace, summarised turns, whether the account is on a plan, where an open call stands, what a kept message waits for, the day a notice is read on) changed. An edit's diff, when not given, is
  * counted from its own input once per edit.
  */
 export class LedgerRowCache {
-    readonly #kept = new WeakMap<TimedEvent, { durationMs: number | undefined; diff: RowContext['diff']; agentName: string | undefined; root: string | undefined; summarisedTurns: number | undefined; over: boolean | undefined; onPlan: boolean | undefined; open: OpenCallState | undefined; waits: string | null | undefined; out: LedgerRow }>();
+    readonly #kept = new WeakMap<TimedEvent, { durationMs: number | undefined; diff: RowContext['diff']; agentName: string | undefined; root: string | undefined; summarisedTurns: number | undefined; over: boolean | undefined; onPlan: boolean | undefined; open: OpenCallState | undefined; waits: string | null | undefined; day: string | undefined; out: LedgerRow }>();
 
     row(row: TimedEvent, context: RowContext = {}): LedgerRow {
         const e = row.event;
         const diff = context.diff ?? (e.kind === 'tool' && e.toolKind === 'edit' ? editCountsFor(e) ?? undefined : undefined);
         const kept = this.#kept.get(row);
-        if (kept && kept.durationMs === context.durationMs && kept.agentName === context.agentName && kept.root === context.root && kept.summarisedTurns === context.summarisedTurns && kept.over === context.over && kept.onPlan === context.onPlan && kept.open === context.open && kept.waits === context.waits && sameDiff(kept.diff, diff)) return kept.out;
+        if (kept && kept.durationMs === context.durationMs && kept.agentName === context.agentName && kept.root === context.root && kept.summarisedTurns === context.summarisedTurns && kept.over === context.over && kept.onPlan === context.onPlan && kept.open === context.open && kept.waits === context.waits && kept.day === context.day && sameDiff(kept.diff, diff)) return kept.out;
         const out = ledgerRow(row, diff === undefined ? context : { ...context, diff });
-        this.#kept.set(row, { durationMs: context.durationMs, diff, agentName: context.agentName, root: context.root, summarisedTurns: context.summarisedTurns, over: context.over, onPlan: context.onPlan, open: context.open, waits: context.waits, out });
+        this.#kept.set(row, { durationMs: context.durationMs, diff, agentName: context.agentName, root: context.root, summarisedTurns: context.summarisedTurns, over: context.over, onPlan: context.onPlan, open: context.open, waits: context.waits, day: context.day, out });
         return out;
     }
 }

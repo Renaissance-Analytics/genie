@@ -21,15 +21,20 @@ export function RelayConnecting({ name, state, onRetry, onMachines, signIn = nul
         <div data-relay-connecting={state.kind} className="flex w-full max-w-sm flex-col items-center gap-5">
             <span className="flex size-12 items-center justify-center rounded-2xl bg-[var(--bg-2)] text-[var(--fg-2)]"><Icon name="monitor" size="md" /></span>
             <h1 className="max-w-full text-center text-base font-semibold [overflow-wrap:anywhere]">{view.title}</h1>
-            <ol className="flex w-full flex-col gap-2">
+            {view.steps.length > 0 ? <ol className="flex w-full flex-col gap-2">
                 {view.steps.map((s) => (
                     <li key={s.step} data-relay-step={s.step} data-status={s.status} className={`flex items-center gap-2.5 text-sm ${STEP_TONE[s.status]}`}>
                         <Icon name={STEP_ICON[s.status]} size="sm" className={s.status === 'working' ? 'animate-spin' : ''} />
                         <span className="min-w-0 [overflow-wrap:anywhere]">{s.label}</span>
                     </li>
                 ))}
-            </ol>
+            </ol> : null}
             {view.notice !== null ? <p data-notice="reconnecting" className="text-center text-sm text-[var(--fg-2)]">{view.notice}</p> : null}
+            {state.kind === 'failed' && state.left === true ? (
+                <Button size="xs" color="blue" labelClassName="contents" type="button" data-action="retry-connect" autoFocus onClick={onRetry} className="inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm font-medium">
+                    <Icon name="monitor" size="sm" />Connect again
+                </Button>
+            ) : null}
             {view.problem !== null ? (
                 <div data-problem="connect" className="flex w-full flex-col items-center gap-3 rounded-xl bg-[var(--bg-2)] px-4 py-3 text-center">
                     <p className="max-w-full text-sm [overflow-wrap:anywhere] text-[var(--fg-1)]">{view.problem}</p>

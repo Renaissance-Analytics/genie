@@ -21,6 +21,8 @@ import type { IssueWatchPanelView } from '../../core/issue-watch.js';
 import { FormRefused, useSend } from '../typed.js';
 import { useCallback, useContext, useEffect, useRef, useState, type ComponentType, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { DesignedTab } from './DesignedTab.js';
+import { programOf, terminalName } from '../../core/terminal-names.js';
+import { useTerminalFolders } from '../terminal-folders.js';
 import { WorkspaceTabs } from './WorkspaceTabs.js';
 import { SitePanel } from './SitePanel.js';
 import type { Bounds } from '../../core/site-panel-views.js';
@@ -43,7 +45,7 @@ import {
     terminalOpened,
     type WorkspaceState,
 } from '../../core/workspace-view.js';
-import { closeCancelled, closeRequested, codeClosed, codeOpened, OUTPUT_CAP, pluginClosed, pluginOpened, terminalHidden, terminalShown, terminalSuspended } from '../../core/workspace-view.js';
+import { type TerminalTab, closeCancelled, closeRequested, codeClosed, codeOpened, OUTPUT_CAP, pluginClosed, pluginOpened, terminalHidden, terminalShown, terminalSuspended } from '../../core/workspace-view.js';
 import { outputBatch } from '../terminal-output-batch.js';
 import { Badge, Button, Dropdown, Icon, MultiSwitch, Select, Switch } from '@particle-academy/react-fancy';
 import { FILES_HOLD_WORDS, type AgentFilesReport } from '../../core/agent-files-health.js';
@@ -432,19 +434,6 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
         }).catch(error => { setTerminalError(error instanceof Error ? error.message : String(error)); throw error; });
     }, [terminals, workspace.id]);
 
-    const closeTerminal = useCallback(
-        (id: string) => {
-            terminalAction(async () => { await terminals.close(id); setState((s) => terminalClosed(s, id)); }, setTerminalError);
-        },
-        [terminals],
-    );
-
-    // A RUNNING terminal asks before it is closed (Tynn #763); one that already exited closes at once.
-    const requestClose = useCallback((id: string) => {
-        const r = closeRequested(state, id);
-        if (r.closeNow) closeTerminal(id);
-        else setState(r.state);
-    }, [state, closeTerminal]);
     const closing = state.closing ? state.terminals.find((t) => t.id === state.closing) ?? (state.hidden ?? []).find((t) => t.id === state.closing) ?? null : null;
 
     const active = state.terminals.find((t) => t.id === state.active) ?? null;
@@ -467,6 +456,29 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
         }));
         return () => { batch.close(); for (const stop of stops) stop(); };
     }, [terminals, workspace.id, terminalMembership]);
+    // The head of a terminal in a tab of one's own says its folder; the tabs over the terminals say its program. Each has its number (Tynn #1855).
+    const everyTerminal = [...state.terminals, ...(state.hidden ?? [])];
+    const named = onScreen === 'terminals' ? everyTerminal.map((t) => t.id) : onScreen.startsWith('tab:') ? JSON.parse(terminalMembership) as string[] : [];
+    const folders = useTerminalFolders(terminals, workspace.id, named.join(' '), named.map((id) => terminalOutput(state, id).end).join(' '));
+    /** It has ended: seen to, or the host lists it no more. */
+    const endedOf = (t: TerminalTab): boolean => t.exited !== null || folders[t.id]?.gone === true;
+    const closeTerminal = (id: string) => {
+        const t = everyTerminal.find((one) => one.id === id);
+        // The host has an ended one no more: only its tab is left to close.
+        terminalAction(async () => { if (t === undefined || !endedOf(t)) await terminals.close(id); setState((s) => terminalClosed(s, id)); }, setTerminalError);
+    };
+    // A RUNNING terminal asks before it is closed (Tynn #763); one that has ended closes at once.
+    const requestClose = (id: string) => {
+        const r = closeRequested(state, id);
+        if (r.closeNow || folders[id]?.gone === true) closeTerminal(id);
+        else setState(r.state);
+    };
+    /** Its names; `null` until the host has said its place, and from a host that says no numbers. */
+    const namesOf = (t: TerminalTab, ended = endedOf(t)) => { const place = folders[t.id]; return place?.number === undefined ? null : terminalName({ id: t.id, shell: t.shell, pid: t.pid, ended }, place); };
+    /** A terminal as its tab, its buttons, the hidden list and the question before it is closed say it. */
+    const saidAs = (t: TerminalTab, ended = endedOf(t)) => { const said = namesOf(t, ended); return said ? { name: said.short, title: said.title } : { name: `${programOf(t.shell)}${ended ? ' (ended)' : ''}`, title: t.shell }; };
+    /** The head of a terminal in a tab of one's own; `null`, as a panel of another kind, from a host that says no numbers. */
+    const headOf = (ref: string | null) => { const t = everyTerminal.find((one) => one.id === ref); return t === undefined ? { name: 'Terminal', title: ref ?? 'Terminal' } : namesOf(t) ?? (folders[t.id] === undefined || folders[t.id]?.gone === true ? saidAs(t) : null); };
     // SPLITS (§4.6): remembered per workspace and per arrangement; a stored split that does not fit is equal panes.
     const splits = splitsFrom(ops?.settings?.values ?? {}, layout, shown.length);
     const template = gridTemplate(layout, shown.length, splits);
@@ -509,20 +521,21 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
                             data-terminal-tab={t.id}
                             data-active={isActive ? 'true' : 'false'}
                             {...(t.exited === null ? {} : { 'data-exited': String(t.exited) })}
-                            className={`flex min-h-8 items-center gap-2 border-r border-[var(--border-1)] px-3 text-[12px] ${
+                            className={`flex min-h-8 min-w-0 max-w-full items-center gap-2 border-r border-[var(--border-1)] px-3 text-[12px] ${
                                 isActive ? 'bg-[var(--bg-0)] text-[var(--fg-1)]' : 'text-[var(--fg-3)] hover:bg-[var(--bg-2)]'
                             }`}
                         >
-                            <Button variant="ghost" size="xs" labelClassName="contents" type="button" onClick={() => setState((s) => activate(s, t.id))} className="flex h-auto items-center gap-2 rounded-none p-0 text-[12px] font-normal text-inherit hover:bg-transparent">
-                                <Icon name="square-terminal" className="h-3.5 w-3.5" />
-                                <span className="font-mono">{t.shell.split(/[\\/]/).pop()}</span>
+                            <Button variant="ghost" size="xs" labelClassName="contents" type="button" onClick={() => setState((s) => activate(s, t.id))} className="flex h-auto min-w-0 items-center gap-2 rounded-none p-0 text-[12px] font-normal text-inherit hover:bg-transparent">
+                                <Icon name="square-terminal" className="h-3.5 w-3.5 shrink-0" />
+                                {/* Where its exit code stands beside it, the name does not say again that it ended. */}
+                                <span title={saidAs(t).title} className="min-w-0 truncate font-mono">{saidAs(t, t.exited === null && endedOf(t)).name}</span>
                                 {/*
                                  * An ended shell says so, with its code. `0` is an exit too: the
                                  * attribute is present for any number and absent only while
                                  * running — never a truthiness check (§5).
                                  */}
                                 {t.exited === null ? null : (
-                                    <span className="font-mono text-[11px] text-[var(--fg-4)]">exit {t.exited}</span>
+                                    <span className="shrink-0 font-mono text-[11px] text-[var(--fg-4)]">exit {t.exited}</span>
                                 )}
                             </Button>
                             {/* HIDE keeps the shell running (§6.5); CLOSE ends it. Two controls, two words. */}
@@ -531,12 +544,12 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
                                 size="xs"
                                 labelClassName="contents"
                                 type="button"
-                                aria-label={t.suspended ? 'Resume output' : 'Suspend output'}
+                                aria-label={`${t.suspended ? 'Resume' : 'Suspend'} the output of ${saidAs(t).name}`}
                                 title={t.suspended ? `Resume — ${formatHeld(t.droppedWhileSuspended ?? 0)} held while suspended` : 'Suspend — keep the shell running, hold its output back'}
                                 {...(t.suspended ? { 'data-terminal-suspended': t.id } : {})}
                                 data-terminal-suspend={t.id}
                                 onClick={() => setState((s) => terminalSuspended(s, t.id, !t.suspended))}
-                                className="h-auto gap-0 rounded px-1 py-0 font-normal text-[var(--fg-4)] hover:bg-[var(--bg-3)] hover:text-[var(--fg-1)]"
+                                className="h-auto shrink-0 gap-0 rounded px-1 py-0 font-normal text-[var(--fg-4)] hover:bg-[var(--bg-3)] hover:text-[var(--fg-1)]"
                             >
                                 <Icon name={t.suspended ? 'play' : 'pause'} className="h-3 w-3" />
                                 {t.suspended ? <span className="ml-1 font-mono text-[10px]">{formatHeld(t.droppedWhileSuspended ?? 0)} held</span> : null}
@@ -546,11 +559,11 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
                                 size="xs"
                                 labelClassName="contents"
                                 type="button"
-                                aria-label="Hide terminal (keeps running)"
+                                aria-label={`Hide ${saidAs(t).name} (keeps running)`}
                                 title="Hide — the shell keeps running; show it again from the hidden chip"
                                 data-terminal-hide={t.id}
                                 onClick={() => setState((s) => terminalHidden(s, t.id))}
-                                className="h-auto gap-0 rounded px-1 py-0 font-normal text-[var(--fg-4)] hover:bg-[var(--bg-3)] hover:text-[var(--fg-1)]"
+                                className="h-auto shrink-0 gap-0 rounded px-1 py-0 font-normal text-[var(--fg-4)] hover:bg-[var(--bg-3)] hover:text-[var(--fg-1)]"
                             >
                                 <Icon name="eye-off" className="h-3 w-3" />
                             </Button>
@@ -560,10 +573,10 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
                                 size="xs"
                                 labelClassName="contents"
                                 type="button"
-                                aria-label="Close terminal"
+                                aria-label={`Close ${saidAs(t).name}`}
                                 data-terminal-close={t.id}
                                 onClick={() => requestClose(t.id)}
-                                className="h-auto gap-0 rounded px-1 py-0 font-normal text-[var(--fg-4)] hover:bg-[var(--bg-3)] hover:text-[var(--fg-1)]"
+                                className="h-auto shrink-0 gap-0 rounded px-1 py-0 font-normal text-[var(--fg-4)] hover:bg-[var(--bg-3)] hover:text-[var(--fg-1)]"
                             >
                                 <Icon name="x" className="h-3 w-3" />
                             </Button>
@@ -572,12 +585,12 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
                     );
                 })}
                 {(state.hidden ?? []).length > 0 ? (
-                    <div data-terminal-hidden-list className="flex min-h-8 items-center gap-1 border-r border-[var(--border-1)] px-2 text-[12px] text-[var(--fg-3)]">
+                    <div data-terminal-hidden-list className="flex min-h-8 min-w-0 max-w-full flex-wrap items-center gap-1 border-r border-[var(--border-1)] px-2 text-[12px] text-[var(--fg-3)]">
                         <Icon name="eye-off" className="h-3 w-3" />
                         <span>{(state.hidden ?? []).length} hidden</span>
                         {(state.hidden ?? []).map((h) => (
-                            <Button variant="ghost" size="xs" key={h.id} type="button" data-terminal-show={h.id} title={`Show ${h.shell.split(/[\\/]/).pop()} (pid ${h.pid})`} onClick={() => setState((s) => terminalShown(s, h.id))} className="h-auto rounded px-1 py-0 font-mono text-[11px] font-normal text-inherit hover:bg-[var(--bg-3)] hover:text-[var(--fg-1)]">
-                                {h.shell.split(/[\\/]/).pop()}
+                            <Button variant="ghost" size="xs" key={h.id} type="button" data-terminal-show={h.id} title={`Show ${saidAs(h).name}: ${saidAs(h).title}`} onClick={() => setState((s) => terminalShown(s, h.id))} labelClassName="contents" className="h-auto max-w-full rounded px-1 py-0 font-mono text-[11px] font-normal text-inherit hover:bg-[var(--bg-3)] hover:text-[var(--fg-1)]">
+                                <span className="min-w-0 truncate">{saidAs(h).name}</span>
                             </Button>
                         ))}
                     </div>
@@ -586,12 +599,12 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
                 {(state.codes ?? []).map((c) => {
                     const isActive = c.id === state.active;
                     return (
-                        <div key={c.id} data-code-tab={c.id} data-active={isActive ? 'true' : 'false'} className={`flex min-h-8 items-center gap-2 border-r border-[var(--border-1)] px-3 text-[12px] ${isActive ? 'bg-[var(--bg-0)] text-[var(--fg-1)]' : 'text-[var(--fg-3)] hover:bg-[var(--bg-2)]'}`}>
-                            <Button variant="ghost" size="xs" labelClassName="contents" type="button" onClick={() => setState((s) => activate(s, c.id))} className="flex h-auto items-center gap-2 rounded-none p-0 text-[12px] font-normal text-inherit hover:bg-transparent">
-                                <Icon name="file-code" className="h-3.5 w-3.5" />
-                                <span className="font-mono">{c.path.split('/').pop()}</span>
+                        <div key={c.id} data-code-tab={c.id} data-active={isActive ? 'true' : 'false'} className={`flex min-h-8 min-w-0 max-w-full items-center gap-2 border-r border-[var(--border-1)] px-3 text-[12px] ${isActive ? 'bg-[var(--bg-0)] text-[var(--fg-1)]' : 'text-[var(--fg-3)] hover:bg-[var(--bg-2)]'}`}>
+                            <Button variant="ghost" size="xs" labelClassName="contents" type="button" onClick={() => setState((s) => activate(s, c.id))} className="flex h-auto min-w-0 items-center gap-2 rounded-none p-0 text-[12px] font-normal text-inherit hover:bg-transparent">
+                                <Icon name="file-code" className="h-3.5 w-3.5 shrink-0" />
+                                <span title={c.path} className="min-w-0 truncate font-mono">{c.path.split('/').pop()}</span>
                             </Button>
-                            <Button variant="ghost" size="xs" labelClassName="contents" type="button" aria-label={`close ${c.path}`} data-code-close={c.id} onClick={() => setState((s) => codeClosed(s, c.id))} className="h-auto gap-0 rounded px-1 py-0 font-normal text-[var(--fg-4)] hover:bg-[var(--bg-3)] hover:text-[var(--fg-1)]">×</Button>
+                            <Button variant="ghost" size="xs" labelClassName="contents" type="button" aria-label={`close ${c.path}`} data-code-close={c.id} onClick={() => setState((s) => codeClosed(s, c.id))} className="h-auto shrink-0 gap-0 rounded px-1 py-0 font-normal text-[var(--fg-4)] hover:bg-[var(--bg-3)] hover:text-[var(--fg-1)]">×</Button>
                         </div>
                     );
                 })}
@@ -600,12 +613,12 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
                     const isActive = p.id === state.active;
                     const panel = pluginPanels.find((x) => x.pluginId === p.pluginId && x.id === p.panelId);
                     return (
-                        <div key={p.id} data-plugin-tab={p.id} data-active={isActive ? 'true' : 'false'} className={`flex min-h-8 items-center gap-2 border-r border-[var(--border-1)] px-3 text-[12px] ${isActive ? 'bg-[var(--bg-0)] text-[var(--fg-1)]' : 'text-[var(--fg-3)] hover:bg-[var(--bg-2)]'}`}>
-                            <Button variant="ghost" size="xs" labelClassName="contents" type="button" onClick={() => setState((s) => activate(s, p.id))} className="flex h-auto items-center gap-2 rounded-none p-0 text-[12px] font-normal text-inherit hover:bg-transparent">
-                                <Icon name="layout-grid" className="h-3.5 w-3.5" />
-                                <span>{panel?.title ?? p.panelId}</span>
+                        <div key={p.id} data-plugin-tab={p.id} data-active={isActive ? 'true' : 'false'} className={`flex min-h-8 min-w-0 max-w-full items-center gap-2 border-r border-[var(--border-1)] px-3 text-[12px] ${isActive ? 'bg-[var(--bg-0)] text-[var(--fg-1)]' : 'text-[var(--fg-3)] hover:bg-[var(--bg-2)]'}`}>
+                            <Button variant="ghost" size="xs" labelClassName="contents" type="button" onClick={() => setState((s) => activate(s, p.id))} className="flex h-auto min-w-0 items-center gap-2 rounded-none p-0 text-[12px] font-normal text-inherit hover:bg-transparent">
+                                <Icon name="layout-grid" className="h-3.5 w-3.5 shrink-0" />
+                                <span title={panel?.title ?? p.panelId} className="min-w-0 truncate">{panel?.title ?? p.panelId}</span>
                             </Button>
-                            <Button variant="ghost" size="xs" labelClassName="contents" type="button" aria-label={`close ${panel?.title ?? p.panelId}`} data-plugin-close={p.id} onClick={() => setState((s) => pluginClosed(s, p.id))} className="h-auto gap-0 rounded px-1 py-0 font-normal text-[var(--fg-4)] hover:bg-[var(--bg-3)] hover:text-[var(--fg-1)]">×</Button>
+                            <Button variant="ghost" size="xs" labelClassName="contents" type="button" aria-label={`close ${panel?.title ?? p.panelId}`} data-plugin-close={p.id} onClick={() => setState((s) => pluginClosed(s, p.id))} className="h-auto shrink-0 gap-0 rounded px-1 py-0 font-normal text-[var(--fg-4)] hover:bg-[var(--bg-3)] hover:text-[var(--fg-1)]">×</Button>
                         </div>
                     );
                 })}
@@ -650,7 +663,7 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
             </div>
             {closing ? (
                 <div data-terminal-close-confirm={closing.id} className="flex shrink-0 items-center gap-3 border-b border-[var(--warning)] bg-[var(--bg-1)] px-4 py-2 text-xs">
-                    <span><span className="font-semibold">Close {closing.shell.split(/[\\/]/).pop()}?</span> Its shell is ended — whatever is running in it stops.</span>
+                    <span><span className="font-semibold">Close {saidAs(closing).name}?</span> Its shell is ended — whatever is running in it stops.</span>
                     <Button size="xs" color="red" type="button" data-action="confirm-close-terminal" onClick={() => closeTerminal(closing.id)} className="ml-auto rounded-lg px-3 py-1 text-xs">Close terminal</Button>
                     <Button size="xs" type="button" data-action="cancel-close-terminal" onClick={() => setState((s) => closeCancelled(s))} className="rounded-lg border border-[var(--border-1)] px-3 py-1 text-xs">Cancel</Button>
                 </div>
@@ -1070,6 +1083,7 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
                                 if (removed) { setLeavingTab(null); if (saved && viewNow.current === `tab:${tab.id}`) onViewChange?.('home'); }
                             }
                         }}
+                        nameOf={(p) => (p.kind === 'terminal' ? headOf(p.ref) : null)}
                         renderPanel={(p) => {
                             // A TERMINAL PANEL IS ONE TERMINAL (beta.33 item 9): the one its cell names, filling the cell.
                             if (p.kind === 'terminal') {

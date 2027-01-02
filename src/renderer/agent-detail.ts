@@ -55,7 +55,7 @@ const read = (e: StreamEvent): boolean => (e.kind === 'notice' ? e.chat === true
 const short = (row: SeenRow): SeenRow => {
     const e = row.event;
     if (e.kind === 'tool') { const { output: _output, ...call } = e; return { ...row, event: { ...call, rawInput: null } }; }
-    if (e.kind === 'notice' && !read(e)) return { ...row, event: { ...e, message: e.message.slice(0, 200) } };
+    if (e.kind === 'notice' && !read(e) && e.times === undefined) return { ...row, event: { ...e, message: e.message.slice(0, 200) } };
     if ((e.kind === 'message' || e.kind === 'think') && e.text.length > SHORT_BYTES / 8) return { ...row, event: { ...e, text: `${e.text.slice(0, SHORT_BYTES / 8)}…` } };
     return row;
 };

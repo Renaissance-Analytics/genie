@@ -20,7 +20,10 @@ import { InboxStore, type InboxStoreOptions } from '../src/main/inbox-store.js';
 import { MAIL_COPY_AT_STOP_MS, MAIL_COPY_BEGINS_MS, MAIL_COPY_STANDS_MS, MAIL_COPY_SYSTEM_STOP, MAIL_COPY_TELL_MS } from '../src/main/mail-copy.js';
 import { MailDb } from '../src/main/mail-db.js';
 import { readMailLost } from '../src/main/mail-lost.js';
-import { closeMail, rmHome } from './helpers/mail.js';
+import { COPY_WAIT_MS, closeMail, heardOf, rmHome, tookSinceHeard, waitsForTheCopy } from './helpers/mail.js';
+
+/** These tests start the worker that copies the mail. */
+waitsForTheCopy();
 
 let home: string; let said: string[]; let made: number;
 const [a, b] = [mintAgentId(), mintAgentId()];
@@ -34,7 +37,7 @@ const never = { quietMs: 3_600_000, longestMs: 3_600_000, firstMs: 3_600_000 };
 /** The product's own worker, after `before`. */
 const open = (copy: InboxStoreOptions['copy'] = never, before = '', options: InboxStoreOptions = {}): Promise<InboxStore> => InboxStore.open(home, () => NOW, () => null, {
     say: (l) => { said.push(l); }, ...options,
-    copy: { ...copy, startWorker: (source, workerData) => { made += 1; return new Worker(`${before}\n${source}`, { eval: true, workerData }); } },
+    copy: { ...copy, startWorker: (source, workerData) => { made += 1; return heardOf(new Worker(`${before}\n${source}`, { eval: true, workerData })); } },
 });
 const beginsAfter = (ms: number): string => `Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ${ms});`;
 const send = (on: InboxStore, text: string) => on.send({ from: a as never, to: b as never, text });
@@ -49,22 +52,22 @@ describe('a stop, while the worker of the copy has not begun', () => {
     it('waits for it, past the time one may stand still: the copy is there, and the mail comes back from it', async () => {
         const store = await open(never, beginsAfter(3_000));
         await send(store, 'in the copy');
-        await store.close(20_000, 500, { beginsMs: 20_000 });
+        await store.close(20_000, 500);
         expect(copied()).toEqual(['in the copy']);
         damage();
         expect(texts(await open())).toEqual(['in the copy']);
-    }, 40_000);
+    });
 
     it('says so as it waits, each time with less left, and then how far the copy is', async () => {
         const heard: Array<[number, string]> = [];
         const store = await open(never, beginsAfter(2_000));
         await send(store, 'in the copy');
-        await store.close(20_000, 1_500, { beginsMs: 20_000, tellMs: 300, waiting: (left, words) => { heard.push([left, words]); } });
+        await store.close(20_000, 1_500, { tellMs: 300, waiting: (left, words) => { heard.push([left, words]); } });
         expect(heard.length).toBeGreaterThan(3);
         expect(heard[0]![1]).toBe('Saving a copy of the agents’ mail. On a busy disk this can take a minute.');
         const lefts = heard.map(([left]) => left);
         expect(new Set(lefts).size, 'the launcher takes only a change for progress').toBe(lefts.length);
-    }, 40_000);
+    });
 
     it('has a longest time for that too: the log says which step it waited for, and the copy before stays', async () => {
         const first = await open(); await send(first, 'before'); await first.close(); closeMail(home);
@@ -72,27 +75,27 @@ describe('a stop, while the worker of the copy has not begun', () => {
         expect(await took(() => store.close(20_000, 200, { beginsMs: 800 }))).toBeLessThan(5_000);
         expect(copied()).toEqual(['before']);
         expect(said.join()).toContain('had not begun within 800 ms of the stop; the one before stays');
-    }, 40_000);
+    });
 
     it('with no copy before it, the log does not say that one stays', async () => {
         const store = await open(never, beginsAfter(20_000)); await send(store, 'after');
         await store.close(20_000, 200, { beginsMs: 400 });
         expect(said.join()).toContain('there is no earlier one');
         expect(said.join()).not.toContain('the one before stays');
-    }, 40_000);
+    });
 
     it('one that DIED ends the wait at once', async () => {
         const store = await open(never, 'process.exit(3);'); await send(store, 'after');
-        expect(await took(() => store.close(20_000, 15_000, { beginsMs: 60_000 }))).toBeLessThan(3_000);
+        expect((await tookSinceHeard(() => store.close(20_000, 15_000))).since).toBeLessThan(3_000);
         expect(said.join()).toContain('it was stopped');
-    }, 40_000);
+    });
 
     it('one that has begun and then stands still is given up as before, and the log names the step', async () => {
         const wait = 'const fs0 = require("node:fs"); const sync0 = fs0.fsyncSync; fs0.fsyncSync = (fd) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20000); sync0(fd); };';
         const store = await open(never, wait); await send(store, 'after');
-        expect(await took(() => store.close(20_000, 500, { beginsMs: 15_000 }))).toBeLessThan(6_000);
+        expect((await tookSinceHeard(() => store.close(20_000, 500))).since).toBeLessThan(6_000);
         expect(said.join()).toMatch(/stood still for 500 ms at the stop, while it was written to the disk/);
-    }, 40_000);
+    });
 
     it('the times: one constant for "not begun", told more often than the launcher needs, all of it within what an update gives the host', () => {
         const source = (...path: string[]): string => readFileSync(join(__dirname, '..', ...path), 'utf8');
@@ -127,29 +130,29 @@ describe('the first copy', () => {
         expect([made, existsSync(at('mail.json'))], 'nothing before the start is over').toEqual([0, false]);
         store.startIsOver();
         expect(made, 'and nothing on its path').toBe(0);
-        await vi.waitFor(() => { expect(copied()).toEqual(['in the copy']); }, 10_000);
+        await vi.waitFor(() => { expect(copied()).toEqual(['in the copy']); }, COPY_WAIT_MS);
         closeMail(home); damage();
         expect(texts(await open())).toEqual(['in the copy']);
-    }, 20_000);
+    });
 
     it('mail that comes in while there is none yet is in it soon too', async () => {
         const store = await open(soon);
         store.startIsOver();
-        await vi.waitFor(() => { expect(copied()).toEqual([]); }, 10_000);
+        await vi.waitFor(() => { expect(copied()).toEqual([]); }, COPY_WAIT_MS);
         await rm(at('mail.json'));
         await send(store, 'later');
-        await vi.waitFor(() => { expect(copied()).toEqual(['later']); }, 10_000);
-    }, 20_000);
+        await vi.waitFor(() => { expect(copied()).toEqual(['later']); }, COPY_WAIT_MS);
+    });
 
     it('one that is there and can be read is left alone, also when it lacks something: that keeps its own time', async () => {
         const first = await open(); await send(first, 'before'); await first.close(); closeMail(home);
         const store = await open(soon); await send(store, 'after');
         const was = statSync(at('mail.json')).mtimeMs;
         store.startIsOver();
-        await vi.waitFor(() => { expect(made).toBe(2); }, 10_000);
+        await vi.waitFor(() => { expect(made).toBe(2); }, COPY_WAIT_MS);
         await pause(700);
         expect([statSync(at('mail.json')).mtimeMs, copied(), made]).toEqual([was, ['before'], 2]);
-    }, 20_000);
+    });
 
     it('one of ours that cannot be read any more is made again', async () => {
         const first = await open(); await send(first, 'kept'); await first.close(); closeMail(home);
@@ -159,9 +162,9 @@ describe('the first copy', () => {
         const d = new DatabaseSync(at('mail.db')), now = statSync(at('mail.json')); d.prepare("UPDATE meta SET value = ? WHERE key = 'seen'").run(JSON.stringify(`${now.size}:${now.mtimeMs}`)); d.close();
         const store = await open(soon);
         store.startIsOver();
-        await vi.waitFor(() => { expect(copied()).toEqual(['kept']); }, 10_000);
+        await vi.waitFor(() => { expect(copied()).toEqual(['kept']); }, COPY_WAIT_MS);
         expect(texts(store)).toEqual(['kept']);
-    }, 20_000);
+    });
 
     it('one an older Genie left damaged is set aside, and a whole one made', async () => {
         const first = await open(); await send(first, 'kept'); await first.close(); closeMail(home);
@@ -169,9 +172,9 @@ describe('the first copy', () => {
         writeFileSync(at('mail.json'), '{ "messages": ['); utimesSync(at('mail.json'), hourAgo, hourAgo);
         const store = await open(soon);
         store.startIsOver();
-        await vi.waitFor(() => { expect(copied()).toEqual(['kept']); }, 10_000);
+        await vi.waitFor(() => { expect(copied()).toEqual(['kept']); }, COPY_WAIT_MS);
         expect(readdirSync(box()).filter((n) => n.startsWith('mail.json.damaged-'))).toHaveLength(1);
-    }, 20_000);
+    });
 
     it('mail that opens only after the start gets it too', async () => {
         const first = await open(); await send(first, 'kept'); closeMail(home);
@@ -182,8 +185,8 @@ describe('the first copy', () => {
         store.startIsOver();
         other.close();
         expect(await store.openNow()).toEqual({ ok: true });
-        await vi.waitFor(() => { expect(copied()).toEqual(['kept']); }, 10_000);
-    }, 20_000);
+        await vi.waitFor(() => { expect(copied()).toEqual(['kept']); }, COPY_WAIT_MS);
+    });
 
     it('genie-host says that its start is over when its agents are back, in both ways a start ends', () => {
         const host = readFileSync(join(__dirname, '..', 'src', 'main', 'genie-host.ts'), 'utf8');

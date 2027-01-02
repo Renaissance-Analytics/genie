@@ -32,7 +32,7 @@ export const READ_TITLE_BAR = () => {
     const drawn = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && getComputedStyle(el).visibility === 'visible'; };
     const all = (sel) => [...bar.querySelectorAll(sel)].filter(drawn);
     const name = (el) => (el.getAttribute('aria-label') || el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 60);
-    const parts = [...all('button'), ...all('[data-title-workspace], [data-route], [data-workstation-health]'), ...all('[data-remote-badge] > span, [data-accounts-active-out] > .truncate')];
+    const parts = [...all('button'), ...all('[data-title-workspace], [data-route], [data-workstation-health]'), ...all('[data-remote-badge] > span:not(:has(button)), [data-accounts-active-out] > .truncate')];
     const rects = parts.map((el) => ({ name: name(el), r: el.getBoundingClientRect() }));
     // The window's own buttons are over the first 36 px, at the right.
     const free = (r) => window.innerWidth - (r.top < 36 ? inset : 0);
@@ -45,6 +45,8 @@ export const READ_TITLE_BAR = () => {
         outside: rects.filter(({ r }) => r.left < 0 || r.right > free(r) + 1 || r.top < box.top - 1 || r.bottom > box.bottom + 1).map((p) => p.name),
         // An address may be cut, what the active account says, and a name that is whole on hover (Tynn #1643); a pill or a button may not.
         cut: all('[data-title-workspace] .truncate, [data-workstation-health] .truncate, [data-remote-badge] span, [data-title-account-pills] button').filter((el) => el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).display !== 'inline' && !(el.classList.contains('truncate') && el.closest('[title]'))).map(name),
+        // Letters that run past the end of a flow's pill lie over what stands beside it, though the boxes do not (Tynn #1737).
+        spills: all('[data-flow-pill] .truncate').filter((el) => { const range = document.createRange(), pill = el.closest('[data-flow-pill]').getBoundingClientRect(); range.selectNodeContents(el); return el.getBoundingClientRect().right > pill.right + 1 || (getComputedStyle(el).overflow === 'visible' && range.getBoundingClientRect().right > pill.right + 1); }).map(name),
         over: rects.flatMap((a, i) => rects.slice(i + 1).filter((b) => over(a.r, b.r)).map((b) => `${a.name} / ${b.name}`)),
         // The window itself never scrolls, whatever its page does.
         down: document.documentElement.scrollHeight - window.innerHeight,
@@ -53,4 +55,4 @@ export const READ_TITLE_BAR = () => {
     };
 };
 /** Whole: nothing outside, cut or over another, the page begins under it, and it has one row or two, as it says, never a third. */
-export const titleBarWhole = (b) => b.height === (b.second === null ? 36 : 67) && b.outside.length === 0 && b.cut.length === 0 && b.over.length === 0 && b.sideways <= 0 && b.down <= 0 && b.pageBegins >= b.barEnds - 1;
+export const titleBarWhole = (b) => b.height === (b.second === null ? 36 : 67) && b.outside.length === 0 && b.cut.length === 0 && b.over.length === 0 && b.spills.length === 0 && b.sideways <= 0 && b.down <= 0 && b.pageBegins >= b.barEnds - 1;

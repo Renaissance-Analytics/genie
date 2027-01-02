@@ -175,6 +175,73 @@ export interface ReleasesView {
     readonly kind: ReleaseKind | null;
     /** Releases waiting for their go (status review), each with its decision. */
     readonly waiting: readonly WaitingRelease[];
+    /** Releases GitHub has published that are still unfinished here; null or absent = this Tynn (or the host) does not say. */
+    readonly published?: PublishedEarlierView | null | undefined;
+}
+
+/**
+ * RELEASES GITHUB PUBLISHED THAT TYNN STILL SHOWS IN FLIGHT (Tynn #1819): GET /releases/published names them, POST marks
+ * exactly the ones sent. Not in RELEASES_API: the pinned page contract does not have this door, and a Tynn without it answers 404.
+ */
+export const PUBLISHED_PATH = '/releases/published';
+export const MARK_PUBLISHED = 'releases.mark_published';
+export interface PublishedEarlier {
+    readonly id: string;
+    readonly number: string;
+    /** When GitHub published it, as Tynn wrote it: sent back unchanged. */
+    readonly at: string;
+    readonly url: string | null;
+    /** Its number was given here only after the publication: when, as Tynn wrote it, and what it was before (Tynn #1839). */
+    readonly numberedAt: string | null;
+    readonly numberBefore: string | null;
+    readonly title: string;
+    /** Its tag is not on GitHub any more, so it cannot be marked from there. */
+    readonly gone: boolean;
+}
+export interface PublishedEarlierView {
+    readonly canMark: boolean;
+    /** How many one press takes. */
+    readonly atOnce: number;
+    readonly releases: readonly PublishedEarlier[];
+}
+/** What one press did: the numbers marked, why others were not (Tynn's words), and how many nothing was done about yet. */
+export interface PublishedMarked {
+    readonly marked: readonly string[];
+    readonly notMarked: readonly string[];
+    readonly left: number;
+}
+
+/** release.published_earlier.v1; null when it is not that. A row that could not be sent back exactly is left out. */
+export function parsePublishedEarlier(json: unknown): PublishedEarlierView | null {
+    if (!isRow(json) || json.schema !== 'release.published_earlier.v1' || !Array.isArray(json.releases)) return null;
+    const atOnce = num(json.at_once);
+    if (atOnce < 1) return null;
+    const releases = rows(json.releases).flatMap((r): PublishedEarlier[] => {
+        const id = str(r.id), number = str(r.number), at = str(r.at);
+        if (id === null || number === null || at === null) return [];
+        return [{ id, number, at, url: tynnWebUrl(r.url), numberedAt: str(r.numbered_at), numberBefore: str(r.number_before), title: str(r.title) ?? '', gone: r.gone === true }];
+    });
+    return { canMark: json.can_mark === true, atOnce, releases };
+}
+
+/** release.published_marked.v1; null when it is not that. */
+export function parsePublishedMarked(json: unknown): PublishedMarked | null {
+    if (!isRow(json) || json.schema !== 'release.published_marked.v1' || !Array.isArray(json.marked) || !Array.isArray(json.not_marked)) return null;
+    return { marked: rows(json.marked).flatMap((r) => str(r.number) ?? []), notMarked: json.not_marked.flatMap((w) => str(w) ?? []), left: num(json.left) };
+}
+
+/** The press's body: the releases that were shown, each as it was shown. */
+export function markPublishedBody(shown: readonly PublishedEarlier[]): { releases: ReadonlyArray<Record<string, string | null>> } {
+    return { releases: shown.map(({ id, number, at, numberedAt }) => ({ id, number, at, numbered_at: numberedAt })) };
+}
+/** The same from a window, checked; null = nothing to send. */
+export function publishedNamed(raw: unknown): { releases: ReadonlyArray<Record<string, string | null>> } | null {
+    if (!isRow(raw) || !Array.isArray(raw.releases) || raw.releases.length === 0) return null;
+    const named = rows(raw.releases).flatMap((r) => {
+        const { id, number, at, numbered_at: numbered } = r;
+        return typeof id === 'string' && typeof number === 'string' && typeof at === 'string' ? [{ id, number, at, numbered_at: typeof numbered === 'string' ? numbered : null }] : [];
+    });
+    return named.length === raw.releases.length ? { releases: named } : null;
 }
 
 /** Tynn's Releases overview (GET /releases/overview) as the tab draws it; null when it is not Releases. */
@@ -503,7 +570,7 @@ export interface TynnPageActionInput {
  * A page write's answer: the page as Tynn now has it (the Home's Details save answers its Details), or `page: null` when
  * the write answers only its row and the tab reads the page again (Features' writes).
  */
-export type TynnPageActionAnswer = ({ ok: true } & TynnPageView) | { ok: true; page: null } | BoardRefusal;
+export type TynnPageActionAnswer = ({ ok: true } & TynnPageView) | { ok: true; page: null; /** What `releases.mark_published` did. */ marked?: PublishedMarked } | BoardRefusal;
 
 // ── Reading a page ──────────────────────────────────────────────────────────────────────────────────────────────────
 

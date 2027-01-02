@@ -924,6 +924,15 @@ fn while_a_host_update_waits_the_window_is_told_whom_for_at_each_look() {
     let h = look(json!(["Builder"]), json!(2));
     assert_eq!(h["phase"], "draining", "{h}");
     assert_eq!(h["agents"]["names"], json!(["Researcher", "Builder", "Reviewer"]), "who comes back is still known: {h}");
+    // A workspace on its way to another folder (Tynn #1778): it can be cancelled, or not waited for, from this window.
+    says(json!({"names": [], "ready": 0, "moving": ["orbit"], "movesCancel": true}));
+    let h = look(json!([]), json!(0));
+    assert_eq!((&h["agents"]["moving"], &h["agents"]["movesCancel"]), (&json!(["orbit"]), &json!(true)), "{h}");
+    for kind in ["cancelMoves", "hostNow"] {
+        genie_launcher::updates::end_wait(&r, kind).expect("the host took it");
+    }
+    let asked: Vec<String> = journal(&r).into_iter().filter(|(v, _, _)| v == "force-drain").map(|(_, _, rest)| rest).collect();
+    assert_eq!(asked, ["[\"cancel-moves\"]", "[]"]);
     wait_for("the new host runs", 60, || host_build(&r).as_deref() == Some(NEW));
 }
 

@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { renameOver, renameOverSync } from '../core/atomic-rename.js';
+import { readHeldSync, renameOver, renameOverSync, setAsideSync } from '../core/atomic-rename.js';
 import { UnsavedShelf, readUnsavedEdit, type ShelfOptions, type UnsavedEdit } from '../core/unsaved-shelf.js';
 
 /**
@@ -11,8 +11,8 @@ import { UnsavedShelf, readUnsavedEdit, type ShelfOptions, type UnsavedEdit } fr
  * root or the workspace; and the owner's alone (0600).
  *
  * `unsaved-files/<id>.json`, one per edit, so a key typed in one file writes only that one. While the windows go on it is written
- * without holding them up, and at once when a window or Genie goes. A file that cannot be read is
- * set aside, never written over, and costs none of the others.
+ * without holding them up, and at once when a window or Genie goes. A damaged file is set aside, and one that another
+ * program has is there at the next start: neither is written over, or costs any of the others.
  */
 const FORMAT = 1;
 const NAME = /^([0-9a-f-]{36})[.]json$/;
@@ -69,21 +69,30 @@ function readAll(dir: string, log: (line: string) => void): UnsavedEdit[] {
         if ((error as NodeJS.ErrnoException).code !== 'ENOENT') log(`[genie] what was typed in files could not be read: ${why(error)}`);
         return [];
     }
+    // Many files held by one program are not waited for one by one.
+    let waits = true;
     return names.flatMap((name) => {
         const file = join(dir, name);
         // Genie was killed while it wrote this one: the edit's own file has what was there before.
         if (name.endsWith('.tmp')) { try { rmSync(file, { force: true }); } catch { /* It is only in the way. */ } return []; }
         const id = NAME.exec(name)?.[1];
         if (id === undefined) return [];
+        let text: string;
+        try { text = readHeldSync(file, waits ? undefined : []); }
+        catch (error) {
+            waits = false;
+            log(`[genie] what was typed in a file could not be read: ${why(error)}; ${file} stays as it is and is read at the next start`);
+            return [];
+        }
         try {
-            const raw = JSON.parse(readFileSync(file, 'utf8')) as { format?: unknown } | null;
+            const raw = JSON.parse(text) as { format?: unknown } | null;
             const edit = raw?.format === FORMAT ? readUnsavedEdit(id, raw) : null;
             if (edit === null) throw new Error('not a file this Genie knows');
             return [edit];
         } catch (error) {
             const aside = `${file}.unreadable-${Date.now()}`;
             log(`[genie] what was typed in a file could not be read (${why(error)}); it is kept as ${aside}`);
-            try { renameOverSync(file, aside); } catch (failed) { log(`[genie] and it could not be set aside: ${why(failed)}`); }
+            try { setAsideSync(file, aside); } catch (failed) { log(`[genie] and it could not be set aside: ${why(failed)}`); }
             return [];
         }
     });

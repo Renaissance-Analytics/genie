@@ -1,6 +1,7 @@
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { firstStartWords, readEnvelopeSites, siteRunFingerprint, type ServableSite } from '../src/core/envelope-sites.js';
+import { RecordStays } from '../src/main/trust-record.js';
 import { EnvelopeSites, type EnvelopeSitesPorts, type WorkspaceRef } from '../src/main/envelope-sites-host.js';
 import { ProcessSupervisor } from '../src/main/process-supervisor.js';
 import { SiteManager } from '../src/main/site-manager.js';
@@ -23,7 +24,7 @@ const manifestOf = (sites: Record<string, unknown>) => JSON.stringify({ name: 'A
 /** What survives a launch: the files, and the record on this machine. Each `launch()` is a new Genie over them. */
 function machine(files: Record<string, string>, over: { record?: unknown; recordUnreadable?: boolean; missing?: string[] } = {}) {
     const fs = new Map(Object.entries(files));
-    const state = { record: over.record ?? null, saves: 0, stops: [] as string[], missing: new Set(over.missing ?? []), saveFails: false, saveGate: null as Promise<void> | null };
+    const state = { record: over.record ?? null, saves: 0, stops: [] as string[], missing: new Set(over.missing ?? []), saveFails: false, stays: false, damaged: false, againMs: 5, saveGate: null as Promise<void> | null };
     const launch = () => {
         const opened: string[] = [];
         const logs: string[] = [];
@@ -41,14 +42,17 @@ function machine(files: Record<string, string>, over: { record?: unknown; record
             }),
             runState: { load: async () => state.stops, save: async (s) => { state.stops = [...s]; } },
             trust: {
-                load: async () => { if (over.recordUnreadable && state.saves === 0) throw new Error('not valid JSON'); return state.record === null ? null : JSON.parse(JSON.stringify(state.record)); },
+                againMs: state.againMs,
+                load: async () => { if (state.stays) throw new RecordStays('held by another program'); if (state.damaged) { state.damaged = false; throw new Error('not valid JSON; it is set aside'); } if (over.recordUnreadable && state.saves === 0) throw new Error('not valid JSON'); return state.record === null ? null : JSON.parse(JSON.stringify(state.record)); },
                 save: async (book) => { if (state.saveGate) await state.saveGate; if (state.saveFails) throw new Error('EROFS: read-only file system'); state.record = JSON.parse(JSON.stringify(book)); state.saves += 1; },
             },
             envFor: () => ({}),
             log: (l) => logs.push(l),
         };
         const ran = (needle: string) => opened.some((c) => c.includes(needle));
-        return { sites, envelope: new EnvelopeSites(sites, ports), opened, logs, ran };
+        const envelope = new EnvelopeSites(sites, ports), back = { times: 0 };
+        envelope.onTrustBack(() => { back.times += 1; });
+        return { sites, envelope, opened, logs, ran, back };
     };
     return { fs, state, launch };
 }
@@ -450,6 +454,69 @@ describe('a record that cannot be believed asks rather than assumes', () => {
         // The way out still works.
         await g.envelope.start(g.sites.list()[0]!.id, { person: true });
         expect(g.ran('serve-it')).toBe(true);
+    });
+
+    it('a record held by another program: nothing is written over it, and once it is free its sites start by themselves (Tynn #1847)', async () => {
+        const m = machine(webFiles());
+        await m.launch().envelope.sync([acme]);
+        const was = JSON.stringify(m.state.record);
+        m.state.stays = true;
+        const g = m.launch();
+        await g.envelope.sync([acme]);
+        expect([g.opened, JSON.stringify(m.state.record), g.envelope.trustRecord().carried]).toEqual([[], was, []]);
+        m.state.stays = false;
+        await expect.poll(() => g.ran('serve-it')).toBe(true);
+        expect([g.envelope.trustRecord().carried, g.sites.list()[0]?.firstStart]).toEqual([[acme.id], undefined]);
+    });
+
+    /** Trusted at the first start, then started again while the record is held; `againMs`: when it is looked at again by itself. */
+    const heldRecord = async (againMs: number, workspaces: readonly WorkspaceRef[] = [acme]) => {
+        const m = machine({ ...webFiles(), [PROJECT('orbit')]: manifestOf({ k2: siteEntry('orbit', ['serve-orbit']) }) });
+        await m.launch().envelope.sync(workspaces);
+        Object.assign(m.state, { stays: true, againMs });
+        const g = m.launch();
+        await g.envelope.sync(workspaces);
+        expect(g.opened, 'CONTROL: nothing starts while it is held').toEqual([]);
+        return { m, g };
+    };
+    const orbit: WorkspaceRef = { id: 'ws_orbit', path: W('orbit') };
+    const book = (m: ReturnType<typeof machine>) => m.state.record as { carried: string[]; pendingCarry: string[]; sites: Record<string, string>; workspaces: Record<string, string> };
+
+    it('a damaged record that is set aside later, by itself: what is known is followed by a new one at once (Tynn #1847)', async () => {
+        const { m } = await heldRecord(5);
+        Object.assign(m.state, { record: null, damaged: true, stays: false });
+        await expect.poll(() => m.state.record).not.toBeNull();
+        expect(book(m).carried).toEqual([]);
+        const next = m.launch();
+        await next.envelope.sync([acme]);
+        expect([next.opened, next.sites.list()[0]?.firstStart !== undefined]).toEqual([[], true]);
+    });
+
+    it('a record read again with something the person did in another workspace: the sites of every trusted one start, and who shows it is told (Tynn #1847)', async () => {
+        const { m, g } = await heldRecord(60_000, [acme, orbit]);
+        m.state.stays = false;
+        await g.envelope.recordWorkspace(orbit.id, 'the-hash');
+        await expect.poll(() => [g.ran('serve-it'), g.ran('serve-orbit'), g.back.times]).toEqual([true, true, 1]);
+        expect([book(m).carried, book(m).workspaces]).toEqual([[acme.id, orbit.id], { [orbit.id]: 'the-hash' }]);
+    });
+
+    it('a record read again with the person’s Untrust: nothing of that workspace starts (Tynn #1847)', async () => {
+        const { m, g } = await heldRecord(60_000);
+        m.state.stays = false;
+        await g.envelope.forgetWorkspaceTrust(acme.id);
+        await expect.poll(() => g.back.times).toBe(1);
+        expect([g.opened, book(m).carried]).toEqual([[], []]);
+    });
+
+    it('a workspace removed while the record was held is not in it when it is back, and the others are (Tynn #1847)', async () => {
+        const { m, g } = await heldRecord(5, [acme, orbit]);
+        await g.envelope.sync([orbit]);
+        m.state.stays = false;
+        await expect.poll(() => g.back.times).toBe(1);
+        expect(book(m)).toMatchObject({ carried: [orbit.id], pendingCarry: [], workspaces: {} });
+        expect(Object.keys(book(m).sites)).toEqual(['ws_orbit/k2']);
+        await g.envelope.sync([acme, orbit]);
+        expect([g.ran('serve-orbit'), g.ran('serve-it')]).toEqual([true, false]);
     });
 
     it('a record written with another fingerprint for the site waits, as changed', async () => {
