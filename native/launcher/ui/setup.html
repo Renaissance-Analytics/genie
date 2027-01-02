@@ -217,8 +217,8 @@ html,body{height:100%;overflow:hidden;user-select:none}
       show('s-ready');
       $('open').focus();
     },
-    // {title, words, detail, retry}: the plain words first, the launcher's own under Show details. The step that was
-    // running when it failed is marked failed; the ones that never ran stay dim.
+    // {title, words, detail, retry, step}: the plain words first, the launcher's own under Show details. The step the failure names, or the one that was
+    // running, is marked failed; the ones after it stay dim, as not begun.
     failed: function (f) {
       if (state.screen !== 's-install') show('s-install');
       state.error = f.detail;
@@ -228,8 +228,10 @@ html,body{height:100%;overflow:hidden;user-select:none}
       $('install-title').textContent = f.title;
       $('install-sub').textContent = 'Nothing was changed on this computer.';
       var steps = lastSteps.length ? lastSteps : [{ id: 'check', label: '', state: 'now' }];
-      var FAILED = f.failedLabels || {};
-      var failedAt = steps.findIndex(function (s) { return s.state === 'now'; });
+      var FAILED = f.failedLabels || {}, WAITING = f.waitingLabels || {};
+      // The step the failure itself names (a damaged package: the check), else the one that was running.
+      var failedAt = steps.findIndex(function (s) { return s.id === f.step; });
+      if (failedAt < 0) failedAt = steps.findIndex(function (s) { return s.state === 'now'; });
       if (failedAt < 0) failedAt = steps.findIndex(function (s) { return s.state !== 'done'; });
       var ul = $('steps');
       ul.textContent = '';
@@ -241,7 +243,7 @@ html,body{height:100%;overflow:hidden;user-select:none}
           el.appendChild(document.createTextNode(FAILED[s.id] || s.label));
           ul.appendChild(el);
         } else {
-          ul.appendChild(li({ label: s.label, state: s.state === 'done' ? 'done' : 'todo' }));
+          ul.appendChild(i < failedAt ? li({ label: s.label, state: s.state === 'done' ? 'done' : 'todo' }) : li({ label: WAITING[s.id] || s.label, state: 'todo' }));
         }
       });
       var bar = $('install-bar');
