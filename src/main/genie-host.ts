@@ -30,8 +30,8 @@ import { filesTrust, trustWithoutHosting } from './agent-files-trust.js';
 import { GENIE_MCP, heldForMcp, holdForMcp } from './mcp-listening.js';
 import { IssueWatchReplica } from './issue-watch-replica.js';
 import { hostIssueWatchTools, sayIssueWatchSounds } from './issue-watch-tools.js';
-import { whatsNewFor } from '../core/whats-new.js';
-import { RELEASE_NOTES } from './release-notes.js';
+import { seenWith, whatsNewFor, whatsNewOfParts } from '../core/whats-new.js';
+import { PART_NOTES, RELEASE_NOTES } from './release-notes.js';
 import { signedOutGithubView } from '../core/github.js';
 import type { MachineFeaturePorts } from './feature-machine.js';
 import { getTailscaleStatus, installTailscale, readAuthenticode, tailscaleCommand, tailscaleUp } from './tailscale-cli.js';
@@ -240,6 +240,7 @@ import { tynnApprovedAgent } from './tynn-approved-agent.js';
 import { pidAlive } from './engine-launch.js';
 import { hostBrowserStart } from './host-browser-start.js';
 import { callLauncher, launcherReachable, launcherWire } from './launcher-control.js';
+import { InstalledParts } from './installed-parts.js';
 import { launcherHostUpdate, launcherUpdaterPort } from './launcher-updates.js';
 import { launcherLink } from '../core/launcher-link.js';
 import { restoresAtBoot } from './boot-restore-owner.js';
@@ -369,6 +370,7 @@ import { CAP_CROSS_STATION, CROSS_STATION_MAIL, sharedWorkspaceId } from '../cor
 import { deviceSocket } from './device-socket.js';
 import { configWriter, removeEarlierStopHook, writeWorkspaceConfig } from './workspace-config-sync.js';
 import { deviceTokenStore } from './device-tokens.js';
+import { AddAgain } from './add-again.js';
 import { KeyringService, restartBrowserOnUnlock } from './keyring-service.js';
 import { hostTynnRecovery, wallClockJumps } from './host-tynn-recovery.js';
 import { hostTynnPorts } from './host-tynn-account.js';
@@ -397,7 +399,7 @@ import { GAppServer } from './gapp-server.js';
 import { setOfferedFlowKinds } from '../core/flow-canvas.js';
 import { catalogFlowKinds } from '../core/catalog-projections.js';
 import { hostCatalog } from './genie-catalog.js';
-import { CAP_UPDATED_ON_TYNN, UPDATED_ON_TYNN, capability, catalogCapabilities, remoteOffer } from '../core/protocol-version.js';
+import { CAP_UPDATED_ON_TYNN, UPDATED_ON_TYNN, capability, catalogCapabilities, parseTrackBuild, remoteOffer } from '../core/protocol-version.js';
 import { CAP_HOST_ERRORS } from '../core/host-errors.js';
 import { HostErrors } from './host-errors.js';
 import { PUBLISHER_KEYS } from '../core/plugin-keys.js';
@@ -1390,6 +1392,8 @@ async function main(): Promise<void> {
     // THE HOST BRINGS TYNN TOOLS BACK, with no window (host-tynn-recovery.ts). Built once the session host exists.
     let tynnRecovery: ReturnType<typeof hostTynnRecovery> | null = null;
     let windowsLinked = 0;
+    /** The launcher is asked which builds are installed (Tynn #1075). */
+    let readInstalledParts: () => void = () => {};
     /*
      * GENIE'S OWN PROCESSES ARE NOT CREATED ON THIS HOST'S THREAD (Tynn #535): the Genie browser's start held this host 238 ms
      * on the Linux runner, and the updater's is started here too (Windows creates a process synchronously on the calling
@@ -1751,8 +1755,10 @@ async function main(): Promise<void> {
     let lookWhoIsHeld: (now?: true) => void = () => {};
     /** Said once remote access, this machine's lock and its shared sites stand, below: Tynn may answer before that (Tynn #1732). */
     let letsPeopleIn!: () => void;
+    let addAgainNow: AddAgain | null = null;
     const relayHostService: RelayHostService = new RelayHostService({
         ready: new Promise<void>((resolve) => { letsPeopleIn = resolve; }),
+        addingAgain: () => addAgainNow?.view() ?? {},
         managed: managed !== null,
         account: () => tynnAccountNow,
         workstation: workstationService,
@@ -1975,6 +1981,20 @@ async function main(): Promise<void> {
         schedule: (ms, fn) => { const t = setTimeout(fn, ms); t.unref?.(); return () => clearTimeout(t); },
         log: say,
     });
+    const addAgain: AddAgain = new AddAgain({
+        // Added again it is another machine to Tynn: whether that one is locked is asked at once.
+        add: async () => { const added = await relayHostService.addAgain(); if (added.ok) await machineLock.check(); return added; },
+        link: async () => {
+            const account = await tynnOpening;
+            if (featureKeyring.dump().view) throw new Error('No keyring is answering, so a sign-in could not be kept. Set one up in Settings, under Integrations.');
+            return account.startSignIn();
+        },
+        open: async (url, context) => { await (context ? featureCallers.presentation(context) : null)?.openExternal?.(url); },
+        schedule: (ms, fn) => { const t = setTimeout(fn, ms); t.unref?.(); return () => clearTimeout(t); },
+        changed: () => relayHostService.addingChanged(),
+        log: (line) => say(`[tynn] adding this computer again: ${line}`),
+    });
+    addAgainNow = addAgain;
     // Settings > Network > Who has access (Tynn #1292): this machine's people and share links, as Tynn has them.
     const accessPort = whoHasAccess({
         ready: () => tynnOpening,
@@ -1983,8 +2003,10 @@ async function main(): Promise<void> {
         register: () => relayHostService.register(),
         endSessions: async () => { await relayHostService.call('revalidate', []); },
         removed: (id) => relayHostService.removed(id),
-        // Added again it is another machine to Tynn: whether that one is locked is asked at once.
-        addAgain: async () => { const added = await relayHostService.addAgain(); if (added.ok) await machineLock.check(); return added; },
+        addAgain: (context) => addAgain.press(context),
+        openSignIn: (context) => addAgain.openAgain(context),
+        cancelAddAgain: () => addAgain.cancel(),
+        addingAgain: () => addAgain.view(),
         locked: (id) => machineLock.lockedHere(id),
         notLetIn: (id, count) => relayHostService.notLetIn(id, count),
         log: say,
@@ -2671,6 +2693,8 @@ async function main(): Promise<void> {
             say(`windows connected: ${n}`);
             // A window linking is a good moment to ask Tynn again, for an agent still waiting on it.
             if (n > windowsLinked) tynnRecovery?.nudge();
+            // The client may have been updated since, while this host went on.
+            if (n > windowsLinked) readInstalledParts();
             windowsLinked = n;
         },
         // A window reaches its own profiles only: `supervised` is this host's supervisor's, and no window sends into it.
@@ -3697,6 +3721,10 @@ async function main(): Promise<void> {
     const storagePort: NonNullable<MachineFeaturePorts['storage']> = storageFeaturePort({
         storage: new WorkspaceStorage(), root: storageRoot, chatFiles: chatFilesOf, inUse: storageInUse, changed: () => featureChanged(), log: say,
     });
+    const installedParts = updatesFromLauncher && parseTrackBuild(hostAppVersion) !== null
+        ? new InstalledParts(hostAppVersion, (method, args) => callLauncher({ ...launcherForUpdates, timeoutMs: 5_000 }, method, args ?? []), featureChanged) : null;
+    readInstalledParts = () => { void installedParts?.read(); };
+    readInstalledParts();
     const featureEffects: MachineFeaturePorts = {
         storage: storagePort,
         kept,
@@ -3728,6 +3756,12 @@ async function main(): Promise<void> {
         tynnWorkstation: () => { const view = relayHostService.status(); return view.workstation?.registered ? { ...view.workstation, relay: view.relay } : view.workstation; },
         appVersion: () => hostAppVersion,
         whatsNew: shown => whatsNewFor(hostAppVersion, String(settings.get('whats_new_seen_version') ?? ''), RELEASE_NOTES, shown),
+        // Under the launcher each part has a build and notes of its own (Tynn #1075).
+        ...(installedParts ? {
+            whatsNew: (shown: boolean) => { const { builds, read } = installedParts.now(); return shown || read ? whatsNewOfParts(builds, String(settings.get('whats_new_seen_version') ?? ''), PART_NOTES, shown) : null; },
+            whatsNewAsked: readInstalledParts,
+            whatsNewSeen: (shown) => seenWith(String(settings.get('whats_new_seen_version') ?? ''), shown ?? installedParts.now().builds),
+        } : {}),
     };
     const machineEvents = (listener: () => void) => {
         featureChanges.add(listener);
@@ -3756,7 +3790,8 @@ async function main(): Promise<void> {
                 syncAgentDocs: featureFiles.syncAgentDocs, syncConfig: featureConfig,
             }, effects: featureEffects, onChange: machineEvents,
             effectsFor: context => { const ui = featureCallers.presentation(context); return { ...featureEffects,
-                tynnAccount: { ...featureEffects.tynnAccount!, startSignIn: async () => { const answer = await (await tynnOpening).startSignIn(); if (ui?.openExternal) await ui.openExternal(answer.url); return answer; } },
+                tynnAccount: { ...featureEffects.tynnAccount!, startSignIn: async () => { const answer = await (await tynnOpening).startSignIn(); if (ui?.openExternal) await ui.openExternal(answer.url); return answer; },
+                    signIn: async code => { const answer = await (await tynnOpening).signIn(code); void addAgain.signedIn(answer, context); return answer; } },
                 githubAccount: { ...featureEffects.githubAccount!, startSignIn: async () => (await githubOpening).startSignIn(ui?.openExternal ?? null) },
                 tailscale: { ...featureEffects.tailscale!, up: async () => { const answer = await featureEffects.tailscale!.up(); if (answer.authUrl) { if (!ui?.openExternal) throw new Error('Tailscale needs a sign-in; open Genie on this machine and Connect there'); await ui.openExternal(answer.authUrl); } return answer; } },
             }; },

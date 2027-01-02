@@ -1,4 +1,4 @@
-/** What the host says of a terminal. Every window is told the same `folder`, so each reads the same name. */
+/** What the host says of a terminal. Every window is told the same `folder` inside the workspace, so each reads the same name there. */
 export interface TerminalPlace {
     /** The folder it is in, from the workspace's own on ({@link folderFrom}); absent where the host does not know it: after a start of its own, until the shell reports one. */
     readonly folder?: string | undefined;
@@ -37,12 +37,17 @@ export function terminalName(t: { readonly id: string; readonly shell: string; r
     return { name: folder === undefined ? `${short} · folder not known` : `${headOf(folder)} · ${short}`, short, title: `${where} · ${program} (pid ${t.pid}) · ${t.id}` };
 }
 
+/** Whether a folder is the workspace's own or one under it. */
+export function insideOf(folder: string, root: string): boolean {
+    const parts = partsOf(folder), top = partsOf(root), fold = (part: string | undefined): string | undefined => (/^[a-z]:/i.test(root) ? part?.toLowerCase() : part);
+    return top.length > 0 && !parts.includes('..') && top.every((part, i) => fold(parts[i]) === fold(part));
+}
+
 /**
  * A terminal's folder as every window is told it: from the workspace's own folder on, and of one outside it the name alone. The person's own folder is `~`: its name is their user name.
  */
 export function folderFrom(folder: string, root: string, home: string): string {
-    const parts = partsOf(folder), top = partsOf(root), fold = (part: string | undefined): string | undefined => (/^[a-z]:/i.test(root) ? part?.toLowerCase() : part);
-    const inside = top.length > 0 && !parts.includes('..') && top.every((part, i) => fold(parts[i]) === fold(part));
-    const [first, ...rest] = inside ? [top[top.length - 1]!, ...parts.slice(top.length)] : [lastOf(folder)];
+    const parts = partsOf(folder), top = partsOf(root);
+    const [first, ...rest] = insideOf(folder, root) ? [top[top.length - 1]!, ...parts.slice(top.length)] : [lastOf(folder)];
     return [first!.toLowerCase() === lastOf(home).toLowerCase() ? '~' : first, ...rest].join('/');
 }

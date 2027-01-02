@@ -6,7 +6,7 @@ import { folderFrom, terminalName, type TerminalPlace } from '../src/core/termin
 import { emptyWorkspace, terminalExited, terminalHidden, terminalOpened, type WorkspaceState } from '../src/core/workspace-view.js';
 import { NO_TERMINALS } from '../src/renderer/bridge.js';
 import { Workspace } from '../src/renderer/components/Workspace.js';
-import { FOLDERS_AFTER_MS, useTerminalFolders } from '../src/renderer/terminal-folders.js';
+import { FOLDERS_AFTER_MS, useTerminalFolders, type TerminalKnown } from '../src/renderer/terminal-folders.js';
 
 /** THE HEAD OF A TERMINAL IN A TAB (Tynn #1855) says which folder it is in, never the id Genie keeps it under. */
 const ID = 'term_9e1d5d03-7c1f-4b52-9a51-0d6c1f0a2b33';
@@ -71,9 +71,9 @@ describe('the folders', () => {
     const rig = (...answers: Array<() => Promise<Listed>>) => {
         const list = vi.fn(() => (answers.shift() ?? (() => Promise.resolve([])))());
         const terminals = { list };
-        let now: Readonly<Record<string, TerminalPlace>> = {};
+        let now: Readonly<Record<string, TerminalKnown>> = {};
         const Probe = ({ shown, printed }: { shown: string; printed: string }) => { now = useTerminalFolders(terminals, 'shop', shown, printed); return null; };
-        return { list, draw: (shown: string, printed = '0') => act(() => root.render(<Probe shown={shown} printed={printed} />)), folders: () => Object.fromEntries(Object.entries(now).map(([id, p]) => [id, p.folder ?? null])), number: (id: string) => now[id]?.number };
+        return { list, draw: (shown: string, printed = '0') => act(() => root.render(<Probe shown={shown} printed={printed} />)), folders: () => Object.fromEntries(Object.entries(now).map(([id, p]) => [id, p.folder ?? null])), number: (id: string) => now[id]?.number, gone: () => Object.keys(now).filter((id) => now[id]?.gone === true) };
     };
     const says = (...list: Listed) => () => Promise.resolve(list);
 
@@ -115,6 +115,22 @@ describe('the folders', () => {
         r.draw('a'); await pass(0);
         for (const [n, folder] of [['1', 'shop/api'], ['2', 'shop/api'], ['3', 'shop/web']] as const) { r.draw('a', n); await pass(FOLDERS_AFTER_MS); expect(r.folders(), n).toEqual({ a: folder }); }
         expect(r.list).toHaveBeenCalledTimes(4);
+    });
+
+    it('one the host lists no more has ended and keeps its folder; one it lists again has not', async () => {
+        const two = [t('a', 'shop'), t('b', 'shop/api', '/bin/bash', 2)], r = rig(says(...two), says(two[0]!), () => Promise.reject(new Error('gone')), says(two[0]!, t('b', undefined, '/bin/bash', 2)));
+        r.draw('a b', '0 0'); await pass(0); expect(r.gone()).toEqual([]);
+        // No answer says nothing of any of them; after a start of the host it is there again, its folder not yet.
+        for (const [n, gone] of [['1', ['b']], ['2', ['b']], ['3', []]] as const) { r.draw('a b', `${n} 0`); await pass(FOLDERS_AFTER_MS); expect(r.gone(), n).toEqual(gone); expect(r.folders(), n).toEqual({ a: 'shop', b: 'shop/api' }); }
+    });
+
+    it('a list asked for before a terminal was opened says nothing of it, also when it comes last', async () => {
+        let late = (_: Listed) => {};
+        const r = rig(() => new Promise((done) => { late = done; }), says(t('a', 'shop'), t('b', 'shop', '/bin/bash', 2)), says(t('a', 'shop')));
+        r.draw('a'); await pass(0); r.draw('a b', '0 0'); await pass(0); expect(r.number('b')).toBe(2);
+        await act(async () => late([t('a', 'shop')])); expect(r.gone()).toEqual([]);
+        // CONTROL the same list, asked for afterwards, does.
+        r.draw('a b', '1 0'); await pass(FOLDERS_AFTER_MS); expect(r.gone()).toEqual(['b']);
     });
 
     it('CONTROL one nobody ever knew stays not known', async () => { const r = rig(says(t('a'))); r.draw('a'); await pass(0); expect(r.folders()).toEqual({ a: null }); });
@@ -190,7 +206,44 @@ describe('the tabs over the terminals of a workspace', () => {
         const state = terminalOpened(terminalExited(terminalOpened(emptyWorkspace(), one('t2', 12), ''), 't2', 0), one('t5', 15), '');
         await draw([places[1]!, t('t5', 'shop', '/bin/bash', 2)], state);
         const said = [...host.querySelectorAll('[data-terminal-tab] button span[title]')].map((e) => e.textContent);
-        expect(said).toEqual(['bash 2 (ended)', 'bash 2']); expect(host.querySelector('[data-terminal-close="t2"]')?.getAttribute('aria-label')).toBe('Close bash 2 (ended)');
+        // The tab shows how it ended, once; where it is only named, the name says it.
+        expect(said).toEqual(['bash 2', 'bash 2']); expect(host.querySelector('[data-terminal-tab="t2"]')?.textContent).toBe('bash 2exit 0'); expect(host.querySelector('[data-terminal-close="t2"]')?.getAttribute('aria-label')).toBe('Close bash 2 (ended)');
+    });
+
+    describe('one that ended while nobody looked at it', () => {
+        /** Three are open, the last of them hidden; then the host lists `left`, and a new one comes with a number that is free. */
+        const ended = async (left: readonly ReturnType<typeof t>[], close = vi.fn<(id: string) => void>()) => {
+            const three = terminalHidden([one('t1', 11), one('t2', 12), one('t4', 14)].reduce((s, x) => terminalOpened(s, x, ''), emptyWorkspace()), 't4');
+            let listed: readonly ReturnType<typeof t>[] = [places[0]!, places[1]!, places[3]!];
+            const terminals = { ...NO_TERMINALS, close, list: () => Promise.resolve(listed), open: () => { listed = [...left, t('t5', 'shop', '/bin/bash', 2)]; return Promise.resolve({ id: 't5', pid: 15, shell: '/bin/bash', scrollback: '' }); } };
+            act(() => root.render(<Workspace view="terminals" workspace={{ id: 'shop', path: '/work/shop' }} terminals={terminals} initialState={three} rows={[]} />)); await pass(0);
+            expect(tabs().map((e) => e.textContent)).toEqual(['bash', 'bash 2']); expect(hidden()?.textContent).toBe('bash 4');
+            act(() => host.querySelector<HTMLElement>('[data-terminal-add]')!.click()); await pass(0); await pass(0);
+            return close;
+        };
+        const press = async (what: string) => { act(() => host.querySelector<HTMLElement>(what)!.click()); await pass(0); };
+
+        it('says so, and the new one with its number is not called the same', async () => {
+            await ended([places[0]!, places[3]!]);
+            expect(tabs().map((e) => e.textContent)).toEqual(['bash', 'bash 2 (ended)', 'bash 2']); expect(hidden()?.textContent).toBe('bash 4');
+            expect(host.querySelector('[data-terminal-close="t2"]')?.getAttribute('aria-label')).toBe('Close bash 2 (ended)');
+        });
+
+        it('says so in the list of the hidden ones too', async () => { await ended([places[0]!, places[1]!]); expect(hidden()?.textContent).toBe('bash 4 (ended)'); });
+
+        it('closes at once: nothing of it runs, and the host is not asked to end what it does not have', async () => {
+            const close = await ended([places[0]!, places[3]!]);
+            await press('[data-terminal-close="t2"]');
+            expect(host.querySelector('[data-terminal-close-confirm]')).toBeNull(); expect(tabs().map((e) => e.textContent)).toEqual(['bash', 'bash 2']); expect(close).not.toHaveBeenCalled();
+            // CONTROL one that runs asks first, and is ended.
+            await press('[data-terminal-close="t5"]'); expect(close).not.toHaveBeenCalled(); await press('[data-action="confirm-close-terminal"]'); expect(close).toHaveBeenCalledWith('t5'); expect(tabs().map((e) => e.textContent)).toEqual(['bash']);
+        });
+    });
+
+    it('one that was seen to end closes too, though the host has it no more', async () => {
+        const state = terminalExited(terminalOpened(emptyWorkspace(), one('t2', 12), ''), 't2', 0), close = () => { throw new Error('terminal is gone or closed'); };
+        act(() => root.render(<Workspace view="terminals" workspace={{ id: 'shop', path: '/work/shop' }} terminals={{ ...NO_TERMINALS, close }} initialState={state} rows={[]} />)); await pass(0);
+        act(() => host.querySelector<HTMLElement>('[data-terminal-close="t2"]')!.click()); await pass(0); expect(tabs()).toEqual([]);
     });
 
     it('say the program alone with a Genie that does not tell the numbers yet', async () => {

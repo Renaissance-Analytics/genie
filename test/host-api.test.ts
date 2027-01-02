@@ -308,6 +308,14 @@ describe('invoke', () => {
             expect(await ask(true, { origin: 'local-window' })).toStrictEqual(whole); expect(await ask(true)).toStrictEqual(whole);
         });
 
+        it('the folder a terminal was started in, where its shell has reported none', async () => {
+            const two = [at('inside', undefined, { spec: { cwd: '/w/tynn/web' } }), at('outside', undefined, { number: 2, spec: { cwd: '/private/letters' } })], f = fakes();
+            const api = buildHostApi({ ...f.deps, terminals: { ...f.deps.terminals, list: () => two } });
+            const list = (isOwner: boolean) => api.invoke('terminals.list', ['tynn'], { connectionId: 'c', origin: 'relay', profile: 'desktop', isOwner, workspaceId: 'tynn', readonly: false, label: 'a window' });
+            expect(await list(false)).toStrictEqual([said('inside', 'tynn/web', 1, { started: true }), said('outside', undefined, 2)]);
+            expect(await list(true)).toStrictEqual([said('inside', 'tynn/web', 1, { path: '/w/tynn/web', started: true }), said('outside', 'letters', 2, { path: '/private/letters', started: true })]);
+        });
+
         it('two terminals in one folder are in the same one for every window, whether their shells report it or not', async () => {
             const two = [at('told', '/w/tynn', { spec: { cwd: '/w/tynn' } }), at('quiet', undefined, { number: 2, spec: { cwd: '/w/tynn' } })], f = fakes();
             const api = buildHostApi({ ...f.deps, terminals: { ...f.deps.terminals, list: () => two } });

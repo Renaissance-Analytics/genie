@@ -28,7 +28,7 @@ export interface SaveToRepoViewProps {
 
 export function SaveToRepoView({ workspaceName, view, onChoose, onSave, onClose }: SaveToRepoViewProps) {
     return (
-        <div data-save-dialog="" className="flex min-w-[460px] max-w-[640px] flex-col gap-3 text-sm">
+        <div data-save-dialog="" className="flex w-full min-w-0 max-w-[640px] flex-col gap-3 text-sm">
             <h2 className="text-base font-semibold">Save {workspaceName} to its repo</h2>
             {view.loading ? <p data-save-loading="" className={muted}>Checking the repo and your teammates' changes…</p> : null}
             {view.warning ? <p data-save-warning="" role="status" className="rounded-md border border-[var(--warning)]/50 bg-[var(--warning)]/10 px-2.5 py-1.5 text-xs">{view.warning}</p> : null}

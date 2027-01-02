@@ -434,19 +434,6 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
         }).catch(error => { setTerminalError(error instanceof Error ? error.message : String(error)); throw error; });
     }, [terminals, workspace.id]);
 
-    const closeTerminal = useCallback(
-        (id: string) => {
-            terminalAction(async () => { await terminals.close(id); setState((s) => terminalClosed(s, id)); }, setTerminalError);
-        },
-        [terminals],
-    );
-
-    // A RUNNING terminal asks before it is closed (Tynn #763); one that already exited closes at once.
-    const requestClose = useCallback((id: string) => {
-        const r = closeRequested(state, id);
-        if (r.closeNow) closeTerminal(id);
-        else setState(r.state);
-    }, [state, closeTerminal]);
     const closing = state.closing ? state.terminals.find((t) => t.id === state.closing) ?? (state.hidden ?? []).find((t) => t.id === state.closing) ?? null : null;
 
     const active = state.terminals.find((t) => t.id === state.active) ?? null;
@@ -473,12 +460,25 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
     const everyTerminal = [...state.terminals, ...(state.hidden ?? [])];
     const named = onScreen === 'terminals' ? everyTerminal.map((t) => t.id) : onScreen.startsWith('tab:') ? JSON.parse(terminalMembership) as string[] : [];
     const folders = useTerminalFolders(terminals, workspace.id, named.join(' '), named.map((id) => terminalOutput(state, id).end).join(' '));
+    /** It has ended: seen to, or the host lists it no more. */
+    const endedOf = (t: TerminalTab): boolean => t.exited !== null || folders[t.id]?.gone === true;
+    const closeTerminal = (id: string) => {
+        const t = everyTerminal.find((one) => one.id === id);
+        // The host has an ended one no more: only its tab is left to close.
+        terminalAction(async () => { if (t === undefined || !endedOf(t)) await terminals.close(id); setState((s) => terminalClosed(s, id)); }, setTerminalError);
+    };
+    // A RUNNING terminal asks before it is closed (Tynn #763); one that has ended closes at once.
+    const requestClose = (id: string) => {
+        const r = closeRequested(state, id);
+        if (r.closeNow || folders[id]?.gone === true) closeTerminal(id);
+        else setState(r.state);
+    };
     /** Its names; `null` until the host has said its place, and from a host that says no numbers. */
-    const namesOf = (t: TerminalTab) => { const place = folders[t.id]; return place?.number === undefined ? null : terminalName({ id: t.id, shell: t.shell, pid: t.pid, ended: t.exited !== null }, place); };
+    const namesOf = (t: TerminalTab, ended = endedOf(t)) => { const place = folders[t.id]; return place?.number === undefined ? null : terminalName({ id: t.id, shell: t.shell, pid: t.pid, ended }, place); };
     /** A terminal as its tab, its buttons, the hidden list and the question before it is closed say it. */
-    const saidAs = (t: TerminalTab) => { const said = namesOf(t); return said ? { name: said.short, title: said.title } : { name: programOf(t.shell), title: t.shell }; };
+    const saidAs = (t: TerminalTab, ended = endedOf(t)) => { const said = namesOf(t, ended); return said ? { name: said.short, title: said.title } : { name: `${programOf(t.shell)}${ended ? ' (ended)' : ''}`, title: t.shell }; };
     /** The head of a terminal in a tab of one's own; `null`, as a panel of another kind, from a host that says no numbers. */
-    const headOf = (ref: string | null) => { const t = everyTerminal.find((one) => one.id === ref); return t === undefined ? { name: 'Terminal', title: ref ?? 'Terminal' } : namesOf(t) ?? (folders[t.id] === undefined ? saidAs(t) : null); };
+    const headOf = (ref: string | null) => { const t = everyTerminal.find((one) => one.id === ref); return t === undefined ? { name: 'Terminal', title: ref ?? 'Terminal' } : namesOf(t) ?? (folders[t.id] === undefined || folders[t.id]?.gone === true ? saidAs(t) : null); };
     // SPLITS (§4.6): remembered per workspace and per arrangement; a stored split that does not fit is equal panes.
     const splits = splitsFrom(ops?.settings?.values ?? {}, layout, shown.length);
     const template = gridTemplate(layout, shown.length, splits);
@@ -527,7 +527,8 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
                         >
                             <Button variant="ghost" size="xs" labelClassName="contents" type="button" onClick={() => setState((s) => activate(s, t.id))} className="flex h-auto min-w-0 items-center gap-2 rounded-none p-0 text-[12px] font-normal text-inherit hover:bg-transparent">
                                 <Icon name="square-terminal" className="h-3.5 w-3.5 shrink-0" />
-                                <span title={saidAs(t).title} className="min-w-0 truncate font-mono">{saidAs(t).name}</span>
+                                {/* Where its exit code stands beside it, the name does not say again that it ended. */}
+                                <span title={saidAs(t).title} className="min-w-0 truncate font-mono">{saidAs(t, t.exited === null && endedOf(t)).name}</span>
                                 {/*
                                  * An ended shell says so, with its code. `0` is an exit too: the
                                  * attribute is present for any number and absent only while

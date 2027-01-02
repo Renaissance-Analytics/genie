@@ -103,7 +103,7 @@ function load() {
     document.body.innerHTML = PAGE.slice(PAGE.indexOf('>', PAGE.indexOf('<body')) + 1, PAGE.lastIndexOf('<script>'));
     const page: Record<string, unknown> = { ipc: { postMessage: () => {} } };
     runInNewContext(PAGE.slice(PAGE.lastIndexOf('<script>') + 8, PAGE.lastIndexOf('</script>')), { window: page, document, setTimeout: () => 0, JSON, Array, Date, Object, String });
-    const button = (track: string) => document.querySelector(`#ulist [data-track="${track}"] button`) as unknown as HTMLButtonElement | null;
+    const button = (track: string) => document.querySelector(`#ulist [data-track="${track}"] button.btn`) as unknown as HTMLButtonElement | null;
     return {
         render: page.render as (v: unknown) => void,
         order: () => [...document.querySelectorAll('#ulist [data-track]')].map((r) => r.getAttribute('data-track')),
