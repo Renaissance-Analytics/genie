@@ -143,7 +143,7 @@ describe('this machine’s window and another machine’s client get the same an
         const devices = await DeviceStore.open(home, { now: Date.now, random: () => 'tok' });
         const questions = { files: async () => ['notes.md'], file: async () => ({ ok: true, path: 'notes.md', text: 'the notes' }), visuals: async () => ({ ok: true, posts: [] }) };
         const inner = buildHostApi({ features: {}, workspaceOps: {}, agentOps: {}, updates: null, questions } as unknown as HostApiDeps);
-        const api: HostApi = { invoke: (m: RemoteMethod, a: unknown[], ctx?: CallContext) => inner.invoke(m, a, ctx), onEvent: () => () => {}, workspaceOfAgent: () => 'ws_a' } as unknown as HostApi;
+        const api: HostApi = { invoke: (m: RemoteMethod, a: unknown[], ctx?: CallContext) => inner.invoke(m, a, ctx!), onEvent: () => () => {}, workspaceOfAgent: () => 'ws_a' } as unknown as HostApi;
         let accept: (c: ReturnType<typeof inMemoryPair>['server']) => void = () => {};
         new RemoteHost({ api, hostName: 'alphar', baton: new Baton(), devices, pins: new PairingPins({ now: Date.now, random: () => 0.482913 }), confirm: allowEveryPairing,
             transport: { onConnection: (l) => { accept = l; return () => {}; } } });

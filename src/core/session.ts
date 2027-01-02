@@ -31,7 +31,7 @@ import { SLEEPING_AFTER_IDLE_MS } from './agent-status.js';
 import { redockReorientation } from './redock.js';
 import { guardReportOf, NO_TOOL_RAN, TOOL_MAY_HAVE_RUN, type DriverStartFailure, type DroppedMarketplace, type GuardReport, type PluginProblem } from './plugin-guard.js';
 import { claudeStartFailure, cliDoesNotRun, cliNotInstalled, endedOverPlugin, LAUNCH_FAILED, PREPARATION_FAILED, QUIT_AT_START, refusedStart, shownLine, startProblemWords, startUnexplained, withoutConfigText, type InstallableCli, type StartFailure } from './claude-start-failure.js';
-import { explainProviderStop, providerStopNote, type ProviderStopState } from './provider-stops.js';
+import { explainProviderStop, providerStopNote, refusesTheRequest, STOPS_KEPT, STOPS_THEN_WAIT, type ProviderStopRecord, type ProviderStopState } from './provider-stops.js';
 import { tooLongOf, tooLongWords, type ShellLines, type ShellLinesGate } from './shell-lines.js';
 
 /**
@@ -432,6 +432,8 @@ export interface OverloadedPrompt {
     readonly text: string;
     readonly by: string | null;
     readonly sent: { content: readonly PromptBlock[]; attachments: readonly string[] } | null;
+    /** The ids of the mail it told of. */
+    readonly mail?: readonly string[] | undefined;
 }
 
 /** How long after its grace a driver may take to say that its stop is over. Then Genie ends the programs itself, so a stop always ends (Tynn #1771). */
@@ -513,6 +515,9 @@ export interface AgentSessionOptions {
      * once. Absent = counted from the recorded history, which is read asynchronously.
      */
     turnsBefore?: number | undefined;
+    /** Its provider's stops as its record has them (Tynn #1804), and each change of them. */
+    stopsBefore?: ProviderStopRecord | undefined;
+    onProviderStop?: (stops: ProviderStopRecord | null) => void;
     /**
      * This run's id, written on every row it records (thread-store `RUN_FIELD`), so a later read can tell this run's rows
      * from the ones before it by what they say, never by when they landed. Absent: rows carry none (told apart by time).
@@ -595,7 +600,7 @@ export interface AgentSessionOptions {
      * A turn the provider ended on its rate limit with NO reading before it (Tynn #791): the gate has no reset to wait
      * for and holds the login on its stated backoff. `reason` is the provider's own.
      */
-    onLimitBreach?: (reason: string) => void;
+    onLimitBreach?: () => void;
     /** Whether the note about a nearly used limit goes with this prompt, and what it says (Tynn #1441). Absent = it goes, as it is. */
     saveNote?: (room: Headroom | null) => SaveNote;
     /**
@@ -690,6 +695,10 @@ export class AgentSession {
     #stopCounts = new Map<string, number>();
     #providerStop: ProviderStopState | null = null;
     #stopNote: string | null = null;
+    /** The stops in a row, and the mail whose turn was stopped (Tynn #1804); `null` = nothing to keep. */
+    #stops: ProviderStopRecord | null = null;
+    /** This run's last turn was stopped and it can go on: unlike any other failure, that closes nothing. */
+    #goesOn = false;
     /** The provider said this login is not signed in (prism-acp `failure.kind: 'auth'`): a login fixes it, not a restart. */
     #signedOut = false;
     /** The provider refused the ACCOUNT (billing, on hold, subscription access off — core/account-pause.ts): nothing here fixes it. */
@@ -936,6 +945,38 @@ export class AgentSession {
         this.#carryOver = options.carryOver ?? null;
         this.#redockAt = options.redockAt ?? null;
         if (options.turnsBefore !== undefined && options.turnsBefore >= 0) { this.#turns = options.turnsBefore; this.#marked = options.turnsBefore; }
+        const stops = options.stopsBefore;
+        if (stops !== undefined) {
+            this.#stops = stops;
+            this.#stopCounts.set(stops.code, stops.count);
+            // No turn since: the next one has not been told why yet.
+            const untold = stops.inRow > 0 && this.#marked <= (stops.turns.at(-1) ?? -1);
+            if (untold || stops.waits) {
+                const stop = explainProviderStop(stops.code, { providerMessage: stops.providerMessage });
+                this.#providerStop = { code: stops.code, words: stop.words, count: stops.count, providerMessage: stop.providerMessage, providerDetails: stop.providerDetails };
+                if (untold) { this.#stopNote = providerStopNote(stop, stops.count); this.#goesOn = true; }
+            }
+            if (stops.waits) { this.#failure = stops.code; this.#failedAt = stops.at; }
+        }
+    }
+
+    /** Its last turn was stopped by its provider, and its next message starts the next one (Tynn #1804). */
+    get goesOn(): boolean { return this.#goesOn && !this.#waitsAfterStops && (this.#turnState === 'failed' || this.#turnState === 'idle'); }
+    get #waitsAfterStops(): boolean { return this.#stops?.waits === true; }
+    /** The messages that began a turn its provider stopped: their words are not put to it again. */
+    get stoppedMail(): readonly string[] { return this.#stops?.mail ?? []; }
+
+    #keepStops(stops: ProviderStopRecord | null): void {
+        this.#stops = stops;
+        this.#options.onProviderStop?.(stops);
+    }
+
+    /** A turn came through, or the person wrote: what was stopped before counts no more, or no longer holds it. */
+    #stopsOver(): void {
+        const s = this.#stops;
+        if (s === null || s.inRow === 0) return;
+        const { waits: _waits, ...rest } = s;
+        this.#keepStops({ ...rest, inRow: 0 });
     }
 
     /**
@@ -1097,8 +1138,12 @@ export class AgentSession {
     }
 
     get turnState(): TurnState {
-        return this.#turnState;
+        // Waiting for the person after two stops in a row reads the same after a restart, and after a stop that was no error.
+        return this.#turnState === 'idle' && this.#waitsAfterStops ? 'failed' : this.#turnState;
     }
+
+    /** The last turn failed and nothing but a person brings it on; one its provider stopped goes on with its next message. */
+    get #needsPerson(): boolean { return this.#waitsAfterStops || (this.#turnState === 'failed' && !this.#goesOn); }
 
     /**
      * COOLING (COOLING_MS): the turn ended cleanly less than 15 s ago and nothing has happened since — no new turn, no
@@ -1190,7 +1235,7 @@ export class AgentSession {
      * and cannot take a turn until its `ready`.
      */
     get promptable(): boolean {
-        return this.running && !this.#needsNewDriver && !this.#starting && !this.#inTurn && this.#approval === null && this.#turnState !== 'failed' && this.#turnState !== 'stopped';
+        return this.running && !this.#needsNewDriver && !this.#starting && !this.#inTurn && this.#approval === null && !this.#needsPerson && this.#turnState !== 'stopped';
     }
 
     /**
@@ -1201,7 +1246,7 @@ export class AgentSession {
      * like user input"). Held is excluded: a notice is Genie's to tell again, so it waits out the limit untold, not queued.
      */
     get deliverable(): boolean {
-        return this.running && !this.#needsNewDriver && !this.#starting && !this.#held && !this.#stoppedByYou && this.#turnState !== 'failed' && this.#turnState !== 'stopped';
+        return this.running && !this.#needsNewDriver && !this.#starting && !this.#held && !this.#stoppedByYou && !this.#needsPerson && this.#turnState !== 'stopped';
     }
 
     /** This run's driver stopped itself and takes no prompt again: a new one is started for the next work (`#needsNewDriver`). */
@@ -1221,6 +1266,7 @@ export class AgentSession {
      */
     resumeAfterStop(): void {
         this.#stoppedByYou = false;
+        if (this.#stops?.waits) { const { waits: _waits, ...rest } = this.#stops; this.#keepStops(rest); this.#goesOn = true; }
     }
 
     /** `null` until the provider reports one. It is what a later resume is keyed on. */
@@ -1334,7 +1380,8 @@ export class AgentSession {
 
     /** The last turn its provider stopped, explained and counted (Tynn #859); `null` = none. */
     get providerStop(): ProviderStopState | null {
-        return this.#providerStop;
+        const next = this.#waitsAfterStops ? 'waits' as const : this.goesOn ? 'goes-on' as const : null;
+        return this.#providerStop === null || next === null ? this.#providerStop : { ...this.#providerStop, next };
     }
 
     /** Why the last turn failed, in the provider's own words, or `null`. */
@@ -1352,6 +1399,11 @@ export class AgentSession {
     /** Whether this run failed at its start and nothing known explains it: only then is a check of its CLI worth asking for (Tynn #1525). */
     get startUnexplained(): boolean {
         return this.#exited && this.#turnState === 'failed' && startUnexplained(this.#failure, this.#startFailure);
+    }
+
+    /** Of a start that failed: its program did not run at all, as far as its driver says. Otherwise it ran, and ended before its first answer (Tynn #1836). */
+    get neverRan(): boolean {
+        return this.#neverStarted || /^failed to spawn\b/.test(this.#failure ?? '');
     }
 
     /** Its CLI is being checked, which may say why it did not start: what an alert says waits for that, START_REASON_MS at most. */
@@ -1793,11 +1845,14 @@ export class AgentSession {
      * AFTER THE PERSON'S STOP (genie#1565): what the person queued stays queued; the rest is settled as
      * `#leaveQueuedAsDrafts` settles it — a Genie notice discarded (its sender tells it again), anything else a draft.
      */
-    #keepOnlyYours(): void {
+    #keepOnlyYours(): void { this.#keepWaiting((p) => p.by === 'you'); }
+    /** What a sender tells again by itself leaves the queue; the rest stays. */
+    #dropRetold(): void { this.#keepWaiting((p) => p.context.retold !== true); }
+    #keepWaiting(stays: (p: { by: string | null; context: PromptContext }) => boolean): void {
         const waiting = this.#afterTurn;
-        this.#afterTurn = waiting.filter((p) => p.by === 'you');
+        this.#afterTurn = waiting.filter(stays);
         for (const p of waiting) {
-            if (p.by !== 'you') void this.#emitRow({ kind: 'prompt_delivery', id: p.id, status: this.#leftStatus(p) });
+            if (!stays(p)) void this.#emitRow({ kind: 'prompt_delivery', id: p.id, status: this.#leftStatus(p) });
         }
     }
 
@@ -2140,6 +2195,7 @@ export class AgentSession {
                      * stop reading red.
                      */
                     this.#turnState = this.#failure ? 'failed' : 'stopped';
+                    this.#goesOn = false;
                     // Asked before anything is told: the row below reaches every window at once (Tynn #1525).
                     if (this.startUnexplained) this.#options.onStartUnexplained?.();
                     /*
@@ -2485,7 +2541,8 @@ export class AgentSession {
             this.#queued = [];
             void this.#emitRow({ kind: 'turn', n: this.#nextTurn(), by });
             if (!command && !(by === 'genie' && (text.startsWith(LIMIT_RESUME_PROMPT) || text.startsWith(OVERLOAD_RESUME_PROMPT)))) this.#turnTask = text;
-            this.#turnPrompt = command ? null : { id, payload, text: `${above}${handed}`, by, sent };
+            this.#turnPrompt = command ? null : { id, payload, text: `${above}${handed}`, by, sent, mail: context.mail?.map((m) => m.id) };
+            this.#goesOn = false;
             this.#inTurn = true;
             this.#limitThisTurn = false;
             this.#stopWindow = false;
@@ -2991,6 +3048,7 @@ export class AgentSession {
     }
 
     #broken(): void {
+        this.#goesOn = false;
         this.#turnState = 'failed';
         this.#stopCooling();
         this.#leaveQueuedAsDrafts();
@@ -3473,8 +3531,14 @@ export class AgentSession {
         // Overloaded (the provider's, and it passes): waited out and sent on again, until OVERLOAD_RETRY_MS runs out.
         const byOverload = failed && !byLimit && paused === null && !bySignOut && outcome.failure?.kind === 'overloaded' && this.#overloads < OVERLOAD_RETRY_MS.length;
         this.#lastTurnEnd = byLimit || byOverload ? 'held' : bySignOut ? 'signed-out' : failed ? 'failed' : outcome.stopReason === 'cancelled' || endedByStop ? 'stopped' : 'replied';
+        const stopCode = failed && !byLimit && !byOverload && paused === null && !bySignOut && outcome.failure?.reason
+            ? outcome.failure.reason
+            : !crashed && outcome.stopReason !== null && PROVIDER_STOP_REASONS.has(outcome.stopReason) ? outcome.stopReason : null;
+        // STOPPED, AND THERE TO GO ON (Tynn #1804): what the turn was asked is over, and nothing of it is sent again from here.
+        const stopped = stopCode !== null && refusesTheRequest(stopCode) && outcome.failure?.resumable !== false;
+        this.#goesOn = stopped;
         // What it began with is over; one that failed before the agent had said a word may not have been read (Tynn #1214).
-        if (this.#lastTurnEnd !== 'failed' && this.#lastTurnEnd !== 'signed-out') this.#handed.openingRead();
+        if (stopped || (this.#lastTurnEnd !== 'failed' && this.#lastTurnEnd !== 'signed-out')) this.#handed.openingRead();
         // The prompt this turn opened with is an overload retry's to send again, and nobody else's (Tynn #1060).
         const turnPrompt = outcome.unsolicited === true ? null : this.#turnPrompt;
         this.#turnPrompt = null;
@@ -3482,7 +3546,8 @@ export class AgentSession {
         if (this.#carryInFlight !== null) {
             const carried = this.#carryInFlight;
             this.#carryInFlight = null;
-            if (this.#lastTurnEnd === 'replied') this.#options.onCarryOverSent?.();
+            // One its provider stopped is not put to it again (Tynn #1804).
+            if (this.#lastTurnEnd === 'replied' || stopped) this.#options.onCarryOverSent?.();
             else this.#carryOver ??= carried;
         }
         this.#limitThisTurn = false;
@@ -3493,20 +3558,27 @@ export class AgentSession {
          * (`refusal`, `max_tokens`, `max_turn_requests`, which used to read as an ordinary finish). Explained, counted
          * per reason, and named to the agent at the top of its next turn.
          */
-        const stopCode = failed && !byLimit && !byOverload && paused === null && !bySignOut && outcome.failure?.reason
-            ? outcome.failure.reason
-            : !crashed && outcome.stopReason !== null && PROVIDER_STOP_REASONS.has(outcome.stopReason) ? outcome.stopReason : null;
         if (stopCode !== null) {
             const count = (this.#stopCounts.get(stopCode) ?? 0) + 1;
             this.#stopCounts.set(stopCode, count);
             const stop = explainProviderStop(stopCode, outcome.failure ?? null);
             this.#providerStop = { code: stopCode, words: stop.words, count, providerMessage: stop.providerMessage, providerDetails: stop.providerDetails };
             this.#stopNote = providerStopNote(stop, count);
+            if (stopped) {
+                const before = this.#stops, inRow = (before?.inRow ?? 0) + 1;
+                this.#keepStops({
+                    code: stopCode, count, inRow, at: this.#now(), ...(inRow >= STOPS_THEN_WAIT ? { waits: true as const } : {}),
+                    mail: [...new Set([...(before?.mail ?? []), ...(turnPrompt?.mail ?? [])])].slice(-STOPS_KEPT),
+                    turns: [...(before?.turns ?? []), Math.max(this.#marked, this.#turns)].slice(-STOPS_KEPT),
+                    ...(stop.providerMessage === null ? {} : { providerMessage: stop.providerMessage }),
+                });
+            }
             // A failed turn's stop is on the red stop line; one that ended without an error has no line, so it is said here.
-            if (!crashed) void this.#emitRow({ kind: 'notice', level: 'warning', message: `Stopped by the provider (${stopCode}${count > 1 ? `, ${count} times this session` : ''}): ${stop.words}` });
+            if (!crashed) void this.#emitRow({ kind: 'notice', level: 'warning', message: `Stopped by the provider${count > 1 ? ` (${count} times this session)` : ''}: ${stop.words}` });
         } else {
             this.#providerStop = null;
         }
+        if (this.#lastTurnEnd === 'replied' && !stopped) this.#stopsOver();
         if (byLimit) {
             // HELD, not failed (Tynn #793): the provider's own reading said its limit was reached. Nothing is
             // Broken; the agent waits for the limit to reset and is resumed then.
@@ -3518,7 +3590,7 @@ export class AgentSession {
             this.#cutByLimit = true;
             void this.#emitRow({ kind: 'notice', level: 'warning', message: "Paused: the provider's rate limit was reached. Genie resumes this agent when the limit resets.", whole: true });
             // A reading already told the gate; a failure alone has not, and it carries no reset of its own.
-            if (!readingSaidSo && outcome.failure) this.#options.onLimitBreach?.(outcome.failure.reason);
+            if (!readingSaidSo && outcome.failure) this.#options.onLimitBreach?.();
         } else if (byOverload) {
             const ms = overloadRetryMs(this.#overloads, outcome.failure?.retryAfterMs);
             this.#overloads += 1;
@@ -3526,7 +3598,7 @@ export class AgentSession {
             this.#failure = null;
             this.#failedAt = null;
             this.#held = true;
-            void this.#emitRow({ kind: 'notice', level: 'warning', message: `The provider is overloaded (${outcome.failure?.reason ?? 'overloaded'}). Genie retries in ${Math.round(ms / 1000)} s (attempt ${this.#overloads} of ${OVERLOAD_RETRY_MS.length}); anything you send meanwhile goes then.` });
+            void this.#emitRow({ kind: 'notice', level: 'warning', message: `The provider is overloaded. Genie retries in ${Math.round(ms / 1000)} s (attempt ${this.#overloads} of ${OVERLOAD_RETRY_MS.length}); anything you send meanwhile goes then.` });
             // prism-acp 0.48.0: the failed prompt is what goes again (none for a turn the provider started itself). `resumable`
             // is the driver's claim: true = the same session; false = the agent is gone, reload; absent = unknown, so the same
             // session is tried once and a refusal (session_exited) reloads.
@@ -3542,7 +3614,7 @@ export class AgentSession {
             this.#failure = null;
             this.#failedAt = null;
             this.#accountPaused = paused;
-            void this.#emitRow({ kind: 'notice', level: 'warning', message: `Account paused: ${paused.words} (${paused.reason}). Check the subscription and its billing with the provider, then use "Try again".` });
+            void this.#emitRow({ kind: 'notice', level: 'warning', message: `Account paused: ${paused.words}. Check the subscription and its billing with the provider, then use "Try again".` });
         } else if (bySignOut) {
             // SIGNED OUT, not Broken: nothing about the agent is wrong; its provider's login is. The header and
             // the chat offer `Log in`, and a successful login brings it back (main/login-host.ts).
@@ -3551,8 +3623,8 @@ export class AgentSession {
             this.#failedAt = null;
             this.#signedOut = true;
             const refusal = this.#options.keyRefusal?.();
-            void this.#emitRow({ kind: 'notice', level: 'warning', message: refusal !== undefined ? `${refusal} (${outcome.failure?.reason ?? 'auth'}) Use "Replace key"; Genie brings this agent back once there is another one.`
-                : `Signed out: the provider refused this login (${outcome.failure?.reason ?? 'auth'}). Use "Log in" above; Genie brings this agent back once you are signed in.` });
+            void this.#emitRow({ kind: 'notice', level: 'warning', message: refusal !== undefined ? `${refusal} Use "Replace key"; Genie brings this agent back once there is another one.`
+                : 'Signed out: the provider refused this login. Use "Log in" above; Genie brings this agent back once you are signed in.' });
         } else if (endedByStop) {
             // Stopped, as the person asked: idle, nothing Broken and nothing held.
             this.#turnState = 'idle';
@@ -3572,6 +3644,8 @@ export class AgentSession {
             // A turn that went through: whatever login it ran on is signed in, and its account is in order.
             this.#signedOut = false;
             this.#accountPaused = null;
+            // The second stop in a row, without an error: the line that it waits names it.
+            if (this.#waitsAfterStops) { this.#failure = stopCode; this.#failedAt = this.#now(); }
         }
         // A STOPPED TURN SAYS SO, in the ledger and the chat: `Stopped by you`. ACP reports a cancelled turn
         // and nothing more, so without this row a stopped turn read exactly like one that finished — the
@@ -3612,7 +3686,10 @@ export class AgentSession {
         // and each such prompt ends on its own after this one (`#dropped`). It used to run it after the
         // interrupt, and its turn was opened here.
         // A note the provider refused mid-turn (an approval's, item 16) goes now, as its own turn.
-        if (crashed && !byLimit && !byOverload) this.#leaveQueuedAsDrafts();
+        // ONE ITS PROVIDER STOPPED goes on with what waited (Tynn #1804); a notice of Genie's is left to its sender, who tells all there is
+        // in one. After two in a row nothing goes: it waits for the person.
+        if (stopped && !this.#waitsAfterStops) { this.#dropRetold(); this.#flushAfterTurn(); }
+        else if (this.#waitsAfterStops || (crashed && !byLimit && !byOverload)) this.#leaveQueuedAsDrafts();
         // EXCEPT after the person's own Stop (genie#1565; the owner's Codex agent, beta.58: "Stopped by you",
         // then at once a new turn for an inbox notice held mid-turn). Only what the PERSON queued goes on
         // (genie#1143: cancelling a turn preserves their queue; Claude runs theirs after the interrupt too),

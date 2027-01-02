@@ -8,7 +8,7 @@ import { EMPTY_SNAPSHOT, NO_FEATURES, NO_FILES, NO_TERMINALS, NO_UPDATES, type A
 import { registerAppIcons } from '../src/renderer/icons.js';
 
 /**
- * AN AGENT'S PAGE KEEPS ITS BAR (Tynn #1230): the tabs of its workspace, Start and Take Over stand on it, and the agent can be read
+ * AN AGENT'S PAGE KEEPS ITS BAR (Tynn #1230): the tabs of its workspace and its menu stand on it, Start beside the menu, and the agent can be read
  * before the workspaces are. What the bar shows is the newest there is, also when nothing else on the page changed.
  */
 registerAppIcons();
@@ -46,7 +46,7 @@ it('the agent is read before the workspaces: its page has a bar then, and its wo
     await send(estate(row(AGENT, 'atlas')));
     expect(box.querySelectorAll('[data-surface="agent"] [data-top-bar]').length).toBe(1);
     expect(tabs()).toEqual(['atlas']);
-    expect([has('start'), has('take-over')]).toEqual([true, true]);
+    expect([box.querySelector('[data-top-bar] [data-action="start"]') !== null, has('agent-more')]).toEqual([true, true]);
 });
 
 it('an agent added to the workspace has its tab at once, with nothing else on the page changed', async () => {

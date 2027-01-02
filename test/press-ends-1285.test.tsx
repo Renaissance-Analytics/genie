@@ -100,6 +100,7 @@ describe('a press the host never answered ends when the host shows its outcome',
 
     // Every action that is not safe to repeat: what the host said before, and what it says when the press is over.
     const row = (r: object): HostSays => ({ rows: [{ id: 'a', ...r }] });
+    const places = (of: string, ...list: { id: string; working?: boolean; plans?: string[] }[]): HostSays => ({ places: { of, list: list.map((p) => ({ working: false, plans: [], ...p })) } });
     const ENDS: Partial<Record<HostActionName, readonly [HostSays, HostSays]>> = {
         'contacts.invite': [{ invitations: { of: 'a', ids: ['1'] } }, { invitations: { of: 'a', ids: ['1', '2'] } }],
         'agent.mount': [{ rows: [] }, { rows: [{ id: 'agent_1', workspaceId: 'ws', name: 'a' }] }],
@@ -120,6 +121,8 @@ describe('a press the host never answered ends when the host shows its outcome',
         'accounts.test': [{ accounts: [{ id: 'a', label: 'One', active: false }] }, { accounts: [{ id: 'a', label: 'One', active: false, test: { state: 'running' } }] }],
         'accounts.keep-key': [{ accounts: [] }, { accounts: [{ id: 'x', label: 'One', active: false }] }],
         'accounts.dismiss-offer': [{ offers: [{ id: 'a' }] }, { offers: [] }],
+        'deploy.plan': [places('w', { id: 'a', plans: ['1'] }), places('w', { id: 'a', plans: ['1', '2'] })],
+        'deploy.forget': [places('w', { id: 'a' }, { id: 'b' }), places('w', { id: 'b' })],
         'flow.stop': [{ flows: [{ flowId: 'a', at: '1' }] }, { flows: [{ flowId: 'a', at: '2' }] }],
         'workspace.hibernate': [{ workspaces: [{ id: 'a' }] }, { workspaces: [{ id: 'a', asleep: true }] }],
         'workspace.remove': [{ workspaces: [{ id: 'a' }, { id: 'b' }] }, { workspaces: [{ id: 'b' }] }],
@@ -198,6 +201,16 @@ describe('a press the host never answered ends when the host shows its outcome',
         expect(pressOver('access.new-link', 'a', links('b', '1'), links('a', '1', '2'))).toBe(false);
         expect(pressOver('access.new-link', 'a', links('a', '1', '2'), links('a', '1'))).toBe(false);
         expect(pressOver('access.new-link', 'a', links('a'), links('a', '1'))).toBe(true);
+    });
+
+    it('a deployment that was asked for: its plan waits, or it is under way; of another place or workspace it says nothing (Tynn #883)', () => {
+        const was = places('w', { id: 'a', plans: ['1'] }, { id: 'b' });
+        expect(pressOver('deploy.plan', 'a', was, places('w', { id: 'a', working: true }, { id: 'b' }))).toBe(true);
+        expect(pressOver('deploy.plan', 'a', was, places('w', { id: 'a' }, { id: 'b', working: true, plans: ['2'] }))).toBe(false);
+        expect(pressOver('deploy.plan', 'a', places('w', { id: 'a', working: true }), places('w', { id: 'a', working: true }))).toBe(false);
+        expect(pressOver('deploy.plan', 'a', places('v'), places('w', { id: 'a', plans: ['1'] }))).toBe(false);
+        expect(pressOver('deploy.forget', 'a', was, places('v'))).toBe(false);
+        expect(pressOver('deploy.forget', 'a', was, was)).toBe(false);
     });
 
     it('an account that was added is there: the yes to it is over (Tynn #1205)', () => {

@@ -22,6 +22,10 @@ const progress: HostAction = { shows: 'progress', again: false };
 const opening: HostAction = { shows: 'progress', again: true };
 
 export const HOST_ACTIONS = {
+    'deploy.check-account': check,
+    'deploy.forget': answer,
+    // It makes a plan that waits for the person; nothing is changed at a provider by it (Tynn #883).
+    'deploy.plan': answer,
     // Asked again it says that it is there already, or gone: safe (Tynn #1033).
     'agent.app-mcp': check,
     'agent.look-mcp': check,

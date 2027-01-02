@@ -1,6 +1,6 @@
 import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { absent, realPlace, statOf } from './real-place.js';
+import { absent, realPlace, statOf, type Gone } from './real-place.js';
 
 /** What packages and git keep: thousands of folders, and none of a person's links. */
 const SKIPPED = ['node_modules', '.git'];
@@ -18,9 +18,10 @@ interface Folder { readonly seen: string; readonly links: readonly string[]; rea
  */
 export class LinkedPlaces {
     readonly #most: number;
+    readonly #gone: Gone;
     #known = new Map<string, Folder>();
 
-    constructor(most: number = MOST_FOLDERS) { this.#most = most; }
+    constructor(most: number = MOST_FOLDERS, gone: Gone = absent) { this.#most = most; this.#gone = gone; }
 
     /** `all`: every link was followed. Not so past the most folders, or where something is there and cannot be read. */
     async of(roots: readonly string[]): Promise<{ readonly places: readonly string[]; readonly all: boolean }> {
@@ -28,12 +29,12 @@ export class LinkedPlaces {
         let all = true;
         const missed = (): null => { all = false; return null; };
         /** Where a path leads; one that leads round in a circle leads to no file. */
-        const placeOf = (path: string): Promise<string | null> => realPlace(path).catch((e: unknown) => ((e as { code?: unknown } | null)?.code === 'ELOOP' ? null : missed()));
+        const placeOf = (path: string): Promise<string | null> => realPlace(path, this.#gone).catch((e: unknown) => ((e as { code?: unknown } | null)?.code === 'ELOOP' ? null : missed()));
         let next = await Promise.all(roots.map(placeOf));
         while (next.length > 0) {
             const found = [...new Set(next)].filter((p): p is string => p !== null && !met.has(p)), now = found.slice(0, this.#most - met.size);
             if (now.length < found.length) all = false;
-            const read = await Promise.all(now.map((p) => this.#read(p).catch((e: unknown) => (absent(e) ? null : missed()))));
+            const read = await Promise.all(now.map((p) => this.#read(p).catch((e: unknown) => (this.#gone(e) ? null : missed()))));
             now.forEach((p, i) => { met.add(p); const folder = read[i]; if (folder) walked.set(p, folder); });
             const links = await Promise.all(read.flatMap((f) => f?.links ?? []).map(placeOf));
             for (const place of links) if (place !== null) places.add(place);

@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -6,7 +7,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ASSIGNED_RECHECK_MS, besideAddress, BUSY_RETRY_MS, CLONE_RETRY_MS, fitMessage, gitAccess, githubOwnerIn, MESSAGE_MAX, type AssignedWorkspaces } from '../src/main/assigned-workspaces.js';
 import { openAssignedWorkspaces, startAssignedWorkspaces } from '../src/main/assigned-workspaces-host.js';
 import { markedChildRunning } from './helpers/marked-children.js';
-import { gitCheckoutSubmodules, gitCloneAlone, gitRun, gitSubmodulesIn, GIT_STALL, type GitAuth } from '../src/main/git-ports.js';
+import { gitCheckoutSubmodules, gitCloneAlone, gitSubmodulesIn, GIT_STALL, type GitAuth } from '../src/main/git-ports.js';
+import { GIT_NEEDS_TRUST, setGitReadPolicy, trustAwarePolicy, whileItIsCloned } from '../src/main/git-read-policy.js';
 
 /**
  * WHAT TYNN ASSIGNS TO A CLOUD WORKSTATION IS THERE (Tynn #1569): cloned with its repositories and listed, each step told to
@@ -22,7 +24,7 @@ beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'genie-assigned-'));
 afterEach(async () => { await rm(dir, { recursive: true, force: true, maxRetries: 5 }); });
 
 /** A cloud workstation, and the Tynn it asks. `restart` is the same machine started again. */
-function machine() {
+function machine(real = false) {
     const tynn = {
         assigned: [HARBOUR] as unknown[],
         list: null as null | { status: number; body: unknown },
@@ -82,7 +84,7 @@ function machine() {
                 wake: async (id) => { menu.push(`wake ${id}`); if (sleeps !== null) return { ok: false, reason: sleeps }; delete listed.find((w) => w.id === id)!.asleep; return { ok: true }; },
                 schedule: (fn, ms) => { const t = { fn, ms }; timers.push(t); return () => { timers = timers.filter((x) => x !== t); }; },
                 log: (line) => { log.push(line); },
-                git: {
+                ...(real ? {} : { git: {
                     clone: async (url, into, auth) => {
                         git.cloned.push({ url, into, auth });
                         await mkdir(into, { recursive: true });
@@ -99,7 +101,7 @@ function machine() {
                             await writeFile(join(path, sub.path, 'index.ts'), 'export {};');
                         }
                     },
-                },
+                } }),
             });
             it.listen({ on: (event, listener) => heard.set(event, listener), onLive: (listener) => { live = listener; } });
         },
@@ -740,19 +742,63 @@ describe('the access to its repositories', () => {
 });
 
 describe('with git itself', () => {
+    // As genie-host has it: nobody has said yes to a workspace that is still arriving.
+    beforeEach(() => { setGitReadPolicy(trustAwarePolicy(() => false)); });
+    afterEach(() => { setGitReadPolicy(null); });
+    const git = (cwd: string, args: readonly string[]) => { execFileSync('git', args, { cwd, windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] }); };
     const commit = ['-c', 'user.name=Ada', '-c', 'user.email=ada@example.com', 'commit', '--quiet', '-m', 'x'];
     const slash = (p: string) => p.replaceAll('\\', '/');
 
+    /** GitHub's addresses lead to folders of this test. */
+    const github = async (...repos: ReadonlyArray<readonly [name: string, inside: Readonly<Record<string, string>>]>) => {
+        const made = async (name: string) => { const at = join(dir, 'github', 'Quay', name); await mkdir(at, { recursive: true }); return at; };
+        await writeFile(join(dir, 'config'), `[url "${slash(join(dir, 'github'))}/"]\n\tinsteadOf = https://github.com/\n[protocol "file"]\n\tallow = always\n`);
+        for (const [name, inside] of repos) {
+            const at = await made(name);
+            git(at, ['init', '--quiet', '--initial-branch=main']);
+            await writeFile(join(at, 'project.json'), `{"name":"${name}"}`);
+            for (const [to, from] of Object.entries(inside)) { git(at, ['-c', 'protocol.file.allow=always', 'submodule', 'add', '--quiet', slash(join(dir, 'github', 'Quay', from)), to]); git(at, ['config', '-f', '.gitmodules', `submodule.${to}.url`, `https://github.com/Quay/${from}`]); }
+            git(at, ['add', '.']); git(at, commit);
+        }
+    };
+    const own = process.env.GIT_CONFIG_GLOBAL;
+    afterEach(() => { if (own === undefined) delete process.env.GIT_CONFIG_GLOBAL; else process.env.GIT_CONFIG_GLOBAL = own; });
+
+    it.each([['nobody has said yes', false], ['the yes is there', true]] as const)('a whole workspace comes by Genie’s own way, with a repository in a repository: %s', async (_when, yes) => {
+        await github(['parts.git', {}], ['api.git', { 'lib/parts': 'parts.git' }], ['harbour.agi.git', { 'repos/api': 'api.git', 'repos/parts': 'parts.git' }]);
+        process.env.GIT_CONFIG_GLOBAL = join(dir, 'config'); setGitReadPolicy(trustAwarePolicy(() => yes));
+        const m = machine(true);
+        await m.start(); await m.look();
+        const path = join(m.dir, 'harbour.agi');
+        expect([m.steps().at(-1), m.tynn.ticks.at(-1)?.message]).toEqual(['ready done', undefined]);
+        expect(m.listed).toEqual([{ id: 'harbour', path }]);
+        expect(['repos/api', 'repos/parts', 'repos/api/lib/parts'].map((r) => existsSync(join(path, r, 'project.json')))).toEqual([true, true, true]);
+        expect(await readdir(m.dir)).toEqual(['harbour.agi']);
+        // It is there now, and a repository in it waits for the yes as in any workspace.
+        const inside = gitSubmodulesIn(join(path, 'repos', 'api'));
+        if (yes) expect((await inside).map((x) => x.path)).toEqual(['lib/parts']); else await expect(inside).rejects.toThrow(GIT_NEEDS_TRUST);
+    }, 120_000);
+
+    it('one that cannot be brought whole leaves nothing, and says which step', async () => {
+        await github(['parts.git', {}], ['api.git', { 'lib/parts': 'parts.git' }], ['harbour.agi.git', { 'repos/api': 'api.git' }]);
+        await rm(join(dir, 'github', 'Quay', 'parts.git'), { recursive: true, force: true, maxRetries: 5 });
+        process.env.GIT_CONFIG_GLOBAL = join(dir, 'config');
+        const m = machine(true);
+        await m.start(); await m.look();
+        expect(m.steps().at(-1)).toBe('submodules error');
+        expect([m.listed, await readdir(m.dir)]).toEqual([[], []]);
+    }, 120_000);
+
     it('the repository and then the ones in it, with nothing of the access left behind', async () => {
         const sub = join(dir, 'sub'), whole = join(dir, 'whole'), into = join(dir, 'into');
-        for (const p of [sub, whole]) { await mkdir(p); await gitRun(p, ['init', '--quiet', '--initial-branch=main']); }
+        for (const p of [sub, whole]) { await mkdir(p); git(p, ['init', '--quiet', '--initial-branch=main']); }
         await writeFile(join(sub, 'sub.txt'), 'from the submodule');
-        await gitRun(sub, ['add', '.']);
-        await gitRun(sub, commit);
-        await gitRun(whole, ['-c', 'protocol.file.allow=always', 'submodule', 'add', '--quiet', slash(sub), 'repos/sub']);
-        await gitRun(whole, ['config', '-f', '.gitmodules', 'submodule.repos/sub.url', 'https://example.invalid/ada/sub.git']);
-        await gitRun(whole, ['add', '.']);
-        await gitRun(whole, commit);
+        git(sub, ['add', '.']);
+        git(sub, commit);
+        git(whole, ['-c', 'protocol.file.allow=always', 'submodule', 'add', '--quiet', slash(sub), 'repos/sub']);
+        git(whole, ['config', '-f', '.gitmodules', 'submodule.repos/sub.url', 'https://example.invalid/ada/sub.git']);
+        git(whole, ['add', '.']);
+        git(whole, commit);
         const auth: GitAuth = { config: [[`url.${slash(whole)}.insteadOf`, 'https://example.invalid/ada/whole.git'], [`url.${slash(sub)}.insteadOf`, 'https://example.invalid/ada/sub.git'], ['protocol.file.allow', 'always'], ['http.https://example.invalid/.extraheader', `AUTHORIZATION: basic ${TOKEN}`]], secrets: [TOKEN] };
         await gitCloneAlone('https://example.invalid/ada/whole.git', into, auth);
         expect(await readdir(join(into, 'repos', 'sub'))).toEqual([]);
@@ -767,8 +813,8 @@ describe('with git itself', () => {
         }
         expect(await gitSubmodulesIn(sub)).toEqual([]);
         // One that `.gitmodules` names and the repository does not hold is none: only what git itself has there is gone into.
-        await gitRun(into, ['config', '-f', '.gitmodules', 'submodule.out.path', '../whole']);
-        await gitRun(into, ['config', '-f', '.gitmodules', 'submodule.out.url', 'https://example.invalid/ada/out.git']);
+        git(into, ['config', '-f', '.gitmodules', 'submodule.out.path', '../whole']);
+        git(into, ['config', '-f', '.gitmodules', 'submodule.out.url', 'https://example.invalid/ada/out.git']);
         expect((await gitSubmodulesIn(into)).map((x) => x.path)).toEqual(['repos/sub']);
     }, 60_000);
 
@@ -813,38 +859,38 @@ describe('with git itself', () => {
         }, 60_000);
 
         /** A clone with one repository in it, `mid`, already here; `mid` has one in it, `leaf`, which is not. */
-        async function twoLevels(): Promise<{ mid: string; leafGit: string }> {
+        async function twoLevels(): Promise<{ into: string; mid: string; leafGit: string }> {
             const leaf = join(dir, 'leaf'), mid = join(dir, 'mid'), whole = join(dir, 'top'), into = join(dir, 'deep');
             const local = ['-c', 'protocol.file.allow=always', 'submodule', 'add', '--quiet'];
-            for (const p of [leaf, mid, whole]) { await mkdir(p); await gitRun(p, ['init', '--quiet', '--initial-branch=main']); }
+            for (const p of [leaf, mid, whole]) { await mkdir(p); git(p, ['init', '--quiet', '--initial-branch=main']); }
             await writeFile(join(leaf, 'leaf.txt'), 'leaf');
-            await gitRun(leaf, ['add', '.']);
-            await gitRun(leaf, commit);
-            await gitRun(mid, [...local, slash(leaf), 'leaf']);
-            await gitRun(mid, ['config', '-f', '.gitmodules', 'submodule.leaf.url', 'ssh://git@example.invalid/ada/leaf.git']);
-            await gitRun(mid, ['add', '.']);
-            await gitRun(mid, commit);
-            await gitRun(whole, [...local, slash(mid), 'mid']);
-            await gitRun(whole, commit);
+            git(leaf, ['add', '.']);
+            git(leaf, commit);
+            git(mid, [...local, slash(leaf), 'leaf']);
+            git(mid, ['config', '-f', '.gitmodules', 'submodule.leaf.url', 'ssh://git@example.invalid/ada/leaf.git']);
+            git(mid, ['add', '.']);
+            git(mid, commit);
+            git(whole, [...local, slash(mid), 'mid']);
+            git(whole, commit);
             const auth: GitAuth = { config: [['protocol.file.allow', 'always']], secrets: [] };
             await gitCloneAlone(slash(whole), into, auth);
             await gitCheckoutSubmodules(into, auth);
-            return { mid: join(into, 'mid'), leafGit: join(into, '.git', 'modules', 'mid', 'modules', 'leaf') };
+            return { into, mid: join(into, 'mid'), leafGit: join(into, '.git', 'modules', 'mid', 'modules', 'leaf') };
         }
 
         it('a repository in a repository in it that goes on arriving is not cut either: git keeps it in the first one’s folder', async () => {
-            const { mid, leafGit } = await twoLevels();
+            const { into, mid, leafGit } = await twoLevels();
             const from = Date.now();
-            const error = await gitCheckoutSubmodules(mid, await ssh(SLOWLY, leafGit)).then(() => null, (e: Error) => e);
+            const error = await whileItIsCloned(into, async () => gitCheckoutSubmodules(mid, await ssh(SLOWLY, leafGit))).then(() => null, (e: Error) => e);
             expect(error!.message).toContain('the end of it');
             expect(error!.message).not.toContain('nothing arrived');
             expect(Date.now() - from).toBeGreaterThan(6_000);
         }, 120_000);
 
         it('and one there that stands still is ended', async () => {
-            const { mid } = await twoLevels();
+            const { into, mid } = await twoLevels();
             const from = Date.now();
-            const error = await gitCheckoutSubmodules(mid, await ssh('setInterval(() => {}, 1000);')).then(() => null, (e: Error) => e);
+            const error = await whileItIsCloned(into, async () => gitCheckoutSubmodules(mid, await ssh('setInterval(() => {}, 1000);'))).then(() => null, (e: Error) => e);
             expect(error!.message).toMatch(/nothing arrived for .*so Genie ended it/);
             expect(Date.now() - from).toBeLessThan(25_000);
             await expect.poll(sshRuns, { timeout: 15_000, interval: 250 }).toBe(false);

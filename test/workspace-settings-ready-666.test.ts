@@ -32,7 +32,7 @@ it('the host builds its session and owned workspace API before admitting or publ
     expect(source.match(/server\.(?:on|once|addListener)\(['"]connection['"]/g)).toHaveLength(1);
     expect(source.match(/engine\.accept\(/g)).toHaveLength(1);
     const factory = readFileSync('src/main/host-alone-api.ts', 'utf8');
-    expect(factory).toMatch(/^export function hostAloneApi\(ports: HostAlonePorts\): HostApi \{/m);
+    expect(factory).toMatch(/^export function hostAloneApi\(ports: HostAlonePorts\): AskedHostApi \{/m);
 });
 
 describe('the actual window launcher waits for owned-service publication', () => {

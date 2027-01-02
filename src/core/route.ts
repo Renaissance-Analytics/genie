@@ -58,13 +58,13 @@ export interface Common {
 export type AgentTab = 'stream' | 'files' | 'changes' | 'shells' | 'terminal' | 'activity' | 'settings';
 export type WorkspacePanel = 'files';
 /** `tab:<id>` is a tab the person designed (Tynn #282, core/workspace-tabs.ts). */
-export type WorkspaceView = 'home' | 'terminals' | 'settings' | 'github' | 'tynn' | 'artboard' | 'storage' | 'compliance' | `tab:${string}`;
+export type WorkspaceView = 'home' | 'terminals' | 'settings' | 'github' | 'tynn' | 'artboard' | 'storage' | 'deployment' | 'compliance' | `tab:${string}`;
 /**
  * A workspace's named views. THE ONE LIST: the window's address (core/address.ts) names its tabs from it, so a view added
  * here is a tab the address can carry. ArtBoard (#739) and Storage (#697) were added here only, and the address wrote them
  * as the Dashboard: their tabs did nothing (beta.64).
  */
-export const WORKSPACE_VIEWS: readonly WorkspaceView[] = ['home', 'terminals', 'settings', 'github', 'tynn', 'artboard', 'storage', 'compliance'];
+export const WORKSPACE_VIEWS: readonly WorkspaceView[] = ['home', 'terminals', 'settings', 'github', 'tynn', 'artboard', 'storage', 'deployment', 'compliance'];
 /** A designed tab's id, as `core/workspace-tabs.ts` mints it; anything else in `view=` falls back to the Agents view. */
 const DESIGNED_TAB = /^tab:[A-Za-z0-9-]{1,40}$/;
 function workspaceViewOf(raw: string | null): WorkspaceView {
@@ -129,7 +129,7 @@ export type Route =
      */
     | ({ surface: 'compliance' } & Common)
     /** Genie 1's sidebar (core/settings-nav.ts): the page shown; `null` = none asked for (General). */
-    | ({ surface: 'settings'; section: SectionId | null } & Common)
+    | ({ surface: 'settings'; section: SectionId | null; /** The Toolchain's card to open (Tynn #1767). */ tool?: string } & Common)
     /** The Genie browser; the page it shows rides the URL so back and deep links work. */
     | ({ surface: 'browser'; url: string | null } & Common);
 
@@ -268,7 +268,8 @@ export function parseRoute(input: string): Route {
         case 'settings': {
             // `genie://settings/<section>`; an older `?group=` link lands where its settings went.
             const asked = tail || params.get('group');
-            return { surface: 'settings', section: asked ? sectionFromRoute(asked) : null, ...common };
+            const section = asked ? sectionFromRoute(asked) : null, tool = params.get('tool');
+            return { surface: 'settings', section, ...(section === 'toolchain' && tool && /^[a-z0-9-]{1,40}$/.test(tool) ? { tool } : {}), ...common };
         }
 
         case 'browser':
@@ -315,6 +316,7 @@ export function formatRoute(route: Route): string {
 
     switch (route.surface) {
         case 'settings':
+            if (route.tool) params.set('tool', route.tool);
             break;
         case 'browser':
             if (route.url !== null) params.set('url', route.url);

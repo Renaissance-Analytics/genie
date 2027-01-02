@@ -58,7 +58,7 @@ const handedOn = (src: string): string[] => [
     ...[...src.matchAll(new RegExp(`(?<![A-Za-z0-9_.])action: ${ID}`, 'g'))].map((m) => m[1]!),
     ...[...src.matchAll(/const action = [^;]*;/g)].flatMap((m) => [...m[0].matchAll(new RegExp(ID, 'g'))].map((x) => x[1]!)),
 ];
-const SOURCES = ['TynnBoardPanel', 'TynnBoardForms', 'TynnSlicePanel'].map((f) => readFileSync(new URL(`../src/renderer/components/${f}.tsx`, import.meta.url), 'utf8'));
+const SOURCES = ['TynnBoardPanel', 'TynnBoardForms', 'TynnSlicePanel', 'TynnClaimControls'].map((f) => readFileSync(new URL(`../src/renderer/components/${f}.tsx`, import.meta.url), 'utf8'));
 const sendable = new Set([
     ...SOURCES.flatMap(handedOn),
     ...Object.values(SLICE_VERBS).flat().map((verb) => `slice.${verb}`),

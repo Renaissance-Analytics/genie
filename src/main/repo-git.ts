@@ -1,6 +1,7 @@
 import { gitExecFile } from './git-exec.js';
 import { GitDidNotAnswer, withinGitLimit, type GitLimit } from './git-ports.js';
-import { GIT_NEEDS_TRUST, gitMayRun } from './git-read-policy.js';
+import { checksFirst, checksHeldAt, StageWaits, GIT_NEEDS_TRUST, gitArgs, gitCommitStaged, noAnswer, notAsked, folderSaid, PULL_WAITS } from './git-read-policy.js';
+import { stageWaits } from '../core/withheld.js';
 import { guardRepoPath, parseRepoStatus, type RepoStatus } from './repo-model.js';
 import { resolveProgram } from '../core/program-lookup.js';
 import type { ReleaseGate } from '../core/release-tag.js';
@@ -20,15 +21,23 @@ const ok = <T,>(value: T): RepoResult<T> => ({ ok: true, value });
 const fail = (error: string): RepoResult<never> => ({ ok: false, error });
 
 async function git(cwd: string, args: readonly string[], limit?: GitLimit): Promise<RepoResult<string>> {
-    if (!(await gitMayRun(cwd))) return fail(GIT_NEEDS_TRUST);
+    const given = await gitArgs(cwd, args).catch((error: Error) => error);
+    // What else was chosen is staged, and it is said which one waits.
+    if (given instanceof StageWaits && given.others !== null) { const rest = await start(cwd, given.others, limit); return rest.ok ? fail(stageWaits(given.names, true)) : rest; }
+    if (given instanceof Error) return fail(given.message);
+    return given ? start(cwd, given[0], limit) : fail(GIT_NEEDS_TRUST);
+}
+
+/** Git with the arguments git-read-policy gave. */
+function start(cwd: string, given: readonly string[], limit?: GitLimit): Promise<RepoResult<string>> {
     return new Promise((resolve) => {
         const answered = (error: Error | null, stdout: string | Buffer, stderr: string | Buffer): void => {
-            if (error) resolve(fail(String(stderr ?? '').trim() || error.message));
+            if (error) resolve(fail(noAnswer(error, 0)?.message ?? (String(stderr ?? '').trim() || error.message)));
             else resolve(ok(String(stdout)));
         };
         const options = { cwd, maxBuffer: 64 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } };
-        if (limit) limit.git(args, options, answered);
-        else gitExecFile(resolveProgram('git'), [...args], { ...options, windowsHide: true }, answered);
+        if (limit) limit.git(given, options, answered);
+        else gitExecFile(resolveProgram('git'), [...given], { ...options, windowsHide: true }, answered);
     });
 }
 
@@ -39,6 +48,12 @@ async function inRepo(root: string, repoRel: string, args: readonly string[], li
     return git(cwd, args, limit);
 }
 
+async function push(root: string, repoRel: string, args: readonly string[]): Promise<RepoResult<string>> {
+    const r = await inRepo(root, repoRel, ['push', ...args]);
+    if (r.ok) return r;
+    try { return fail(await folderSaid(guardRepoPath(root, repoRel), r.error)); } catch { return r; }
+}
+
 const done = (r: RepoResult<string>): RepoResult<null> => (r.ok ? ok(null) : r);
 
 /** A read has a limit; a push or a pull, which may wait on a network or a person's key, does not. */
@@ -47,7 +62,11 @@ const asRead = (run: (limit: GitLimit) => Promise<RepoResult<string>>): Promise<
 
 export async function repoStatus(root: string, repoRel: string): Promise<RepoResult<RepoStatus>> {
     const r = await asRead((limit) => inRepo(root, repoRel, ['status', '--porcelain=v1', '--branch', '-uall'], limit));
-    return r.ok ? ok(parseRepoStatus(r.value)) : r;
+    if (!r.ok) return r;
+    // Said before a commit is written, not only after it was pressed.
+    try {
+        return ok({ ...parseRepoStatus(r.value), ...await checksHeldAt(guardRepoPath(root, repoRel)) });
+    } catch (error) { return fail(error instanceof Error ? error.message : String(error)); }
 }
 
 /** One file's unified diff, staged or not. An untracked file has none yet — empty, not an error. */
@@ -69,19 +88,23 @@ export async function repoUnstage(root: string, repoRel: string, paths: readonly
 export async function repoCommit(root: string, repoRel: string, message: string): Promise<RepoResult<{ commit: string }>> {
     const msg = String(message ?? '').trim();
     if (!msg) return fail('A commit message is required.');
-    const r = await inRepo(root, repoRel, ['commit', '-m', msg]);
-    if (!r.ok) return r;
+    try {
+        const cwd = guardRepoPath(root, repoRel);
+        await gitCommitStaged(cwd, ['-m', msg], async (args) => { const r = await start(cwd, args); if (!r.ok) throw new Error(r.error); });
+    } catch (error) { return fail(error instanceof Error ? error.message : String(error)); }
     const head = await inRepo(root, repoRel, ['rev-parse', '--short', 'HEAD']);
     return ok({ commit: head.ok ? head.value.trim() : '' });
 }
 
 /** Push the current branch and set its upstream — `-u <remote> HEAD` is the same for a new branch and a tracked one. */
 export async function repoPush(root: string, repoRel: string, remote = 'origin'): Promise<RepoResult<null>> {
-    return done(await inRepo(root, repoRel, ['push', '-u', remote || 'origin', 'HEAD']));
+    return done(await push(root, repoRel, ['-u', remote || 'origin', 'HEAD']));
 }
 
 export async function repoPull(root: string, repoRel: string): Promise<RepoResult<null>> {
-    return done(await inRepo(root, repoRel, ['pull', '--ff-only']));
+    const r = await inRepo(root, repoRel, ['pull', '--ff-only']);
+    if (r.ok) return ok(null);
+    try { return fail(await folderSaid(guardRepoPath(root, repoRel), r.error, PULL_WAITS)); } catch { return r; }
 }
 
 /** HEAD's full commit SHA: what a Tag release would tag. */
@@ -102,8 +125,10 @@ export async function repoTagRelease(root: string, repoRel: string, tag: string,
     const name = String(tag ?? '').trim();
     if (!name) return fail('A tag name is required.');
     if (name.startsWith('-')) return fail(`"${name}" is not a tag name git takes.`);
+    // Before anybody is asked for the release, and before there is a tag to take back.
+    try { await checksFirst(guardRepoPath(root, repoRel), ['tag', 'push'], 'tag'); } catch (error) { return fail(error instanceof Error ? error.message : String(error)); }
     const format = await inRepo(root, repoRel, ['check-ref-format', `refs/tags/${name}`]);
-    if (!format.ok) return fail(`"${name}" is not a tag name git takes.`);
+    if (!format.ok) return notAsked(format.error) ? format : fail(`"${name}" is not a tag name git takes.`);
     const head = await inRepo(root, repoRel, ['rev-parse', '--verify', 'HEAD^{commit}']);
     if (!head.ok) return head;
     const commit = head.value.trim();
@@ -120,7 +145,7 @@ export async function repoTagRelease(root: string, repoRel: string, tag: string,
     const made = await inRepo(root, repoRel, ['tag', '-a', '-m', message, name, commit]);
     if (!made.ok) return made;
     const remote = opts.remote || 'origin';
-    const pushed = await inRepo(root, repoRel, ['push', remote, `refs/tags/${name}:refs/tags/${name}`]);
+    const pushed = await push(root, repoRel, [remote, `refs/tags/${name}:refs/tags/${name}`]);
     if (!pushed.ok) {
         await inRepo(root, repoRel, ['tag', '-d', name]);
         return pushed;

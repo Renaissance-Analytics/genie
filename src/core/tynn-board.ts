@@ -12,6 +12,7 @@
  * Genie does not offer yet is named in BOARD_GAPS with the reason, and a state it does not draw in BOARD_STATE_GAPS.
  */
 
+import { issueIdOf, runCost, slicePageUrl } from './tynn-slice.js';
 import { RELEASE_COLOURS, RELEASE_KINDS, type ReleaseColour } from './release-kind.js';
 import type { TynnMismatchKind } from './tynn-api-version.js';
 import { SLICE_STATE_LABEL, sliceStateOf, type ShownSliceState, type SliceState } from './slice-state.js';
@@ -107,7 +108,7 @@ export const BOARD_API: Readonly<Record<string, { readonly method: BoardMethod; 
 
 /** The contract's actions this board does not offer, and why: the Slice that brings each, or where its thing is shown. */
 const RELEASE_STEPS = 'No button yet: a release\'s own steps come with the Releases page (Tynn #1827)';
-const TASK_STEPS_LATER = 'No button yet: it comes with the Slice\'s page (Tynn #1828)';
+const TASK_STEPS_LATER = 'No button: tynn.ai\'s Slice page has none either, and Tynn does not send who holds a task yet (Tynn #1823)';
 export const BOARD_GAPS: Readonly<Record<string, string>> = {
     'board.pull': 'Tynn gives the web\'s Pull next no API; the board\'s Pull next runs slice.run on the answer\'s `next` instead',
     'release.detail': 'Tynn\'s contract gives a release\'s page no API; the Releases page shows a release',
@@ -320,7 +321,7 @@ export function stepLook(verb: string): { icon: string; label: string } {
     return STEP[verb] ?? { icon: 'arrow-right', label: verb };
 }
 
-function stepsFor(state: ShownSliceState, readOnly: boolean): BoardStep[] {
+export function stepsFor(state: ShownSliceState, readOnly: boolean): BoardStep[] {
     if (readOnly || state === 'unknown') return [];
     return (SLICE_VERBS[state] ?? []).filter((verb) => !PANEL_VERBS.includes(verb)).map((verb) => {
         const look = STEP[verb] ?? { icon: 'arrow-right', label: verb };
@@ -647,6 +648,11 @@ export function boardActionRequest(projectId: string, action: string, ids: Board
     return missing ? null : { method: api.method, path: `${base(projectId)}${path}` };
 }
 
+/** The Slice's card, while the board has one. */
+export function cardOf(view: BoardView, id: string): BoardCard | null {
+    return [...view.columns.flatMap((c) => c.cards), ...view.proposed.cards].find((c) => c.id === id) ?? null;
+}
+
 /** The ids an action on a card needs. */
 export function idsOf(c: Pick<BoardCard, 'id'>): BoardIds {
     return { sliceId: c.id };
@@ -665,11 +671,37 @@ export interface DetailEvidence {
     readonly note: string | null;
     readonly by: string | null;
     readonly at: string | null;
+    /** An agent recorded it. This and every `?` below came with the Slice's page (Tynn #1828): a host from before it does not send them. */
+    readonly agent?: boolean;
+    /** `attested` by an app, or `asserted` by its actor. */
+    readonly source?: string | null;
+    /** A gate run at a later commit that contains the merged one: what Tynn says of it, and whether that was checked. */
+    readonly contains?: { readonly text: string; readonly verified: boolean } | null;
 }
 /** A run attempt: who ran it, how it ended, and the PR it was submitted with. */
-export interface DetailRun { readonly id: string; readonly attempt: number; readonly outcome: string | null; readonly by: string | null; readonly pr: string | null; readonly head: string | null }
+export interface DetailRun {
+    readonly id: string; readonly attempt: number; readonly outcome: string | null; readonly by: string | null; readonly pr: string | null; readonly head: string | null;
+    readonly agent?: boolean; readonly startedAt?: string | null; readonly endedAt?: string | null;
+    /** What it cost, in words: what nobody metered is unknown. */
+    readonly cost?: string;
+}
+/** Work handed from one to another, as it stands now. */
+export interface DetailHandoff {
+    readonly id: string; readonly status: string; readonly from: string | null; readonly fromAgent: boolean; readonly to: string | null; readonly toAgent: boolean; readonly at: string | null;
+    readonly next: string | null; readonly facts: readonly string[]; readonly questions: readonly string[]; readonly deadline: string | null; readonly budget: string | null;
+    readonly acknowledgedBy: string | null; readonly acknowledgedAt: string | null;
+    /** It waits for this person, who can take it on tynn.ai. */
+    readonly mine: boolean;
+}
+/** What somebody says an accepted Slice gets wrong, and what was decided about it. */
+export interface DetailCorrection {
+    readonly id: string; readonly status: string; readonly claim: string; readonly by: string | null; readonly at: string | null;
+    readonly decidedBy: string | null; readonly decidedAt: string | null; readonly note: string | null;
+    /** This person may decide it, on tynn.ai. */
+    readonly mayDecide: boolean;
+}
 /** One step in the Slice's history: the verb, the states, who, and why. */
-export interface DetailStep { readonly id: string; readonly verb: string; readonly from: string | null; readonly to: string | null; readonly by: string | null; readonly reason: string | null; readonly at: string | null }
+export interface DetailStep { readonly id: string; readonly verb: string | null; readonly agent?: boolean; readonly from: string | null; readonly to: string | null; readonly by: string | null; readonly reason: string | null; readonly at: string | null }
 /**
  * The Accept / Reject panel (SlicePage's `acceptance`): whether a review is open, Tynn's acceptance checklist, what of it
  * is still missing (its unmet items, in Tynn's words), and whether this person may review — and, when not, why.
@@ -702,6 +734,16 @@ export interface BoardDetail {
     readonly acceptance: DetailAcceptance;
     /** Tynn says this person may read the Slice and change nothing (`can_act` false); false too when Tynn does not say. */
     readonly readOnly: boolean;
+    readonly spike?: boolean;
+    readonly spikeGroup?: { readonly number: number; readonly question: string; readonly overdue: boolean } | null;
+    /** The issue it was proposed from. */
+    readonly sourceIssue?: { readonly id: string | null; readonly number: string; readonly title: string } | null;
+    readonly mergedCommit?: string | null;
+    readonly holder?: BoardClaim | null;
+    /** Its page on tynn.ai. */
+    readonly url?: string | null;
+    readonly handoffs?: readonly DetailHandoff[];
+    readonly corrections?: readonly DetailCorrection[];
 }
 
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
@@ -714,6 +756,7 @@ export function parseDetail(json: unknown): BoardDetail | null {
     const id = str(s.id);
     if (id === null) return null;
     const state = sliceStateOf(s);
+    const receipts = row(s.receipts), issue = isRow(s.source_issue) ? s.source_issue : null, group = spikeGroupOf(s.spike_group) ?? null;
     return {
         id,
         number: hash(str(s.number)),
@@ -736,21 +779,55 @@ export function parseDetail(json: unknown): BoardDetail | null {
             const kind = str(e.kind);
             return eid === null || kind === null ? [] : [{
                 id: eid, kind, outcome: str(e.outcome), gate: str(e.gate_name), commit: str(e.commit), url: str(e.url),
-                note: str(e.note), by: actorName(e.actor), at: str(e.at),
+                note: str(e.note), by: actorName(e.actor), at: str(e.at), agent: isAgent(e.actor), source: str(e.source),
+                contains: isRow(e.contains) && str(e.contains.text) !== null ? { text: str(e.contains.text)!, verified: e.contains.check === 'verified' } : null,
             }];
         }),
         runs: rows(s.runs).flatMap((r) => {
             const rid = str(r.id);
-            return rid === null ? [] : [{ id: rid, attempt: num(r.attempt_no) ?? 0, outcome: str(r.outcome), by: actorName(r.actor), pr: str(r.pr_url), head: str(r.head_commit) }];
+            return rid === null ? [] : [{ id: rid, attempt: num(r.attempt_no) ?? 0, outcome: str(r.outcome), by: actorName(r.actor), pr: str(r.pr_url), head: str(r.head_commit), agent: isAgent(r.actor), startedAt: str(r.started_at), endedAt: str(r.ended_at), cost: runCost(r) }];
         }),
         history: rows(s.transitions).flatMap((t) => {
             const tid = str(t.id);
-            const verb = str(t.verb);
-            return tid === null || verb === null ? [] : [{ id: tid, verb, from: str(t.from), to: str(t.to), by: actorName(t.actor), reason: str(t.reason), at: str(t.at) }];
+            return tid === null ? [] : [{ id: tid, verb: str(t.verb), agent: isAgent(t.actor), from: str(t.from), to: str(t.to), by: actorName(t.actor), reason: str(t.reason), at: str(t.at) }];
         }),
         acceptance: acceptanceOf(s.acceptance),
         readOnly: s.can_act === false,
+        spike: s.kind === 'spike',
+        spikeGroup: group,
+        sourceIssue: issue !== null && str(issue.number) !== null ? { id: issueIdOf(str(issue.url)), number: `#${str(issue.number)}`, title: str(issue.title) ?? '' } : null,
+        mergedCommit: str(s.merged_commit),
+        holder: holderOf(s.claimed_by, false),
+        url: slicePageUrl(id, [row(receipts.urls).correction, row(row(s.acceptance).urls).accept, issue?.url, row(s.spike_group).url]),
+        handoffs: rows(receipts.handoffs).flatMap(handoffOf),
+        corrections: rows(receipts.corrections).flatMap(correctionOf),
     };
+}
+
+const row = (v: unknown): Row => (isRow(v) ? v : {});
+const isAgent = (v: unknown): boolean => row(v).type === 'agent';
+function spikeGroupOf(v: unknown): BoardDetail['spikeGroup'] {
+    const number = num(row(v).number);
+    return number === null ? null : { number, question: str(row(v).question) ?? `Spike group ${number}`, overdue: row(v).overdue === true };
+}
+/** What a receipt lists: lines of text, or what else an agent wrote there, as text. */
+const said = (v: unknown): string[] => (Array.isArray(v) ? v.map((x) => (typeof x === 'string' ? x : JSON.stringify(x))).filter((x) => x !== '') : []);
+function handoffOf(h: Row): DetailHandoff[] {
+    const id = str(h.id);
+    if (id === null) return [];
+    const ack = row(h.acknowledgement);
+    return [{
+        id, status: str(h.status) ?? '', from: actorName(h.from), fromAgent: isAgent(h.from), to: actorName(h.to), toAgent: isAgent(h.to), at: str(h.at), next: str(h.authorized_next_action),
+        facts: said(h.verified_facts), questions: said(h.open_questions), deadline: str(h.deadline), budget: isRow(h.remaining_budget) ? JSON.stringify(h.remaining_budget) : str(h.remaining_budget),
+        acknowledgedBy: actorName(ack.by), acknowledgedAt: str(ack.at), mine: h.can_acknowledge === true,
+    }];
+}
+function correctionOf(c: Row): DetailCorrection[] {
+    const id = str(c.id);
+    return id === null ? [] : [{
+        id, status: str(c.status) ?? '', claim: str(c.claim) ?? '', by: actorName(c.reporter), at: str(c.at), decidedBy: actorName(c.adjudicator), decidedAt: str(c.adjudicated_at),
+        note: str(c.note), mayDecide: c.can_adjudicate === true,
+    }];
 }
 
 const rows = (v: unknown): Row[] => (Array.isArray(v) ? v.filter(isRow) : []);

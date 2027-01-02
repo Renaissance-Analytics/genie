@@ -215,8 +215,8 @@ describe('the core: the Slice evidence panel reads slice.v1', () => {
         expect(d.revision).toBe(3);
         expect(d.releaseId).toBe('r1');
         expect(d.evidence).toEqual([
-            { id: 'e1', kind: 'gate_run', outcome: 'pass', gate: 'scripts/azure/q.sh gate', commit: 'abc1234', url: 'https://ci.test/1', note: null, by: 'Builder Bot', at: '2026-12-01T11:00:00+00:00' },
-            { id: 'e2', kind: 'review', outcome: 'changes_requested', gate: null, commit: null, url: null, note: 'Tighten it', by: 'Ada Lovelace', at: '2026-12-01T12:00:00+00:00' },
+            { id: 'e1', kind: 'gate_run', outcome: 'pass', gate: 'scripts/azure/q.sh gate', commit: 'abc1234', url: 'https://ci.test/1', note: null, by: 'Builder Bot', agent: true, source: 'asserted', contains: null, at: '2026-12-01T11:00:00+00:00' },
+            { id: 'e2', kind: 'review', outcome: 'changes_requested', gate: null, commit: null, url: null, note: 'Tighten it', by: 'Ada Lovelace', agent: false, source: 'asserted', contains: null, at: '2026-12-01T12:00:00+00:00' },
         ]);
         expect(d.acceptance).toEqual({
             open: true,
@@ -233,8 +233,8 @@ describe('the core: the Slice evidence panel reads slice.v1', () => {
             transitions: [{ id: 'tr1', from: 'running', to: 'awaiting_review', verb: 'submit', actor: { type: 'agent', id: 'a1', name: 'Builder Bot' }, via: 'mcp', reason: null, at: '2026-12-01T10:00:00+00:00' }],
         }))!;
         expect(d.attempts).toBe(1);
-        expect(d.runs).toEqual([{ id: 'run1', attempt: 1, outcome: 'submitted', by: 'Builder Bot', pr: 'https://github.com/o/r/pull/9', head: 'abc1234' }]);
-        expect(d.history).toEqual([{ id: 'tr1', verb: 'submit', from: 'running', to: 'awaiting_review', by: 'Builder Bot', reason: null, at: '2026-12-01T10:00:00+00:00' }]);
+        expect(d.runs).toEqual([{ id: 'run1', attempt: 1, outcome: 'submitted', by: 'Builder Bot', pr: 'https://github.com/o/r/pull/9', head: 'abc1234', agent: true, startedAt: '2026-12-01T09:00:00+00:00', endedAt: '2026-12-01T10:00:00+00:00', cost: 'cost unknown' }]);
+        expect(d.history).toEqual([{ id: 'tr1', verb: 'submit', agent: true, from: 'running', to: 'awaiting_review', by: 'Builder Bot', reason: null, at: '2026-12-01T10:00:00+00:00' }]);
     });
 
     it('a Slice with no review open has an empty checklist and nothing missing; an old body with no acceptance reads the same', () => {

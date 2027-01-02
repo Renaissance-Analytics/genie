@@ -36,7 +36,7 @@ function failureIn(value: unknown, home: string, writtenAt: () => number): Failu
     // The launcher's sentence, and the log it ends with.
     const [reason, log] = (why ?? 'The update did not happen.').split(" The host's log: ");
     return {
-        record: { at: at ?? writtenAt(), reason: reason!, log: log?.trim() || join(home, 'logs', 'genie-host.log'), launcher: true, ...(to === null ? {} : { to }), ...(from === null ? {} : { from }) },
+        record: { at: at ?? writtenAt(), reason: reason!, log: log?.trim() || join(home, 'logs', 'genie-host.log'), launcher: true, ...(to === null ? {} : { to }), ...(from === null ? {} : { from }), ...(own && Array.isArray(update.steps) && update.steps.includes('stopping') ? { stopped: true as const } : {}) },
         key: JSON.stringify(at === null ? [from, to, reason] : [from, to, at]),
     };
 }

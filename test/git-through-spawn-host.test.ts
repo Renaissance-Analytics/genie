@@ -9,7 +9,8 @@ import { systemProcessTree, type ProcessInfo, type ProcessTree } from '../src/co
 import { setGitExecRoute } from '../src/main/git-exec.js';
 import { GIT_READ_LIMIT, GitDidNotAnswer, gitFileStatus, gitLogSince, gitShowHead, gitTreeStatus, withinGitLimit } from '../src/main/git-ports.js';
 import { repoStatus } from '../src/main/repo-git.js';
-import { startSpawnHost, type SpawnHostClient } from '../src/main/spawn-host-client.js';
+import { setGitReadPolicy, trustAwarePolicy } from '../src/main/git-read-policy.js';
+import { routeExecThroughSpawnHost, startSpawnHost, type SpawnHostClient } from '../src/main/spawn-host-client.js';
 import { winLauncherPath } from '../src/main/win-launcher.js';
 
 /*
@@ -57,17 +58,22 @@ beforeEach(() => {
 });
 afterEach(async () => {
     setGitExecRoute(null);
+    routeExecThroughSpawnHost(null);
+    setGitReadPolicy(null);
     GIT_READ_LIMIT.ms = savedLimit;
     await rm(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
 });
 
 describe('a read through the child answers as a read here does', () => {
-    it('the same answers, and this process creates none of their processes', async () => {
+    it.each([['', null], [', also where the folder’s config is looked at first', trustAwarePolicy(() => false)]])('the same answers, and this process creates none of their processes%s', async (_when, policy) => {
+        setGitReadPolicy(policy);
         const reads = async () => [await gitTreeStatus(repo), await gitFileStatus(repo, 'a.txt'), await gitShowHead(repo, 'a.txt'), (await gitLogSince(repo, 0)).map((c) => c.subject)];
         // CONTROL: here, the reads create their processes in this one (the gauge can see them).
         const here = await createdHere(reads);
         expect(here.created.length).toBeGreaterThan(0);
+        // As genie-host does it: git, and its other commands.
         setGitExecRoute(client.gitExec);
+        routeExecThroughSpawnHost(client);
         const there = await createdHere(reads);
         expect(there.value).toEqual(here.value);
         expect(there.value[0]).toMatchObject({ 'a.txt': 'modified' });

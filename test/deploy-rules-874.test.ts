@@ -14,9 +14,9 @@ const ENGINES = 'https://git.example/team/engines', SHOP = 'https://git.example/
 const place = (id: string, url: string | null, workspaceId = 'ws-1') => ({ workspaceId, id, repo: url === null ? null : { url } });
 
 function world(append: (record: AuditRecord) => Promise<void> = async () => undefined) {
-    const dir = mkdtempSync(join(tmpdir(), 'deploy-rules-')), file = join(dir, 'deploy-rules.json'), said: AuditRecord[] = [];
+    const dir = mkdtempSync(join(tmpdir(), 'deploy-rules-')), file = join(dir, 'deploy-rules.json'), said: AuditRecord[] = [], held = new Map<string, string>();
     dirs.push(dir);
-    return { file, said, book: deployRuleBook(file, { append: async (r) => { await append(r); said.push(r); } }) };
+    return { file, said, book: deployRuleBook(file, { append: async (r) => { await append(r); said.push(r); } }, { get: async (name) => (held.has(name) ? { kind: 'value', value: held.get(name)! } : { kind: 'missing' }), set: async (name, value) => { held.set(name, value); return { ok: true }; } }) };
 }
 
 describe('which rule holds', () => {
@@ -46,6 +46,17 @@ describe('which rule holds', () => {
         expect(book.rulesFor(place('t-2', 'git@git.example:other/engines.git')).notKnown).toBe('ask');
     });
 
+    it('says where a rule was set: the closest place that has it', async () => {
+        const { book } = world(), t = place('t-live', ENGINES);
+        expect(book.setAt(t, 'first')).toBeNull();
+        await book.set(WS, { deeds: { first: 'never' }, notKnown: 'never' }, person);
+        expect(book.setAt(t, 'first')).toMatchObject({ of: 'workspace' });
+        await book.set({ workspaceId: 'ws-1', of: 'repo', repo: ENGINES }, { deeds: { first: 'ask' } }, person);
+        expect([book.setAt(t, 'first'), book.setAt(t, 'notKnown'), book.setAt(place('t-2', SHOP), 'first')]).toMatchObject([{ of: 'repo', repo: ENGINES }, { of: 'workspace' }, { of: 'workspace' }]);
+        await book.set({ workspaceId: 'ws-1', of: 'target', targetId: 't-live' }, { deeds: { first: 'never' } }, person);
+        expect(book.setAt(t, 'first')).toMatchObject({ of: 'target', targetId: 't-live' });
+    });
+
     it('put back: the place is as the wider one again', async () => {
         const { book } = world(), repo = { workspaceId: 'ws-1', of: 'repo', repo: ENGINES } as const;
         await book.set(repo, { deeds: { destroy: 'never' } }, person);
@@ -64,7 +75,7 @@ describe('which rule holds', () => {
 describe('who changes them', () => {
     it('an agent does not', async () => {
         const { book, file, said } = world();
-        const done = await book.set(WS, { deeds: { destroy: 'alone' } }, { kind: 'agent', name: 'atlas', workspace: 'ws-1' });
+        const done = await book.set(WS, { deeds: { make: 'alone' } }, { kind: 'agent', name: 'atlas', workspace: 'ws-1' });
         expect(done).toEqual({ ok: false, reason: 'Only the person changes the deployment rules.' });
         expect([existsSync(file), said.length]).toEqual([false, 0]);
     });
@@ -103,8 +114,9 @@ describe('what a rule can be', () => {
     it.each([['a deed nobody knows', { deeds: { fly: 'alone' } }], ['an amount below 0', { over: { amount: { amount: '-5', currency: 'USD' }, then: 'ask' } }], ['an amount in words', { over: { amount: { amount: 'a lot', currency: 'USD' }, then: 'ask' } }], ['that cleaning up is never done: the person gets that plan in any case, so it would say nothing', { deeds: { tidy: 'never' } }], ['no currency', { over: { amount: { amount: '5', currency: '' }, then: 'ask' } }], ['something more', { neverMind: true }], ['a list', []]])('%s is none', (_what, own) => { expect(readOwnRules(own)).toBeNull(); });
 });
 
-it('letting go of destroying says that data can be lost for good, and each rule says what it lets go', () => {
-    expect(LOOSER_WORDS.destroy).toMatch(/without asking you.*lost for good/);
+it('destroying is never let go, and each other rule says what it lets go', () => {
+    expect(readOwnRules({ deeds: { destroy: 'alone' } })).toBeNull();
+    for (const leave of ['ask', 'never']) expect(readOwnRules({ deeds: { destroy: leave } })).toEqual({ deeds: { destroy: leave } });
     for (const text of Object.values(LOOSER_WORDS)) expect(text).toContain('without asking you');
 });
 

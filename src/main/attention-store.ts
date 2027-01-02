@@ -13,10 +13,13 @@ import {
     type Question,
 } from '../core/attention.js';
 import { questionTitle } from '../core/deck-sources.js';
+import { handoffFileName } from '../core/handoff-name.js';
 import type { AgentId } from '../core/identity.js';
 import { HUMAN, type Participant } from '../core/inbox.js';
 import type { InboxStore } from './inbox-store.js';
 import { runtimeDir } from './paths.js';
+import { mainHomes, NOTES, type AgentHomes } from './placed-file.js';
+import { savePlaced } from './saved-attachment.js';
 import { allUserItemsOf, askedOf, finishedOf, lastHandoffOf, pendingOf, scopedListOf } from './attention-read.js';
 import { readJson, reportFlush, writeJsonAtomic } from './store.js';
 
@@ -85,6 +88,8 @@ export interface ImDoneInput {
     readonly workspacePath: string | null;
     readonly workspaceId?: string;
     readonly handoff?: string;
+    /** The caller is no agent but a flow or an app: how its note is filed (core/handoff-name.ts). */
+    readonly noAgent?: { readonly homes?: AgentHomes | undefined };
 }
 
 export interface ImDoneResult {
@@ -731,8 +736,13 @@ export class AttentionStore {
         if (!input.workspacePath) return { saved: false, reason: 'no workspace to write the handoff into' };
 
         const dir = join(input.workspacePath, '.ai', 'handoff');
-        const path = join(dir, `${input.agentName}.md`);
+        const name = input.noAgent ? handoffFileName(input.agentName, input.agentId) : `${input.agentName}.md`, path = join(dir, name);
         try {
+            if (input.noAgent) {
+                // Nobody is asked about this one, so it goes where a received file may (saved-attachment.ts), and through no link.
+                await savePlaced({ root: input.workspacePath, given: `.ai/handoff/${name}`, target: path, bytes: Buffer.from(`${input.handoff.trimEnd()}\n`, 'utf8'), overwrite: true, homes: input.noAgent.homes ?? mainHomes(), words: NOTES, noLinks: true });
+                return { saved: true, path };
+            }
             await mkdir(dir, { recursive: true });
             const tmp = `${path}.${randomUUID()}.tmp`;
             await writeFile(tmp, `${input.handoff.trimEnd()}\n`, 'utf8');

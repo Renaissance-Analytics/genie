@@ -1,3 +1,4 @@
+import { ChecksWait } from './git-read-policy.js';
 import { basename, join, normalize } from 'node:path';
 import type { AgentRecord } from '../core/identity.js';
 import type { LiveSession } from '../core/roster.js';
@@ -464,7 +465,8 @@ export async function addWorkspaceFromTynn(ports: WorkspaceOpsPorts, parent: str
         try {
             await ports.fs.gitCommit(path, `Add ${n} ${n === 1 ? 'repository' : 'repositories'} from Tynn project ${plan.project.name} as submodules`);
         } catch (error) {
-            return { ok: false, reason: `Genie added the repositories to ${normalize(path)}, but git could not commit them: ${why(error)}` };
+            // It waits for the yes, all staged: the workspace is whole without it.
+            if (!(error instanceof ChecksWait)) return { ok: false, reason: `Genie added the repositories to ${normalize(path)}, but git could not commit them: ${why(error)}` };
         }
     } catch (error) { return leftAsItIs(error, (said) => `Genie made ${normalize(path)}, but did not record its repositories: ${said}`); }
 
@@ -473,26 +475,27 @@ export async function addWorkspaceFromTynn(ports: WorkspaceOpsPorts, parent: str
 }
 
 /** A workspace whose folder is gone starts nothing (host split P7): the one sentence, for every start (startRefusal, and genie-host's trust restart). */
-export function missingFolderRefusal(missing: { pathIfMissing(workspaceId: string): string | null } | undefined, record: Pick<AgentRecord, 'workspaceId' | 'name'>): string | null {
+export function missingFolderRefusal(missing: { pathIfMissing(workspaceId: string): string | null } | undefined, record: Pick<AgentRecord, 'workspaceId' | 'name'>, registry: { nameOf(id: string): string }): string | null {
     const gone = missing?.pathIfMissing(record.workspaceId) ?? null;
-    return gone === null ? null : `${record.workspaceId}'s folder is not there (${gone}): locate it from the Dashboard before starting ${record.name}`;
+    return gone === null ? null : `${registry.nameOf(record.workspaceId)}'s folder is not there (${gone}): locate it from the Dashboard before starting ${record.name}`;
 }
 
 /** The cap by its name on the settings page. */
 const CAP_LABEL = SETTINGS.find((s) => s.key === 'agent_cap')!.label;
 
 export function startRefusal(ports: {
-    readonly registry: { workspace(id: string): { readonly id: string; readonly asleep?: boolean | undefined } | null };
+    /** `nameOf`: as the sidebar names it, for a person reads these sentences (Tynn #1784). */
+    readonly registry: { workspace(id: string): { readonly id: string; readonly asleep?: boolean | undefined } | null; nameOf(id: string): string };
     /** The workspaces whose folder is not there now (missing-workspaces.ts). Absent: this caller keeps no such flag. */
     readonly missing?: { pathIfMissing(workspaceId: string): string | null } | undefined;
 }, record: AgentRecord, load?: { running: number; cap: number }): string | null {
     const workspace = ports.registry.workspace(record.workspaceId);
-    if (workspace?.asleep) return `${workspace.id} is hibernating; wake it before starting ${record.name}`;
+    if (workspace?.asleep) return `${ports.registry.nameOf(workspace.id)} is hibernating; wake it before starting ${record.name}`;
     // A workspace whose folder is gone starts nothing (host split P7): said in words, before anything spawns.
-    const gone = missingFolderRefusal(ports.missing, record);
+    const gone = missingFolderRefusal(ports.missing, record, ports.registry);
     if (gone !== null) return gone;
     // §6.1 caps: a start past the cap is refused with the number and the setting named — never queued, never silent.
-    if (load && load.running >= load.cap) return `${record.workspaceId} is at its cap of ${load.cap} running agents; stop one, or raise “${CAP_LABEL}” in the workspace's Settings, before starting ${record.name}`;
+    if (load && load.running >= load.cap) return `${ports.registry.nameOf(record.workspaceId)} is at its cap of ${load.cap} running agents; stop one, or raise “${CAP_LABEL}” in the workspace's Settings, before starting ${record.name}`;
     return null;
 }
 
@@ -596,6 +599,8 @@ async function scaffoldEnvelope(ports: WorkspaceOpsPorts, target: string, folder
     try {
         await ports.fs.gitFirstCommit(target, firstCommitMessage(folder));
     } catch (error) {
+        // It waits for the yes, all staged: the workspace is whole, and is added so that the person can say it and commit.
+        if (error instanceof ChecksWait) return null;
         return `Genie made ${target}, but git could not make its first commit: ${error instanceof Error ? error.message : String(error)}`;
     }
     return null;

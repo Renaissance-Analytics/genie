@@ -31,6 +31,8 @@
 //! prepareInstall); if not, it journals `not-ready <pid>`, stops nothing and keeps running, its updater in `error`.
 //! `engine.updates state` answers `{phase: installing}` while it drains, `{phase: error, error}` after such a failure,
 //! else `{phase: idle}`. Mode `slow-drain`: the drain takes 4 s. Mode `refuse-after-drain`: the re-check always fails.
+//! Mode `calls-off` (Tynn #1146): the launcher's yes does not reach it, so it stops nothing and its updater is in `error`.
+//! `calls-off-stopped`: the same of a host from before that, which had stopped everything as it asked.
 //! Mode `client-only-installing`: `state` answers `{phase: installing, scope: {kind: client-only}}`, as genie-host's
 //! updater can read after a window-only install (it has no drain to go back from).
 //!
@@ -216,8 +218,14 @@ fn main() {
                         }
                         let _ = std::fs::write(runtime.join("running-at-quit.json"), r#"{"agents":["Researcher","Builder","Reviewer"]}"#);
                         journal(&home, &format!("stop {me}"));
-                        let asked = ask_launcher(&home, "launcher.apply", json!([{"track": "host", "afterPid": me}]));
+                        let ask = if mode == "calls-off" { json!([{"track": "host", "afterPid": me, "stillRuns": true}]) } else { json!([{"track": "host", "afterPid": me}]) };
+                        let asked = ask_launcher(&home, "launcher.apply", ask);
                         journal(&home, &format!("apply-asked {me} {asked}"));
+                        if mode.starts_with("calls-off") {
+                            *FAILED.lock().unwrap() = Some("Genie's launcher did not take the update: it took too long to answer".to_string());
+                            DRAINING.store(false, Ordering::SeqCst);
+                            continue;
+                        }
                         if mode == "slow-mail" {
                             std::thread::sleep(std::time::Duration::from_secs(30));
                         }

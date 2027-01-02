@@ -290,6 +290,8 @@ try {
     const readLab = () => click(`${a.pop} [data-account="${CLAUDE.lab}"] [data-action="check-usage"]`);
     // The usual case: signed in and read, and somebody else signs in elsewhere on this computer (Tynn #1579).
     const wellRead = (x) => x.live === 'Signed in' && !x.reading && /[0-9]+%/.test(x.text) && !/on another account now/.test(x.text);
+    // The line under the figures says it, with why, and no badge says it a second time (Tynn #1738).
+    const elsewhereOnce = (x) => x.live === null && x.text.split('On another account').length === 2 && /is on another account now, so this one/.test(x.text);
     const wasIn = await a.when('Main signed in and read', inMain, wellRead);
     await page.shot('07b-claude-main-signed-in-and-read');
     let still = await allQuiet(), readsThen = mainReads();
@@ -299,9 +301,9 @@ try {
     }, inMain);
     claudeHolds('', claudeAccount('somebody-else@example.invalid', null, 0.5));
     let looked = await readLab();
-    c = await a.when('somebody else, from signed in', inMain, (x) => x.live === 'On another account now' && /is on another account now, so this one/.test(x.text), 30_000);
+    c = await a.when('somebody else, from signed in', inMain, elsewhereOnce, 30_000);
     const usual = await page.call(() => window.__usual1579);
-    check('A6e', wasIn !== null && still && looked && c !== null && mainReads() === readsThen && usual.looks > 0 && usual.bare.length === 0, 'Main was signed in and read, and somebody else signs in: found by a look, the badge and the line that says why come together', { ...usual, quiet: still, reads: mainReads() - readsThen, before: wasIn, card: c ?? await a.read(inMain) });
+    check('A6e', wasIn !== null && still && looked && c !== null && mainReads() === readsThen && usual.looks > 0 && usual.bare.length === 0, 'Main was signed in and read, and somebody else signs in: found by a look, the line says so with why, once, and the badge "Signed in" goes with it', { ...usual, quiet: still, reads: mainReads() - readsThen, before: wasIn, card: c ?? await a.read(inMain) });
     await page.shot('07c-claude-main-somebody-else-from-signed-in');
     still = await allQuiet(); readsThen = mainReads();
     claudeHolds('', claudeAccount('main@example.invalid', null, 0.12));
@@ -313,14 +315,14 @@ try {
     r = await refusedAfter(a, inMain, () => click(`${inMain} [data-action="check-usage"]`));
     check('A7', r.ok && r.c !== null && !/on another account now/.test(r.c.text), 'nobody is signed in to the main folder: Main says Not signed in, with Sign in again', { ms: r.ms, card: r.c ?? await a.read(inMain) });
     await page.shot('08-claude-main-nobody');
-    // And with somebody else's sign-in in it: the badge, the line under it and the button agree.
+    // And with somebody else's sign-in in it: the line and the button agree.
     claudeHolds('', claudeAccount('somebody-else@example.invalid', null, 0.5));
     const pressed = await click(`${inMain} [data-action="check-usage"]`);
-    c = await a.when('somebody else', inMain, (x) => x.live === 'On another account now' && !x.reading && /is on another account now, so this one/.test(x.text), 30_000);
-    check('A8', pressed && c !== null && c.words.join() === 'Sign in again' && !c.can.includes('account-switch') && !/Signed in|Not signed in/.test(c.text), 'somebody else is signed in to it: On another account now, in the badge and in the line, with Sign in again', c ?? await a.read(inMain));
+    c = await a.when('somebody else', inMain, (x) => elsewhereOnce(x) && !x.reading, 30_000);
+    check('A8', pressed && c !== null && c.words.join() === 'Sign in again' && !c.can.includes('account-switch') && !/Signed in|Not signed in/.test(c.text), 'somebody else is signed in to it: On another account, said once on the line with why, with Sign in again', c ?? await a.read(inMain));
     await page.shot('09-claude-main-somebody-else');
     // The same with no press on this card: a look at who is signed in finds them, and puts why where the line of before was (Tynn #1579).
-    // Badge and line come together: the card is never seen without one of the two. First everything the press asked has to be over, or it is
+    // The card is never seen without a line. First everything the press asked has to be over, or it is
     // the press that finds them; then Lab is read, more than 20 s later, and that brings the look.
     claudeHolds('', null);
     r = await refusedAfter(a, inMain, () => click(`${inMain} [data-action="check-usage"]`));
@@ -333,9 +335,9 @@ try {
     const stand = () => page.call((s) => [...document.querySelectorAll(`${s} [data-action]`)].map((b) => `${b.getAttribute('data-action')} ${Math.round(b.getBoundingClientRect().top)}`).join(), inMain), stood = await stand();
     claudeHolds('', claudeAccount('somebody-else@example.invalid', null, 0.5));
     const lab = await readLab();
-    c = await a.when('somebody else, with no press', inMain, (x) => x.live === 'On another account now' && /is on another account now, so this one/.test(x.text), 30_000);
+    c = await a.when('somebody else, with no press', inMain, elsewhereOnce, 30_000);
     const line = await page.call(() => window.__line1579);
-    check('A9', r.ok && nobodyLine !== null && quiet && lab && c !== null && mainReads() === readsOfMain && line.looks > 0 && line.bare.length === 0, 'found by a look, with no press on it: the badge and the line under it change together', { ...line, card: c ?? await a.read(inMain) });
+    check('A9', r.ok && nobodyLine !== null && quiet && lab && c !== null && mainReads() === readsOfMain && line.looks > 0 && line.bare.length === 0, 'found by a look, with no press on it: the badge goes and the line changes together', { ...line, card: c ?? await a.read(inMain) });
     await page.shot('09b-claude-main-somebody-else-no-press');
     check('A9b', stood.includes('check-usage') && await stand() === stood, 'and no button of the card has moved', { before: stood, after: await stand() });
     // Its own sign-in again: the read that works says so on the badge as well, not the next look, and the line goes with nothing moving.

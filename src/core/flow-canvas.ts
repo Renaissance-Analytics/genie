@@ -6,6 +6,7 @@ import { flowReach, stepLabel } from './flow-reach.js';
 import { SCHEDULE_PRESETS } from './flow-schedule.js';
 import { Catalog } from './catalog.js';
 import { builtinFlowPackage, fixedSettings, stepRole } from './builtin-flow-nodes.js';
+import { AGENT_SETTINGS_WORDS, lastPart, namesStartedPlace } from './agent-settings-place.js';
 import { namesGitFolder } from './git-folder.js';
 import { catalogFlowKinds } from './catalog-projections.js';
 
@@ -244,6 +245,8 @@ export function isTriggerKind(kind: string): boolean {
 /** A problem with a flow, on its node when it has one — what the canvas draws on that node. */
 export interface FlowProblem {
     readonly nodeId?: string;
+    /** The step's setting it is about, where a problem of that step is usually about another one. */
+    readonly setting?: 'from';
     readonly message: string;
 }
 
@@ -330,14 +333,56 @@ export function programValueProblems(document: unknown): FlowProblem[] {
         if (fixed === 'all') {
             return templated(n.config) ? [{ nodeId: n.id, message: `a flow ${starts} cannot put a value into a step that runs a command or starts a program: ${words} can carry shell syntax ($(…), ;). ${instead}` }] : [];
         }
+        const saved = n.kind === '@genie/agentinbox' ? savedPathProblem(n.config ?? {}) : null;
+        if (saved !== null) return [{ nodeId: n.id, message: `a flow ${starts} cannot ${saved}` }];
         return fixed.some((key) => templated(n.config?.[key])) ? [{ nodeId: n.id, message: `a flow ${starts} cannot put a value into the folder a file is moved into. Write the folder out, like .untracked` }] : [];
     });
 }
 
-/** "Move a file" into Git's own folder, as the flow writes it (Tynn #832): refused for every trigger. Read where {@link programValueProblems} is. */
+/** Whether somebody outside starts the flow. */
+export const startedOutside = (document: unknown): boolean => graphOf(document).nodes.some((n) => typeof n.kind === 'string' && stepRole(canonicalKind(n.kind)) === 'outside trigger');
+
+/** A path's folder part as it is written, with its last slash; a slash inside a `{{…}}` is none. */
+const folderPart = (path: string): string => path.slice(0, Math.max(...['/', '\\'].map((slash) => path.replace(/\{\{[^}]*\}\}/g, (value) => 'v'.repeat(value.length)).lastIndexOf(slash))) + 1);
+
+/**
+ * WHERE AN ATTACHMENT IS SAVED (Tynn #1835), in a flow somebody outside starts: as a file's folder is, written out. The name may be a
+ * value, and then nothing is replaced. {@link savedNameProblem} sees to it that a name is all it is.
+ */
+function savedPathProblem({ action, path, overwrite }: Readonly<Record<string, unknown>>): string | null {
+    if (typeof path !== 'string' || (action !== 'saveAttachment' && !templated(action))) return null;
+    if (action !== 'saveAttachment') return 'put a value into what this step does, when it has a path. Choose the action';
+    if (templated(folderPart(path)) || (templated(path) && path.includes(':'))) return 'put a value into the folder an attachment is saved in. Write the folder out, like in/{{in.name}}';
+    return templated(path) && overwrite !== undefined && overwrite !== false ? 'replace a file when its name is a value. Write the name out, or do not replace' : null;
+}
+
+/** The same step as it runs: why what the value came to is no name for a file; `null` when it is one. */
+export function savedNameProblem(written: unknown, filled: unknown): string | null {
+    if (typeof written !== 'string' || typeof filled !== 'string' || !templated(written)) return null;
+    const name = filled.slice(folderPart(written).length);
+    return /[\\/:]/.test(name) || ['', '.', '..'].includes(name.trim()) ? `${JSON.stringify(name)} is no file name, so no attachment is saved by it. Nothing was written` : null;
+}
+
+/**
+ * "Move a file" into Git's own folder (Tynn #832), or to where something is started or configured from (Tynn #1145), as the flow
+ * writes it: refused for every trigger, and so is a file by one of those names. So is an attachment saved there (Tynn #1835). Read
+ * where {@link programValueProblems} is.
+ */
 export function moveFolderProblems(document: unknown): FlowProblem[] {
-    return graphOf(document).nodes.flatMap((n) => (typeof n.kind === 'string' && canonicalKind(n.kind) === 'genie/file_move' && typeof n.config?.to === 'string' && namesGitFolder(n.config.to)
-        ? [{ nodeId: String(n.id ?? ''), message: `${n.config.to} is inside Git’s own folder; Genie moves no file there. Choose another folder of the workspace` }] : []));
+    return graphOf(document).nodes.flatMap((n) => {
+        const kind = typeof n.kind === 'string' ? canonicalKind(n.kind) : '', path = n.config?.path;
+        if (kind === '@genie/agentinbox' && n.config?.action === 'saveAttachment' && typeof path === 'string') {
+            const why = namesGitFolder(path) ? 'it is inside Git’s own folder' : namesStartedPlace(path) ? AGENT_SETTINGS_WORDS : null;
+            return why === null ? [] : [{ nodeId: String(n.id ?? ''), message: `${path}: ${why}, so Genie saves no attachment there. Choose another folder of the workspace` }];
+        }
+        if (kind !== 'genie/file_move') return [];
+        const to = n.config?.to, from = n.config?.from, nodeId = String(n.id ?? '');
+        if (typeof to === 'string' && namesGitFolder(to)) return [{ nodeId, message: `${to} is inside Git’s own folder; Genie moves no file there. Choose another folder of the workspace` }];
+        const file = typeof from === 'string' ? lastPart(from) : '';
+        if (namesGitFolder(file)) return [{ nodeId, setting: 'from', message: `${file} is Git’s own; Genie does not move it. Choose another file` }];
+        if (namesStartedPlace(file)) return [{ nodeId, setting: 'from', message: `${file}: ${AGENT_SETTINGS_WORDS}, in whatever folder it is, so Genie does not move it. Choose another file` }];
+        return typeof to === 'string' && (namesStartedPlace(to) || namesStartedPlace(`${to}/${file}`)) ? [{ nodeId, message: `${to}: ${AGENT_SETTINGS_WORDS}, so Genie moves no file there. Choose another folder of the workspace` }] : [];
+    });
 }
 
 function getNodeKindQuiet(kind: string): NodeKindDefinition | null {

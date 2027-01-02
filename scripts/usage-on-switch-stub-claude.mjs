@@ -15,9 +15,11 @@
  *    then runs one Bash call that takes HOLD_MS (the agent is busy: a switch ends the call after 30 seconds, Tynn #1248); one that asks
  *    it to "ask Claude Design" gets a tool call refused for want of `/design-login`, in Claude Code's own words (Tynn #1381); any other
  *    turn ends at once. What an agent is sent is a line in `said.jsonl` beside this file.
+ *    One that asks it to "ask me before you build" waits for a yes to a Bash call, for as long as it takes (Tynn #1749).
  *    One that asks it to "start two helpers and a command" leaves those at work in the background, for as long as it runs (Tynn #1542).
  *    `servers` in its entry: the MCP servers a turn reports, each with one tool when it is connected; `holdMs`: how long that Bash call takes (Tynn #1483).
  *    `spent: true` in its entry: an agent's turn is refused there, as Claude Code refuses a used-up 5-hour window (Tynn #1643).
+ *    `held: true` in its entry: the read of its usage gives no answer until that is gone (Tynn #1738).
  *  - `auth logout`: nobody is signed in to that folder any more; and `noStart` in its entry: an agent does not start there (Tynn #1480).
  * Every launch is written to `calls.jsonl` beside this file (its arguments and folder), which is how the row proves the probe
  * ran in the right folder with the right flags. prism-acp hands the child a filtered environment, so the place is beside the
@@ -85,12 +87,14 @@ function limit() {
 }
 
 let turn = 0;
-async function answer(n, long, design, helpers) {
+let answered = () => {};
+async function answer(n, long, design, helpers, asks) {
     const id = `msg_1084_${n}`, servers = status()[dir ?? '']?.servers ?? [];
-    send({ type: 'system', subtype: 'init', session_id: SESSION, claude_code_version: CLI_VERSION, model: 'claude-opus-5-5', tools: servers.filter((x) => x.status === 'connected').map((x) => `mcp__${x.name}__find`), mcp_servers: servers, cwd: process.cwd() });
+    send({ type: 'system', subtype: 'init', session_id: SESSION, claude_code_version: CLI_VERSION, model: 'claude-opus-5-5', tools: servers.filter((x) => x.status === 'connected').map((x) => `mcp__${x.name}__find`), mcp_servers: servers, cwd: process.cwd(), ...(limits ? { plugins: [{ name: 'cc-plugin-sec-default', path: 'builtin', source: 'cc-plugin-sec-default@builtin' }] } : {}) });
     // `delayMs` in status.json, else: the default home's read is slower, so the row can see "Reading usage…" right after
     // switching to it.
     const delay = status()[dir ?? '']?.delayMs;
+    while (probe && status()[dir ?? '']?.held === true) await sleep(100);
     if (probe) await sleep(typeof delay === 'number' ? delay : dir === null ? 3 * PROBE_DELAY_MS + 3_000 : PROBE_DELAY_MS);
     const fail = status()[dir ?? '']?.fail;
     if (probe && typeof fail === 'string') {
@@ -120,6 +124,17 @@ async function answer(n, long, design, helpers) {
         await sleep(status()[dir ?? '']?.holdMs ?? HOLD_MS);
         send({ type: 'user', session_id: SESSION, parent_tool_use_id: null, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: `toolu_${n}`, content: 'built' }] } });
     }
+    if (!probe && asks) {
+        event({ type: 'content_block_start', index: 1, content_block: { type: 'tool_use', id: `toolu_${n}`, name: 'Bash', input: {} } });
+        event({ type: 'content_block_delta', index: 1, delta: { type: 'input_json_delta', partial_json: JSON.stringify({ command: 'npm run build', description: 'Build it' }) } });
+        event({ type: 'content_block_stop', index: 1 });
+        // As Claude Code asks: Genie's callback before the call, and the question itself when that says `ask`.
+        const input = { command: 'npm run build', description: 'Build it' }, tool_use_id = `toolu_${n}`;
+        const ask = (request_id, request) => new Promise((ok) => { answered = ok; send({ type: 'control_request', request_id, request }); });
+        const first = await ask(`before_${n}`, { subtype: 'hook_callback', callback_id: 'prism-acp-approval', tool_use_id, input: { session_id: SESSION, hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: input, tool_use_id, cwd: process.cwd(), permission_mode: 'bypassPermissions' } });
+        if (first?.response?.response?.hookSpecificOutput?.permissionDecision === 'ask') await ask(`ask_${n}`, { subtype: 'can_use_tool', tool_name: 'Bash', input, tool_use_id });
+        send({ type: 'user', session_id: SESSION, parent_tool_use_id: null, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: `toolu_${n}`, content: 'built' }] } });
+    }
     if (!probe && design) {
         event({ type: 'content_block_start', index: 1, content_block: { type: 'tool_use', id: `toolu_${n}`, name: 'DesignSync', input: {} } });
         event({ type: 'content_block_delta', index: 1, delta: { type: 'input_json_delta', partial_json: '{}' } });
@@ -144,10 +159,19 @@ async function answer(n, long, design, helpers) {
 }
 
 let chain = Promise.resolve();
+/** Under "ask before shell commands" the driver gives its limits and asks whether they are in force, as of the real one (Tynn #1749). */
+let limits = null;
+const ANSWERS = {
+    initialize: () => ({ models: MODELS, claude_code_version: CLI_VERSION }),
+    list_permission_rules: () => ({ state: { managedOnly: false, rules: ((args.includes('--managed-settings') ? JSON.parse(args[args.indexOf('--managed-settings') + 1]) : {}).permissions?.deny ?? []).map((rule) => ({ rule, source: 'policySettings', behavior: 'deny' })) } }),
+    apply_flag_settings: (request) => { limits = request.settings ?? {}; return {}; },
+    get_settings: () => ({ effective: { disableSkillShellExecution: limits?.disableSkillShellExecution === true, sandbox: limits?.sandbox ?? {} } }),
+};
 function handle(frame) {
+    if (frame?.type === 'control_response') return answered(frame);
     if (frame?.type === 'control_request') {
         const subtype = frame.request?.subtype;
-        const response = subtype === 'initialize' ? { models: MODELS, claude_code_version: CLI_VERSION } : {};
+        const response = ANSWERS[subtype]?.(frame.request) ?? {};
         return send({ type: 'control_response', response: { subtype: 'success', request_id: frame.request_id, response } });
     }
     if (frame?.type === 'user') {
@@ -156,9 +180,9 @@ function handle(frame) {
         const said = typeof content === 'string' ? content : Array.isArray(content) ? content.map((b) => (b && b.type === 'text' ? b.text : '')).join(' ') : '';
         // What is asked now, not what Genie carried above it: a new chat opens with the record, the long piece of work in it (Tynn #1244).
         const asked = said.split('\n---\n').at(-1);
-        const long = asked.includes('long piece of work'), design = asked.includes('ask Claude Design'), helpers = asked.includes('start two helpers and a command');
+        const long = asked.includes('long piece of work'), design = asked.includes('ask Claude Design'), helpers = asked.includes('start two helpers and a command'), asks = asked.includes('ask me before you build');
         if (!probe) appendFileSync(join(HERE, 'said.jsonl'), `${JSON.stringify({ at: Date.now(), dir, session: SESSION, text: said })}\n`);
-        chain = chain.then(() => answer(n, long, design, helpers)).catch((e) => process.stderr.write(`[1084-stub] turn failed: ${e?.message ?? e}\n`));
+        chain = chain.then(() => answer(n, long, design, helpers, asks)).catch((e) => process.stderr.write(`[1084-stub] turn failed: ${e?.message ?? e}\n`));
     }
 }
 let buffer = '';

@@ -82,6 +82,7 @@ if (process.argv[2] === '--side') {
     if (process.env.CI !== 'true' && process.env.GENIE_TEST_MACHINE !== '1') { console.error('refused: this launches Electron and writes a keychain entry; it runs only on CI or a test machine'); process.exit(2); }
     const side = JSON.parse(readFileSync(process.argv[3], 'utf8'));
     const { AsyncEntry } = require('@napi-rs/keyring');
+    writeFileSync(`${process.argv[3]}.bus`, process.env.DBUS_SESSION_BUS_ADDRESS ?? '');
     // A cloud workstation is given none: it signs in by itself.
     if (side.pairing !== null) await new AsyncEntry('Genie', 'tynn/pairing', { linux: { store: 'secret-service' } }).setPassword(side.pairing);
     // Started again (`restart()`) on the same session bus and keyring: when everything it ran is gone, which removes the file.
@@ -136,6 +137,9 @@ export class Page {
     close() { try { this.#socket.close(); } catch { /* gone */ } }
 }
 
+/** The name a grant says. */
+const nameIn = (grant) => { try { return JSON.parse(Buffer.from(String(grant).split('.')[1], 'base64url').toString('utf8')).name ?? null; } catch { return null; } };
+
 /** The relay, on real WebSockets: it carries sealed frames and stamps the session on a member's. */
 async function startRelay() {
     const { WebSocketServer } = require('ws');
@@ -178,7 +182,7 @@ async function startRelay() {
                 const host = hosts.get(String(msg.workstationId));
                 if (!host) { socket.send(JSON.stringify({ type: 'error', code: 'no-host', reason: 'workstation not connected' })); socket.close(); return; }
                 sid = `sid_${++nextSid}`;
-                sessions.set(sid, { workstationId: String(msg.workstationId), member: socket });
+                sessions.set(sid, { workstationId: String(msg.workstationId), member: socket, who: nameIn(msg.grant) });
                 socket.send(JSON.stringify({ type: 'member-welcome', sid }));
                 host.send(JSON.stringify({ kind: 'open', channel: 'control', sid, payload: { grant: msg.grant } }));
                 return;
@@ -194,7 +198,7 @@ async function startRelay() {
             }
             const s = sid === null ? undefined : sessions.get(sid);
             if (s?.member === socket) {
-                over(sid, 'the window\'s side: it closed its connection');
+                over(sid, s.cut ? 'this row itself: it cut the line' : 'the window\'s side: it closed its connection');
                 sessions.delete(sid);
                 hosts.get(s.workstationId)?.send(JSON.stringify({ kind: 'close', channel: 'control', sid, reason: 'member left' }));
             }
@@ -206,8 +210,9 @@ async function startRelay() {
     return { url: `ws://127.0.0.1:${server.address().port}`, hosts, sessions, largest, asked, ended,
         hold: (way) => { held.way = way; },
         release: () => { held.way = null; for (const send of held.frames.splice(0)) send(); },
-        drop: () => { held.way = null; held.frames.length = 0; for (const s of [...sessions.values()]) s.member.terminate(); },
-        away: () => { held.away = true; held.way = null; held.frames.length = 0; for (const s of [...sessions.values()]) s.member.terminate(); },
+        /** `who`: only the one of that name. */
+        drop: (who = null) => { held.way = null; held.frames.length = 0; for (const s of [...sessions.values()]) if (who === null || s.who === who) { s.cut = true; s.member.terminate(); } },
+        away: () => { held.away = true; held.way = null; held.frames.length = 0; for (const s of [...sessions.values()]) { s.cut = true; s.member.terminate(); } },
         back: () => { held.away = false; },
         close: () => { clearInterval(beat); for (const c of server.clients) c.terminate(); server.close(); } };
 }
@@ -253,7 +258,7 @@ if (process.env.STAND_IN_TAILSCALE) {
 /**
  * `host.app` / `viewer.app`: the folder of a built Genie (this one when not given). `seed(dirs)` writes into that side's home
  * before it starts: `{ home, genieHome, runtime, temp, workspace }`. `codex`: another stand-in Codex than stub-codex.mjs; `null`: none is chosen, so PATH is searched. `agents`: rows for its agents.json (id, name, and more).
- * `second`: one more visitor, somebody else (`g.second`), with a `grant` of their own beside `seed` (Tynn #1293).
+ * `second`: one more visitor, somebody else (`g.second`), with a `grant` of their own beside `seed` (Tynn #1293); `third` (`g.third`): another.
  * `state.removed`: it was taken off Tynn, until it registers again. `state.local`: false = Tynn says it is a cloud machine; unset = it does not say (Tynn #1323).
  * `state.link = true` afterwards: the machine is a share link's, as Tynn lists it since its links last (#1319), and not at all once that
  * is over: `session_only` false, the link told by `share_origin`, and `state.until`, a day, or no end when it is not given.
@@ -261,7 +266,7 @@ if (process.env.STAND_IN_TAILSCALE) {
  * Linux only, as those are. `host.env`: more of its environment, read after its `seed`. `side.leave()`: its window and app are ended and its host goes on.
  * `state.over`: the code of a link that is over. `state.locked`: its owner locked it. `state.others`: more rows on the viewer's list.
  */
-export async function twoGenies({ out, host = {}, viewer = {}, second = null, grant = { cap: 'control', scope: [`workspace:${WORKSPACE}`] }, tynn: more = null, open = null, outside = null, say = console.log }) {
+export async function twoGenies({ out, host = {}, viewer = {}, second = null, third = null, grant = { cap: 'control', scope: [`workspace:${WORKSPACE}`] }, tynn: more = null, open = null, outside = null, say = console.log }) {
     if (process.env.CI !== 'true' && process.env.GENIE_TEST_MACHINE !== '1') throw new Error('refused: this launches Electron and writes keychain entries; it runs only on CI or a test machine');
     if (!WIN && process.platform !== 'linux') throw new Error('refused: Linux and Windows test machines only');
     process.env.GENIE_PAGE_PROBE ??= '1';
@@ -281,7 +286,7 @@ export async function twoGenies({ out, host = {}, viewer = {}, second = null, gr
         state.minted += 1;
         const text = `${b64({ alg: 'EdDSA', typ: 'wsgrant+jwt', kid: 'tynn-1' })}.${b64({
             aud: hostId, exp: Math.floor(Date.now() / 1000) + state.seconds, jti: `grant-${state.minted}`, sub: person.id, name: person.name,
-            src: 'share', share_origin: 'link', cnf: { jkt: thumbprint(pop) }, ...(person.side === 'second' ? second.grant : state.grant),
+            src: 'share', share_origin: 'link', cnf: { jkt: thumbprint(pop) }, ...(person.side === 'second' ? second.grant : person.side === 'third' ? third.grant : state.grant),
         })}`;
         return `${text}.${sign(null, Buffer.from(text), key.privateKey).toString('base64url')}`;
     };
@@ -374,7 +379,7 @@ export async function twoGenies({ out, host = {}, viewer = {}, second = null, gr
         const dir = join(root, name), home = join(dir, 'home'), genieHome = join(home, '.genie'), runtime = join(genieHome, 'runtime');
         const data = join(dir, 'user-data'), temp = join(dir, 'tmp'), workspace = join(dir, 'sample-project'), app = resolve(given.app ?? ROOT);
         for (const d of [runtime, data, temp, workspace, join(genieHome, 'credentials')]) mkdirSync(d, { recursive: true });
-        const pairing = `gpk_01ARZ3NDEKTSV4RRFFQ69G5FA${{ host: 'H', viewer: 'V', second: 'S' }[name]}.${{ host: 'ab', viewer: 'cd', second: 'ef' }[name].repeat(32)}`;
+        const pairing = `gpk_01ARZ3NDEKTSV4RRFFQ69G5FA${{ host: 'H', viewer: 'V', second: 'S', third: 'T' }[name]}.${{ host: 'ab', viewer: 'cd', second: 'ef', third: '12' }[name].repeat(32)}`;
         people.set(pairing, { ...person, side: name });
         if (name === 'host') hostPairing = pairing;
         writeFileSync(join(workspace, 'project.json'), `${JSON.stringify({ name: 'sample-project' }, null, 2)}\n`);
@@ -428,6 +433,27 @@ export async function twoGenies({ out, host = {}, viewer = {}, second = null, gr
                 return me.page;
             },
             targets,
+            /** Its main process, to be asked for what a window's frame does; given `inspect: true`. `remote`: an expression for its window of another machine. */
+            async main() {
+                const target = await until(async () => (await (await fetch(`http://127.0.0.1:${port + 200}/json/list`, { signal: AbortSignal.timeout(3_000) })).json())[0] ?? null, 30_000);
+                if (!target) throw new Error(`${name}: its main process cannot be asked; was it given inspect: true?`);
+                const inspector = await Cdp.connect(target.webSocketDebuggerUrl, `${name} inspector`);
+                /** In its main process: one thing done with that window, or read of it. */
+                const does = (what) => {
+                    const { BrowserWindow } = process.getBuiltinModule('node:module').createRequire(process.execPath)('electron'), win = BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes('remote='));
+                    const can = { minimize: () => win.minimize(), isMinimized: () => win.isMinimized(), isUp: () => !win.isMinimized() && win.isVisible() && win.isFocused(), reload: () => win.webContents.reload(), close: () => win.close(), destroy: () => win.destroy() };
+                    return can[what]() ?? true;
+                };
+                return async (what) => {
+                    // The memory is cleaned up now, as it is at some moment in every Genie that runs for a while.
+                    if (what === 'collect') { const r = await inspector.send('HeapProfiler.collectGarbage'); if (r.error) throw new Error(JSON.stringify(r.error).slice(0, 400)); return true; }
+                    const frame = await callFunction((method, params) => inspector.send(method, params), does, [what]);
+                    if (frame.error || frame.result?.exceptionDetails) throw new Error(JSON.stringify(frame.error ?? frame.result.exceptionDetails).slice(0, 400));
+                    return frame.result?.result?.value;
+                };
+            },
+            /** Linux: the session bus its app is on, where its notices go. */
+            bus: () => readFileSync(`${spec}.bus`, 'utf8'),
             /** What Tynn's page shows after a sign-in: the code this side's person types, for a new sign-in of this computer. */
             signInCode() {
                 const code = randomBytes(32).toString('hex'), n = String(codes.size + people.size).padStart(2, '0');
@@ -480,6 +506,8 @@ export async function twoGenies({ out, host = {}, viewer = {}, second = null, gr
                 await sleep(3_000);
                 return alive(hostPid);
             },
+            /** After `leave`: the app starts again, on the host that went on. */
+            async returns() { rmSync(`${spec}.again`); return me.attach(); },
             async end() {
                 me.page?.close();
                 let hostPid = null;
@@ -501,6 +529,7 @@ export async function twoGenies({ out, host = {}, viewer = {}, second = null, gr
         host: side('host', host, { id: 'user-host', name: 'Studio Person', email: 'studio@example.invalid', workstation: hostId }, host.port ?? 9481),
         viewer: side('viewer', viewer, { id: 'user-viewer', name: 'Visiting Person', email: 'visitor@example.invalid', workstation: 'ws_sample_viewer' }, viewer.port ?? 9482),
         ...(second ? { second: side('second', second, { id: 'user-second', name: 'Second Person', email: 'second@example.invalid', workstation: 'ws_sample_second' }, second.port ?? 9483) } : {}),
+        ...(third ? { third: side('third', third, { id: 'user-third', name: 'Third Person', email: 'third@example.invalid', workstation: 'ws_sample_third' }, third.port ?? 9484) } : {}),
     };
     return {
         ...sides, relay, state,
@@ -528,7 +557,7 @@ export async function twoGenies({ out, host = {}, viewer = {}, second = null, gr
         },
         revoke() { state.active = false; },
         async end() {
-            const gone = [...(sides.second ? [await sides.second.end()] : []), await sides.viewer.end(), await sides.host.end()].every(Boolean);
+            const gone = [...(sides.third ? [await sides.third.end()] : []), ...(sides.second ? [await sides.second.end()] : []), await sides.viewer.end(), await sides.host.end()].every(Boolean);
             relay.close();
             for (const s of [tynn, proxy]) { s.closeAllConnections?.(); s.close(); }
             try { rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 }); } catch (error) { say(`the run's own folder stays: ${error.code}`); }

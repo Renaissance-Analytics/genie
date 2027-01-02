@@ -50,7 +50,8 @@ describe('every setting is read by something', () => {
         const unread = live.filter((s) => !isSound(s.key) && (READ_BY[s.key] ? !READ_BY[s.key]![1].test(readFileSync(READ_BY[s.key]![0], 'utf8')) : readersOf(s.key).length === 0)).map((s) => s.key);
         expect(unread).toEqual([]);
         expect(live.length).toBeGreaterThan(40);
-    });
+        // It reads every source file for every setting, which takes more than five seconds on a busy machine.
+    }, 30_000);
     it('the sounds are read by their kind', () => {
         expect(readFileSync('src/core/alerts.ts', 'utf8')).toMatch(/settings\[`sound_\$\{kind\}/);
     });

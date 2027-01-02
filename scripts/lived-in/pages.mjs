@@ -47,7 +47,7 @@ export const PAGES = [
 
     { id: 'workspace', route: workspace(''), ready: WORKSPACE },
     { id: 'workspace-files', route: `genie://workspace/${SHOP}?files=src%2Forders%2Ftotal.ts`, ready: WORKSPACE },
-    ...['terminals', 'settings', 'github', 'tynn', 'artboard', 'storage', 'compliance'].map((view) => ({ id: `workspace-${view}`, route: workspace(view), ready: WORKSPACE })),
+    ...['terminals', 'settings', 'github', 'tynn', 'artboard', 'storage', 'compliance', 'deployment'].map((view) => ({ id: `workspace-${view}`, route: workspace(view), ready: WORKSPACE })),
     { id: 'workspace-own-tab', route: workspace('tab:orders-board'), ready: WORKSPACE },
 
     // An agent in the middle of its work, with everything it has behind it.

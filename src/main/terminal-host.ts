@@ -208,6 +208,12 @@ export class TerminalHost {
     limitFor(workspaceId: string): number | null {
         return this.#limits ? this.#limits.terminals(workspaceId) : null;
     }
+    readonly #writeListeners = new Set<(id: string, data: string) => void>();
+    /** Something was entered in a terminal, by the person or by an agent. */
+    onWrite(listener: (id: string, data: string) => void): () => void {
+        this.#writeListeners.add(listener);
+        return () => { this.#writeListeners.delete(listener); };
+    }
     readonly #dataListeners = new Set<(id: string, data: string, position?: TerminalDataPosition) => void>();
     readonly #exitListeners = new Set<(id: string, exitCode: number, position?: TerminalPosition) => void>();
     #cwdClock = 0;
@@ -401,8 +407,9 @@ export class TerminalHost {
      * rejection in the main process.
      */
     write(id: string, data: string): boolean {
-        if (!this.#has(id)) return false;
-        return this.#pty.write(id, data);
+        if (!this.#has(id) || !this.#pty.write(id, data)) return false;
+        fanOut(this.#writeListeners, [id, data], 'terminal input');
+        return true;
     }
 
     resize(id: string, cols: number, rows: number): boolean {

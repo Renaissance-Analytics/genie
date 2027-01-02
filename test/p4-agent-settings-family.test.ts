@@ -36,6 +36,8 @@ function oldAgents(invoke: (channel: string, ...args: unknown[]) => Promise<unkn
 }
 type AgentKey = keyof ReturnType<typeof oldAgents>;
 type Row = { name: AgentKey; channel: string; args: unknown[]; result: unknown; wireArgs?: unknown[] };
+/** A delete is also told whether it leaves the agent in Tynn, by who asks (Tynn #1832): this computer's own window does not. */
+const byWhom = (name: AgentKey): unknown[] => (name === 'delete' || name === 'previewDelete' ? [false] : []);
 const record = { id: 'agent_a', name: 'atlas', workspaceId: 'work', provider: 'claude', model: null };
 const plan = { outcome: 'delete', removes: ['persona folder'], keeps: ['conversation archive'], external: [{ system: 'tynn', action: 'removed' }] };
 const rows: Row[] = [
@@ -106,7 +108,7 @@ describe('all fifteen agent settings calls use the one protocol', () => {
         expect(await call(client.bridge.agents, row)).toEqual(await call(oldAgents(invoke), row));
         expect(invoke).toHaveBeenCalledExactlyOnceWith(row.channel, ...row.args);
         expect(source.invoke).toHaveBeenCalledExactlyOnceWith(`agents.${row.name}`, row.args, expect.anything());
-        expect(operation).toHaveBeenCalledExactlyOnceWith(...row.args);
+        expect(operation).toHaveBeenCalledExactlyOnceWith(...row.args, ...byWhom(row.name));
     });
     it.each(rows)('pageBridge routes $name through the real local client without old preload fallback', async (row) => {
         const deps = protocolContractDeps(dir), operation = vi.fn(async (..._args: unknown[]) => row.result);
@@ -118,7 +120,7 @@ describe('all fifteen agent settings calls use the one protocol', () => {
         const bridge = pageBridge(preload); expect(pageBridge(preload)).toBe(bridge);
         expect(await call(bridge.agents, row)).toEqual(row.result);
         expect(source.invoke).toHaveBeenCalledExactlyOnceWith(`agents.${row.name}`, row.args, expect.anything());
-        expect(operation).toHaveBeenCalledExactlyOnceWith(...row.args); expect(oldInvoke).not.toHaveBeenCalled();
+        expect(operation).toHaveBeenCalledExactlyOnceWith(...row.args, ...byWhom(row.name)); expect(oldInvoke).not.toHaveBeenCalled();
         expect(await bridge.popOutTerminals!('work')).toEqual({ ok: false, reason: 'agent still working' });
         expect(hibernate).toHaveBeenCalledExactlyOnceWith('work');
     });
@@ -136,7 +138,7 @@ describe('all fifteen agent settings calls use the one protocol', () => {
         Object.assign(deps.agentOps, { [row.name]: operation });
         const source = serve(deps), client = await source.connect();
         expect(await call(client.bridge.agents, row)).toBeNull();
-        expect(operation).toHaveBeenCalledExactlyOnceWith(...row.args);
+        expect(operation).toHaveBeenCalledExactlyOnceWith(...row.args, ...byWhom(row.name));
     });
     it.each(rows)('$name shows a domain refusal unchanged on the actual page bridge', async (row) => {
         const deps = protocolContractDeps(dir), refusal = { ok: false, reason: 'the agent cannot change this setting while stopping' };
@@ -198,7 +200,7 @@ describe('all fifteen agent settings calls use the one protocol', () => {
         const forwarded = row.wireArgs ?? row.args;
         expect(invoke).toHaveBeenCalledExactlyOnceWith(row.channel, ...forwarded);
         expect(source.invoke).toHaveBeenCalledExactlyOnceWith(`agents.${row.name}`, forwarded, expect.anything());
-        expect(operation).toHaveBeenCalledExactlyOnceWith(...forwarded);
+        expect(operation).toHaveBeenCalledExactlyOnceWith(...forwarded, ...byWhom(row.name));
     });
     it.each([
         { name: 'restart', args: [null, 'graceful'], reason: 'a restart names an agent and a kind: graceful or fresh' },

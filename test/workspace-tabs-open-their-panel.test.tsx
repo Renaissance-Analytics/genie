@@ -10,6 +10,7 @@ import type { TynnTabHost } from '../src/core/tynn-pages.js';
 import { workspaceViewRoute } from '../src/core/workspace-tabs.js';
 import { NO_FILES, NO_TERMINALS } from '../src/renderer/bridge.js';
 import { ComplianceTab } from '../src/renderer/components/CompliancePage.js';
+import { DeployTab } from '../src/renderer/components/DeployPage.js';
 import { Workspace, type WorkspaceOpsProps } from '../src/renderer/components/Workspace.js';
 import { WorkspaceTabs } from '../src/renderer/components/WorkspaceTabs.js';
 
@@ -75,20 +76,21 @@ const BODY: Record<string, string> = {
     tynn: '[data-workspace-body="tynn"]',
     github: '[data-workspace-body="github"]',
     storage: '[data-workspace-body="storage"]',
+    deployment: '[data-workspace-body="deployment"]',
     compliance: '[data-workspace-body="compliance"]',
     settings: '[data-workspace-settings]',
 };
 
 describe('the strip with everything on (COUNTED)', () => {
-    it('draws 9 views: Dashboard, Files, ArtBoard, the designed tab, Tynn, GitHub, Storage, Compliance, Settings', () => {
-        expect(stripValues()).toEqual(['home', 'files', 'artboard', 'tab:tab-1', 'tynn', 'github', 'storage', 'compliance', 'settings']);
+    it('draws 10 views: Dashboard, Files, ArtBoard, the designed tab, Tynn, GitHub, Storage, Deployment, Compliance, Settings', () => {
+        expect(stripValues()).toEqual(['home', 'files', 'artboard', 'tab:tab-1', 'tynn', 'github', 'storage', 'deployment', 'compliance', 'settings']);
         // Every one has a body to look for: a new tab kind fails here until its body is named.
         for (const v of stripValues()) expect(BODY[v], v).toBeDefined();
     });
 });
 
 describe('a tab survives the window address', () => {
-    it.each(['artboard', 'storage', 'compliance'])('%s: the route read back is the same view, not the Dashboard', (view) => {
+    it.each(['artboard', 'storage', 'deployment', 'compliance'])('%s: the route read back is the same view, not the Dashboard', (view) => {
         const r = throughTheAddress(view);
         expect(r.surface).toBe('workspace');
         expect(r.surface === 'workspace' ? r.view : null).toBe(view);
@@ -149,6 +151,7 @@ describe('every tab, through the address, opens a non-empty panel', () => {
                 tynnBoard={tynnBoard}
                 storage={null}
                 onStorageAction={() => {}}
+                deployment={<DeployTab bridge={undefined} workspaceId={WS} />}
                 compliance={<ComplianceTab bridge={undefined} workspaceId={WS} />}
             />,
         ));

@@ -39,7 +39,7 @@ function sourceCard({ id, icon, title, desc, onClick, busy = false }: { id: stri
 }
 
 /** "How should Genie start?" — Genie 1's source chooser, its words (workspace-onboarding.ts). GApp workspaces are not in Genie 2. */
-export function AddWorkspaceSource({ onNew, onOpenExisting, onGit, onTynn }: { onNew: () => void; onOpenExisting: (theirs: Theirs) => unknown; onGit: () => void; onTynn: () => void }) {
+export function AddWorkspaceSource({ onNew, onOpenExisting, onGit, onTynn }: { onNew: () => void; onOpenExisting: (theirs: Theirs) => unknown; onGit: () => void; onTynn?: (() => void) | undefined }) {
     return (
         <div data-add-workspace-source="" className="flex flex-col gap-4">
             <div>
@@ -54,13 +54,13 @@ export function AddWorkspaceSource({ onNew, onOpenExisting, onGit, onTynn }: { o
             </div>
             <div className="flex flex-col gap-2">
                 <span className={groupLabel}>Bring in what you already have</span>
-                <div className="grid grid-cols-3 gap-3">
+                <div className={`grid gap-3 ${onTynn ? 'grid-cols-3' : 'grid-cols-2'}`}>
                     {/* Reading it may take a while: the card says so, and why not. */}
                     <HostRow action="workspace.read-source" run={onOpenExisting} className="flex w-full">
                         {({ busy, press }) => sourceCard({ id: 'existing', icon: 'folder-open', title: 'Open existing folder', desc: busy ? 'Reading the folder…' : 'Point Genie at a folder you already have. It reads what is there and shows the plan before writing.', onClick: press, busy })}
                     </HostRow>
                     {sourceCard({ id: 'git', icon: 'git-branch', title: 'Import from Git', desc: 'Start from a GitHub repository now; more Git providers can plug into this route later.', onClick: onGit })}
-                    {sourceCard({ id: 'tynn', icon: 'cloud-download', title: 'Import from Tynn', desc: 'Choose one of your Tynn projects and bring its repositories to this machine.', onClick: onTynn })}
+                    {onTynn ? sourceCard({ id: 'tynn', icon: 'cloud-download', title: 'Import from Tynn', desc: 'Choose one of your Tynn projects and bring its repositories to this machine.', onClick: onTynn }) : null}
                 </div>
             </div>
         </div>
@@ -154,7 +154,8 @@ export interface AddWorkspaceModalProps {
     /** Its answer is shown at its card. `wanted`: whether the person is still there for it. */
     readonly onOpenExisting: (theirs: Theirs, wanted: () => boolean) => unknown;
     readonly onGit: () => void;
-    readonly onTynn: () => void;
+    /** Absent = its Tynn is not this person's to use (Tynn #1832): no such way in is offered. */
+    readonly onTynn?: (() => void) | undefined;
     readonly onClose: () => void;
     /** What came of it after the dialog was left: it was not added, or something about it did not go to plan. */
     readonly onLater?: ((said: AddedLater) => void) | undefined;

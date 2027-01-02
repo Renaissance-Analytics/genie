@@ -9,7 +9,7 @@ import { TynnSlicePanel, type ReleaseOption } from '../src/renderer/components/T
 import { boardJson, card, sliceJson } from './tynn-board-fixture.js';
 
 /**
- * PM GC-2 (Tynn #1064): THE SLICE EVIDENCE PANEL. A card's Slice opens beside the board with what a review needs: Tynn's
+ * PM GC-2 (Tynn #1064): A CARD'S SLICE. It opens over the board, as its page (Tynn #1828), with what a review needs: Tynn's
  * acceptance checklist and what is still missing, the evidence recorded (gate runs, reviews), the runs and the history.
  * The person accepts or rejects there (never from a card); a review Tynn will not let this person give says why instead
  * of offering the buttons. A refusal names its rule and lists what is missing. The Slice is edited, moved to another
@@ -65,35 +65,34 @@ describe('review: the checklist, what is missing, and accept or reject as the pe
             ['tasks', 'true', 'All tasks done or archived'],
             ['gate', 'false', 'A gate pass at the merged commit'],
         ]);
-        expect($('[data-tynn-missing]')?.textContent).toContain('A gate pass at the merged commit');
+        expect($('[data-tynn-missing]')?.textContent).toContain('a gate pass at the merged commit');
     });
 
     it('Accept waits while anything is missing (it says so); with nothing missing it accepts at the revision read', () => {
         const onAction = panel();
         expect(($('[data-tynn-accept]') as HTMLButtonElement).disabled).toBe(true);
-        expect($('[data-tynn-accept-note]')?.textContent).toMatch(/missing/i);
+        expect($('[data-tynn-missing]')?.textContent).toMatch(/^Accept waits for: /);
         const ready = panel({ acceptance: { ...REVIEW, checklist: [{ key: 'tasks', label: 'All tasks done or archived', met: true }] } });
         click($('[data-tynn-accept]'));
         expect(ready).toHaveBeenCalledWith({ action: 'slice.accept', ids: { sliceId: 's1' }, body: { expected_revision: 3 } });
         expect(onAction).not.toHaveBeenCalled();
     });
 
-    it('Reject asks why and whether changes are requested, and sends only with a reason', () => {
+    it('Request changes and Reject are two buttons, as on tynn.ai; each asks why and sends only with a reason', () => {
         const onAction = panel();
-        click($('[data-tynn-reject]'));
+        click($('[data-tynn-request-changes]'));
         const form = $('[data-tynn-reject-form]');
         expect(form).not.toBeNull();
         submit(form);
         expect(onAction).not.toHaveBeenCalled();
         type($('[data-tynn-reject-form] textarea'), 'The gate is red.');
-        click($('[data-tynn-reject-form] input[type="checkbox"]'));
         submit($('[data-tynn-reject-form]'));
         expect(onAction).toHaveBeenCalledWith({ action: 'slice.reject', ids: { sliceId: 's1' }, body: { reason: 'The gate is red.', changes_requested: true, expected_revision: 3 } });
     });
 
     it('a review this person may not give says why, and offers no Accept or Reject', () => {
         panel({ acceptance: { ...REVIEW, can_review: false, review_problem: 'You ran this Slice; a review needs someone who did not.' } });
-        expect($('[data-tynn-review-problem]')?.textContent).toBe('You ran this Slice; a review needs someone who did not.');
+        expect($('[data-tynn-review-problem]')?.textContent).toBe('Your review cannot count: You ran this Slice; a review needs someone who did not.');
         expect($('[data-tynn-accept]')).toBeNull();
         expect($('[data-tynn-reject]')).toBeNull();
     });
@@ -111,7 +110,7 @@ describe('a refusal names its rule, what is missing and who can fix it', () => {
         expect(r.getAttribute('role')).toBe('alert');
         expect(r.textContent).toContain('Accepting needs a gate pass at the merged commit.');
         expect($('[data-tynn-refusal-rule]')?.textContent).toContain('accept.gate');
-        expect($$('[data-tynn-refusal-missing] li').map((li) => li.textContent)).toEqual(['gate_run', 'review']);
+        expect($$('[data-tynn-refusal-missing] li').map((li) => li.textContent)).toEqual(['Gate run', 'Review']);
         expect($('[data-tynn-refusal-fix]')?.textContent).toMatch(/maintainer/);
     });
 });
@@ -130,7 +129,7 @@ describe('what was recorded: evidence, runs, history', () => {
     it('the run attempts and the history', () => {
         panel();
         expect($('[data-tynn-run="run1"]')).not.toBeNull();
-        expect($('[data-tynn-history="tr1"]')?.textContent).toMatch(/run/);
+        expect($('[data-tynn-history="tr1"]')?.textContent).toMatch(/Ready.*Running.*Started/);
     });
 });
 

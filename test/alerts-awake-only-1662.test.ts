@@ -48,7 +48,7 @@ async function rig(opts: Opts = {}) {
     const workspaces: Record<string, string> = { [SHOP]: 'shop', [BLOG]: 'blog' };
     const book = new SecurityNoticeBook({ load: () => disk.file, save: (f) => { disk.file = JSON.parse(JSON.stringify(f)); }, now: () => clock.now });
     const alerts = new SecurityAlertsHost({
-        book, awake: () => new Set(awake), every: (run, ms) => { timers.push({ run, ms }); return () => {}; },
+        book, projectOf: () => null, awake: () => new Set(awake), every: (run, ms) => { timers.push({ run, ms }); return () => {}; },
         read: async (at) => { reads.push(at); if (!(at in github)) throw new Error('not read'); return github[at]; },
     });
     const service = new IssueWatchService({

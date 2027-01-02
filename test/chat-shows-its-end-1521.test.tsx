@@ -133,6 +133,37 @@ describe.each([['the chat', desk, '[data-chat-scroll]'], ['the phone’s chat', 
             expect(scroller().scrollTop).toBe(end());
         });
 
+        // The browser moves the scroller at once and tells it with its next frame: what is drawn in between must not take the reader back.
+        it('the person scrolled up and its event is not told yet: a message that comes meanwhile does not take them back', async () => {
+            await open();
+            top = 1200;
+            height += 100;
+            await act(async () => { root.render(draw(41)); });
+            expect(scroller().scrollTop).toBe(1200);
+            scrolled(); height += 100; laidOut();
+            expect(scroller().scrollTop).toBe(1200);
+        });
+
+        it('nor does a card that grows meanwhile', async () => {
+            await open();
+            top = 1200;
+            height += 300; laidOut();
+            expect(scroller().scrollTop).toBe(1200);
+            scrolled();
+            await act(async () => { root.render(draw(41)); });
+            expect(scroller().scrollTop).toBe(1200);
+        });
+
+        // Else what is folded above the end, as it grows, would look as if the person had gone up.
+        it('at the end the browser holds no line in place by itself, further up it does', async () => {
+            await open();
+            expect(scroller().style.overflowAnchor).toBe('none');
+            top = 1200; scrolled();
+            expect(scroller().style.overflowAnchor).toBe('');
+            top = end(); scrolled();
+            expect(scroller().style.overflowAnchor).toBe('none');
+        });
+
         it('CONTROL: one that did move up is, however little', async () => {
             await open();
             const at = end() - 40;

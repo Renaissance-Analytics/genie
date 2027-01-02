@@ -274,12 +274,12 @@ export function alertSound(kind: AlertKind, settings: Readonly<Record<string, bo
     return previewSound(kind, settings[`sound_${kind}`], settings[`sound_${kind}_custom`]);
 }
 
-export function toastFor(alert: { kind: AlertKind; workspace: string; agent: string; detail: string }, slugs: ReadonlyMap<string, string> = new Map()): { title: string; body: string } {
+export function toastFor(alert: { kind: AlertKind; workspace: string; agent: string; detail: string; needsYou?: true | undefined }, slugs: ReadonlyMap<string, string> = new Map()): { title: string; body: string } {
     const def = ALERT_KINDS.find((k) => k.kind === alert.kind)!;
     // The agent's ADDRESS, name@workspace (genie#1206/#1211) — the workspace's slug, never its id; the OS agent's is system.
     const workspace = alert.workspace === '__genie__' ? 'system' : slugs.get(alert.workspace) ?? alert.workspace;
     // An item of no workspace (a council's, Tynn #866) names its agent alone.
-    return { title: workspace === '' || workspace === '—' ? alert.agent : `${alert.agent}@${workspace}`, body: `${def.verb}: ${alert.detail}` };
+    return { title: workspace === '' || workspace === '—' ? alert.agent : `${alert.agent}@${workspace}`, body: `${alert.needsYou === true ? 'Needs you' : def.verb}: ${alert.detail}` };
 }
 
 /**

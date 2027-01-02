@@ -257,6 +257,8 @@ const LOCAL = [
     'onChatWindowLines', 'onChatRetryEarlier', 'onBrowserBounds', 'onNavigate', 'onDismissAlert', 'onFailureShown', 'onCloseChat', 'onDiscardDraft', 'onOpenAgent', 'onChatAgent', 'onOpenBrowser',
     'onOpenSiteInYourBrowser', 'onToggleFilesPin', 'onPopOutFiles', 'onBringBackFiles', 'onDismissDockNotice', 'onDismissTakeOver', 'onDismissWorkspaceGone', 'onFilesDirtyChange', 'onOpenPalette', 'onSelectRow', 'onOpenConnectOther',
     'onReloadGitRepos', 'onCancelTynnPick', 'onCancelAddGit', 'onCancelAdd', 'onLater',
+    // It is in front: this window forgets that it was asked for (terminal-in-front-1821.test.tsx: nothing is sent, and its ask stays).
+    'onTerminalShown',
 ];
 /** Handlers that change something and stay, because what draws them turns its own control off (only-look-ui-1265.test.tsx). */
 const OFF_IN_PLACE = ['onFeature', 'onSend', 'onAnswerApproval', 'onAnswerDeckItem', 'onPreviewFromGit', 'onConfirmAddGit', 'onGitGithub', 'onPickTynnProject', 'onRetryAdd', 'onConfirmAddTynn', 'onConfirmAdd'];

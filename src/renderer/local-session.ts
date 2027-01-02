@@ -21,7 +21,7 @@ export type WorkspaceProtocolKey = 'listRepos' | 'addRepo' | 'removeRepo' | 'rem
     | 'hibernate' | 'wake' | 'remove';
 type Workspaces = GenieBridge['workspaces'];
 type Agents = GenieBridge['agents'];
-type HostFamily = Required<Pick<GenieBridge, 'updates' | 'tynnRecheck' | 'activity' | 'activityLog' | 'councils' | 'pins' | 'compliance' | 'access' | 'contacts' | 'onHeadroom' | 'accountRetry' | 'accounts' | 'accountsAct' | 'keepAccountKey' | 'dismissSwitchOffer' | 'marketplace' | 'gapps' | 'crashReport' | 'chooseProviderProgram' | 'scratchTerminal'>>;
+type HostFamily = Required<Pick<GenieBridge, 'updates' | 'tynnRecheck' | 'activity' | 'activityLog' | 'councils' | 'pins' | 'compliance' | 'deploy' | 'access' | 'contacts' | 'onHeadroom' | 'accountRetry' | 'accounts' | 'accountsAct' | 'keepAccountKey' | 'dismissSwitchOffer' | 'marketplace' | 'gapps' | 'crashReport' | 'chooseProviderProgram' | 'scratchTerminal'>>;
 type Refusal = { ok: false; reason: string };
 type Connected = { ok: true } | Refusal;
 
@@ -394,6 +394,17 @@ export function localSession(port: LocalFramePort | undefined): { control: Local
             run: (id, flow, given) => requestBridge((bridge) => (given === undefined ? bridge.compliance!.run(id, flow) : bridge.compliance!.run(id, flow, given))),
             stop: (id, run) => requestBridge((bridge) => bridge.compliance!.stop(id, run)),
             onRuns: (listener) => subscribe((bridge) => bridge.compliance!.onRuns(listener)),
+        },
+        // Deployment (Tynn #883): genie-host's; this window asks.
+        deploy: {
+            page: (id) => requestBridge((bridge) => bridge.deploy!.page(id)),
+            place: (id, place) => requestBridge((bridge) => bridge.deploy!.place(id, place)),
+            costs: (id, account) => requestBridge((bridge) => bridge.deploy!.costs(id, account)),
+            logs: (id, place, deployId, after) => requestBridge((bridge) => bridge.deploy!.logs(id, place, deployId, after)),
+            record: (id) => requestBridge((bridge) => bridge.deploy!.record(id)),
+            ask: (id, question) => requestBridge((bridge) => bridge.deploy!.ask(id, question)),
+            act: (id, act) => requestBridge((bridge) => bridge.deploy!.act(id, act)),
+            onChange: (listener) => subscribe((bridge) => bridge.deploy!.onChange(listener)),
         },
         onHeadroom: (listener) => subscribe((bridge) => bridge.onHeadroom!(listener)),
         accountRetry: (id) => requestBridge((bridge) => bridge.accountRetry!(id)),

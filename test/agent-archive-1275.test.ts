@@ -78,6 +78,17 @@ describe('what is owed to Tynn after a Delete', () => {
         expect(waiting()).toEqual([]);
         expect(s.sent).toEqual([]);
     });
+    it('a new agent of that name by somebody who may not decide about it: refused, and it is owed as before (Tynn #1832)', async () => {
+        const { s, open, waiting, atlas } = setUp(), archive = open();
+        s.user = null;
+        (await archive.begin(atlas)).done(); await archive.settle();
+        expect(await archive.usedAgain('ws', 'Atlas', true)).toBe('An agent named Atlas is being archived. The owner of this computer decides about that first.');
+        expect(waiting()).toMatchObject([{ state: 'signed-out' }]);
+        expect(await archive.usedAgain('ws', 'bolt', true), 'another name').toBeNull();
+        expect(await archive.usedAgain('other', 'atlas', true), 'another workspace').toBeNull();
+        expect(await archive.usedAgain('ws', 'Atlas')).toBeNull();
+        expect(waiting()).toEqual([]);
+    });
     it('a delete that did not happen: nothing is owed', async () => {
         const { open, waiting, atlas } = setUp(), archive = open();
         const begun = await archive.begin(atlas);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { billChange, estimateOf, estimateWords, exceeds, isStale, moneyWords, sourceWords, type StepPrice } from '../src/core/deploy-estimate.js';
+import { billChange, estimateOf, estimateWords, exceeds, isStale, moneyWords, sourceWords, sumMoney, type StepPrice } from '../src/core/deploy-estimate.js';
 
 /** DEPLOYMENT: WHAT A PLAN COSTS (Tynn #873). The amounts are made up; nothing here says what a provider asks. */
 const NOW = Date.UTC(2026, 11, 30, 12), DAY = 86_400_000;
@@ -99,6 +99,10 @@ describe('what a plan does to the bill', () => {
     });
     it('one that is not known is not covered by another that changes', () => {
         expect(billChange([price('5'), notKnown], NOW)).toEqual({ notKnown: true, monthly: [usd('5')], once: [] });
+    });
+    it('a sum of what was billed: what is given back is taken off, nothing is said as 0, and each currency is its own', () => {
+        expect(sumMoney([usd('5.10'), usd('-2'), { amount: '1', currency: 'EUR' }])).toEqual([usd('3.10'), { amount: '1', currency: 'EUR' }]);
+        expect([sumMoney([usd('0')]), sumMoney([])]).toEqual([[usd('0')], []]);
     });
     it('more than an amount: a month or once, to the last cent, and never compared across currencies', () => {
         const over = (most: string, ...prices: StepPrice[]) => exceeds(billChange(prices, NOW), usd(most));

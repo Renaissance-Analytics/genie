@@ -30,7 +30,7 @@
  * silently ignores an unexpected frame would make a protocol change look like a UI bug.
  */
 
-import { appendFileSync, existsSync, readFileSync, rmSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -135,6 +135,22 @@ function saysWhileItWaits(from) {
         send({ jsonrpc: '2.0', method: 'item/completed', params: { threadId, turnId: TURN_ID, item: { type: 'agentMessage', id: `stub_says_${Date.now()}`, text } } });
     }, 200);
     timer.unref();
+}
+/**
+ * STOP MODE (scripts/after-stop-cdp.mjs, Tynn #1804): while `<tmpdir>/genie-stub-codex-stop` holds `{ owner, stops, after }` with a live owner
+ * pid, each turn first writes what it was given to `<that file>.given`. The next `stops` turns end `after` ms later as OpenAI's policy
+ * ends one; the others come through at once.
+ */
+function stopScript() {
+    const marker = join(tmpdir(), 'genie-stub-codex-stop');
+    if (!existsSync(marker)) return null;
+    try {
+        const script = JSON.parse(readFileSync(marker, 'utf8'));
+        process.kill(script.owner, 0);
+        const stopped = script.stops > 0;
+        if (stopped) writeFileSync(marker, JSON.stringify({ ...script, stops: script.stops - 1 }));
+        return { marker, stopped, after: script.after };
+    } catch { return null; }
 }
 /**
  * REPLY MODE (scripts/chat-long-lines-cdp.mjs, Tynn #784): while `<tmpdir>/genie-stub-codex-reply` holds `{ owner, text }`
@@ -555,6 +571,17 @@ function handle(frame) {
 
             if (command !== null) {
                 setTimeout(() => askForApproval(command), 50);
+                return;
+            }
+
+            const stop = stopScript();
+            if (stop) {
+                const turnId = TURN_ID, text = (frame?.params?.input ?? []).map((part) => part?.text ?? '').join('');
+                appendFileSync(`${stop.marker}.given`, `${JSON.stringify({ at: Date.now(), pid: process.pid, stopped: stop.stopped, text })}\n`);
+                setTimeout(() => {
+                    if (!stop.stopped) send({ jsonrpc: '2.0', method: 'item/completed', params: { threadId, turnId, item: { type: 'agentMessage', id: `stub_stop_${turnId}_${process.pid}`, text: 'Done, and noted in the plan.' } } });
+                    send({ jsonrpc: '2.0', method: 'turn/completed', params: { threadId, turn: { id: turnId, status: stop.stopped ? 'failed' : 'completed', items: [], error: stop.stopped ? { message: 'This request was stopped by a sample policy.', codexErrorInfo: 'cyberPolicy' } : null } } });
+                }, stop.stopped ? stop.after : 50);
                 return;
             }
 

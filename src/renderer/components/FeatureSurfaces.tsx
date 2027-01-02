@@ -1412,7 +1412,7 @@ export function ToolchainCheckBar({ tc, busy, onAction }: { tc: ToolchainData | 
  * command it runs is its tooltip. UI only: every control sends an action main already handles; the model is
  * renderer/toolchain-view.ts.
  */
-export function ToolchainSurface({ data, onAction: act, selected: initial }: SurfaceProps & { selected?: string | undefined }) {
+export function ToolchainSurface({ data, onAction: act, onNavigate, selected: initial }: SurfaceProps & { selected?: string | undefined }) {
     const looking = useOnlyLook() !== null;
     const tc = data.toolchain;
     // EACH TOOL ON ITS OWN (Tynn #1369): the host names every tool being worked on, and only that one's card is off. An older host does
@@ -1427,7 +1427,11 @@ export function ToolchainSurface({ data, onAction: act, selected: initial }: Sur
     // Main reports every install through ONE busy line; the card it is drawn on is the one the person clicked.
     const [inFlight, setInFlight] = useState<InFlight | null>(null);
     // `undefined`: nothing chosen yet; `null`: the person closed the panel; a key: the tool they chose.
-    const [chosen, setChosen] = useState<string | null | undefined>(initial ?? undefined);
+    const [chosen, pick] = useState<string | null | undefined>(initial ?? undefined);
+    // An address that names one while the page is open already (Tynn #1767).
+    useEffect(() => { if (initial !== undefined) pick(initial); }, [initial]);
+    /** Another one, or none: the address names it no more, so that it can be asked for again. */
+    const setChosen = (key: string | null): void => { pick(key); if (initial !== undefined && key !== initial) onNavigate('genie://settings/toolchain'); };
     // The action the host answered last, until its refusal is seen: in this snapshot, or in a later one where a push overtook the answer.
     const [answered, setAnswered] = useState<FeatureAction | null>(null);
     // Which of those over the page were put away, until the host says them no more.
@@ -2518,7 +2522,7 @@ function SettingControl({ def, value, onAction, customPath }: { def: SettingDef;
     return <Input defaultValue={String(value)} onBlur={(e) => onAction({ kind: 'settings.set', key: def.key, value: e.target.value })} aria-label={def.label} />;
 }
 
-export function SettingsSurface({ data, onAction, onNavigate, section, workspaces = [], remoteConnect, query, update, providers, marketplace, accountsSettings, access }: SurfaceProps & { section: SectionId | null; access?: WhoHasAccessApi | undefined; remoteConnect?: RemoteConnectProps | undefined; query?: string | undefined; update?: UpdateCheckProps | undefined; providers?: readonly ProviderStatus[] | undefined; marketplace?: MarketplaceApi | undefined; accountsSettings?: Pick<AccountsSettingsProps, 'snapshot' | 'onSwitch' | 'onAct' | 'onKeepKey' | 'replaceKeyOf' | 'onReplaceShown' | 'showFailureOf' | 'onFailureShown'> | undefined }) {
+export function SettingsSurface({ data, onAction, onNavigate, section, tool, workspaces = [], remoteConnect, query, update, providers, marketplace, accountsSettings, access, tynnOwnersOnly = false }: SurfaceProps & { section: SectionId | null; /** Signing that computer in to Tynn and out is its owner's, and this window is somebody else's (core/owners-tynn.ts). */ tynnOwnersOnly?: boolean; /** The Toolchain's card an address names. */ tool?: string | undefined; access?: WhoHasAccessApi | undefined; remoteConnect?: RemoteConnectProps | undefined; query?: string | undefined; update?: UpdateCheckProps | undefined; providers?: readonly ProviderStatus[] | undefined; marketplace?: MarketplaceApi | undefined; accountsSettings?: Pick<AccountsSettingsProps, 'snapshot' | 'onSwitch' | 'onAct' | 'onKeepKey' | 'replaceKeyOf' | 'onReplaceShown' | 'showFailureOf' | 'onFailureShown'> | undefined }) {
     const values = data.settings.values;
     // A cloud workstation (Tynn #1635): what has no effect there is not shown.
     const cloud = data.remote?.alwaysOn === true;
@@ -2642,7 +2646,7 @@ export function SettingsSurface({ data, onAction, onNavigate, section, workspace
                             ) : null}
                             {active === 'keyboard' ? <GenieHotkeys values={values} onAction={onAction} /> : null}
                             {active === 'appearance' ? <SetSection title="Appearance" desc="How Genie looks on this device.">{rows('appearance')}</SetSection> : null}
-                            {active === 'tynn' ? <SetSection title="Tynn" desc={cloud ? 'The Tynn account this workstation works for, with its projects and IssueWatch.' : 'Optional: identity, your projects, and IssueWatch. Genie is fully usable signed out.'} data-settings-tynn=""><TynnBlock integrations={data.integrations} onAction={onAction} bySelf={cloud} /></SetSection> : null}
+                            {active === 'tynn' ? <SetSection title="Tynn" desc={cloud ? 'The Tynn account this workstation works for, with its projects and IssueWatch.' : 'Optional: identity, your projects, and IssueWatch. Genie is fully usable signed out.'} data-settings-tynn=""><TynnBlock integrations={data.integrations} onAction={onAction} bySelf={cloud} ownersOnly={tynnOwnersOnly} /></SetSection> : null}
                             {active === 'github' ? <SetSection title="GitHub" desc="Sign in to the Genie AOS app: who you are on GitHub, where the app is installed, and what it may do there." data-settings-github=""><GithubBlock integrations={data.integrations} onAction={onAction} /></SetSection> : null}
                             {active === 'providers' ? <SetSection title="Providers" desc="The agent CLIs Genie runs, and whether each is signed in." data-settings-providers=""><Providers toolchain={data.toolchain} providers={providers} onAction={onAction} onNavigate={onNavigate} />{accountsSettings ? <AccountsSettings {...accountsSettings} offerWindows={values === null ? undefined : values[SWITCH_OFFER_WINDOWS_SETTING]} onSetOfferWindows={(value) => onAction({ kind: 'settings.set', key: SWITCH_OFFER_WINDOWS_SETTING, value })} whenOut={values === null ? undefined : values[ACTIVE_OUT_SETTING]} onSetWhenOut={(value) => onAction({ kind: 'settings.set', key: ACTIVE_OUT_SETTING, value })} saveNote={values === null ? undefined : values[SAVE_NOTE_SETTING]} onSetSaveNote={(value) => onAction({ kind: 'settings.set', key: SAVE_NOTE_SETTING, value })} /> : null}</SetSection> : null}
                             {active === 'workspace-defaults' ? <SetSection title="Defaults for workspaces" desc="What every workspace uses unless its own Settings override it.">{rows('workspace-defaults')}{toolsLine}</SetSection> : null}
@@ -2664,7 +2668,7 @@ export function SettingsSurface({ data, onAction, onNavigate, section, workspace
                             {active === 'terminals' ? <SetSection title="Terminals" desc="Shells and builds in your workspaces.">{rows('terminals')}</SetSection> : null}
                             {active === 'storage' ? <KeptFilesPage view={data.kept ?? null} machine={data.remote?.host ?? null} onAction={onAction} /> : null}
                             {/* TOOLCHAIN LIVES HERE (beta.33 item 20; the owner: "Tool chain is a Settings thing, it should not be its own page in the menu"): the whole of it, in this section. */}
-                            {active === 'toolchain' ? <div data-settings-toolchain="" className="flex min-h-0 flex-1 flex-col"><ToolchainSurface data={data} onAction={onAction} onNavigate={onNavigate} /></div> : null}
+                            {active === 'toolchain' ? <div data-settings-toolchain="" className="flex min-h-0 flex-1 flex-col"><ToolchainSurface data={data} onAction={onAction} onNavigate={onNavigate} selected={tool} /></div> : null}
                         </div>
                     )}
                     </LookOff>
@@ -3071,6 +3075,8 @@ export interface RemoteConnectProps {
     readonly onOpenHost?: ((url: string) => void) | undefined;
     /** Forget a host and its token: the next connection needs the PIN again. */
     readonly onForgetHost?: ((url: string) => void) | undefined;
+    /** The machine this window was connected to, which one press brings back; the state of a dial that failed may not name it any more. */
+    readonly returnsTo?: string | null | undefined;
     /** This window's link to its host dropped: connect again with the token it holds. */
     readonly onReconnect?: (() => void) | undefined;
     /** The clock "last connected" is read against (tests pass a fixed one). */
@@ -3110,7 +3116,7 @@ function upgradeWords(step: HostUpgradeStep, host: string): string {
  * "DRIVE ANOTHER MACHINE" — a host, a PIN (or a remembered token), a label for this screen. While
  * connected: who you are driving and Disconnect. A refusal from the host is shown where it was caused.
  */
-export function ConnectRemote({ state, remembered, onConnect, onDisconnect, known = [], onOpenHost, onForgetHost, onReconnect, now = Date.now(), onUpgradeHost, upgrade = null, tynnWorkstations = null, onOpenWorkstation, onRecheck }: RemoteConnectProps) {
+export function ConnectRemote({ state, remembered, onConnect, onDisconnect, known = [], onOpenHost, onForgetHost, onReconnect, returnsTo = null, now = Date.now(), onUpgradeHost, upgrade = null, tynnWorkstations = null, onOpenWorkstation, onRecheck }: RemoteConnectProps) {
     const [opening, openWorkstation] = useOpenProgress(onOpenWorkstation);
     const button = 'rounded-lg border border-[var(--border-1)] px-2.5 py-1 text-[13px]';
     // Edits of its files that are not saved are on this device (Tynn #1360): forgetting it loses them, so that is asked first.
@@ -3125,7 +3131,7 @@ export function ConnectRemote({ state, remembered, onConnect, onDisconnect, know
     if (state?.connected && state.host) {
         return (
             <div data-remote-connected className="flex flex-wrap items-center gap-3 text-sm">
-                <span>Driving {state.host} — {state.viewOnly ? 'view only' : state.locked ? 'changes blocked' : state.driving ? 'you hold the baton' : state.driver ? `${state.driver} is driving` : 'nobody is driving'}</span>
+                <span>Driving {state.host} — {state.viewOnly ? 'view only' : state.locked ? 'changes blocked' : state.driving ? 'you are in control' : state.driver ? `${state.driver} is driving` : 'nobody is driving'}</span>
                 {upgradeLine}
                 {/* The host's OWNER only: a shared workspace cannot change the host itself (main/remote-host.ts refuses it). */}
                 {onUpgradeHost && hostUpdatesFromHere(state) && !upgrading ? <Button size="xs" type="button" data-action="upgrade-host" className={`ml-auto ${button}`} onClick={onUpgradeHost}>Upgrade {state.host}</Button> : null}
@@ -3134,8 +3140,9 @@ export function ConnectRemote({ state, remembered, onConnect, onDisconnect, know
         );
     }
     // The link to a host dropped (Genie 1's remote.reconnect): one click back, with the token this device holds.
-    const reconnect = state !== null && !state.connected && state.host && onReconnect ? (
-        <Button size="xs" type="button" data-action="reconnect" onClick={onReconnect} className={button}>Reconnect to {state.host}</Button>
+    const back = state?.host ?? returnsTo;
+    const reconnect = state !== null && !state.connected && back && onReconnect ? (
+        <Button size="xs" type="button" data-action="reconnect" onClick={onReconnect} className={button}>Reconnect to {back}</Button>
     ) : null;
     // THE KNOWN HOSTS (Genie 1's remote.known): each opens in its own window; Forget drops it and its token.
     const list = known.length > 0 ? (
@@ -3225,7 +3232,7 @@ export function ConnectRemote({ state, remembered, onConnect, onDisconnect, know
  * One button opens Tynn in the browser; the host is shown; the code comes back by itself (genie://) or is pasted. The
  * link stays on screen for a machine without a browser. There is no token to type. Signed in: who, and Sign out.
  */
-function TynnSignIn({ tynn, onAction, bySelf }: { tynn: NonNullable<FeatureData['integrations']>['tynn']; onAction: SurfaceProps['onAction']; bySelf: boolean }) {
+function TynnSignIn({ tynn, signedIn, onAction, bySelf, ownersOnly }: { signedIn: boolean; tynn: NonNullable<FeatureData['integrations']>['tynn']; onAction: SurfaceProps['onAction']; bySelf: boolean; ownersOnly: boolean }) {
     const tooOldView = useContext(TynnTooOldContext);
     const tooOld = tynn.tooOld ?? tooOldView.tooOld;
     const waits = tynn.signInUrl !== null;
@@ -3237,6 +3244,9 @@ function TynnSignIn({ tynn, onAction, bySelf }: { tynn: NonNullable<FeatureData[
             {tooOld ? (
                 // Too old for Tynn (Tynn #1106): a sign-in cannot work until Genie is updated, so the update is offered instead.
                 <TynnTooOldNotice tooOld={tooOld} updates={tooOldView.updates} compact />
+            ) : ownersOnly ? (
+                // Somebody the computer is shared with: who its owner is in Tynn is not theirs to read (Tynn #1832).
+                <span>{signedIn ? 'This computer is signed in to Tynn.' : 'This computer is not signed in to Tynn.'}</span>
             ) : tynn.user ? (
                 <div className="flex items-center gap-2">
                     <span className="flex-1">Signed in as <strong>{tynn.user.name}</strong> <span className="text-[var(--fg-3)]">{tynn.user.email}</span></span>
@@ -3252,7 +3262,7 @@ function TynnSignIn({ tynn, onAction, bySelf }: { tynn: NonNullable<FeatureData[
                     <TynnSignInByHand url={tynn.signInUrl} onAction={onAction} />
                 </>
             )}
-            {bySelf ? <span data-tynn-by-itself="" className="text-xs text-[var(--fg-3)]">{SIGNS_IN_BY_ITSELF}</span> : null}
+            {bySelf ? <span data-tynn-by-itself="" className="text-xs text-[var(--fg-3)]">{SIGNS_IN_BY_ITSELF}</span> : ownersOnly ? <span data-tynn-owners-only="" className="text-xs text-[var(--fg-3)]">Only the owner of this computer signs it in to Tynn or out.</span> : null}
             {tynn.message ? <span data-tynn-message="" className="text-xs text-[var(--danger)]">{tynn.message}</span> : null}
         </div>
     );
@@ -3325,12 +3335,12 @@ function McpServerBlock({ integrations, onAction }: { integrations: FeatureData[
  * host to change (the owner, 2026-10-21: "tynn is not a changeable host").
  */
 /** `bySelf`: a cloud workstation signs in by itself, so nobody signs it in or out here (Tynn #1635). */
-export function TynnBlock({ integrations, onAction, bySelf = false }: { integrations: FeatureData['integrations']; onAction: SurfaceProps['onAction']; bySelf?: boolean }) {
+export function TynnBlock({ integrations, onAction, bySelf = false, ownersOnly = false }: { integrations: FeatureData['integrations']; onAction: SurfaceProps['onAction']; bySelf?: boolean; ownersOnly?: boolean }) {
     if (integrations === null) return <div data-integrations=""><Skeletons rows={2} /></div>;
     return (
         <div data-integrations="" className="flex flex-col gap-2">
             {integrations.keyringNotice ? <p data-keyring-notice="" role="status" className="text-xs text-[var(--fg-2)]">{integrations.keyringNotice}</p> : null}
-            {integrations.keyring && !integrations.tynn.user ? <KeyringCard keyring={integrations.keyring} onAction={onAction} /> : <TynnSignIn tynn={integrations.tynn} onAction={onAction} bySelf={bySelf} />}
+            {integrations.keyring && !integrations.tynn.user && !integrations.tynnSignedIn ? <KeyringCard keyring={integrations.keyring} onAction={onAction} /> : <TynnSignIn tynn={integrations.tynn} signedIn={integrations.tynnSignedIn} onAction={onAction} bySelf={bySelf} ownersOnly={ownersOnly} />}
         </div>
     );
 }

@@ -146,7 +146,90 @@ async function ran(document: unknown): Promise<{ outcome: string; moves: string[
     return { outcome: (await run({ id: 'f', workspaceId: WS, name: 'n', armed: true, document } as never, { nodeId: 't', file })).outcome, moves };
 }
 
+/**
+ * WHERE AN AGENT'S OWN SETTINGS ARE (Tynn #1145): no file is moved there, nor under the name of one, for the same list that
+ * a write by an agent is looked up in (main/command-files.ts).
+ */
+const OWN = /by itself/;
+const OWN_FOLDERS = ['.claude', '.claude/agents', '.claude/new/deep', 'repos/app/.claude/agents', './in/../.claude', '.claude-plugin', '.codex', 'repos/app/.codex'];
+const OWN_SPELLED = ['.CLAUDE/agents', '.Claude', '.claude./agents', '.claude /agents', 'CLAUDE~1/agents', '.claude::$INDEX_ALLOCATION/agents', '.Codex'];
+
+describe('an agent’s own settings, on real folders', () => {
+    it('their folders, there or not yet, in the workspace and in a repo of it', async () => {
+        for (const to of OWN_FOLDERS) await refused(to, OWN);
+        await mkdir(join(ws, '.claude', 'agents'), { recursive: true });
+        for (const to of ['.claude', '.claude/agents', '.claude/agents/more']) await refused(to, OWN);
+        expect(readdirSync(join(ws, '.claude', 'agents'))).toEqual([]);
+    });
+
+    it('any way of writing the name', async () => {
+        for (const to of OWN_SPELLED) await refused(to, OWN);
+    });
+
+    it('a folder that is a link leading there, and the folder one of theirs is a link to', async () => {
+        await mkdir(join(ws, '.claude', 'agents'), { recursive: true });
+        await mkdir(join(ws, 'store', 'plugins'), { recursive: true });
+        await link(join(ws, '.claude'), join(ws, 'plain'));
+        await link(join(ws, '.claude', 'agents'), join(ws, 'in', 'nested'));
+        await mkdir(join(ws, 'store', 'skills'));
+        await link(join(ws, 'store', 'plugins'), join(ws, '.claude', 'plugins'));
+        await link(join(ws, 'store', 'skills'), join(ws, '.claude', 'skills'));
+        for (const to of ['plain', 'plain/agents', 'plain/new', 'in/nested', 'in/nested/new', 'store/plugins', 'store/plugins/one', 'store/skills/one']) await refused(to, OWN);
+        expect(readdirSync(join(ws, 'store', 'plugins'))).toEqual([]);
+        await move('store');
+        expect(existsSync(join(ws, 'store', 'a.txt'))).toBe(true);
+    });
+
+    it('a file whose own name makes it one, in the workspace’s root or below', async () => {
+        for (const name of ['.mcp.json', '.MCP.json', '.lsp.json', '.claude.json']) {
+            await writeFile(join(ws, 'in', name), '{}');
+            for (const to of ['.', 'docs']) await expect(move(to, `in/${name}`), `${name} > ${to}`).rejects.toThrow(OWN);
+            expect(existsSync(join(ws, 'in', name)), name).toBe(true);
+            await rm(join(ws, 'in', name));
+        }
+        expect(readdirSync(ws)).toEqual(['in']);
+    });
+
+    it('a file their settings name; another file into the same folder goes', async () => {
+        await mkdir(join(ws, '.claude'));
+        await writeFile(join(ws, '.claude', 'settings.json'), JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'command', command: 'node tools/check.js' }] }] } }));
+        await writeFile(join(ws, 'in', 'check.js'), '1');
+        await expect(move('tools', 'in/check.js')).rejects.toThrow(OWN);
+        expect(existsSync(join(ws, 'tools'))).toBe(false);
+        await move('tools');
+        expect(readdirSync(join(ws, 'tools'))).toEqual(['a.txt']);
+    });
+
+    it('folders and files named like them still work', async () => {
+        let at = 'in/a.txt';
+        for (const to of ['claude', '.claude-notes', 'docs/claude/agents', 'codex', 'agents', 'plugins']) {
+            await move(to, at);
+            at = `${to}/a.txt`;
+            expect(existsSync(join(ws, at)), to).toBe(true);
+        }
+        await writeFile(join(ws, 'in', 'mcp.json'), '{}');
+        await move('docs', 'in/mcp.json');
+        expect(existsSync(join(ws, 'docs', 'mcp.json'))).toBe(true);
+    });
+});
+
 describe('when the flow is saved, and when it runs', () => {
+    it.each(['file', 'mail', 'schedule', 'manual'] as const)('a folder of an agent’s own settings is refused on its step (%s)', async (trigger) => {
+        for (const to of [...OWN_FOLDERS, ...OWN_SPELLED, '.claude/{{in.name}}']) {
+            const document = doc(trigger, to, 'in/a.txt');
+            expect(refusal(document), to).toMatch(/node m: .*by itself/);
+            expect(saveProblems(document, { workspaces: [WS], agentProblem: () => null }).filter((p) => OWN.test(p.message)).map((p) => p.nodeId), to).toEqual(['m']);
+            expect(onForm(document), to).toContain('moveTo');
+        }
+        if (trigger === 'file') expect(await ran(doc('file', '.claude/agents'))).toEqual({ outcome: 'failed', moves: [] });
+    });
+
+    it('a file written out by a name of theirs is refused on its step, whatever the folder', () => {
+        for (const from of ['in/.mcp.json', '.MCP.json', 'in/.lsp.json']) expect(refusal(doc('schedule', 'docs', from)), from).toMatch(/node m: .*by itself/);
+        for (const from of ['in/mcp.json', 'in/a.txt']) expect(refusal(doc('schedule', 'docs', from)), from).toBe('');
+        for (const to of ['claude', '.claude-notes', 'docs/agents']) expect(refusal(doc('file', to)), to).toBe('');
+    });
+
     it.each(['file', 'mail', 'schedule', 'manual'] as const)('a git folder written out is refused on its step (%s)', async (trigger) => {
         for (const to of ['.git/hooks', 'repos/app/.GIT', '.git./hooks', '.git/{{in.name}}']) {
             const document = doc(trigger, to, 'in/a.txt');

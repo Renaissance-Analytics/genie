@@ -18,7 +18,7 @@ import {
 } from '../core/envelope-plan.js';
 import type { EnvelopePorts } from './envelope-wizard-host.js';
 import { withinGitLimit } from './git-ports.js';
-import { gitMayRun, unknownGitSetting } from './git-read-policy.js';
+import { gitArgs, unknownGitSetting } from './git-read-policy.js';
 
 /**
  * THE REAL DISK AND GIT THE ENVELOPE BUILD RUNS ON (Add workspace parity item 7). main.ts hands these to
@@ -33,19 +33,21 @@ const isDir = async (p: string) => { try { return (await stat(p)).isDirectory();
 const exists = async (p: string) => { try { await stat(p); return true; } catch { return false; } };
 
 /** One read-only git command; `null` when it fails (not a repo, no such config, no git). Past the limit it rejects: the wizard says so, rather than showing no remote. */
-async function gitRead(cwd: string, args: readonly string[]): Promise<string | null> {
-    if (!(await gitMayRun(cwd))) return null;
+export async function gitRead(cwd: string, args: readonly string[]): Promise<string | null> {
+    const given = await gitArgs(cwd, args);
+    if (!given) return null;
     return withinGitLimit((limit) => new Promise((done) => {
-        limit.git(args, { cwd, maxBuffer: 32 * 1024 * 1024 }, (error, stdout) => done(error ? null : String(stdout)));
+        limit.git(given[0], { cwd, maxBuffer: 32 * 1024 * 1024 }, (error, stdout) => done(error ? null : String(stdout)));
     }));
 }
 
 /** git with input on stdin (Genie 1's runGitWithStdin): `check-ignore` exits 1 for "none matched", which is an answer. */
 async function gitWithStdin(cwd: string, args: readonly string[], input: string): Promise<string> {
-    if (!(await gitMayRun(cwd))) return '';
+    const given = await gitArgs(cwd, args);
+    if (!given) return '';
     return withinGitLimit((limit) => new Promise((done) => {
         // The exit code is not read: 1 is "none matched", and what it printed is the answer either way.
-        const child = limit.git(args, { cwd, maxBuffer: 32 * 1024 * 1024 }, (_error, stdout) => done(String(stdout)));
+        const child = limit.git(given[0], { cwd, maxBuffer: 32 * 1024 * 1024 }, (_error, stdout) => done(String(stdout)));
         child?.stdin?.end(input);
     }));
 }
@@ -57,30 +59,31 @@ async function gitInfo(cwd: string): Promise<{ origin: string | null; head: stri
     return { origin, head, unread: setting === null ? {} : { unread: setting } };
 }
 
+/** What `git config --list` said of a `.gitmodules`. */
+export function submodulesIn(listed: string): Array<{ name: string; path: string; url: string }> {
+    const byName = new Map<string, { path?: string; url?: string }>();
+    for (const line of listed.split('\n')) {
+        const eq = line.indexOf('=');
+        if (eq === -1 || !line.startsWith('submodule.')) continue;
+        const key = line.slice('submodule.'.length, eq);
+        const dot = key.lastIndexOf('.');
+        if (dot === -1) continue;
+        const name = key.slice(0, dot);
+        const field = key.slice(dot + 1);
+        const cur = byName.get(name) ?? {};
+        if (field === 'path') cur.path = line.slice(eq + 1).trim();
+        else if (field === 'url') cur.url = line.slice(eq + 1).trim();
+        byName.set(name, cur);
+    }
+    return [...byName].flatMap(([name, v]) => (v.path && v.url ? [{ name, path: v.path, url: v.url }] : [])).sort((a, b) => a.path.localeCompare(b.path));
+}
+
 /** The root repo's `.gitmodules`, as git reads it (`config -f --list`), else Genie 1's tolerant parser. */
 async function declaredSubmodules(root: string): Promise<Array<{ name: string; path: string; url: string }>> {
     const file = join(root, '.gitmodules');
     if (!(await exists(file))) return [];
-    const listed = await gitRead(root, ['config', '-f', '.gitmodules', '--list']);
-    if (listed) {
-        const byName = new Map<string, { path?: string; url?: string }>();
-        for (const line of listed.split('\n')) {
-            const eq = line.indexOf('=');
-            if (eq === -1 || !line.startsWith('submodule.')) continue;
-            const key = line.slice('submodule.'.length, eq);
-            const dot = key.lastIndexOf('.');
-            if (dot === -1) continue;
-            const name = key.slice(0, dot);
-            const field = key.slice(dot + 1);
-            const cur = byName.get(name) ?? {};
-            if (field === 'path') cur.path = line.slice(eq + 1).trim();
-            else if (field === 'url') cur.url = line.slice(eq + 1).trim();
-            byName.set(name, cur);
-        }
-        const out = [...byName].flatMap(([name, v]) => (v.path && v.url ? [{ name, path: v.path, url: v.url }] : []));
-        if (out.length > 0) return out.sort((a, b) => a.path.localeCompare(b.path));
-    }
-    return parseGitModulesText(await readFile(file, 'utf8'));
+    const listed = await gitRead(root, ['config', '-f', '.gitmodules', '--list']), out = listed ? submodulesIn(listed) : [];
+    return out.length > 0 ? out : parseGitModulesText(await readFile(file, 'utf8'));
 }
 
 /** Genie 1's classifyRootEntries: the repo's own git says what is tracked, ignored, or neither. */

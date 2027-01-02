@@ -31,7 +31,7 @@ import { runtimeDir } from './paths.js';
 import { ProcessSupervisor, type SupervisorApi } from './process-supervisor.js';
 import { RemoteAccessReplica } from './remote-access-replica.js';
 import { hostname } from 'node:os';
-import { setGitReadPolicy, trustAwarePolicy } from './git-read-policy.js';
+import { closeGitReadPolicy, setGitReadPolicy, trustAwarePolicy } from './git-read-policy.js';
 import { writeGenieInstructions } from './genie-instructions.js';
 import type { WorkTracking } from '../core/genie-protocol.js';
 import { trustSteps } from './hosting-trust.js';
@@ -434,7 +434,6 @@ export async function composeWith(input: ComposeInput): Promise<WindowServices> 
         setFlowToolCaller: (call) => { engine.setToolCaller(call); },
         workspaceIds: () => workspacesNow().filter((workspace) => workspace.asleep !== true).map((workspace) => workspace.id),
         shutdown: () => {
-            setGitReadPolicy(null);
             down ??= (async () => {
                 approvals.cancelAll('Genie is shutting down');
                 stopLiveness();
@@ -454,7 +453,7 @@ export async function composeWith(input: ComposeInput): Promise<WindowServices> 
                 await ownHosting?.drainEnvFiles();
                 // The trust passes end before the front door: a pass in flight reads git in a workspace and writes the record.
                 await ownHosting?.closeTrust();
-                if (!ownHosting) setGitReadPolicy(null);
+                if (!ownHosting) closeGitReadPolicy();
                 await ownHosting?.closeFrontDoor();
                 // A run's command was just stopped above (it records as failed); a run waiting on an agent's turn may not end
                 // soon, and a quit does not wait on an agent — bounded, then the run is left unrecorded.

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { Baton, PairingPins } from '../src/core/remote.js';
 import { remoteOffer } from '../src/core/protocol-version.js';
 import { REMOTE_PROTOCOL, REMOTE_SCHEMA, inMemoryPair, parseMessage, type ClientTransport, type PreAuth, type WireMessage } from '../src/core/remote-protocol.js';
+import { ownersTynnOnly } from '../src/core/owners-tynn.js';
 import { DeviceStore } from '../src/main/remote-devices.js';
 import { RemoteHost, type HostApi } from '../src/main/remote-host.js';
 import { allowEveryPairing } from './support/allow-every-pairing.js';
@@ -348,7 +349,7 @@ describe('reads, writes, the baton', () => {
     });
 
     // Tynn #1184: a Deck answer to `tynnreq_` is decided in Tynn on the owner's sign-in.
-    it('an agent’s request to Tynn is answered by the owner and by a guest with full control; a workspace guest and any read-only link are refused', async () => {
+    it('an agent’s request to Tynn is answered by its owner alone; whoever it is shared with, in full too, and any read-only link are refused', async () => {
         const answer = { kind: 'deck.answer', item: { id: 'tynnreq_r1' }, optionId: 'approve' };
         const everything = connectRelay({ label: 'wren', isOwner: false, workspaceId: null, readonly: false });
         await everything.hello({ kind: 'relay' }, 'wren');
@@ -356,25 +357,23 @@ describe('reads, writes, the baton', () => {
         await looking.hello({ kind: 'relay' }, 'finch');
         const reading = connectRelay({ label: 'lark', isOwner: false, workspaceId: null, readonly: true });
         await reading.hello({ kind: 'relay' }, 'lark');
-        for (const guest of [await tynnLinkGuest('tynn'), reading, looking]) {
+        for (const guest of [await tynnLinkGuest('tynn'), everything, reading, looking]) {
             await guest.call('baton.take');
             expect(await guest.call('features.act', answer)).toMatchObject({ ok: false });
             await guest.call('baton.release');
         }
         expect(api.calls.map((c) => c.method)).not.toContain('features.act');
-        for (const may of [await owner('laptop'), everything]) {
-            expect(await may.call('baton.take')).toMatchObject({ ok: true });
-            expect(await may.call('features.act', answer)).toMatchObject({ ok: true });
-            await may.call('baton.release');
-        }
-        expect(api.calls.filter((c) => c.method === 'features.act')).toHaveLength(2);
+        const may = await owner('laptop');
+        expect(await may.call('baton.take')).toMatchObject({ ok: true });
+        expect(await may.call('features.act', answer)).toMatchObject({ ok: true });
+        expect(api.calls.filter((c) => c.method === 'features.act')).toHaveLength(1);
     });
 
     it('a workspace guest cannot use the owner pairing to read or triage Issues (CONTROL: the owner)', async () => {
         const guest = await tynnLinkGuest('tynn');
         expect(await guest.call('baton.take')).toMatchObject({ ok: true });
         for (const method of ['workspaces.tynnIssues', 'workspaces.tynnIssueAction', 'workspaces.tynnPageAction'] as const) {
-            expect(await guest.call(method, 'tynn', {})).toMatchObject({ ok: false, reason: 'Only the owner of alphar, or someone with full control of the whole workstation, can do that' });
+            expect(await guest.call(method, 'tynn', {})).toMatchObject({ ok: false, reason: ownersTynnOnly('alphar') });
             expect(api.calls.map((c) => c.method)).not.toContain(method);
         }
         expect(await guest.call('baton.release')).toMatchObject({ ok: true });

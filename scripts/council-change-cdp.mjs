@@ -154,15 +154,23 @@ setTimeout(() => { check('the run ends within 14 minutes', false); void finish(1
 const ev = (expression, ...args) => cdp.evaluate(expression, ...args);
 const textOf = (selector) => ev((sel) => document.querySelector(sel)?.textContent ?? null, selector);
 const seen = (selector, ms = 30_000) => until(ms, () => ev((sel) => document.querySelector(sel) !== null, selector));
+/** As a person does: a card is read down before it is answered; until then its answers are held (Tynn #1744). */
+async function readDown(card) {
+    const on = `${card} [data-action="card-read-on"]`;
+    await sleep(400);
+    for (let i = 0; i < 30 && await ev((sel) => document.querySelector(sel) !== null, on); i += 1) { await press(on); await sleep(150); }
+    return true;
+}
 const says = (selector, want, ms = 30_000) => until(ms, async () => (await textOf(selector))?.includes(want));
 const goTo = (route) => ev((to) => { window.location.hash = `#${to}`; return true; }, route);
 const size = async (width, height) => { await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }); await sleep(600); };
-/** A real mouse press, once nothing lies on top of it. */
+/** A real mouse press, once nothing lies on top of it, where it stands in the picture that is drawn: a card is put in its place as that is made, and a person presses what they see. */
 async function press(selector) {
-    const at = await until(20_000, () => ev((sel) => {
+    const at = await until(20_000, () => ev(async (sel) => {
+        document.querySelector(sel)?.scrollIntoView({ block: 'center' });
+        for (let i = 0; i < 2; i += 1) await new Promise((drawn) => { requestAnimationFrame(drawn); setTimeout(drawn, 250); });
         const b = document.querySelector(sel);
         if (!b || b.disabled) return null;
-        b.scrollIntoView({ block: 'center' });
         const r = b.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2;
         return b.contains(document.elementFromPoint(x, y)) ? { x, y } : null;
     }, selector));
@@ -372,11 +380,12 @@ exit 1
     // Eight changes and the weights of ten members: five of each are shown.
     check('4b. it says how many are not shown, and Approve waits', hidden === 8 && (await textOf(`${CARD} [data-approval-unseen]`))?.includes('3 changes and 5 vote weights are not shown yet') && await off() === true, { hidden, words: await textOf(`${CARD} [data-approval-unseen]`) });
     await bothThemes('7-more-than-five-folded', CARD);
-    check('4c. all of them at one press, and Approve can be pressed', await press(`${CARD} [data-approval-show-all]`) && await until(10_000, async () => await off() === false) && (await textOf(CARD))?.includes('tables ('));
+    check('4c. all of them at one press, and Approve can be pressed once they were read', await press(`${CARD} [data-approval-show-all]`) && await readDown(CARD) && await until(10_000, async () => await off() === false) && (await textOf(CARD))?.includes('tables ('));
     await shots('8-more-than-five-shown', CARD);
     if (await seen(`${CARD} [data-approval-note-open]`, 3_000)) await press(`${CARD} [data-approval-note-open]`);
     await press(`${CARD} textarea`);
     await cdp.send('Input.insertText', { text: 'One at a time, please.' });
+    await readDown(CARD);
     check('4d. not changed, and the agent reads the person’s words', await press(`${CARD} [data-approval-option="decline"]`) && (await told('planner', 'council_not_changed'))?.includes('One at a time, please.') && (await members()).length === 4);
 
     say('5. five changes');
@@ -385,7 +394,7 @@ exit 1
     const five = await textOf(CARD);
     check('5b. all five are on it; only vote weights are not shown yet, and Approve waits for those', NAMES.slice(4, 9).every((name) => five?.includes(`${name} (`)) && five.includes('4 vote weights are not shown yet') && await off() === true, five?.slice(0, 900));
     await bothThemes('9-five-changes', CARD);
-    check('5b2. one press shows them, and Approve can be pressed', await press(`${CARD} [data-approval-show-all]`) && await until(10_000, async () => await off() === false));
+    check('5b2. one press shows them, and Approve can be pressed once they were read', await press(`${CARD} [data-approval-show-all]`) && await readDown(CARD) && await until(10_000, async () => await off() === false));
     check('5c. put away', await press(`${CARD} [data-approval-option="decline"]`) && await until(20_000, () => ev((sel) => document.querySelector(sel) === null, CARD)));
 
     say('6. an ordinary command');
@@ -400,7 +409,7 @@ exit 1
     await bothThemes('10-a-command-folded', COMMAND);
     check('6c. all of it at one press', await press(`${COMMAND} [data-approval-show-all=""]`) && await seen(`${COMMAND} [data-approval-show-all="less"]`, 5_000) && (await textOf(`${COMMAND} [data-approval-question]`))?.includes('echo done'));
     await bothThemes('11-a-command-open', COMMAND);
-    check('6d. answered with one press', await press(`${COMMAND} [data-approval-option][data-tone="ok"]`) && await until(20_000, () => ev((sel) => document.querySelector(sel) === null, COMMAND)));
+    check('6d. read down, it is answered with one press', await readDown(COMMAND) && await press(`${COMMAND} [data-approval-option][data-tone="ok"]`) && await until(20_000, () => ev((sel) => document.querySelector(sel) === null, COMMAND)));
 
     say('7. the person changes the vote weights, then approves');
     /** Into the field, as a person types: pressed there, what is in it marked, and the keys. */
@@ -466,7 +475,7 @@ exit 1
     const unseen = (card) => textOf(`${card} [data-approval-show-all] + span`);
     check('8a. five of seven, how many are not shown yet, and Approve waits', await seen(NEW) && (await fields(NEW)).length === 5 && (await unseen(NEW))?.includes('2 vote weights') && (await unseen(NEW)).includes('not shown yet') && !await mayApprove(NEW), await textOf(NEW));
     await bothThemes('16-seven-members-folded', NEW);
-    check('8b. all seven at one press, and Approve can be pressed', await press(`${NEW} [data-approval-show-all=""]`) && await until(5_000, async () => (await fields(NEW)).length === 7) && await until(5_000, () => mayApprove(NEW)));
+    check('8b. all seven at one press, and Approve can be pressed once they were read', await press(`${NEW} [data-approval-show-all=""]`) && await readDown(NEW) && await until(5_000, async () => (await fields(NEW)).length === 7) && await until(5_000, () => mayApprove(NEW)));
     await bothThemes('17-seven-members-open', NEW);
     check('8c. a wrong number in the last one stays when the others are folded, with why', await weigh(NEW, 'search', '1.5') && await press(`${NEW} [data-approval-show-all="less"]`) && await until(5_000, async () => (await fields(NEW)).length === 6) && (await textOf(`${NEW} [data-request-weight="${AGENTS.search}"]`)).includes('A whole number from 0') && (await unseen(NEW)).includes('1 vote weight') && !await mayApprove(NEW), await textOf(NEW));
     await bothThemes('18-folded-but-the-wrong-one', NEW);

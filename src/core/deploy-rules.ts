@@ -14,9 +14,12 @@ import { exceeds, type BillChange, type Money } from './deploy-estimate.js';
 export type Leave = 'alone' | 'ask' | 'never';
 /**
  * What a plan does, step by step. `tidy` is Genie's own: destroying what a deploy had made before it failed. It is `alone` or `ask`, for the
- * person gets that plan in any case. Alone it takes only what that very deploy made and wrote down, never anything older.
+ * person gets that plan in any case. Alone it takes only what that very deploy made and wrote down, never anything older. `destroy` is never
+ * `alone`: whoever asks for it, the person types the name.
  */
 export type Deed = 'again' | 'back' | 'first' | 'make' | 'change' | 'set' | 'destroy' | 'tidy';
+/** Each rule there is, by what it is about. */
+export type RuleName = Deed | 'notKnown' | 'over';
 export interface DeployRules {
     readonly deeds: Readonly<Record<Deed, Leave>>;
     /** Whatever it is, when a price is not known, or may be stale. */
@@ -37,6 +40,12 @@ export const USUAL: DeployRules = {
 /** When the rules cannot be read: nothing goes alone, for nobody knows what the person had said. */
 export const ASK_ALWAYS: DeployRules = USUAL;
 
+/** The same rules, in whatever order they were written down. */
+export function sameRules(a: OwnRules, b: OwnRules): boolean {
+    const flat = ({ deeds, notKnown, over }: OwnRules): string => JSON.stringify([DEEDS.map((d) => deeds?.[d] ?? null), notKnown ?? null, over ? [over.amount.amount, over.amount.currency, over.then] : null]);
+    return flat(a) === flat(b);
+}
+
 /** From the widest to the closest: the closest that says something holds. */
 export function rulesFrom(own: readonly (OwnRules | undefined)[]): DeployRules {
     return own.reduce<DeployRules>((now, next) => ({ deeds: { ...now.deeds, ...next?.deeds }, notKnown: next?.notKnown ?? now.notKnown, over: next?.over ?? now.over }), USUAL);
@@ -55,18 +64,24 @@ export function leaveFor(rules: DeployRules, deeds: readonly Deed[], bill: BillC
 }
 
 /** What can happen without a question when the person lets agents do it alone. Said before it holds. */
-export const LOOSER_WORDS: Readonly<Record<Deed | 'notKnown' | 'over', string>> = {
+export const LOOSER_WORDS: Readonly<Record<Exclude<RuleName, 'destroy'>, string>> = {
     again: 'Agents can put new versions live without asking you.',
     back: 'Agents can put an older version live without asking you.',
     first: 'Agents can put a service live for the first time without asking you.',
     make: 'Agents can make services that cost money without asking you.',
     change: 'Agents can change size and settings of services without asking you. A service may stop while it changes.',
     set: 'Agents can change variables without asking you. A service may stop working.',
-    destroy: 'Agents can destroy services and databases without asking you. The data in them can be lost for good.',
     tidy: 'Genie can destroy what a deploy had made before it failed without asking you. It never touches anything older.',
     notKnown: 'Agents can do things whose price nobody knows without asking you.',
     over: 'Agents can change the bill by any amount without asking you.',
 };
+/** `first`, `destroy` and `tidy` are not here: it is live already, destroying is never let go, and `tidy` is Genie's own. */
+const MAY: readonly (readonly [Deed, string])[] = [['again', 'deploy it again'], ['back', 'put an older version live'], ['make', 'make services'], ['change', 'change its size and settings'], ['set', 'change its variables']];
+/** What Genie managing a service that was there already means from then on, by the rules that hold for it now. */
+export function managedWords(rules: DeployRules): string {
+    const may = MAY.filter(([deed]) => rules.deeds[deed] === 'alone').map(([, words]) => words);
+    return may.length === 0 ? 'The rules here then hold for it too: agents do nothing there without you.' : `The rules here then hold for it too. Agents may then, without asking you: ${may.join(', ')}.`;
+}
 /** A higher amount is for each plan, and an agent may make many. */
 export const EACH_PLAN = 'It counts for each plan. Several plans together can cost more.';
 
@@ -78,7 +93,7 @@ const only = (value: Record<string, unknown>, names: readonly string[]): boolean
 export function readOwnRules(value: unknown): OwnRules | null {
     if (!isRecord(value) || !only(value, ['deeds', 'notKnown', 'over'])) return null;
     const { deeds, notKnown, over } = value;
-    if (deeds !== undefined && !(isRecord(deeds) && only(deeds, DEEDS) && Object.values(deeds).every(isLeave) && deeds['tidy'] !== 'never')) return null;
+    if (deeds !== undefined && !(isRecord(deeds) && only(deeds, DEEDS) && Object.values(deeds).every(isLeave) && deeds['tidy'] !== 'never' && deeds['destroy'] !== 'alone')) return null;
     if (notKnown !== undefined && !isLeave(notKnown)) return null;
     if (over !== undefined) {
         const amount = isRecord(over) && only(over, ['amount', 'then']) && isLeave(over['then']) ? over['amount'] : null;

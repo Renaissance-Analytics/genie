@@ -24,11 +24,11 @@ const row: AgentRow = {
     fixes: [], step: null, target: null, activity: null, delivery: null, collaborators: null, commsAgeSeconds: null, contextUsed: null, contextSize: null,
 };
 
-function render(approvals: number, alerts: number): string {
+function render(approvals: number, alerts: number, route = 'genie://dashboard'): string {
     const snapshot: GenieSnapshot = { ...EMPTY_SNAPSHOT, workspaces: [{ id: 'ws_shop', path: '/w/shop.example', name: 'shop.example' }] as never, agents: [row], deckItems: Array.from({ length: approvals }, (_, i) => approval(i + 1)) };
     return renderToStaticMarkup(
         <Shell
-            route="genie://dashboard" snapshot={snapshot} features={EMPTY_FEATURES} servable={['dashboard', 'agent']} agentDetail={null} agentResolved selectedRowId={null}
+            route={route} snapshot={snapshot} features={EMPTY_FEATURES} servable={['dashboard', 'agent']} agentDetail={null} agentResolved selectedRowId={null}
             chatThread={null} pinned={null} onNavigate={() => {}} onOpenAgent={() => {}} onAddAgent={() => {}} onAddWorkspace={() => {}} onOpenPalette={() => {}}
             onSelectRow={() => {}} onSend={() => {}} onCloseChat={() => {}} answeringApproval={null} onAnswerApproval={() => {}} onAnswerDeckItem={() => {}}
             alertToasts={Array.from({ length: alerts }, (_, i) => alert(i + 1))} onDismissAlert={() => {}}
@@ -56,19 +56,19 @@ describe('approvals and alerts share one column', () => {
     it('they never overlap: the column is the only placed element; each stack and every toast in it is in flow', () => {
         const html = render(2, 2);
         const opening = (attr: string): string => html.match(new RegExp(`<div[^>]*${attr}=""[^>]*>`))![0];
-        // The column is placed (absolute, bottom-left); the stacks inside it are not, and it stacks them in one flex column.
+        // The column is placed (absolute, bottom-left); the stacks inside it are not. They have no box of their own (Tynn #1744): every card of
+        // every stack is in the flow of the one column, which is what lets the open one lie in the corner whichever stack it is of.
         expect(opening('data-toast-column')).toMatch(/\babsolute\b[^"]*\bbottom-4\b[^"]*\bleft-4\b|\bleft-4\b[^"]*\bbottom-4\b/);
         expect(opening('data-toast-column')).toMatch(/\bflex\b[^"]*\bflex-col-reverse\b[^"]*\bgap-2\b/);
         for (const attr of ['data-approval-toasts', 'data-alert-toasts']) {
-            // Only the alerts hold on to the top of what is seen of the column (Tynn #1768): sticky keeps its place in the flow.
-            const placed = attr === 'data-alert-toasts' ? opening(attr).replace(' sticky top-0 ', ' ') : opening(attr);
-            expect(placed, attr).not.toMatch(/\b(fixed|absolute|sticky|left-|right-|top-|bottom-)/);
-            expect(opening(attr), attr).toMatch(/\bflex-col-reverse\b/);
+            expect(opening(attr), attr).not.toMatch(/\b(fixed|absolute|left-|right-|top-|bottom-)/);
+            expect(opening(attr), attr).toMatch(/class="contents"/);
         }
-        // COUNTED: every toast card is a plain block in the flow of its stack.
+        // COUNTED: every toast card is a plain block in the flow of the column.
         const cards = html.match(/<div[^>]*data-(approval-toast|alert-toast)="[^"]+"[^>]*>/g) ?? [];
         expect(cards).toHaveLength(3); // one approval, two alerts
-        for (const card of cards) expect(card).not.toMatch(/\b(fixed|absolute)\b/);
+        // By its own classes: the line of its edge is drawn by `after:`, over the card, and places nothing (CARD_EDGE, Tynn #1744).
+        for (const card of cards) { const own = /class="([^"]*)"/.exec(card)![1]!.split(' '); expect([own.length > 3, own.filter((c) => /^(fixed|absolute|sticky)$/.test(c))]).toEqual([true, []]); }
     });
 
     it('never reach the composer: the column is inside the page column, before the chat dock, and nothing of either kind is in the dock', () => {
@@ -99,6 +99,8 @@ describe('approvals and alerts share one column', () => {
         expect(html.match(/<main[^>]*>/)![0]).toMatch(/[ "]overflow-auto[ "]/);
         // The room of its scroll bar is kept on the Dashboard: a page that begins to scroll moves nothing (Tynn #1555).
         expect(html.match(/<main[^>]*>/)![0]).toContain('[scrollbar-gutter:stable]');
+        // On an agent's page too: a card that comes while it works moves no button of its bar (Tynn #1664).
+        expect(render(2, 2, `genie://agent/${AGENT}`).match(/<main[^>]*>/)![0]).toContain('[scrollbar-gutter:stable]');
         expect(html.match(/<div[^>]*data-surface="dashboard"[^>]*>/)![0]).not.toMatch(/overflow/);
     });
 });

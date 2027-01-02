@@ -41,9 +41,10 @@ describe('the host says its stop as it goes', () => {
         const src = readFileSync(join(__dirname, '..', 'src', 'main', 'genie-host.ts'), 'utf8');
         const body = src.slice(src.indexOf('async function shutdown(why: string)'));
         const shutdown = body.slice(0, body.indexOf('\n    }\n'));
-        for (const step of ['agents', 'terminals', 'processes', 'hosting', 'mail', 'exit']) expect(shutdown, step).toContain(`'${step}'`);
+        for (const step of ['agents', 'terminals', 'hosting', 'mail', 'exit']) expect(shutdown, step).toContain(`'${step}'`);
         expect(shutdown).toMatch(/stopping\.step\(/);
         // The kept processes are counted while they stop: one fewer is progress.
-        expect(src).toMatch(/onStopProgress|processesLeft/);
+        expect(shutdown).toContain('await stopHostedSaid();');
+        expect(src).toContain("const each = setInterval(() => stopSaid().step('processes', processesLeft()), 250);");
     });
 });

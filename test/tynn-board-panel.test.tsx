@@ -41,7 +41,7 @@ const VIEW = parseBoard(boardJson([
 
 describe('the tab', () => {
     it('is in the strip only for a linked workspace, before + and Settings, and routes to its own view', () => {
-        expect(tabStrip({ tabs: [] }, [], { tynn: true }).map((t) => t.kind)).toEqual(['dashboard', 'files', 'artboard', 'tynn', 'compliance', 'add', 'settings']);
+        expect(tabStrip({ tabs: [] }, [], { tynn: true }).map((t) => t.kind)).toEqual(['dashboard', 'files', 'artboard', 'tynn', 'deployment', 'compliance', 'add', 'settings']);
         expect(tabStrip({ tabs: [] }, [], {}).map((t) => t.kind)).not.toContain('tynn');
         expect(parseRoute('genie://workspace/w1?view=tynn')).toMatchObject({ surface: 'workspace', view: 'tynn' });
     });
@@ -265,7 +265,7 @@ describe('a card\'s detail: its Slice, in the Slice evidence panel (GC-2; its re
         const html = render(ready(VIEW, { detail }));
         const aside = part(html, 'data-tynn-detail', 's1');
         expect(aside).toContain('Pull &lt;the&gt; board');
-        expect(aside).toMatch(/data-tynn-detail-state="running"[^>]*>Running</);
+        expect(aside).toMatch(/data-tynn-detail-state="running"><span [^>]*><span [^>]*data-react-fancy-icon[^>]*><\/span> Running<\/span>/);
         expect(aside).toContain('The board, pulled.');
         expect(aside).toContain('It pulls');
         expect(aside).toMatch(/data-tynn-task="t1"[^>]*>.*#1.*Columns/s);

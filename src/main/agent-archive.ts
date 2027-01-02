@@ -1,7 +1,7 @@
 import type { TynnMismatchKind } from '../core/tynn-api-version.js';
 import { answeredApart, isApart, tynnApart } from '../core/tynn-apart.js';
 import type { ArchiveAnswer, ArchiveOutlook, LeavingAgent, LeavingChoice, LeavingState } from '../core/agent-archive.js';
-import { leavingWords, restoreApart, RESTORE_NO_ANSWER, RESTORE_REFUSED, RESTORE_SIGN_IN } from '../core/agent-archive.js';
+import { leavingWords, nameIsLeaving, restoreApart, RESTORE_NO_ANSWER, RESTORE_REFUSED, RESTORE_SIGN_IN } from '../core/agent-archive.js';
 import type { SyncFile } from './agent-sync-queue.js';
 import { remoteAgentsOf } from './tynn-agent-identities.js';
 import type { TynnSessionPort } from './tynn-agent-token.js';
@@ -238,10 +238,16 @@ export function agentArchive(ports: AgentArchivePorts) {
         of: (workspaceId: string): LeavingAgent[] => entries.filter((e) => e.workspaceId === workspaceId && !leaving.has(e.id) && !ports.registered(workspaceId, e.name)).map(({ id, name, provider, state }) => ({ id, name, provider, state })),
         /** Is that one leaving Tynn from here? It is then not offered as one of the project's. */
         isLeaving: (remoteId: string): boolean => entries.some((e) => e.remoteId === remoteId),
-        /** A new agent of this name is about to be here: what is owed for the one before is not sent any more. */
-        usedAgain: async (workspaceId: string, name: string): Promise<void> => {
+        /**
+         * A new agent of this name is about to be here: what is owed for the one before is not sent any more. `stays`: by
+         * somebody who may not decide about that (Tynn #1832): why not, and it is owed as before.
+         */
+        usedAgain: async (workspaceId: string, name: string, stays = false): Promise<string | null> => {
             const same = (e: Leaving): boolean => e.workspaceId === workspaceId && e.name.toLowerCase() === name.toLowerCase();
-            if (entries.some(same)) await inTurn(() => write(entries.filter((e) => !same(e))));
+            if (!entries.some(same)) return null;
+            if (stays) return nameIsLeaving(name);
+            await inTurn(() => write(entries.filter((e) => !same(e))));
+            return null;
         },
         /** The person's press on its row. */
         choose: (workspaceId: string, id: string, choice: LeavingChoice): Promise<ArchiveAnswer> => inTurn(async (): Promise<ArchiveAnswer> => {

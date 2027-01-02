@@ -114,7 +114,7 @@ pub struct Connection {
     pub tray_act: Option<crate::tray::Action>,
     /// L6: what every attached client is told once the answer is sent (an update ready).
     pub tell_clients: Option<Value>,
-    /// L6: the host that drained said it is going (`launcher.apply {track: host, afterPid}`): the swap, once answered.
+    /// L6: the host said that it goes (`launcher.apply {track: host, afterPid}`): the swap, once answered.
     pub host_swap: Option<u32>,
     /// L6: the launcher's own update, once answered: the build to hand over to.
     pub self_update: Option<String>,
@@ -325,6 +325,9 @@ pub fn start_watched(ctx: &Context, id: &str, args: Vec<String>) -> Result<Value
     let c = component(id).ok_or_else(|| format!("no {id} component"))?;
     let v = start_component(&ctx.roots, c, args)?;
     started_window(ctx, &v);
+    if id == "client" {
+        ctx.updates.windows_started.fetch_add(1, Ordering::SeqCst);
+    }
     Ok(v)
 }
 
@@ -589,6 +592,11 @@ fn apply_as_asked(ctx: &Context, conn: &mut Connection, a: Value) -> Result<Valu
                     return Err(HANDING_OVER.to_string());
                 }
                 if first {
+                    let windows = ctx.updates.windows_at_update.load(Ordering::SeqCst);
+                    if let Err(why) = crate::updates::take_swap(&ctx.updates, roots, pid, windows, a["stillRuns"] == true) {
+                        ctx.updates.swap_pending.store(false, Ordering::SeqCst);
+                        return Err(why);
+                    }
                     conn.host_swap = Some(pid);
                 }
                 Ok(json!({"accepted": true}))
@@ -935,36 +943,14 @@ fn serve_connection(ctx: &Arc<Context>, stream: LocalStream) {
         if let Some(event) = conn.tell_clients.take() {
             tell_clients(ctx, &event);
         }
-        if let Some(pid) = conn.host_swap.take() {
+        if conn.host_swap.take().is_some() {
             let ctx = Arc::clone(ctx);
             std::thread::spawn(move || {
                 let told = {
                     let _g = ctx.busy.lock().unwrap_or_else(|p| p.into_inner());
-                    let told = crate::updates::swap_host(&ctx.updates, &ctx.roots, pid);
-                    // Until Genie is open again, or it is known that it need not be: a launcher that updated itself here
-                    // took the reopening with it.
-                    ctx.updates.reopening.store(true, Ordering::SeqCst);
-                    ctx.updates.swap_pending.store(false, Ordering::SeqCst);
-                    told
+                    swapped(&ctx, || crate::updates::swap_host(&ctx.updates, &ctx.roots))
                 };
-                if let Some(event) = told {
-                    tell_clients(&ctx, &event);
-                }
-                // "Drain and swap the host, then refresh the UI" (the owner): the windows left when the host installed, so
-                // Genie is opened again, on the client the host came with (or the one it went back to).
-                // A window leaves as the swap is taken (Tynn #1129), so it may still be closing: waited for, a moment.
-                let before = ctx.updates.windows_at_update.swap(0, Ordering::SeqCst);
-                let t = std::time::Instant::now();
-                while before > 0 && windows_open(&ctx) >= before && t.elapsed() < WINDOWS_LEAVE {
-                    std::thread::sleep(std::time::Duration::from_millis(200));
-                }
-                if windows_open(&ctx) < before {
-                    match open_window(&ctx) {
-                        Ok(v) => eprintln!("genie: Genie opened again after the host's update ({v})"),
-                        Err(why) => eprintln!("genie: Genie could not be opened again after the host's update: {why}"),
-                    }
-                }
-                ctx.updates.reopening.store(false, Ordering::SeqCst);
+                open_again(&ctx, told);
             });
         }
         if let Some(build) = conn.self_update.take() {
@@ -990,6 +976,36 @@ fn serve_connection(ctx: &Arc<Context>, stream: LocalStream) {
 /// connections served until the process ends.
 pub fn serve(roots: Roots) -> Result<(), String> {
     serve_then(roots, None, |_| {})
+}
+
+/// The host's swap done (`swap`), with this launcher's own update held back until Genie is open again, or it is known that it need
+/// not be: one that updated itself here took the reopening with it.
+fn swapped(ctx: &Context, swap: impl FnOnce() -> Option<Value>) -> Option<Value> {
+    let told = swap();
+    ctx.updates.reopening.store(true, Ordering::SeqCst);
+    ctx.updates.swap_pending.store(false, Ordering::SeqCst);
+    told
+}
+
+/// "Drain and swap the host, then refresh the UI" (the owner): the windows left when the host installed, so Genie is opened again, on
+/// the client the host came with (or the one it went back to).
+fn open_again(ctx: &Arc<Context>, told: Option<Value>) {
+    if let Some(event) = told {
+        tell_clients(ctx, &event);
+    }
+    // A window leaves as the swap is taken (Tynn #1129), so it may still be closing: waited for, a moment.
+    let before = ctx.updates.windows_at_update.swap(0, Ordering::SeqCst);
+    let t = std::time::Instant::now();
+    while before > 0 && windows_open(ctx) >= before && t.elapsed() < WINDOWS_LEAVE {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    if windows_open(ctx) < before {
+        match open_window(ctx) {
+            Ok(v) => eprintln!("genie: Genie opened again after the host's update ({v})"),
+            Err(why) => eprintln!("genie: Genie could not be opened again after the host's update: {why}"),
+        }
+    }
+    ctx.updates.reopening.store(false, Ordering::SeqCst);
 }
 
 /// How long a new launcher has to take the endpoint (the spec: 30 s; GENIE_LAUNCHER_HANDOVER_MS for a test).
@@ -1070,8 +1086,21 @@ pub fn serve_then(roots: Roots, handover: Option<u32>, ready: impl FnOnce(&Conte
     {
         let ctx = Arc::clone(&ctx);
         std::thread::spawn(move || {
-            let _g = ctx.busy.lock().unwrap_or_else(|p| p.into_inner());
+            // A host update that a launcher before this one left in the middle is ended first (Tynn #1146).
+            let left = ctx.updates.take_left();
+            if left.is_some() {
+                show_updates_again(&ctx);
+            }
+            let g = ctx.busy.lock().unwrap_or_else(|p| p.into_inner());
+            let told = left.map(|l| swapped(&ctx, || crate::updates::go_on(&ctx.updates, &ctx.roots, l)));
             ready(&ctx);
+            drop(g);
+            if let Some(told) = told {
+                if ctx.updates.windows_started.load(Ordering::SeqCst) > 0 {
+                    ctx.updates.windows_at_update.store(0, Ordering::SeqCst);
+                }
+                open_again(&ctx, told);
+            }
         });
     }
     auto_check(&ctx);

@@ -60,7 +60,7 @@ describe('main wires it (comments stripped, so a sentence cannot stand in for th
 
     it('the Deck count is genie-host\u2019s own (needsYouCount over its Deck), for the launcher\u2019s tray (Tynn #1058 L5)', () => {
         const host = readFileSync(new URL('../src/main/genie-host.ts', import.meta.url), 'utf8');
-        expect(host).toMatch(/needsYou: needsYouCount\(featureDeckItems\(\)\),/);
+        expect(host).toMatch(/needsYou: needsYouCount\(featureDeckItems\(\), hostRegistry\.listAgents\(\)\.map\(\(a\) => \(\{ id: a\.id, afterStop: afterStopOf\(a, host\.probe\(a\.id as AgentId\), stoppedByPerson\.has\(a\.id\)\) \}\)\)\),/);
         // The client keeps no tray count of its own any more.
         expect(main).not.toMatch(/trayWaiting|refreshTrayWaiting/);
     });

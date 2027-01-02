@@ -442,10 +442,11 @@ export class SecurityNoticeBook {
 
     /**
      * An agent's word on the alert `ref` names (its `owner/repo#n`, or its GitHub page): the alert's key; `null` when none
-     * here is it. GitHub numbers each kind by itself, so two open alerts can share a ref: `ambiguous`, never a guess.
+     * of its own here is it. GitHub numbers each kind by itself, so two open alerts can share a ref: `ambiguous`, never a guess.
+     * `own`: which alerts are the agent's to answer for (Tynn #1762).
      */
-    handled(ref: string, mark: HandledMark): { readonly key: string } | 'ambiguous' | null {
-        const hits = [...this.#alerts.entries()].filter(([, a]) => a.ref === ref || a.url === ref);
+    handled(ref: string, mark: HandledMark, own: (alert: SecurityAlert) => boolean = () => true): { readonly key: string } | 'ambiguous' | null {
+        const hits = [...this.#alerts.entries()].filter(([, a]) => (a.ref === ref || a.url === ref) && own(a));
         const open = hits.filter(([, a]) => a.github?.state !== 'closed');
         if (open.length > 1) return 'ambiguous';
         const hit = open[0] ?? hits[0];

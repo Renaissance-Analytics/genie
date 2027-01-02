@@ -2,6 +2,7 @@ import type { TerminalPlace } from '../core/terminal-names.js';
 import type { FilesWaiting } from '../core/unsaved-files.js';
 import type { ApprovalAnswered } from '../core/approval-answering.js';
 import type { ComplianceBridge } from '../core/compliance-view.js';
+import type { DeployBridge } from '../core/deploy-page.js';
 import type { SecurityAbout } from '../core/security-notices.js';
 import type { ApplyWhen, BudgetDecision, DeletePlan, SwitchDecision } from '../core/agent-ops.js';
 import type { FilesViewEvent, FilesViewWant } from '../core/local-files-watch.js';
@@ -16,6 +17,7 @@ import type { AccountsSnapshot } from '../core/accounts-view.js';
 import type { AccountsAction, AccountsActResult } from '../core/account-settings.js';
 import type { WorkspacePulse } from '../core/view-requests.js';
 import type { ModelChoices } from '../core/provider-models.js';
+import type { NeedsTool } from '../core/provider-program.js';
 import type { AgentPermissions } from '../core/identity.js';
 import type { IssueWatchPrefs, IssueWatchSetting } from '../core/issue-watch.js';
 import type { Attachment } from '../core/prompt-content.js';
@@ -233,6 +235,8 @@ export interface GenieBridge {
     activityLog?: ActivityLogBridge;
     /** What applies in a workspace, its answers and its open questions (Tynn #518): the host's, on every machine. */
     compliance?: ComplianceBridge;
+    /** Where a workspace runs (Tynn #883): the host's, on every machine. */
+    deploy?: DeployBridge;
     /** The host's password prompt for an elevated step this client clicked (Tynn #973). Absent = this client is never asked. */
     elevation?: import('../core/elevation.js').ElevationBridge;
     /** The admitted local window's Marketplace; absent on a remote bridge. */
@@ -244,6 +248,15 @@ export interface GenieBridge {
     /** A known remote host in its own window (Genie 1's remote.open, Tynn #819). Host-only: absent on a remote bridge. */
     remoteWindows?: {
         open(url: string, name?: string | null): Promise<void>;
+        /** This window comes up, minimized or not: its notice on the desktop was pressed (Tynn #1817). */
+        toFront?(): Promise<void>;
+        /** A notice on the desktop: somebody waits to be let in on the machine of this window. Main holds it, so it goes with the window (Tynn #1817). */
+        waitsNotice?(id: string, title: string, body: string): void;
+        waitsNoticeOff?(id: string): void;
+        /** The one that was pressed. */
+        onWaitsPressed?(listener: (id: string) => void): () => void;
+        /** The request whose notice of this computer's own was pressed, main window only (Tynn #1817). */
+        onAskPressed?(listener: (id: string) => void): () => void;
         onReconnectAsked?(listener: () => void): () => void;
         /** Tells main whether this window's connection is over for good and it says why (Tynn #1587). */
         connectionOver?(over: boolean): void;
@@ -420,7 +433,7 @@ export interface GenieBridge {
      * watches. The answer says whether it opened and which terminal, or why not.
      */
     /** From another machine (Tynn #529 part A) the answer also carries the ticket for this machine's Take Over window. */
-    takeOver(agentId: string): Promise<{ ok: true; terminalId: string; ticket?: string; route?: string; started?: boolean } | { ok: false; reason: string }>;
+    takeOver(agentId: string): Promise<{ ok: true; terminalId: string; ticket?: string; route?: string; started?: boolean } | { ok: false; reason: string; needs?: NeedsTool }>;
 
     /** The safe-mode banner's crash report (Tynn #386 part 4): never sent until the person presses Send. Absent = remote. */
     crashReport?: {
@@ -746,6 +759,8 @@ export interface GenieBridge {
     } | undefined;
     /** Whether the system's notice of what needs the person, after Do Not Disturb, is this window's to show: one for all windows (main/one-notice.ts). `since`: when it began to show that computer. */
     oneNotice?(at: string, inFront: boolean, since: number): Promise<boolean>;
+    /** Whether this window plays an alert's sound, or has the system say it: one for all windows of a computer (main/one-notice.ts, Tynn #1841). */
+    oneAlert?(ask: { readonly what: 'sound' | 'notice'; readonly event: string; readonly lasting: boolean; readonly inFront: boolean }): Promise<boolean>;
     /** This WINDOW's own track build, whichever Genie it reads; null when no launcher started it (Tynn #1129). */
     readonly clientBuild?: string | null | undefined;
     /** Ask Tynn again who is signed in (`tynn.recheck`): the way out of "Genie is too old for Tynn" (Tynn #1106). */
@@ -879,9 +894,9 @@ export const NO_TERMINALS: GenieBridge['terminals'] = {
  * A SIGN-IN's answer (Tynn #896): genie-host started the provider's own login. This machine's window is opened by the
  * host; another machine's window opens its own on `route` with `ticket`.
  */
-export type SignInResult = { ok: true; terminalId?: string; route?: string; ticket?: string } | { ok: false; reason: string };
+export type SignInResult = { ok: true; terminalId?: string; route?: string; ticket?: string } | { ok: false; reason: string; needs?: NeedsTool };
 
-export type PreloadBridge = Omit<GenieBridge, 'snapshot' | 'subscribe' | 'agentDetail' | 'subscribeAgent' | 'workspaces' | 'agents' | 'localProtocol' | 'host' | 'features' | 'openAgent' | 'stopAgent' | 'resumeLimit' | 'cancelTurn' | 'prompt' | 'resolvePrompt' | 'answerApproval' | 'addAgent' | 'takeOver' | 'providerLogin' | 'switchAccount' | 'updates' | 'activity' | 'activityLog' | 'councils' | 'pins' | 'compliance' | 'onHeadroom' | 'accountRetry' | 'accounts' | 'accountsAct' | 'keepAccountKey' | 'dismissSwitchOffer' | 'appInbox' | 'deviceLink' | 'tynnNetwork' | 'files' | 'repo' | 'chatDrafts' | 'artboard' | 'terminals' | 'marketplace' | 'gapps' | 'chooseProviderProgram' | 'scratchTerminal' | 'elevation'> & {
+export type PreloadBridge = Omit<GenieBridge, 'snapshot' | 'subscribe' | 'agentDetail' | 'subscribeAgent' | 'workspaces' | 'agents' | 'localProtocol' | 'host' | 'features' | 'openAgent' | 'stopAgent' | 'resumeLimit' | 'cancelTurn' | 'prompt' | 'resolvePrompt' | 'answerApproval' | 'addAgent' | 'takeOver' | 'providerLogin' | 'switchAccount' | 'updates' | 'activity' | 'activityLog' | 'councils' | 'pins' | 'compliance' | 'deploy' | 'onHeadroom' | 'accountRetry' | 'accounts' | 'accountsAct' | 'keepAccountKey' | 'dismissSwitchOffer' | 'appInbox' | 'deviceLink' | 'tynnNetwork' | 'files' | 'repo' | 'chatDrafts' | 'artboard' | 'terminals' | 'marketplace' | 'gapps' | 'chooseProviderProgram' | 'scratchTerminal' | 'elevation'> & {
     files: Omit<GenieBridge['files'], import('./local-files-client.js').FilesProtocolKey>;
     features: Omit<GenieBridge['features'], 'snapshot' | 'subscribe' | 'soundData' | 'act' | 'picked'>;
     tynnNetwork?: Omit<TynnNetworkBridge, keyof LocalOwnerBridge['tynnNetwork']>;
@@ -946,7 +961,7 @@ export function pageBridge(preload: PreloadBridge): GenieBridge {
     const local = localSession(typeof window === 'undefined' ? undefined : window.genieLocalProtocol);
     const views = new AgentDetailViews<Omit<AgentDetail, 'rows'>, TimedEvent>(local.agentWire);
     const bridge: GenieBridge = { ...preload, workspaces: { ...preload.workspaces, ...local.workspaces }, agents: local.agents, localProtocol: local.control,
-        updates: local.updates, tynnRecheck: local.tynnRecheck, activity: local.activity, activityLog: local.activityLog, councils: local.councils, pins: local.pins, compliance: local.compliance, access: local.access, contacts: local.contacts, onHeadroom: local.onHeadroom, accountRetry: local.accountRetry,
+        updates: local.updates, tynnRecheck: local.tynnRecheck, activity: local.activity, activityLog: local.activityLog, councils: local.councils, pins: local.pins, compliance: local.compliance, deploy: local.deploy, access: local.access, contacts: local.contacts, onHeadroom: local.onHeadroom, accountRetry: local.accountRetry,
         accounts: local.accounts, accountsAct: local.accountsAct, keepAccountKey: local.keepAccountKey, dismissSwitchOffer: local.dismissSwitchOffer,
         crashReport: local.crashReport,
         chooseProviderProgram: local.chooseProviderProgram,

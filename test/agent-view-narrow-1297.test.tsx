@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { BAR_FOLDS_BELOW, barFolds, WORK_FILTERS_BELOW, WORK_KEEP, WORK_NARROW_BELOW } from '../src/core/agent-columns.js';
+import { WORK_FILTERS_BELOW, WORK_KEEP, WORK_NARROW_BELOW } from '../src/core/agent-columns.js';
 import type { LiveSession } from '../src/core/roster.js';
 import type { StreamEvent } from '../src/core/stream-event.js';
 import type { LedgerRow, TimedEvent } from '../src/core/stream-view.js';
@@ -11,7 +11,6 @@ import { AgentTabsProvider } from '../src/renderer/agent-tabs-context.js';
 import { AgentView, type AgentOpsProps } from '../src/renderer/components/AgentView.js';
 import { ChipsRow } from '../src/renderer/components/ChipsRow.js';
 import { splitSeconds, StreamRow } from '../src/renderer/components/StreamRow.js';
-import { WorkspaceTabs } from '../src/renderer/components/WorkspaceTabs.js';
 
 /**
  * AT 1280 AND AT 1440 PX THE AGENT VIEW'S ROWS CAN BE READ AND ITS BAR IS NOT CROWDED (Tynn #1297, #1306). The view has 552 px
@@ -41,11 +40,6 @@ describe('where it starts', () => {
         expect(of(false).length).toBeGreaterThan(10);
         expect([...new Set(of(false))]).toEqual([WORK_NARROW_BELOW]);
         expect([...new Set(of(true))]).toEqual([WORK_FILTERS_BELOW]);
-    });
-
-    it('the bar folds at 1440, 1280 and 1024, never at 1920 or before it is measured', () => {
-        expect([barFolds(712), barFolds(552), barFolds(352)]).toEqual([true, true, true]);
-        expect([barFolds(1192), barFolds(0), barFolds(null)]).toEqual([false, false, false]);
     });
 });
 
@@ -131,113 +125,78 @@ describe('the bar', () => {
     const openMenu = () => act(() => { q('[data-action="agent-more"]')!.click(); });
     const line = () => document.querySelector('[data-menu-account]')?.textContent ?? null;
 
-    it.each([552, 712])('in a view of %i px (1280, 1440) the account’s words are at the top of the ⋯ menu, and in the bar for a screen reader only', (width) => {
+    it.each([552, 712, 1192])('in a view of %i px the account’s words are at the head of the ⋯ menu, and in the bar for a screen reader only', (width) => {
         draw(width);
         expect(classes('[data-agent-runs-on]')).toContain('sr-only');
-        expect(classes('[data-account-line]')).not.toContain('px-1.5');
         openMenu();
         expect(line()).toBe('On Account 1');
     });
 
-    it('at 1920 they are in the bar as before, and not in the menu', () => {
-        draw(1192);
-        expect(classes('[data-agent-runs-on]')).not.toContain('sr-only');
-        openMenu();
-        expect(line()).toBeNull();
-    });
-
     const HOLDS = { movesTo: { id: 'account_2', label: 'Account 2', holds: { helpers: 2, commands: 1, until: 1 } } };
-    it('in a wide bar the words of a move that its helpers hold stand apart from the icons on both sides, with Move now beside them (Tynn #1542)', () => {
-        draw(1192, { account: HOLDS });
-        expect(q('[data-agent-runs-on]')!.textContent).toContain('Switching to Account 2 when its 2 helpers and its command are done');
-        expect(classes('[data-account-line]')).toContain('px-1.5');
-        expect(q('[data-account-line] [data-action="move-held"]')?.textContent).toBe('Move now');
-        openMenu();
-        expect([line(), document.querySelector('[data-menu-move-held]')]).toEqual([null, null]);
-    });
-
-    it.each([552, 712])('at %i px they are in the menu, whole, over Move now, and the bar stays as it was (Tynn #1643, #1542)', (width) => {
+    it.each([552, 712, 1192])('in a view of %i px a move that its helpers hold is in the menu, whole, over Move now, and the bar and the row stay as they were (Tynn #1643, #1542)', (width) => {
+        const seen = () => ['[data-top-bar]', '[data-agent-row]'].map((s) => [...host.querySelectorAll(`${s} button, ${s} [data-row-says], ${s} [data-agent-pulse]`)].map((el) => `${el.tagName} ${el.className} ${el.getAttribute('data-action') ?? el.getAttribute('data-tab') ?? ''}`));
         draw(width);
-        const before = q('[data-account-line]')!.className;
+        const before = seen();
         draw(width, { account: HOLDS });
-        expect([q('[data-account-line]')!.className, q('[data-account-line] button')]).toEqual([before, null]);
+        expect(seen()).toEqual(before);
         openMenu();
         expect(line()).toMatch(/^Switching to Account 2 when its 2 helpers and its command are done, by .+ at the latest$/);
-        act(() => { document.querySelector<HTMLElement>('[data-menu-move-held]')!.click(); });
+        const items = [...document.querySelectorAll('[role="menu"] [data-menu-item]')].map((el) => el.getAttribute('data-menu-item'));
+        expect(items[0]).toBe('move-held');
+        act(() => { document.querySelector('[data-menu-item="move-held"]')!.closest<HTMLElement>('[role="menuitem"], button')!.click(); });
         expect(moved).toHaveBeenCalledWith('a1');
     });
 
-    it.each([['once it is quiet', { whenQuiet: true }, 'Switching to Account 2 when it is quiet'], ['with its next work', { withWork: true }, 'Switching to Account 2 with its next work']])('that it moves %s only tells: in the menu too, and nothing in the bar moves for it (Tynn #1643)', (_when, how, words) => {
+    it('Move now is not in the menu of one that moves by itself', () => {
+        draw(712, { account: { movesTo: { id: 'account_2', label: 'Account 2', whenQuiet: true } } });
+        openMenu();
+        expect(document.querySelector('[data-menu-item="restart"]')).not.toBeNull();
+        expect(document.querySelector('[data-menu-item="move-held"]')).toBeNull();
+    });
+
+    it.each([['once it is quiet', { whenQuiet: true }, 'Switching to Account 2 when it is quiet'], ['with its next work', { withWork: true }, 'Switching to Account 2 with its next work']])('that it moves %s only tells: in the menu, and nothing in the bar moves for it (Tynn #1643)', (_when, how, words) => {
         draw(712, { account: { movesTo: { id: 'account_2', label: 'Account 2', ...how } } });
         expect([classes('[data-agent-runs-on]').includes('sr-only'), q('[data-agent-runs-on]')!.textContent]).toEqual([true, words]);
         openMenu();
         expect(line()).toBe(words);
     });
 
-    it('CONTROL: a move under way stays in the bar', () => {
+    it('a move under way is said in the row, in the pulse’s place', () => {
         draw(712, { account: { movesTo: { id: 'account_2', label: 'Account 2' } } });
-        expect(classes('[data-agent-runs-on]')).not.toContain('sr-only');
+        expect(q('[data-agent-row] [data-row-says="warn"]')!.textContent).toContain('Switching to Account 2');
+        expect(q('[data-agent-pulse]')).toBeNull();
     });
 
-    it('an account that asks for the person’s attention stays in the bar at every width', () => {
-        draw(552, { account: { stays: { id: 'account_2', label: 'Account 2', why: 'it is signed out' } } });
-        expect(classes('[data-agent-runs-on]')).not.toContain('sr-only');
-        expect(q('[data-agent-runs-on]')!.textContent).toContain('Stays on Account 1');
-    });
-
-    it('with no ⋯ menu the words stay in the bar: nothing is lost', () => {
-        draw(552, { ops: false });
-        expect(q('[data-action="agent-more"]')).toBeNull();
-        expect(classes('[data-agent-runs-on]')).not.toContain('sr-only');
+    it('an account that asks for the person’s attention is said in the row at every width', () => {
+        for (const width of [552, 1192]) {
+            draw(width, { account: { stays: { id: 'account_2', label: 'Account 2', why: 'it is signed out' } } });
+            expect(q('[data-agent-row] [data-row-says="warn"]')!.textContent).toContain('Stays on Account 1: it is signed out');
+        }
     });
 
     it('its other controls are there at 1280 and at 1440 as they are at 1920', () => {
         const controls = () => [...host.querySelectorAll('[data-top-bar] [data-action], [data-top-bar] [data-tab]')].map((el) => el.getAttribute('data-action') ?? el.getAttribute('data-tab'));
         draw(1192);
         const wide = controls();
-        expect(wide).toContain('take-over');
+        expect(wide).toEqual(['agent-more']);
         for (const width of [712, 552]) { draw(width); expect(controls()).toEqual(wide); }
     });
 
-    it('an agent that offers Start keeps no empty place for Stop beside it; one that runs, with no turn, does', () => {
-        act(() => root.render(
-            <AgentTabsProvider agents={[{ id: 'a1', name: 'sable', state: 'idle' }]}><AgentView agent={agent} session={null} rows={[]} tab="stream" lanes={null} at={null} selectedId={null} turns={0} cost={null} onNavigate={() => {}} onSelect={() => {}} onTakeOver={() => {}} now={() => 2_000} onStart={() => {}} onCancelTurn={() => {}} ops={ops} width={552}
+    it('the turn’s Stop has a place of one width whether or not a turn runs, empty where the chat beside the page has it', () => {
+        const page = (turnState: 'idle' | 'working', chatShown: boolean) => act(() => root.render(
+            <AgentTabsProvider agents={[{ id: 'a1', name: 'sable', state: 'idle' }]}><AgentView agent={agent} session={{ ...session({}), turnState, cancelTurn: true } as LiveSession} rows={[]} tab="stream" lanes={null} at={null} selectedId={null} turns={0} cost={null} onNavigate={() => {}} onSelect={() => {}} now={() => 2_000} onCancelTurn={() => {}} ops={ops} width={552} chatInView chatShown={chatShown}
                 strip={{ designed: { tabs: [] }, canDesign: true, hasSettings: true, onView: () => {}, onAdd: () => {}, onOpenAgent: () => {} }} /></AgentTabsProvider>,
         ));
-        expect(q('[data-action="start"]')).not.toBeNull();
-        expect(q('[data-stop-slot]')).toBeNull();
-        act(() => root.render(
-            <AgentTabsProvider agents={[{ id: 'a1', name: 'sable', state: 'idle' }]}><AgentView agent={agent} session={{ ...session({}), turnState: 'idle' }} rows={[]} tab="stream" lanes={null} at={null} selectedId={null} turns={0} cost={null} onNavigate={() => {}} onSelect={() => {}} onTakeOver={() => {}} now={() => 2_000} onStart={() => {}} onCancelTurn={() => {}} ops={ops} width={552}
-                strip={{ designed: { tabs: [] }, canDesign: true, hasSettings: true, onView: () => {}, onAdd: () => {}, onOpenAgent: () => {} }} /></AgentTabsProvider>,
-        ));
-        expect(q('[data-action="start"]')).toBeNull();
-        expect(q('[data-stop-slot]')).not.toBeNull();
+        page('idle', false);
+        expect(classes('[data-turn-place]')).toEqual(expect.arrayContaining(['size-6', 'shrink-0']));
+        page('working', false);
+        expect(classes('[data-top-bar] [data-action="stop-turn"]')).toEqual(expect.arrayContaining(['size-6', 'shrink-0']));
+        for (const state of ['idle', 'working'] as const) { page(state, true); expect([q('[data-top-bar] [data-action="stop-turn"]'), q('[data-top-bar] [data-turn-place]') !== null]).toEqual([null, true]); }
     });
 
-    it('in a narrow bar the tabs keep room for the agent’s name, and draw no scrollbar over it', () => {
+    it('a tab’s name is cut only past 160 px, never by a narrow bar', () => {
         draw(552);
-        expect(classes('[data-bar-tabs]')).toEqual(expect.arrayContaining([`@max-[${BAR_FOLDS_BELOW}px]:min-w-[min(11rem,100%)]`, '[scrollbar-width:none]!', '[&_*]:[scrollbar-width:none]!']));
-        expect(q('[data-tab-name]')!.textContent).toBe('sable');
-        // The name and the button for the tabs out of view fit in those 11 rem together.
-        expect(classes('[data-tab-name]')).toEqual(expect.arrayContaining(['@max-[640px]:max-w-24', `@max-[${BAR_FOLDS_BELOW}px]:max-w-40`, `@max-[${BAR_FOLDS_BELOW}px]:truncate`]));
-    });
-});
-
-describe('the selected tab', () => {
-    const real = globalThis.ResizeObserver, scroll = Element.prototype.scrollIntoView;
-    let sized: Array<() => void>, shown: number;
-    beforeEach(() => {
-        sized = []; shown = 0;
-        Element.prototype.scrollIntoView = () => { shown += 1; };
-        globalThis.ResizeObserver = class { constructor(cb: () => void) { sized.push(cb); } observe() {} unobserve() {} disconnect() { sized = []; } } as unknown as typeof ResizeObserver;
-    });
-    afterEach(() => { globalThis.ResizeObserver = real; Element.prototype.scrollIntoView = scroll; });
-
-    it('is brought into view again when the strip changes its width, not when it is only drawn again', () => {
-        const draw = () => act(() => root.render(<WorkspaceTabs designed={{ tabs: [] }} agents={[{ id: 'a1', name: 'sable', state: 'idle' }]} current={{ kind: 'agent', id: 'a1' }} canDesign hasSettings onView={() => {}} onAdd={() => {}} onOpenAgent={() => {}} />));
-        draw(); draw();
-        expect(shown).toBe(1);
-        act(() => sized.forEach((cb) => cb()));
-        expect(shown).toBe(2);
+        expect(q('[data-strip-name]')!.textContent).toBe('sable');
+        expect(classes('[data-strip-name]')).toEqual(['max-w-40', 'truncate']);
     });
 });

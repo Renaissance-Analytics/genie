@@ -179,7 +179,7 @@ describe('the chat composer (ChatFlyout)', () => {
 
 const held = (over: Partial<HeldSend> = {}): HeldSend => ({ id: 'h1', chat: 'a_lark', text: 'fix the header', until: 10_000, sending: false, ...over });
 
-const row = (h: HeldSend, now: number): string => renderToStaticMarkup(<ChatMessages messages={[{ id: h.id, sendId: h.id, who: 'you', from: 'you', text: h.text, delivered: false, at: null, send: h, ...(h.attachments ? { attachments: h.attachments.map((a) => a.name) } : {}) }]} thread={null} refs={undefined as never} mailOnly={false} now={now} sendActions={{ onUndo: () => {}, onSendNow: () => {}, onRemove: () => {} }} />);
+const row = (h: HeldSend, now: number): string => renderToStaticMarkup(<ChatMessages messages={[{ id: h.id, sendId: h.id, who: 'you', from: 'you', text: h.text, delivered: false, at: null, send: h, ...(h.attachments ? { attachments: h.attachments.map((a) => a.name) } : {}) }]} thread={null} refs={undefined as never} mailOnly={false} now={now} sendActions={{ onUndo: () => {}, onSendNow: () => {}, onNotSent: () => {}, onRemove: () => {} }} />);
 
 describe('the held message on screen (ChatHeldSend.tsx)', () => {
     it('drawn as your message, with Undo and Send now, by its handle', () => {

@@ -105,12 +105,11 @@ export function accountLine(a: { readonly label: string; readonly movesTo?: stri
 }
 
 /** The panel's line for the agents not yet on the active account. */
-export function switchingWords(count: number, to: string, after?: MoveAfter, how: 'quiet' | 'work' | null = null): string {
+export function switchingWords(count: number, to: string, after?: MoveAfter, how: 'quiet' | null = null): string {
     const agents = `${count} ${count === 1 ? 'agent' : 'agents'}`;
     if (after === 'answer') return `${agents} ${count === 1 ? 'switches' : 'switch'} to ${to} after you answer`;
     if (after === 'message') return `${agents} ${count === 1 ? 'switches' : 'switch'} to ${to} with your next message`;
     if (after === 'account') return `${agents} ${count === 1 ? 'switches' : 'switch'} to ${to} once it is ready`;
-    if (how === 'work') return `${agents} ${count === 1 ? 'switches' : 'switch'} to ${to} with ${count === 1 ? 'its' : 'their'} next work`;
     if (how === 'quiet') return `${agents} ${count === 1 ? 'follows' : 'follow'} to ${to} when ${count === 1 ? 'it is' : 'they are'} quiet`;
     return `${agents} switching to ${to}`;
 }

@@ -173,9 +173,10 @@ const MEASURE = (surface) => `(() => {
     barFirst: s.firstElementChild?.hasAttribute('data-top-bar') ?? false,
     barHeight: bar ? Math.round(bar.getBoundingClientRect().height) : null,
     crumbs: document.querySelectorAll('[data-crumb], [data-react-fancy-breadcrumbs], [data-header-path]').length,
-    subviewsInBar: Boolean(bar?.querySelector('[data-agent-subviews] [data-tab="stream"]')),
-    stopInBar: Boolean(bar?.querySelector('[data-action="stop-turn"]')),
-    pill: bar?.querySelector('[data-pill]')?.getAttribute('data-pill') ?? document.querySelector('[data-pill]')?.getAttribute('data-pill') ?? null,
+    row: Math.round(s.querySelector('[data-agent-row]')?.getBoundingClientRect().height ?? 0),
+    viewsInRow: Boolean(s.querySelector('[data-agent-row] [data-agent-subviews] [data-tab="stream"]')),
+    stops: document.querySelectorAll('[data-action="stop-turn"]').length,
+    pill: s.querySelector('[data-agent-row] [data-pill]')?.getAttribute('data-pill') ?? null,
     wide: bar ? bar.scrollWidth - bar.clientWidth : null,
   });
 })()`;
@@ -220,11 +221,11 @@ try {
         proof.views[width] = { workspace: w, agent: a };
         check(`${width}px: one bar in each view, the surface's first child`, w.bars === 1 && a.bars === 1 && w.barFirst && a.barFirst, { workspace: w.bands, agent: a.bands });
         if (!narrow) {
-            check(`${width}px: the same chrome above the content in both views (the bar only)`, w.chrome === a.chrome && w.bands.length === 1 && a.bands.length === 1, { workspace: w.chrome, agent: a.chrome });
+            check(`${width}px: the same bar above the content in both views, and the agent's thin row`, w.chrome + 28 === a.chrome && w.bands.length === 1 && a.bands.length === 2 && a.row === 28, { workspace: w.chrome, agent: a.chrome });
             check(`${width}px: the bar is 32px in both, its rule included`, w.barHeight === 32 && a.barHeight === 32, { workspace: w.barHeight, agent: a.barHeight });
         } else proof.notes.push(`${width}px: workspace bar ${w.barHeight}px, agent bar ${a.barHeight}px (the agent's right end wraps beside the pinned chat, by design)`);
         check(`${width}px: no crumbs and no path column`, w.crumbs === 0 && a.crumbs === 0, { workspace: w.crumbs, agent: a.crumbs });
-        check(`${width}px: the agent's views, its running pill and Stop are in the bar`, a.subviewsInBar && a.stopInBar && /running/.test(a.pill ?? ''), { pill: a.pill });
+        check(`${width}px: the agent's views and its running turn are in the row under the bar, and Stop stands once`, a.viewsInRow && a.stops === 1 && /running/.test(a.pill ?? ''), { pill: a.pill, stops: a.stops });
         check(`${width}px: neither bar spills`, (w.wide ?? 99) <= 1 && (a.wide ?? 99) <= 1, { workspace: w.wide, agent: a.wide });
     }
 } catch (error) {

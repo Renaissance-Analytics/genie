@@ -85,7 +85,7 @@ describe('General', () => {
         expect(remove).toMatch(/data-remove-action="delete-unmount"[^>]*>[\s\S]*?Unmount from Genie…/);
         expect(remove).toMatch(/data-remove-action="delete-delete"[^>]*>[\s\S]*?Delete…/);
         expect(remove).toContain('keeps every .agents/* file');
-        expect(remove).toContain('its files go to .trash; asks first, and says what happens in Tynn');
+        expect(remove).toContain('asks first, and says what goes, what stays, and what happens in Tynn');
     });
 });
 

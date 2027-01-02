@@ -2,86 +2,68 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { NO_TERMINALS, type GenieBridge } from '../src/renderer/bridge.js';
-import { useSmallNotices } from '../src/renderer/small-notices.js';
-import type { AlertShown } from '../src/renderer/use-alerts.js';
-import { useTerminalAsks } from '../src/renderer/use-terminal-asks.js';
+import type { GenieBridge } from '../src/renderer/bridge.js';
+import * as asks from '../src/renderer/use-terminal-asks.js';
 
-/** A terminal that needs the person, kept back during Do Not Disturb, belongs to the computer it runs on (Tynn #1768). */
+/**
+ * SHOW TERMINAL BRINGS THAT TERMINAL TO THE FRONT (Tynn #1821), on this computer and in the window of another one. That a terminal waits
+ * is the host's to keep since then (terminal-waits-1821); what the window kept of it for Do Not Disturb (Tynn #1768) is gone with the signal.
+ */
 type Attach = GenieBridge['terminals']['attach'];
-function computer(attach: Attach) {
-    let tell: Parameters<NonNullable<GenieBridge['onAction']>>[0] = () => {};
-    const bridge = { onAction: (l: typeof tell) => { tell = l; return () => {}; }, terminals: { ...NO_TERMINALS, attach } } as unknown as GenieBridge;
-    return { bridge, asks: () => act(async () => { tell({ agentId: null, kind: 'terminal-needs-you', workspaceId: 'ws_1', terminalId: 't_1', agentName: 'atlas', forPerson: true }); }) };
-}
-const runs: Attach = async (_w, id) => ({ id, pid: 1, shell: 'bash', scrollback: '' });
-
+const runs: Attach = async (_w, id) => ({ id, pid: 1, shell: 'bash', scrollback: 'Password: ' });
 const g = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
-let root: Root, said: string[];
-/** What the window itself says; the one notice of the system's is not this file's. */
-const show = (t: AlertShown): void => { if (!t.osOnly) said.push(t.title); };
-/** Each computer the window goes to has an address of its own. */
-const addresses = new Map<GenieBridge, string>(), list: readonly never[] = [];
-function Window({ at, quiet }: { at: GenieBridge; quiet: boolean }) {
-    if (!addresses.has(at)) addresses.set(at, `computer ${addresses.size}`);
-    useTerminalAsks(at, useSmallNotices({ at: addresses.get(at)!, settings: { values: { do_not_disturb: quiet } }, settingsHere: true, listHere: true, deckItems: list, agents: list, show }));
-    return null;
-}
-const is = async (at: GenieBridge, quiet: boolean) => {
-    await act(async () => { root.render(<Window at={at} quiet={quiet} />); });
-    await act(async () => { await new Promise((r) => { setTimeout(r, 5); }); });
-};
-beforeEach(() => { g.IS_REACT_ACT_ENVIRONMENT = true; said = []; root = createRoot(document.createElement('div')); });
+let root: Root, did: string[];
+beforeEach(() => { g.IS_REACT_ACT_ENVIRONMENT = true; did = []; root = createRoot(document.createElement('div')); });
 afterEach(() => { act(() => { root.unmount(); }); });
 
-it('the window goes to a computer without Do Not Disturb: nothing of it is said there, and it is when the window is back', async () => {
-    const own = computer(runs), other = computer(runs);
-    await is(own.bridge, true);
-    await own.asks();
-    await is(other.bridge, false);
-    expect(said).toEqual([]);
-    await is(own.bridge, true);
-    expect(said).toEqual([]);
-    await is(own.bridge, false);
-    expect(said).toEqual(['atlas needs you in a terminal']);
+function Window({ terminals, asked, open, joining }: { terminals: { attach: Attach; list: GenieBridge['terminals']['list'] }; asked: string | null; open: readonly { id: string }[]; joining: boolean }) {
+    asks.useTerminalAsked({
+        asked, workspaceId: 'ws_1', terminals, open, joining,
+        show: (id) => did.push(`show ${id}`), join: (t) => did.push(`join ${t.id} ${t.scrollback}`), refuse: (why) => did.push(why), shown: () => did.push('over'),
+    });
+    return null;
+}
+const rig = (attach: Attach) => {
+    const terminals = { attach, list: async () => [] };
+    return (asked: string | null, open: readonly string[] = [], joining = false) => act(async () => { root.render(<Window terminals={terminals} asked={asked} open={open.map((id) => ({ id }))} joining={joining} />); });
+};
+
+it('one the window has is in front; without a press nothing moves', async () => {
+    const is = rig(runs);
+    await is(null, ['t_1', 't_2']);
+    expect(did).toEqual([]);
+    await is('t_1', ['t_1', 't_2']);
+    expect(did).toEqual(['show t_1', 'over']);
 });
 
-it('a computer that does not answer has not said that the terminal is gone: it is said, once', async () => {
-    const own = computer(async () => { throw new Error('the line closed'); });
-    await is(own.bridge, true);
-    await own.asks();
-    expect(said).toEqual([]);
-    await is(own.bridge, false);
-    expect(said).toEqual(['atlas needs you in a terminal']);
-    await is(own.bridge, true);
-    await is(own.bridge, false);
-    expect(said).toEqual(['atlas needs you in a terminal']);
+it('the page was just opened: those that run come back first, and it is not taken twice', async () => {
+    const is = rig(runs);
+    await is('t_1', [], true);
+    expect(did).toEqual([]);
+    await is('t_1', ['t_2', 't_1'], false);
+    expect(did).toEqual(['show t_1', 'over']);
 });
 
-it('Do Not Disturb is on again before the computer has answered: it waits for the next end', async () => {
+it('the agent opened it after the page was: it is joined, with what it has printed', async () => {
+    const is = rig(runs);
+    await is('t_9', ['t_1']);
+    expect(did).toEqual(['join t_9 Password: ', 'over']);
+});
+
+it('it has ended, or the computer does not answer: that is said', async () => {
+    await rig(async () => null)('t_1');
+    expect(did).toEqual(['That terminal has ended.', 'over']);
+    did = [];
+    act(() => { root.unmount(); }); root = createRoot(document.createElement('div'));
+    await rig(async () => { throw new Error('the line closed'); })('t_1');
+    expect(did).toEqual(['the line closed', 'over']);
+});
+
+it('the person went on before the computer answered: nothing is brought there', async () => {
     let answer = (): void => {};
-    const own = computer((_w, id) => new Promise((done) => { answer = () => done({ id, pid: 1, shell: 'bash', scrollback: '' }); }));
-    await is(own.bridge, true);
-    await own.asks();
-    await is(own.bridge, false);
-    await is(own.bridge, true);
+    const is = rig((_w, id) => new Promise((done) => { answer = () => done({ id, pid: 1, shell: 'bash', scrollback: '' }); }));
+    await is('t_1');
+    await is(null);
     await act(async () => { answer(); });
-    expect(said).toEqual([]);
-    await is(own.bridge, false);
-    await act(async () => { answer(); });
-    expect(said).toEqual(['atlas needs you in a terminal']);
-});
-
-it('the window went to another computer before the first has answered: it is said when the window is back', async () => {
-    let answer = (): void => {};
-    const own = computer((_w, id) => new Promise((done) => { answer = () => done({ id, pid: 1, shell: 'bash', scrollback: '' }); })), other = computer(runs);
-    await is(own.bridge, true);
-    await own.asks();
-    await is(own.bridge, false);
-    await is(other.bridge, false);
-    await act(async () => { answer(); });
-    expect(said).toEqual([]);
-    await is(own.bridge, false);
-    await act(async () => { answer(); });
-    expect(said).toEqual(['atlas needs you in a terminal']);
+    expect(did).toEqual([]);
 });

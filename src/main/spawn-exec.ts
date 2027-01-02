@@ -32,6 +32,8 @@ export interface RunOptions {
     readonly input?: string;
     /** With `input`: the input ends when the child's output first matches this pattern (a regular expression's source). */
     readonly endInputOnOutput?: string;
+    /** How much it may write to each stream, in bytes; 4 MB where nothing is said. What writes more is ended, and that is never its success. */
+    readonly maxBuffer?: number;
     /** Ends it, with what it started, and refuses with `ENDED` (Tynn #1369). Never crosses the spawn host's wire as itself. */
     readonly signal?: AbortSignal;
 }
@@ -61,6 +63,9 @@ export interface RunResult {
  */
 const ENDED_GRACE_MS = 15_000;
 
+/** The exit code a command is answered with. One that wrote more than is read may have been through before it was ended: what came is cut off, so it did not succeed. */
+export const endedWith = (exitCode: number | null, error: Error | null): number => (typeof exitCode === 'number' && !(error && exitCode === 0) ? exitCode : error ? 1 : 0);
+
 export function execInProcess(binary: string, args: readonly string[], options: RunOptions = {}): Promise<RunResult> {
     if (options.signal?.aborted) return Promise.reject(ended());
     return new Promise((resolve, reject) => {
@@ -72,7 +77,7 @@ export function execInProcess(binary: string, args: readonly string[], options: 
         const child = execFile(
             options.shell === true ? binary : resolveProgram(binary),
             [...args],
-            { windowsHide: true, maxBuffer: 4 * 1024 * 1024, ...(options.cwd ? { cwd: options.cwd } : {}), ...(options.onlyEnv ? { env: { ...options.env } } : options.env ? { env: { ...process.env, ...options.env } } : {}), shell: options.shell === true },
+            { windowsHide: true, maxBuffer: options.maxBuffer ?? 4 * 1024 * 1024, ...(options.cwd ? { cwd: options.cwd } : {}), ...(options.onlyEnv ? { env: { ...options.env } } : options.env ? { env: { ...process.env, ...options.env } } : {}), shell: options.shell === true },
             (error, stdout, stderr) => {
                 clearTimeout(timer);
                 options.signal?.removeEventListener('abort', cut);
@@ -87,7 +92,7 @@ export function execInProcess(binary: string, args: readonly string[], options: 
                     reject(timedOutError());
                     return;
                 }
-                const exitCode = typeof child.exitCode === 'number' ? child.exitCode : error ? 1 : 0;
+                const exitCode = endedWith(child.exitCode, error);
                 // Some tools print their banner on stderr (java, older php builds); the prober parses whatever came out.
                 resolve({ stdout: String(stdout) || String(stderr), exitCode, streams: { stdout: String(stdout), stderr: String(stderr) } });
             },

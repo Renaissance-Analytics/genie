@@ -6,6 +6,7 @@ import type { AccountPause } from './account-pause.js';
 import { minutesWords, type StalledTurn } from './hung-call.js';
 import { fullPlanView, type ChatPlanView } from './chat-plan.js';
 import { limitTitle, limitWords } from './limit-words.js';
+import { FRESH_FIX } from './provider-stops.js';
 import type { GateView } from './rate-limit-gate.js';
 import type { CommsLink } from './comms.js';
 import type { ComingAgent } from './restore-states.js';
@@ -128,6 +129,8 @@ export interface AgentRow {
     tool?: string | null | undefined;
     /** Its turn was ended as stalled (Tynn #855): ranked with Broken, said as Stalled. Absent/`null` = not stalled. */
     stalled?: StalledTurn | null | undefined;
+    /** Its provider stopped its turn (Tynn #1804), and what comes of it. Absent = not so, or an older host. */
+    afterStop?: 'goes-on' | 'waits' | undefined;
     /** Its last finished turn's handoff (Genie's record of finished turns); absent/`null` = none. */
     handoff?: { text: string; at: number } | null | undefined;
     target: string | null;
@@ -287,6 +290,8 @@ export function statusOf(row: AgentRow): StatusCell {
     // ABOUT TO START BY ITSELF, or could not (Tynn #1164): the host's own words, and no error for one that only waits.
     const stands = standing(row);
     if (stands) return comingStatus(stands).cell;
+    // It waited for the person when Genie ended, and nobody has started it since (Tynn #1804).
+    if (row.state === 'stopped' && row.afterStop === 'waits') return { word: 'Waits for you', detail: 'stopped twice by its provider', tone: 'bad' };
     if (row.state === 'stopped') return { word: row.notStarted === true ? 'Not started' : 'Stopped', detail: null, tone: atRest(row) ? 'muted' : 'bad' };
     if (row.fidelity === 'remote') {
         return { word: 'Unreachable', detail: row.reason, tone: 'muted' };
@@ -301,6 +306,9 @@ export function statusOf(row: AgentRow): StatusCell {
     if (row.keyRefused && row.state !== 'waiting') return { word: 'Key refused', detail: keyRefusedWords(row.keyRefused.label), tone: 'warn', title: keyRefusedWords(row.keyRefused.label) };
     // ENDED AS STALLED (Tynn #855): the provider stopped answering mid-turn — never Working.
     if (row.stalled && row.state === 'broken') return { word: 'Stalled', detail: `no events for ${minutesWords(row.stalled.silentMs)}`, tone: 'bad' };
+    // STOPPED BY ITS PROVIDER (Tynn #1804): once, and its next message brings it on; twice in a row, and it waits for the person.
+    if (row.afterStop === 'goes-on' && row.state !== 'waiting' && row.state !== 'working') return { word: 'Stopped by its provider', detail: 'goes on with the next message', tone: 'warn' };
+    if (row.afterStop === 'waits' && row.state === 'broken') return { word: 'Waits for you', detail: 'stopped twice by its provider', tone: 'bad' };
     // The stronger fact than Cooling or Idle: its work is still running.
     if (workingInBackground(row)) return { word: 'Working', detail: `${row.background} in the background`, tone: 'ok' };
     switch (row.state) {
@@ -682,7 +690,7 @@ export function groupByStatus(rows: readonly AgentRow[]): readonly StatusGroup[]
     });
 }
 
-export type FixRoute = { kind: 'restart' | 'takeover' | 'open'; agentId: string };
+export type FixRoute = { kind: 'restart' | 'fresh' | 'takeover' | 'open'; agentId: string };
 
 /**
  * What a broken row's fix button DOES. The labels come from the session's failure report (`Sign in to kimi`,
@@ -691,6 +699,7 @@ export type FixRoute = { kind: 'restart' | 'takeover' | 'open'; agentId: string 
  */
 export function fixRoute(agentId: string, fix: string): FixRoute {
     if (fix === 'Restart') return { kind: 'restart', agentId };
+    if (fix === FRESH_FIX) return { kind: 'fresh', agentId };
     if (fix === 'Terminal') return { kind: 'takeover', agentId };
     return { kind: 'open', agentId };
 }

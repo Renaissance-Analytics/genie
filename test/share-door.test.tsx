@@ -108,7 +108,7 @@ describe('the host being shared decides', () => {
         const shares = (client as unknown as { shares: { list(id: string | null): Promise<unknown>; mint(i: object): Promise<unknown>; revoke(id: string): Promise<unknown> } }).shares;
         expect(await shares.list(null)).toEqual({ ok: true, links: [] });
         expect(invoke).toHaveBeenCalledExactlyOnceWith('tynnNetwork.shares.list', [null], expect.anything());
-        expect(await shares.mint({ workspaceId: null, capability: 'control', expiresInDays: 7 })).toMatchObject({ ok: false, reason: expect.stringContaining('baton') });
+        expect(await shares.mint({ workspaceId: null, capability: 'control', expiresInDays: 7 })).toEqual({ ok: false, reason: 'Nobody is driving share-host. Take control to make changes.' });
         client.close();
     });
 });

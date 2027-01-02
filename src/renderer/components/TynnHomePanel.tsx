@@ -8,6 +8,7 @@ import { HOME_FIELDS, HOME_RANGES, type ChartData, type HomeDashboard, type Home
 import { releaseChoices, type PickableRelease } from '../../core/release-picker.js';
 import { plainDay } from '../day.js';
 import { ReleasePicker } from './ReleasePicker.js';
+import { SliceLink } from './TynnOpen.js';
 import { LiveMark, OpLine } from './TynnBoardPanel.js';
 
 /**
@@ -227,7 +228,7 @@ function Dashboard({ d, onQuery, shipped = false, onShipped, releases, releasesU
                                 {d.attention.map((s) => (
                                     <li key={s.id} className="flex items-center gap-2 text-[12px]">
                                         <Icon name={s.state === 'blocked' ? 'octagon-alert' : 'clipboard-check'} size="sm" />
-                                        <span className="min-w-0 flex-1"><span className="block truncate text-[var(--fg-1)]">{s.number ? `#${s.number} ` : ''}{s.title}</span><span data-slice-state={s.state ?? ''} className="text-[11px] text-[var(--fg-3)]">{`${s.stateLabel}${s.openTasks > 0 ? ` · ${s.openTasks} open ${s.openTasks === 1 ? 'task' : 'tasks'}` : ''}`}</span></span>
+                                        <span className="min-w-0 flex-1"><SliceLink id={s.id} number={s.number ? `#${s.number}` : null} title={s.title} className="truncate" /><span data-slice-state={s.state ?? ''} className="text-[11px] text-[var(--fg-3)]">{`${s.stateLabel}${s.openTasks > 0 ? ` · ${s.openTasks} open ${s.openTasks === 1 ? 'task' : 'tasks'}` : ''}`}</span></span>
                                     </li>
                                 ))}
                             </ul>

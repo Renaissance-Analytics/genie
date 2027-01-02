@@ -30,7 +30,7 @@ describe('statePill — the board’s words', () => {
     });
 
     it('broken names the reason; idle after turns is idle; before any turn it is "No turns yet"; registered-never-started is "Not started"', () => {
-        expect(statePill(session({ failure: { reason: 'ACP stream closed · exit 137', fixes: [] } }), now, { turns: 3 })).toEqual({ word: 'Broken · ACP stream closed · exit 137', elapsed: null, tone: 'bad' });
+        expect(statePill(session({ failure: { reason: 'ACP stream closed · exit 137', fixes: [] } }), now, { turns: 3 })).toEqual({ word: 'Broken · ACP stream closed · exit 137', short: 'Broken', elapsed: null, tone: 'bad' });
         expect(statePill(session({ running: false, turnState: 'idle' }), now, { turns: 3 })).toEqual({ word: 'Idle', elapsed: null, tone: 'muted' });
         expect(statePill(session({ running: true, turnState: 'idle' }), now, { turns: 0 })).toEqual({ word: 'No turns yet', elapsed: null, tone: 'muted' });
         expect(statePill(null, now, { turns: 0 })).toEqual({ word: 'Not started', elapsed: null, tone: 'muted' });

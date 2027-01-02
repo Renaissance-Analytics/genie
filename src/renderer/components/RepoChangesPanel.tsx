@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Button, Input, Select } from '@particle-academy/react-fancy';
+import { goneWithYes, isChecksWait, isFolderWait, liftedByYes, PUSH_WAITS, type GitRunsAt } from '../../core/withheld.js';
 import { Flash } from './Flash.js';
+import { TrustNow } from './TrustStep.js';
 import { CommitComposer, DiffViewer, WorkingTree } from '@particle-academy/fancy-git-ui';
 import type { ChangeKind, WorkingTreeStatus } from '@particle-academy/fancy-git';
 import type { RepoChangeLabel, RepoStatus } from '../../main/repo-model.js';
@@ -58,16 +60,23 @@ export interface RepoChangesViewProps {
     readonly draft: { message: string; description?: string };
     /** Tag release's form: undefined = closed, null = open and reading, else what it offers. */
     readonly tagging?: TagOptions | null | undefined;
+    /** The button that says yes to the workspace, beside a push that was held back for want of it. */
+    readonly yes?: ReactNode;
+    /** A commit or a push that was pressed and waits for the yes, in words: said where it is said before the press too. */
+    readonly held?: string | null;
     readonly on: RepoChangesActions;
 }
 
 /** The panel as drawn — pure, so it is rendered in a test. */
-export function RepoChangesView({ repos, repoRel, status, selected, diff, busy, error, notice, draft, tagging, on }: RepoChangesViewProps) {
+export function RepoChangesView({ repos, repoRel, status, selected, diff, busy, error, notice, draft, tagging, yes, held = null, on }: RepoChangesViewProps) {
     const [newBranch, setNewBranch] = useState('');
     /** Before beside after, or one below the other. */
     const [mode, setMode] = useState<'split' | 'unified'>('split');
     const makeBranch = (): void => { const name = newBranch.trim(); void Promise.resolve(on.branch?.(name)).then((made) => { if (made !== false) setNewBranch((now) => (now.trim() === name ? '' : now)); }); };
     const wt = status ? workingTreeStatusFrom(status) : null;
+    const waits = [held ?? status?.waits, status?.skips].filter((s) => s !== undefined), line = useRef<HTMLDivElement>(null);
+    // The press may be far from the line: Push stands in the header.
+    useEffect(() => { if (held !== null) line.current?.scrollIntoView?.({ block: 'nearest' }); }, [held]);
     return (
         <section data-repo-panel={repoRel} className="flex h-full min-h-0 flex-col text-[13px]">
             <header className="flex shrink-0 flex-wrap items-center gap-2 border-b border-[var(--border-1)] px-3 py-1.5">
@@ -89,7 +98,12 @@ export function RepoChangesView({ repos, repoRel, status, selected, diff, busy, 
                 <Input size="sm" aria-label="New branch name" placeholder="New branch name…" value={newBranch} onValueChange={setNewBranch} onKeyDown={(e) => { if (e.key === 'Enter' && newBranch.trim()) { makeBranch(); } }} />
                 <Button size="sm" variant="ghost" data-action="repo-branch" disabled={busy || !newBranch.trim()} onClick={() => { makeBranch(); }}>Create branch</Button>
             </div>
-            {error ? <p role="alert" data-repo-error="" className="m-2 rounded-md border border-[var(--danger)] p-2 font-mono text-xs">{error}</p> : null}
+            {error !== null && liftedByYes(error) ? (
+                <div role="alert" data-repo-error="" className="m-2 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border border-[var(--border-2)] p-2 text-xs">
+                    <p>{error}</p>
+                    {yes}
+                </div>
+            ) : error ? <p role="alert" data-repo-error="" className="m-2 rounded-md border border-[var(--danger)] p-2 font-mono text-xs">{error}</p> : null}
             {/* What an action did is a Flash, never a line that pushes the panel (the owner, 2026-11-16). */}
             <Flash note={notice && !error ? notice : null} />
             {/* Beside each other where the panel is wide enough for both, else the files first and the changes below them, all in one scroll. */}
@@ -98,6 +112,12 @@ export function RepoChangesView({ repos, repoRel, status, selected, diff, busy, 
                 <div className="flex shrink-0 flex-col gap-2 border-b border-[var(--border-1)] p-2 @2xl:w-[320px] @2xl:overflow-auto @2xl:border-r @2xl:border-b-0">
                     {wt ? <WorkingTree value={wt} selectedPaths={selected} onSelectedPathsChange={(p) => on.select?.(p)} onStage={(p) => on.stage?.(p)} onUnstage={(p) => on.unstage?.(p)} pending={busy} /> : <p className="text-xs text-[var(--fg-3)]">{error ? '' : 'Reading the repository…'}</p>}
                     {wt?.clean ? <p className="text-xs text-[var(--fg-3)]">Nothing to commit — the working tree is clean.</p> : null}
+                    {waits.length === 0 ? null : (
+                        <div ref={line} data-repo-waits="" role={held === null ? undefined : 'alert'} className={`flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border p-2 text-xs ${held === null ? 'border-[var(--border-1)] text-[var(--fg-2)]' : 'border-[var(--fg-3)] text-[var(--fg-1)]'}`}>
+                            <div className="flex flex-col gap-1">{waits.map((said) => <p key={said}>{said}</p>)}</div>
+                            {yes}
+                        </div>
+                    )}
                     <CommitComposer value={draft} onChange={(d) => on.draft?.(d)} onSubmit={() => on.commit?.()} pending={busy} />
                 </div>
                 <div className="min-w-0 shrink-0 p-2 @2xl:flex-1 @2xl:shrink @2xl:overflow-auto">
@@ -165,7 +185,7 @@ export function TagReleaseForm({ options, busy, onTag, onCancel }: { options: Ta
 type RepoBridge = NonNullable<GenieBridge['repo']>;
 
 /** The panel's wiring: the repo picked, its status, the selection, the diff, and every action through the host. */
-export function RepoChangesPanel({ workspaceId, repo, files }: { workspaceId: string; repo: RepoBridge | undefined; files?: Pick<GenieBridge['files'], 'subscribe'> | undefined }) {
+export function RepoChangesPanel({ workspaceId, repo, files, pushWaits = false, checksHeld = false, untrusted = false, gitRuns, onTrust }: { untrusted?: boolean | undefined; gitRuns?: readonly GitRunsAt[] | undefined; pushWaits?: boolean | undefined; checksHeld?: boolean | undefined; onTrust?: (() => Promise<unknown>) | undefined; workspaceId: string; repo: RepoBridge | undefined; files?: Pick<GenieBridge['files'], 'subscribe'> | undefined }) {
     const [repos, setRepos] = useState<readonly { rel: string; name: string }[]>([]);
     const [repoRel, setRepoRel] = useState('');
     const [status, setStatus] = useState<RepoStatus | null>(null);
@@ -175,6 +195,8 @@ export function RepoChangesPanel({ workspaceId, repo, files }: { workspaceId: st
     const [error, setError] = useState<string | null>(null);
     /** Why the last thing asked for was refused: it stays until the next one, whatever the status says when it is read again (Tynn #1287). */
     const [refused, setRefused] = useState<string | null>(null);
+    /** The same for a commit or a push that waits for the yes. */
+    const [held, setHeld] = useState<string | null>(null);
     const [notice, setNotice] = useState<string | null>(null);
     const [draft, setDraft] = useState<{ message: string; description?: string }>({ message: '' });
     const [tagging, setTagging] = useState<TagOptions | null | undefined>(undefined);
@@ -195,7 +217,8 @@ export function RepoChangesPanel({ workspaceId, repo, files }: { workspaceId: st
 
     const refresh = useCallback(async () => {
         if (!repo) return;
-        const r = await repo.call('status', workspaceId, repoRel);
+        // The window can lose its host while it asks, and nobody waits for this.
+        const r = await repo.call('status', workspaceId, repoRel).catch((error: unknown) => ({ ok: false as const, error: error instanceof Error ? error.message : String(error) }));
         if (r.ok) { setStatus(r.value as RepoStatus); setError(null); } else { setStatus(null); setError(r.error); }
     }, [repo, workspaceId, repoRel]);
     useEffect(() => { if (repos.length > 0) void refresh(); }, [refresh, repos.length]);
@@ -211,6 +234,15 @@ export function RepoChangesPanel({ workspaceId, repo, files }: { workspaceId: st
         });
     }, [files, workspaceId, repoRel, repos.length]);
 
+    // Trusted elsewhere, by the line at the top or in another window: what was refused for want of it is no longer so, and the repository is read again.
+    const before = useRef({ pushWaits, checksHeld, untrusted });
+    useEffect(() => {
+        const was = before.current, yes = was.untrusted && !untrusted, folder = was.pushWaits && !pushWaits, checks = was.checksHeld && !checksHeld;
+        before.current = { pushWaits, checksHeld, untrusted };
+        setRefused((now) => (now !== null && ((yes && goneWithYes(now)) || (folder && isFolderWait(now)) || (checks && isChecksWait(now))) ? null : now));
+        if (yes || checks) { setHeld(null); void refresh(); }
+    }, [pushWaits, checksHeld, untrusted, refresh]);
+
     const changes = useMemo(() => new Map((status?.changes ?? []).map((c) => [c.path, c])), [status]);
     useEffect(() => {
         const path = selected.length === 1 ? selected[0]! : null;
@@ -223,18 +255,19 @@ export function RepoChangesPanel({ workspaceId, repo, files }: { workspaceId: st
     }, [repo, workspaceId, repoRel, selected, changes]);
 
     const run = async (label: string, op: () => Promise<{ ok: true; value: unknown } | { ok: false; error: string }>): Promise<boolean> => {
-        setBusy(true); setRefused(null); setNotice(null);
+        setBusy(true); setRefused(null); setHeld(null); setNotice(null);
         let done = false;
-        try { const r = await op(); done = r.ok; if (r.ok) setNotice(label); else setRefused(r.error); } finally { setBusy(false); await refresh(); }
+        try { const r = await op(); done = r.ok; if (r.ok) setNotice(label); else if (isChecksWait(r.error) && (label === 'Committed' || label === 'Pushed')) setHeld(r.error); else setRefused(r.error); } finally { setBusy(false); await refresh(); }
         return done;
     };
 
     if (!repo) return <p className="p-4 text-[13px] text-[var(--fg-3)]">This window has no repository host — the repository lives on the machine that holds the workspace.</p>;
     return (
         <RepoChangesView
-            repos={repos} repoRel={repoRel} status={status} selected={selected} diff={diff} busy={busy} error={refused ?? error} notice={notice} draft={draft} tagging={tagging}
+            repos={repos} repoRel={repoRel} status={status} selected={selected} diff={diff} busy={busy} error={refused ?? error} notice={notice} draft={draft} tagging={tagging} held={held}
+            yes={onTrust ? <TrustNow onTrust={onTrust} gitRuns={gitRuns} after={() => { setNotice(refused === PUSH_WAITS ? 'Trusted. You can push now.' : 'Trusted. You can go on now.'); setRefused(null); setHeld(null); void refresh(); }} /> : null}
             on={{
-                pickRepo: (rel) => { setRefused(null); setRepoRel(rel); setSelected([]); setTagging(undefined); },
+                pickRepo: (rel) => { setRefused(null); setHeld(null); setRepoRel(rel); setSelected([]); setTagging(undefined); },
                 select: setSelected,
                 stage: (paths) => void run('Staged', () => repo.call('stage', workspaceId, repoRel, paths)),
                 unstage: (paths) => void run('Unstaged', () => repo.call('unstage', workspaceId, repoRel, paths)),
@@ -247,7 +280,7 @@ export function RepoChangesPanel({ workspaceId, repo, files }: { workspaceId: st
                 },
                 push: () => void run('Pushed', () => repo.call('push', workspaceId, repoRel)),
                 pull: () => void run('Pulled', () => repo.call('pull', workspaceId, repoRel)),
-                refresh: () => { setRefused(null); void refresh(); },
+                refresh: () => { setRefused(null); setHeld(null); void refresh(); },
                 branch: (name) => run(`Switched to ${name}`, () => repo.call('branch', workspaceId, repoRel, name)),
                 tagOpen: () => {
                     setTagging(null); setRefused(null);

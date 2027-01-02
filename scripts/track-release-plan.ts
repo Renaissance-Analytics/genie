@@ -16,7 +16,7 @@ import { existsSync, readdirSync, readFileSync, statSync, writeFileSync, appendF
 import { join, relative } from 'node:path';
 import { PACKAGE_TRACKS, type PackageTrack } from '../src/core/track-manifest.js';
 import {
-    fingerprintAssetName, fingerprintOf, hostOnlyFiles, lastPublished, parseRoundTag, tracksToRelease, type ReleaseListing, type TrackFingerprints,
+    carriesInstaller, fingerprintAssetName, fingerprintOf, hostOnlyFiles, lastPublished, parseRoundTag, tracksToRelease, type ReleaseListing, type TrackFingerprints,
 } from '../src/core/track-release-plan.js';
 import { HOST_IDENTITY_FILE, readHostIdentity } from './host-identity.mjs';
 import { APP_NOTICES, BROWSER_NOTICES, THIRD_PARTY_FILE } from './third-party-notices.mjs';
@@ -111,7 +111,9 @@ function main(argv: string[]): number {
             compared[t] = prev ? prev.tag : '(none published)';
             last[t] = prev ? publishedFingerprint(prev.tag, t, prev.build) : null;
         }
-        const plan = tracksToRelease(now, last);
+        const { version } = JSON.parse(readFileSync('package.json', 'utf8')) as { version: string };
+        const bridge = `docs/releases/v${version}.bridge`;
+        const plan = tracksToRelease(now, last, carriesInstaller(existsSync(bridge) ? readFileSync(bridge, 'utf8') : null, round.build));
         for (const t of PACKAGE_TRACKS) console.log(`${t}: ${plan.release.includes(t) ? 'RELEASE' : 'skip'} (${plan.why[t]}; compared with ${compared[t]})`);
         writeFileSync('plan.json', `${JSON.stringify({ tag, ...round, ...plan, compared, fingerprints: now }, null, 2)}\n`);
         const gh = arg(argv, 'github-output');

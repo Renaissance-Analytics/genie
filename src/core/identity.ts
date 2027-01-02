@@ -4,6 +4,7 @@ import type { AppMcpEntry } from './app-mcp.js';
 import { isAcpProvider, type AcpProvider } from './engine.js';
 import type { IssueWatchSetting } from './issue-watch.js';
 import type { CarryOver } from './carry-over.js';
+import type { ProviderStopRecord } from './provider-stops.js';
 import type { McpLeftOut } from './codex-not-used.js';
 
 /**
@@ -223,6 +224,11 @@ export interface AgentRecord {
      * prompt that goes; cleared when it went. Absent = nothing pending.
      */
     readonly carryOver?: CarryOver;
+    /**
+     * ITS PROVIDER'S STOPS (Tynn #1804, core/provider-stops.ts): written at each stop, and read at every start, so a restart of Genie
+     * neither forgets why the last turn was stopped nor lets an agent that waits for the person go on. OPTIONAL: older records load.
+     */
+    readonly providerStop?: ProviderStopRecord;
 }
 
 /** One step of a kept plan: what it is, and the status the agent (or its provider) gave it. */

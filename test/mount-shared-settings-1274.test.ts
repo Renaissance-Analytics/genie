@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { agentRecord, mintAgentId, type AgentRecord } from '../src/core/identity.js';
+import { OWNERS_ACT } from '../src/core/remote-protocol.js';
 import { adoptAgent, readImportedAgents, type AgentAdoptionPorts } from '../src/main/agent-adoption-host.js';
 import { agentSyncQueue } from '../src/main/agent-sync-queue.js';
 import { agentTynnPrep } from '../src/main/agent-tynn-prep.js';
@@ -260,7 +261,7 @@ describe('the window’s call', () => {
     it('carries what the person accepted; anything else is no accept', async () => {
         const adopt = vi.fn(async () => ({ ok: true }));
         const api = buildHostApi({ workspaceOps: { adoptAgent: adopt } } as never);
-        const call = (...args: unknown[]) => api.invoke('workspaces.adoptAgent', args);
+        const call = (...args: unknown[]) => api.invoke('workspaces.adoptAgent', args, OWNERS_ACT);
         await call('ws', 'atlas', { autoApprove: true, mode: 'automated' });
         await call('ws', 'atlas', 'yes');
         await call('ws', 'atlas');

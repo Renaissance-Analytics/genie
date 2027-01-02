@@ -537,6 +537,10 @@ export function shortAge(fromMs: number, now: number): string {
 const SEVERITY_ORDER = ['critical', 'high', 'medium', 'moderate', 'low'];
 const KIND_ORDER: Record<IssueWatchRow['kind'], number> = { security: 0, pr: 1, issue: 2, feedback: 3 };
 
+const NOTHING_OPEN = 'Nothing open on the watched repos.';
+/** What an old list says of the button beside it; a window without that button leaves it out. */
+export const REFRESH_ASKS = ' Refresh asks for it now.';
+
 /** How much of what happened the panel keeps. */
 export const PANEL_RECENT = 20;
 
@@ -554,7 +558,7 @@ export function issueWatchPanelView(summary: IssueWatchSummary, recent: readonly
         : why !== null ? { tone: 'warn', text: why }
         : summary.state !== 'live' ? { tone: 'warn', text: summary.reason ? `Not connected to Tynn (${summary.reason}) — showing what it last sent` : 'Reconnecting to Tynn — showing what it last sent' }
         : delivered === undefined ? { tone: 'ok', text: 'Live from Tynn' }
-        : now - delivered > ISSUE_WATCH_STALE_MS ? { tone: 'warn', text: `Tynn last sent this list ${shortAge(delivered, now)} ago — it may be out of date. Refresh asks for it now.` }
+        : now - delivered > ISSUE_WATCH_STALE_MS ? { tone: 'warn', text: `Tynn last sent this list ${shortAge(delivered, now)} ago — it may be out of date.${REFRESH_ASKS}` }
         : { tone: 'ok', text: `Live from Tynn · updated ${shortAge(delivered, now)} ago` };
     const entry = summary.entry;
     const row = (i: IwItem): IssueWatchRow => {
@@ -583,9 +587,21 @@ export function issueWatchPanelView(summary: IssueWatchSummary, recent: readonly
         counts: entry ? issueWatchCounts(entry) : null,
         repos,
         feedback,
-        empty: entry && repos.length === 0 && feedback.length === 0 ? 'Nothing open on the watched repos.' : null,
+        empty: entry && repos.length === 0 && feedback.length === 0 ? NOTHING_OPEN : null,
         recent: recent.slice(0, PANEL_RECENT).map((e) => ({ text: eventText(e), url: e.item?.url || null })),
         watched,
+    };
+}
+
+/** One that happened to an item of Tynn's own, not of a repository (`eventText`). A title is quoted after this, so none is taken for it. */
+const OF_TYNN = /^[^:“]*: Tynn #/;
+
+/** The same workspace as GitHub has it: without the feedback people left in Tynn, and what happened to it. */
+export function withoutTynnFeedback(view: IssueWatchPanelView): IssueWatchPanelView {
+    const { feedback = [], repos = [], recent = [], counts = null } = view;
+    return {
+        ...view, feedback: [], counts: counts === null ? null : { ...counts, feedback: 0 }, recent: recent.filter((r) => !OF_TYNN.test(r.text)),
+        empty: feedback.length > 0 && repos.length === 0 ? NOTHING_OPEN : view.empty ?? null,
     };
 }
 

@@ -38,6 +38,7 @@ import { agentStatusStyle } from '../agent-status-color.js';
 import { useDashboardFilter, useNeedsYouFilter } from '../dashboard-filter.js';
 import { DAY_MS, deckBand, dismissableOlderThan, dismissableStale, signalStrip, type DeckItem, type SignalAction, type SignalKind, type SignalState } from '../../core/deck.js';
 import type { ApprovalAnswering } from '../../core/approval-answering.js';
+import { FRESH_FIX_SHORT } from '../../core/provider-stops.js';
 import { groupWaiting, needsYouChipCount, needsYouRows, waitingBadges, withoutGone, type WaitingBadge, type WaitingKind } from '../../core/waiting.js';
 import { firstCouncilDeckId } from '../../core/council-deck.js';
 import { DeckRow, type RowProps } from './DeckRow.js';
@@ -210,6 +211,7 @@ function DeliveryCell({ delivery, root }: { delivery: Delivery | null; root?: st
 /** The badges' colours: an approval blocks an agent (amber), a question is the person's to answer (violet), the rest are quiet. */
 const BADGE_TONE: Record<WaitingKind, string> = {
     approval: 'border-[var(--warning)]/50 bg-[var(--warning)]/10 text-[var(--warning-text)] dark:border-[var(--warning)]/50 dark:bg-[var(--warning)]/10 dark:text-[var(--warning-text)] dark:hover:bg-[var(--warning)]/15',
+    terminal: 'border-[var(--warning)]/50 bg-[var(--warning)]/10 text-[var(--warning-text)] dark:border-[var(--warning)]/50 dark:bg-[var(--warning)]/10 dark:text-[var(--warning-text)] dark:hover:bg-[var(--warning)]/15',
     question: 'border-[var(--accent)]/50 bg-[var(--accent)]/10 text-[var(--accent-text)] dark:border-[var(--accent)]/50 dark:bg-[var(--accent)]/10 dark:text-[var(--accent-text)] dark:hover:bg-[var(--accent)]/15',
     mail: 'border-[var(--success)]/40 bg-[var(--success)]/10 text-[var(--success-text)] dark:border-[var(--success)]/40 dark:bg-[var(--success)]/10 dark:text-[var(--success-text)] dark:hover:bg-[var(--success)]/15',
     todo: 'border-[var(--border-2)] text-[var(--fg-2)]',
@@ -466,10 +468,10 @@ function AgentRowView({ row, columns, onStop, onStart, workspaceName, workspaceC
                 {target?.kind === 'fixes' && !looking ? (
                     <div className="flex min-w-0 gap-1.5">
                         {target.fixes.map((f) => {
-                            const fix = fixRoute(row.id, f), at = { type: 'button', size: 'xs', 'data-fix': f, 'data-fix-for': row.id, className: 'shrink-0 py-px' } as const;
+                            const fix = fixRoute(row.id, f), at = { type: 'button', size: 'xs', 'data-fix': f, 'data-fix-for': row.id, className: 'shrink-0 whitespace-nowrap py-px', ...(fix.kind === 'fresh' ? { title: f } : {}) } as const;
                             // Two of them Genie does itself; any other is on the agent's page.
                             return fix.kind !== 'open' && onFix ? (
-                                <HostButton key={f} {...at} action={fix.kind === 'restart' ? 'agent.restart' : 'agent.take-over'} of={row.id} underWay={fix.kind === 'takeover' && takingOver} run={() => onFix(fix)}>{f}</HostButton>
+                                <HostButton key={f} {...at} action={fix.kind === 'takeover' ? 'agent.take-over' : 'agent.restart'} of={row.id} underWay={fix.kind === 'takeover' && takingOver} run={() => onFix(fix)}>{fix.kind === 'fresh' ? FRESH_FIX_SHORT : f}</HostButton>
                             ) : (
                                 <Button key={f} {...at} onClick={(e) => { e.stopPropagation(); (onOpenPage ?? onOpen)(row.id); }}>{f}</Button>
                             );
@@ -858,6 +860,7 @@ export function Dashboard({ rows: reportedRows, genie = null, onStopAgent, onSta
     const needsYou = useNeedsYouFilter();
     // What the host said is gone is not drawn (Tynn issue #770): the window's copy of it is the stale one.
     const items = withoutGone(waiting?.items ?? NO_ITEMS, waiting?.gone);
+    const needs = needsYouChipCount(items, all);
     // AGENTS | ACTIVITY (Tynn #1134): the table, or what sounded as rows. The Activity tab says how many are new and how many
     // need the person, read from the window's one record of what sounded and what still waits.
     // What is pinned for the person (Tynn #1611), counted apart from what needs them. No tab where the host shows none.
@@ -1055,8 +1058,8 @@ export function Dashboard({ rows: reportedRows, genie = null, onStopAgent, onSta
                 </span> : null}
                 {/* NEEDS YOU (Tynn #730): only the agents with something waiting, beside the status filters, in the same store. */}
                 {waiting ? (
-                    <Button type="button" size="xs" icon="hand" data-dashboard-filter="needsYou" className={needsYou.on ? 'ring-1 ring-[var(--warning)]' : ''} title="Needs you" aria-label={`Needs you ${needsYouChipCount(items)}`} aria-pressed={needsYou.on} onClick={needsYou.toggle}>
-                        <span className="@min-[460px]:hidden">{needsYouChipCount(items)}</span><span className="hidden @min-[460px]:inline">{`Needs you ${needsYouChipCount(items)}`}</span>
+                    <Button type="button" size="xs" icon="hand" data-dashboard-filter="needsYou" className={needsYou.on ? 'ring-1 ring-[var(--warning)]' : ''} title="Needs you" aria-label={`Needs you ${needs}`} aria-pressed={needsYou.on} onClick={needsYou.toggle}>
+                        <span className="@min-[460px]:hidden">{needs}</span><span className="hidden @min-[460px]:inline">{`Needs you ${needs}`}</span>
                     </Button>
                 ) : null}
                 {(['sleeping', 'stopped'] as const).map((kind) => {

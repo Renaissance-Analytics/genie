@@ -51,6 +51,10 @@ export interface RepoBranchInfo {
 /** The whole panel view model for one repo. */
 export interface RepoStatus extends RepoBranchInfo {
     changes: RepoChange[];
+    /** What waits here for the person's yes when they commit or push, in words (core/withheld.ts). Absent = nothing. */
+    waits?: string;
+    /** What is left out here until then, in words. Absent = nothing. */
+    skips?: string;
 }
 
 /** Map a porcelain XY pair to a one-word label. Conflicts and untracked win first. */

@@ -1,5 +1,5 @@
 import { createHmac } from 'node:crypto';
-import { REDACTED, redactSecrets } from './deploy-audit.js';
+import { REDACTED, redactSecrets, withoutSecretTexts } from './deploy-audit.js';
 import { otherAccountWords, type AccountIdentity } from '../core/deploy-account.js';
 import type { ProgramAsk } from './deploy-program.js';
 import { ProviderProblem, type Applied, type ApplyPorts, type ConnectHow, type Failure, type HttpAnswer, type HttpRequest, type OpenSignIn, type ProviderAdapter, type ProviderSession, type ProviderStep, type Ran, type ReadByPost, type Reply, type SignInPorts } from './deploy-provider.js';
@@ -108,8 +108,16 @@ function isIn(answer: string, text: string): boolean {
     try { return has(JSON.parse(answer)); } catch { return false; }
 }
 
-/** What one call has seen. `links`: what is a credential and may not be shown. `branchAt`: the newest commit of the approved branch, once it was asked. */
-interface Seen { readonly links: Set<string>; wrote: boolean; branchAt: string | null }
+/** Every text of a kept sign-in that could turn up in a reason: the whole, and each text in it. */
+function keptTexts(kept: string | null): string[] {
+    const found = new Set<string>();
+    const add = (value: unknown): void => {
+        if (typeof value === 'string') { if (value.length >= 8) found.add(value); } else if (value !== null && typeof value === 'object') Object.values(value).forEach(add);
+    };
+    add(kept);
+    if (kept !== null) { try { add(JSON.parse(kept)); } catch { /* one plain key */ } }
+    return [...found];
+}
 
 /** What is secret in a kept sign-in: the whole key, or what a name says is one. Its scopes, its ids and its times stand in many a file. */
 function signInTexts(kept: string): string[] {
@@ -224,9 +232,9 @@ export class ProviderSessions {
     readonly #now: () => number;
     readonly #open = new Map<string, { readonly signIn: string; readonly opened: OpenSignIn }>();
     readonly #opening = new Map<string, Opening>();
-    /** Counts what was forgotten: one that was being opened then is not used after. */
     #markKey: string | null = null;
     #askedKey: Promise<string> | null = null;
+    /** Counts what was forgotten: one that was being opened then is not used after. */
     readonly #forgotten = new Map<string, number>();
 
     constructor(ports: SessionPorts) {
@@ -265,6 +273,17 @@ export class ProviderSessions {
             for (let i = text.indexOf(secret); i !== -1; i = text.indexOf(secret, i + secret.length)) at.push(i);
             return at;
         });
+    }
+
+    /**
+     * A text, or each text of an answer, without the account's own sign-in, and without what is shaped like one. False: the sign-in could not be read,
+     * so nobody can say that it is not in there. Where there is none any more, or the provider's own program keeps it, only the form of a key is looked for.
+     */
+    async without<T>(account: AccountHandle, answer: T): Promise<{ readonly ok: true; readonly answer: T } | { readonly ok: false }> {
+        const read = await account.kept.read().catch(() => null), none = read !== null && !read.ok && read.why === 'sign-in-again';
+        if (read === null || (!read.ok && !none)) return { ok: false };
+        const kept = read.ok ? read.kept : null, own = kept === null ? [] : signInTexts(kept);
+        return kept !== null && own.length === 0 ? { ok: false } : { ok: true, answer: withoutSecretTexts(answer, own) };
     }
 
     /** As `forget`, and what is being opened for it is stopped: the account is gone, or has another sign-in now. */
@@ -314,6 +333,8 @@ export class ProviderSessions {
                 }
                 if (!reads && branchOf(step) !== null && (typeof commit !== 'string' || seen.branchAt !== commit)) return stop('refused', 'Nothing was deployed: the branch is not at the commit that was approved.');
                 const opened = request.ownRight ? null : await this.#signedIn(adapter, account, signal);
+                // What it was opened with, now that it is known: the keychain may not answer when a reason is cleaned.
+                if (opened !== null) for (const text of keptTexts(opened.kept)) seen.signs.add(text);
                 const answer = await this.#out(adapter, account, opened, request, signal, seen.signs, () => { if (!reads) seen.wrote = true; }, !reads);
                 if (step === null) answers.push(answer.text);
                 if (!adapter.hook) return answer;
@@ -367,16 +388,10 @@ export class ProviderSessions {
         return { ...(safe as typeof done), requestId: requestId ?? null, ...(done.stays ? { stays: done.stays.map(words) } : {}) };
     }
 
-    /** Every text of the sign-in that could turn up in a reason: the whole, and each text in it. */
+    /** Of the sign-in as it is kept now. What a call was signed in with is in `Seen` already, so a keychain that does not answer here hides nothing. */
     async #secrets(account: AccountHandle): Promise<string[]> {
-        const read = await account.kept.read().catch(() => null), kept = read?.ok ? read.kept : null;
-        const found = new Set<string>();
-        const add = (value: unknown): void => {
-            if (typeof value === 'string') { if (value.length >= 8) found.add(value); } else if (value !== null && typeof value === 'object') Object.values(value).forEach(add);
-        };
-        add(kept);
-        if (kept !== null) { try { add(JSON.parse(kept)); } catch { /* one plain key */ } }
-        return [...found];
+        const read = await account.kept.read().catch(() => null);
+        return read?.ok ? keptTexts(read.kept) : [];
     }
 
     async #signedIn(adapter: ProviderAdapter, account: AccountHandle, signal: AbortSignal): Promise<OpenSignIn> {
@@ -464,7 +479,7 @@ export class ProviderSessions {
         let who: Reply<{ readonly identity: AccountIdentity }>;
         try { who = await adapter.identity(session); } catch (error) { who = error instanceof ProviderProblem ? error.failure : failure('not-understood', NOT_UNDERSTOOD); }
         if (!who.ok) throw new ProviderProblem({ ...who, reason: String(redactSecrets(who.reason, longestFirst([...signs]))) }, false);
-        if (who.identity.id !== was.id) stop('sign-in-again', otherAccountWords(who.identity, was));
+        if (who.identity.id !== was.id) throw new ProviderProblem({ ...failure('sign-in-again', otherAccountWords(who.identity.name, was.name)), other: who.identity.name }, false);
     }
 
     async #send(request: HttpRequest, signed: Readonly<Record<string, string>>, signal: AbortSignal, changes: boolean): Promise<HttpAnswer> {

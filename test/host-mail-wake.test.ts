@@ -58,6 +58,7 @@ async function rig(options: { asleep?: boolean; cap?: string; sessionEvents?: bo
     await store.writeAgents([atlas, other]);
     const registry = new HostRegistry(store);
     await registry.refresh();
+    registry.setNames(new Map([['ws', 'Riverside']]));
     const inbox = await InboxStore.open(dir);
     const settings = await SettingsStore.open(dir);
     if (options.cap) await settings.setFor('ws', 'agent_cap', options.cap);
@@ -410,6 +411,6 @@ describe('mail wakes an agent in genie-host', () => {
         await r.inbox.send({ from: HUMAN, to: r.atlas.id as AgentId, text: 'one more' });
         await settle();
         expect(r.host.probe(r.atlas.id as AgentId)).toBeNull();
-        expect(r.log.join('\n')).toMatch(/cap of 1/);
+        expect(r.log.join('\n')).toMatch(/Riverside is at its cap of 1/);
     });
 });

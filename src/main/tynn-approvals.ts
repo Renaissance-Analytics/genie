@@ -1,5 +1,7 @@
 import { readFileSync } from 'node:fs';
 import type { DeckItem } from '../core/deck.js';
+import { OWNERS_ACT } from '../core/remote-protocol.js';
+import type { AskedHostApi } from './remote-host.js';
 import { DECK_ITEM_GONE } from '../core/deck-answer-wire.js';
 import { readKeptApproves, readTynnApprovals, TYNN_APPROVAL_DECK_PREFIX, TYNN_APPROVE, TYNN_DECLINE, TYNN_DISMISS, TYNN_NOTICE_DECK_PREFIX, TYNN_RETRY, tynnApprovalItem, tynnListReach, type KeptApprove, type TynnApproval } from '../core/tynn-approvals.js';
 
@@ -46,6 +48,13 @@ interface Decided { readonly status: string; readonly error: string | null; read
 type Reply = { decided: Decided } | { decided: null; status: number | null; why: string };
 /** This request, as it was read, is not this person's to answer: asking again gets the same. */
 const refused = (status: number | null): boolean => status === 404 || status === 409 || status === 422;
+
+/** An approved agent, made by this host's own Add agent. Only the owner can approve one (see above), so it is their act. */
+export const madeHere = (host: () => Pick<AskedHostApi, 'invoke'> | null, providerOf: (workspaceId: string) => string): TynnApprovalPorts['create'] => async (workspaceId, agent) => {
+    const api = host();
+    if (!api) return { ok: false, reason: 'Genie’s agents are still starting' };
+    return await api.invoke('addAgent', [workspaceId, { ...agent, provider: providerOf(workspaceId) }], OWNERS_ACT) as { ok: true; id: string } | { ok: false; reason: string };
+};
 
 export interface TynnApprovalPorts {
     readonly tynn: {

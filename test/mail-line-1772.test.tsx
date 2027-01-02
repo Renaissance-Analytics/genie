@@ -6,6 +6,7 @@ import { chatCommsOf, chatThreadFrom, observedMail, type MailLike } from '../src
 import type { AgentRow } from '../src/core/dashboard-view.js';
 import type { AgentDetail } from '../src/renderer/bridge.js';
 import { ChatFlyout, ChatMessages } from '../src/renderer/components/ChatFlyout.js';
+import { ChatMailRow } from '../src/renderer/components/ChatMail.js';
 import { MobileAgent } from '../src/renderer/components/MobileShell.js';
 import { registerAppIcons } from '../src/renderer/icons.js';
 
@@ -185,5 +186,37 @@ describe('the phone', () => {
         expect(toggle()?.className).toContain('min-h-11');
         await press(toggle());
         expect(entries()).toHaveLength(5);
+    });
+    const LONG = `The suite is through.\n\n${'Each failure has its own note, with what was seen and where. '.repeat(20)}\n\nThe last line of it.`;
+    const phone = (comms: readonly Sent[]) => act(async () => { root.render(<MobileAgent {...({ detail: detail([said('ask', T - 60_000, 'you')], chatCommsOf(comms)), sending: false, onBack: () => {}, onSend: () => {}, onStart: () => {}, agents: { rows: ROWS, onOpen: () => {} } } as unknown as Parameters<typeof MobileAgent>[0])} />); });
+    const entry = (id: string) => document.querySelector<HTMLElement>(`[data-mail-entry="${id}"] [data-action="mail-entry"]`), whole = () => all('[data-mail-whole]').map((e) => [e.dataset['mailWhole'], e.querySelector('[data-mail-whole-words]')?.textContent]);
+    it('has no AgentInbox to open: a press on an entry shows its words whole in place, and another closes it', async () => {
+        await phone([mail('m1', T, { text: LONG }), mail('m2', T + 1)]);
+        await press(toggle());
+        expect(whole()).toEqual([]);
+        expect([entry('m1')?.getAttribute('aria-expanded'), entry('m1')?.className.includes('min-h-11')]).toEqual(['false', true]);
+        await press(entry('m1'));
+        expect(whole()).toEqual([['m1', LONG]]);
+        expect(document.querySelector('[data-mail-whole="m1"]')?.textContent).toContain('wren → atlas');
+        // The words are read in the chat itself, not in a small box that scrolls inside it.
+        expect(document.querySelector('[data-mail-list]')?.className).not.toContain('max-h-64');
+        await press(entry('m2'));
+        expect(whole().map(([id]) => id), 'what is being read stays open').toEqual(['m1', 'm2']);
+        await phone([mail('m1', T, { text: LONG }), mail('m2', T + 1), mail('m3', T + 2)]);
+        expect(whole().map(([id]) => id), 'also when more mail comes').toEqual(['m1', 'm2']);
+        await press(entry('m1'));
+        expect([whole().map(([id]) => id), entry('m1')?.getAttribute('aria-expanded')]).toEqual([['m2'], 'false']);
+    });
+    it('what was written for a program is its sentence there too, never JSON', async () => {
+        await phone([mail('m1', T, { text: JSON.stringify({ event: 'round_opened', tier: 'required', ref: 'orbit-api-0047' }) })]);
+        await press(toggle()); await press(entry('m1'));
+        expect(whole()).toEqual([['m1', 'Your vote is needed on orbit-api-0047']]);
+    });
+    it('a Take Over agent’s mail to the person is whole too', async () => {
+        const seen = (open: boolean) => act(async () => { root.render(<ChatMailRow m={{ id: 'm1', mailId: 'm1', from: 'atlas → you', text: LONG, delivered: true, person: 'got' }} {...(open ? { onOpenMail: () => {} } : {})} />); });
+        await seen(false);
+        expect(document.querySelector('[data-mail-preview="m1"]')?.className).not.toContain('line-clamp');
+        await seen(true);
+        expect(document.querySelector('[data-mail-preview="m1"]')?.className, 'CONTROL: where it opens in the AgentInbox').toContain('line-clamp');
     });
 });

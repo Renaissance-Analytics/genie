@@ -270,8 +270,13 @@ describe('a Claude agent in a project that brings a plugin', () => {
         expect(runs[1]).toMatchObject({ without: false, launched: 'block', resumed: THREAD });
         set('edits'); await tick(100);
         set('ask'); await tick(100);
-        set('all'); await tick(100);
         expect([runs.length, said('needs a new start')]).toEqual([2, 1]);
+        // Back to "all tools" it is started again too, and as it is idle nothing is said (Tynn #1886).
+        const before = notices().length;
+        set('all');
+        await vi.waitFor(() => { expect(runs).toHaveLength(3); }, { timeout: 30_000 });
+        expect(runs[2]).toMatchObject({ launched: 'run', resumed: THREAD });
+        expect(notices()).toHaveLength(before);
     }, 60_000);
 
     it('a folder of Genie’s own plugin that is in the workspace, or cannot be followed: the agent is not started, and that is said', async () => {

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import type { RepoSeen } from '../core/compliance/consent.js';
 import { githubRepoOf } from '../core/github.js';
 import { resolveProgram } from '../core/program-lookup.js';
-import { gitMayRun } from './git-read-policy.js';
+import { gitArgs } from './git-read-policy.js';
 import { execFileRunner } from './toolchain-runner.js';
 
 /**
@@ -19,8 +19,9 @@ export interface RepoVisibilityPorts {
 
 /** `git remote -v` runs nothing and applies the config's `insteadOf`, so these are the addresses a push really goes to. */
 export async function gitRemotes(dir: string): Promise<readonly string[] | null> {
-    if (!(await gitMayRun(dir))) return null;
-    const r = await execFileRunner(resolveProgram('git'), ['remote', '-v'], { cwd: dir, timeoutMs: 10_000 }).catch(() => null);
+    const given = await gitArgs(dir, ['remote', '-v']).catch(() => null);
+    if (!given) return null;
+    const r = await execFileRunner(resolveProgram('git'), given[0], { cwd: dir, timeoutMs: 10_000 }).catch(() => null);
     if (r?.exitCode !== 0) return null;
     return [...new Set(r.stdout.split(/\r?\n/).filter((l) => l !== '').map((l) => l.replace(/^[^\t]*\t/, '').replace(/ \((?:fetch|push)\)(?: \[[^\]]*\])?$/, '')))].sort();
 }

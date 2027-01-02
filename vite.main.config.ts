@@ -13,6 +13,8 @@ export default defineConfig({
     // The host-update row's mark (Tynn #1036 P6-2, scripts/vm-windows-update.ps1): its update is built with one, so that build
     // carries ANOTHER genie-host (host.js differs) and says so in the lifecycle log. Nothing that ships sets it.
     define: {
+        // Where the stand-ins for the providers are is read in such a build alone (src/main/deploy-test-clouds.ts). Nothing that ships sets it.
+        __GENIE_TEST_CLOUDS__: process.env.GENIE_TEST_CLOUDS === '1' ? 'true' : 'false',
         __GENIE_TEST_HOLDS__: process.env.GENIE_TEST_HOLDS === '1' ? 'true' : 'false',
         __GENIE_TEST_HOST_MARK__: JSON.stringify(process.env.GENIE_TEST_HOST_MARK ?? ''),
     },

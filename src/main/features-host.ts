@@ -10,6 +10,7 @@ import { TakenBack, WorkLanes, type LaneSays } from './work-lanes.js';
 import { LatestPush } from '../core/latest-push.js';
 import type { Resolution } from '../core/inbox.js';
 import { hasFullControl } from '../core/full-control.js';
+import { tynnUse } from '../core/owners-tynn.js';
 import type { CallContext } from '../core/remote-protocol.js';
 import type { GenieMailSection } from '../core/genie-mail-inbox.js';
 import { isInboxRead, isMailRead, type InboxRead, type MailRead } from '../core/mail-reads.js';
@@ -228,7 +229,7 @@ export class HostFeatures {
             startEngine: id => h.api.startEngine(id), stopEngine: id => h.api.stopEngine(id),
             removeEngine: (id, options) => h.api.removeEngine(id, options),
             engineDependents: id => h.api.engineDependents(id), updateEngine: (id, options) => h.api.updateEngine(id, options),
-            trustSteps: () => trustSteps(h.api.trust.entries()), workspaceVisible: id => h.workspaceVisible(id),
+            trustSteps: () => trustSteps(h.api.trust.entries()), leavingOut: () => h.api.trust.leavingOut?.() ?? [], workspaceVisible: id => h.workspaceVisible(id),
             get externalFrontDoor() { return h.api.externalFrontDoor; }, hostingProblems: () => h.api.hostingProblems(),
             trustCertificate: () => h.api.trustCertificate(), syncHosts: () => h.api.syncHosts(), retryFrontDoor: () => h.api.retryFrontDoor(),
         } : undefined;
@@ -249,7 +250,7 @@ export class HostFeatures {
         this.#mail = ports.mail ? new PersonMail(ports.mail, changed) : null;
         this.#offs = [ports.settings.onChange(changed), ports.flows.onChange(changed), ports.inbox.onSend(changed), ports.inbox.onRead(changed), ports.inbox.onOpen?.(changed) ?? (() => undefined)];
         if (h) this.#offs.push(h.api.engines.onChange(changed), h.api.sites.onChange(changed), h.processes.onChange(changed),
-            h.api.engines.onChanging(changed), h.supervisor.onChange(changed), h.supervisor.onOutput(changed), h.api.onFrontDoorChange(changed), h.api.onDockerChange(changed), h.api.trust.onVerdict(changed));
+            h.api.engines.onChanging(changed), h.supervisor.onChange(changed), h.supervisor.onOutput(changed), h.api.onFrontDoorChange(changed), h.api.onDockerChange(changed), h.api.trust.onVerdict(changed), h.api.trust.onLeavingOut?.(changed) ?? (() => {}));
         if (m) this.#offs.push(m.onChange(changed));
     }
 
@@ -470,7 +471,7 @@ export class HostFeatures {
                 || (this.#machine ? await applyMachineFeatureAction(this.#machine, action, state, next, effects) : false)
                 || (this.#hosting ? await applyToolchainCoreFeatureAction(this.#hosting, action, state, next, effects, this.#repairingCli, this.#checkControl) : false)
                 // "Open <name> in your browser" ends in the person's normal browser, from the window they clicked in (Tynn #743).
-                || (deck ? await applyDeckFeatureAction({ ...deck, hostErrors: hostErrorsFor(deck, context), ...(context.isOwner ? {} : { guest: true }), ...(hasFullControl(context) ? {} : { tynnApprovals: undefined, complianceDoor: undefined, councilNotices: undefined, deployments: undefined, agentWider: undefined }), ...(ui?.mainErrors ? { mainErrors: ui.mainErrors } : {}), ...(ui?.openExternal ? { openExternal: ui.openExternal } : {}) }, action) : false)
+                || (deck ? await applyDeckFeatureAction({ ...deck, hostErrors: hostErrorsFor(deck, context), ...(context.isOwner ? {} : { guest: true }), ...(tynnUse(context) === 'act' ? {} : { tynnApprovals: undefined }), ...(hasFullControl(context) ? {} : { complianceDoor: undefined, councilNotices: undefined, deployments: undefined, agentWider: undefined }), ...(ui?.mainErrors ? { mainErrors: ui.mainErrors } : {}), ...(ui?.openExternal ? { openExternal: ui.openExternal } : {}) }, action) : false)
                 || await applyFeatureControlAction({ ...(this.#machine ? { pairing: this.#machine.pairing } : {}), routes: () => this.#hosting?.routes() ?? [] }, action, next,
                     { ...effects, ...this.ports.system, ...(ui?.rendererNotice ? { rendererNotice: ui.rendererNotice } : {}),
                         ...(ui?.browser ? { browser: ui.browser } : {}),

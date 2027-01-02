@@ -453,7 +453,7 @@ async function refused() {
 async function upgrade() {
     const id = 'U';
     const from = hostRecord()?.build;
-    const keptThen = kept(await hostedNow()) ?? null, keptBefore = keptThen?.pid ?? null;
+    const keptThen = kept(await hostedNow()) ?? null, keptBefore = keptThen?.pid ?? null, keptLine = commandLine(keptBefore);
     // Every terminal and kept process is one helper program of the host's (Tynn #1303): the ones of the host before.
     const helpersBefore = ((await processesNamed('fancy-pty-helper')) ?? []).map((p) => p.pid);
     check(alive(keptBefore) && helpersBefore.length > 0, `${id}0. CONTROL: the kept process runs, and the host before has terminal helpers`, JSON.stringify({ keptBefore, helpersBefore }));
@@ -494,7 +494,9 @@ async function upgrade() {
     const hosted = await until(async () => { const r = await hostedNow(); return hostedUp(r) ? r : null; }, 90_000, 2_000) ?? await hostedNow();
     check(newRunSince(keptThen, kept(hosted)) !== null && alive(kept(hosted).pid), `${id}13. the kept process runs again`, JSON.stringify(hosted.processes));
     const helpersNow = (await processesNamed('fancy-pty-helper')) ?? [], treeNow = parents(), host = hostRecord()?.pid;
-    check(!alive(keptBefore) || kept(hosted)?.pid === keptBefore, `${id}13b. and the one of the host before has ended`, String(keptBefore));
+    // A number is given out again: another program under it is not the process of before. A line that could not be read counts as still there.
+    const lineNow = commandLine(keptBefore), another = !lineNow.startsWith('(unread') && lineNow !== keptLine;
+    check(!alive(keptBefore) || another || kept(hosted)?.pid === keptBefore, `${id}13b. and the one of the host before has ended`, String(keptBefore));
     check(helpersNow.length > 0 && helpersNow.every((p) => descends(p.pid, host, treeNow)), `${id}13c. every terminal helper is the new host's: none was left behind`, JSON.stringify({ host, helpersBefore, helpersNow }));
     check(site(hosted)?.state === 'running', `${id}14. the site runs again`, JSON.stringify(hosted.sites));
     if (ENGINE) check(hosted.engines[0]?.status === 'running', `${id}15. the engine runs`, JSON.stringify(hosted.engines));

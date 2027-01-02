@@ -110,6 +110,16 @@ describe('delete', () => {
         expect(await previewDelete(f.ports, 'agent_a', 'unmount', ['github'])).toEqual({ ok: false, reason: 'atlas is not linked to github; nothing to remove there' });
     });
 
+    it('a delete by somebody who may not use the owner’s Tynn archives nothing there, also when Tynn names the agent only after the question (Tynn #1832)', async () => {
+        for (const [options, times] of [[{ leaveInTynn: true }, 0], [{}, 1]] as const) {
+            const f = fakes();
+            let began = 0;
+            const archive = { outlook: async () => null, begin: async () => { began += 1; return { done: () => {}, undo: async () => {} }; } };
+            expect(await deleteAgent({ ...f.ports, archive }, 'agent_a', 'delete', [], options)).toMatchObject({ ok: true });
+            expect(began).toBe(times);
+        }
+    });
+
     it('unmount stops and forgets, keeps the folder; delete also moves .agents/<name> and the handoff to .trash; the record is gone either way', async () => {
         const u = fakes();
         expect(await deleteAgent(u.ports, 'agent_a', 'unmount', [])).toMatchObject({ ok: true, plan: { outcome: 'unmount' } });

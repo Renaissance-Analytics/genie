@@ -124,8 +124,8 @@ describe('the phone’s chat of a busy agent', () => {
         layOut();
         const n = shown().length, last = shown().at(-1), end = n * HIGH - FRAME, had = shown();
         swipeTo(end);
-        // What the browser does as a row above goes.
-        scroller().scrollTop = end - HIGH;
+        // What the browser does as a row above goes, where it is not told to leave it (`overflow-anchor`).
+        if (scroller().style.overflowAnchor !== 'none') scroller().scrollTop = end - HIGH;
         await open(bridgeOf(log.ask), detail(rows.filter((_, i) => i !== 5)));
         expect([shown().length, shown().at(-1)], 'CONTROL: as many, the same one last').toEqual([n, last]);
         expect(shown(), 'CONTROL: another one among them').not.toEqual(had);

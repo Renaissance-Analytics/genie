@@ -109,11 +109,13 @@ describe('a workspace already here at the upgrade', () => {
 });
 
 describe('after Genie closes', () => {
-    it('the check is gone with it', async () => {
-        workspaces = [];
+    it('nobody can say who is trusted any more, so no git starts in a workspace', async () => {
+        workspaces = [{ id: 'acme', path: repo }];
         await launch();
+        expect(await services.workspaceTrust.refresh('acme')).toMatchObject({ trusted: true });
+        expect(await gitMayRun(repo), 'CONTROL').toBe(true);
         await services.shutdown();
-        expect(await gitMayRun(repo)).toBe(true);
+        expect(await gitMayRun(repo)).toBe(false);
     });
 });
 

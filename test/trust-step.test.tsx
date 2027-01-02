@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import { TrustStepBody } from '../src/renderer/components/TrustStep.js';
+import { LEAVES_OUT, PUSH_LEFT, withheldWords } from '../src/core/withheld.js';
+import { TrustStepBody, WithheldLine } from '../src/renderer/components/TrustStep.js';
 import type { TrustStepView } from '../src/renderer/features.js';
 
 /** THE TRUST STEP: what would run, and the person's yes. Its action through the real composition is in workspace-trust-wiring.test.ts. */
@@ -32,6 +33,12 @@ describe('what it shows', () => {
 
     it('no npm note where no site has a script', () => {
         expect(body(step({}, { sites: [{ key: 'k', fingerprint: 'f', runs: 'php -S x', folder: '.', npmScript: null }] }))).not.toMatch(/data-trust-npm-note/);
+    });
+
+    it('a repository whose git settings could not be read is named, and is not nothing', () => {
+        const html = body(step({}, { unread: ['.', 'repos/api'] }));
+        expect(html).toMatch(/Git settings/); expect(html).toMatch(/Genie could not read those of <code[^>]*>repos[/]api</); expect(html).toContain('Genie could not read those of the workspace itself');
+        expect(html).not.toMatch(/data-trust-nothing-listed/); expect(body(step())).not.toMatch(/Git settings/);
     });
 
     it('it says what an agent cannot read until then', () => {
@@ -84,5 +91,47 @@ describe('it is where a person sees it (reads the source: no window is opened he
     it('a moved verdict is pushed to the windows: genie-host’s features push again on one (the window composes nothing, Tynn #955)', () => {
         expect(read('main/features-host.ts')).toMatch(/trust\.onVerdict\(/);
         expect(read('main/main.ts')).not.toMatch(/onTrustVerdict/);
+    });
+});
+
+describe('what git runs there once the person says yes', () => {
+    const SHOP = { folder: 'repos/shop', hooks: ['pre-push', 'commit-msg'], settings: [{ key: 'filter.lfs.clean', value: 'git-lfs clean -- %f' }] };
+    const drawn = (gitRuns: Parameters<typeof TrustStepBody>[0]['gitRuns'], list: Partial<TrustStepView['list']> = {}) => renderToStaticMarkup(<TrustStepBody step={step({}, list)} phase={{ kind: 'idle' }} gitRuns={gitRuns} onTrust={vi.fn()} />);
+    it('the step lists the git hooks and the settings, by repository, and no longer says there is nothing', () => {
+        const html = drawn([SHOP, { folder: '.', hooks: ['pre-commit'], settings: [] }]);
+        for (const words of ['repos/shop', 'pre-push, commit-msg', 'filter.lfs.clean', 'git-lfs clean -- %f', 'This workspace', 'pre-commit']) expect(html).toContain(words);
+        expect(html).not.toMatch(/data-trust-nothing-listed/); expect(drawn([])).toMatch(/data-trust-nothing-listed/);
+    });
+    it('a setting its own list has is not said twice, and one that could not be read is', () => {
+        expect(drawn([{ ...SHOP, hooks: [] }], { gitKeys: SHOP.settings }).split('filter.lfs.clean')).toHaveLength(2);
+        expect(drawn([{ folder: 'repos/shop/kit', hooks: [], settings: [], unread: true }])).toMatch(/repos.shop.kit.*could not read its git settings/);
+    });
+    it('beside one sentence it is folded, and absent where there is none', () => {
+        const line = (gitRuns?: (typeof SHOP)[]) => renderToStaticMarkup(<WithheldLine workspaceId="acme" what={['inside']} gitRuns={gitRuns} onTrust={async () => ({ ok: true })} />);
+        expect(line([SHOP])).toMatch(/<details(?![^>]*open)[^>]*>.*pre-push, commit-msg/); expect(line()).not.toContain('<details');
+    });
+});
+
+describe('what Genie does not look into', () => {
+    const times = (html: string) => html.split(LEAVES_OUT).length - 1;
+    it('is said once in the step, and not where there is nothing of the kind', () => {
+        expect(times(renderToStaticMarkup(<TrustStepBody step={step()} phase={{ kind: 'idle' }} withheld={['inside']} onTrust={vi.fn()} />))).toBe(1);
+        expect(times(body(step()))).toBe(0);
+    });
+    it('is a line of its own where nothing was asked, with the yes beside it', () => {
+        const html = renderToStaticMarkup(<WithheldLine workspaceId="acme" what={['inside']} onTrust={async () => ({ ok: true })} />);
+        expect(times(html)).toBe(1);
+        expect(html).toMatch(/data-action="trust-workspace"/);
+    });
+    it('and a push that waits are one line, never two, and each alone says only itself', () => {
+        const line = (...what: ('inside' | 'push')[]) => renderToStaticMarkup(<WithheldLine workspaceId="acme" what={what} onTrust={async () => ({ ok: true })} />);
+        expect(line('push')).toContain(PUSH_LEFT); expect(times(line('push'))).toBe(0);
+        const both = line('inside', 'push'); expect([both.split('<p>').length - 1, both.split('trust-workspace"').length - 1]).toEqual([1, 1]);
+        expect(both).toMatch(/look for changes inside the repositories .* or push to or pull from a folder/); expect(withheldWords([])).toBeNull();
+    });
+    it('and is only told to one who may only look', () => {
+        const html = renderToStaticMarkup(<WithheldLine workspaceId="acme" what={['inside']} />);
+        expect(times(html)).toBe(1);
+        expect(html).not.toMatch(/data-action/);
     });
 });

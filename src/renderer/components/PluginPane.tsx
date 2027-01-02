@@ -1,3 +1,4 @@
+import type { GitRunsAt } from '../../core/withheld.js';
 import { createContext, useContext } from 'react';
 import { Callout, ContentRenderer, JsonEditor } from '@particle-academy/react-fancy';
 import { genieClipboardWriter } from '../clipboard.js';
@@ -34,7 +35,7 @@ export interface PanelHost {
 }
 export const PanelHostContext = createContext<PanelHost>({});
 
-export function PluginPane({ panel, workspace }: { panel: PluginPanelView; workspace?: { id: string; path: string } | undefined }) {
+export function PluginPane({ panel, workspace, pushWaits, checksHeld, gitRuns, untrusted, onTrust }: { panel: PluginPanelView; workspace?: { id: string; path: string } | undefined; pushWaits?: boolean | undefined; checksHeld?: boolean | undefined; gitRuns?: readonly GitRunsAt[] | undefined; untrusted?: boolean | undefined; onTrust?: (() => Promise<unknown>) | undefined }) {
     const host = useContext(PanelHostContext);
     const key = `${panel.pluginId}/${panel.id}`;
     if (!(VETTED_FANCY_EXPORTS as readonly string[]).includes(panel.fancyComponent.export)) {
@@ -57,7 +58,7 @@ export function PluginPane({ panel, workspace }: { panel: PluginPanelView; works
                 {firstParty && !workspace ? (
                     <p className="p-3 text-[13px] text-[var(--fg-3)]">{panel.title} needs a workspace; open it from one.</p>
                 ) : exported === 'RepoChangesPanel' ? (
-                    <RepoChangesPanel workspaceId={workspace!.id} repo={host.repo} files={host.files} />
+                    <RepoChangesPanel workspaceId={workspace!.id} repo={host.repo} files={host.files} pushWaits={pushWaits} checksHeld={checksHeld} gitRuns={gitRuns} untrusted={untrusted} onTrust={onTrust} />
                 ) : exported === 'ArtBoardPanel' ? (
                     <ArtBoardPanel workspaceId={workspace!.id} artboard={host.artboard} files={host.files} />
                 ) : exported === 'ContentRenderer' ? (

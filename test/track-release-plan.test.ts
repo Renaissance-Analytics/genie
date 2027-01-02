@@ -7,6 +7,7 @@ import {
     lastPublished,
     parseRoundTag,
     tracksToRelease,
+    carriesInstaller,
     type TrackFingerprints,
 } from '../src/core/track-release-plan.js';
 
@@ -36,6 +37,22 @@ describe('the round tag', () => {
 });
 
 describe('tracksToRelease', () => {
+    it('releases all four when the round carries the installer, whatever changed', () => {
+        const r = tracksToRelease(fp({ host: 'h2' }), same, true);
+        expect(r.release).toEqual(['launcher', 'client', 'browser', 'host']);
+        expect(r.why.launcher).toBe('unchanged, released with the installer, which carries all four');
+        expect(r.why.host).toBe('changed');
+        expect(tracksToRelease(fp({ host: 'h2' }), same, false).release).toEqual(['client', 'browser', 'host']);
+    });
+
+    it('knows the round that carries the installer by its build alone', () => {
+        expect(carriesInstaller('2027.01.01-1\n', '2027.01.01-1')).toBe(true);
+        expect(carriesInstaller('2027.01.01-1\r\n', '2027.01.01-1')).toBe(true);
+        expect(carriesInstaller('2027.01.01-1', '2027.01.01-2')).toBe(false);
+        expect(carriesInstaller('', '2027.01.01-1')).toBe(false);
+        expect(carriesInstaller(null, '2027.01.01-1')).toBe(false);
+    });
+
     it('nothing changed: nothing is released (POSITIVE CONTROL for every case below)', () => {
         expect(tracksToRelease(fp(), same).release).toEqual([]);
     });

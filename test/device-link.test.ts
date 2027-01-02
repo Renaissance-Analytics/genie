@@ -430,7 +430,7 @@ describe('what a window can ask for over the link', () => {
         });
         protocol = deviceLinkProtocol({ link: service, openBrowser: async () => null, remoteVia: () => {}, remoteLeft: () => {}, remoteRefused: () => {} });
         const inner = buildHostApi({ features: {}, workspaceOps: {}, agentOps: {}, updates: null, deviceLinkProtocol: protocol } as unknown as HostApiDeps);
-        const api = { invoke: (m: RemoteMethod, a: unknown[], c?: CallContext) => inner.invoke(m, a, c), releaseCaller: (c: CallContext) => inner.releaseCaller?.(c), onEvent: () => () => {}, workspaceOfAgent: () => null } as unknown as HostApi;
+        const api = { invoke: (m: RemoteMethod, a: unknown[], c?: CallContext) => inner.invoke(m, a, c!), releaseCaller: (c: CallContext) => inner.releaseCaller?.(c), onEvent: () => () => {}, workspaceOfAgent: () => null } as unknown as HostApi;
         const devices = await DeviceStore.open(dir, { now: Date.now, random: () => 'tok' });
         let accept: (c: ReturnType<typeof inMemoryPair>['server']) => void = () => {};
         remote = new RemoteHost({ api, hostName: 'alphar', baton: new Baton(), devices, pins: new PairingPins({ now: Date.now, random: () => 0.482913 }), confirm: allowEveryPairing,

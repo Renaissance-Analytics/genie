@@ -327,7 +327,7 @@ const DATA_NAME = /['"`]((?:[\w.@-]+\/)*[\w.@-]*[\w-]\.(?:json|jsonl|db|log|toke
 const NOT_THE_ROOTS: ReadonlyArray<{ readonly why: string; readonly names: readonly string[] }> = [
     { why: 'a workspace’s own files, in the workspace’s folder (the spec’s exception: handoff notes and harness configs are the workspace’s)',
         names: ['project.json', 'profile.json', '.mcp.json', '.lsp.json', 'mcp.json', 'settings.local.json', 'scheduled_tasks.json', 'config.toml', 'tabs.json', 'genie-trash.json', 'index.json', 'history.jsonl', 'index.lock'] },
-    { why: 'a project’s package files, read to learn what it runs', names: ['package.json', 'package-lock.json', 'yarn.lock'] },
+    { why: 'a project’s package files, read to learn what it runs', names: ['package.json', 'package-lock.json', 'yarn.lock', 'composer.json', 'pyproject.toml', 'vercel.json'] },
     { why: 'inside a plugin or GApp package, or the plugin Genie generates for an agent', names: ['genie-package.json', 'plugin.json'] },
     { why: 'Codex’s own hooks, in its main home or a plugin’s package: looked for and never written (Tynn #1187)', names: ['hooks.json'] },
     { why: 'Codex’s own file that an organisation sets over the others, in its folder: read and never written (Tynn #1246)', names: ['managed_config.toml'] },

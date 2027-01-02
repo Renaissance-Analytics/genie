@@ -22,6 +22,8 @@ export interface Alert {
     readonly agentId?: string | null;
     /** The Deck item it is (Tynn #1134): its Activity row knows whether it still waits. */
     readonly deckId?: string | undefined;
+    /** An agent that waits for the person, and is not broken (Tynn #1804): the notice says so. */
+    readonly needsYou?: true | undefined;
 }
 
 export interface AlertSnapshot {
@@ -34,11 +36,13 @@ export interface AlertAgent {
     /** Why it broke is known a moment later (Tynn #1226): it is told then, with that. */
     reasonComing?: true | undefined;
     handoff?: { text: string; at: number } | null | undefined;
+    /** Its provider stopped it (Tynn #1804). */
+    afterStop?: 'goes-on' | 'waits' | undefined;
 }
 
 /** What the alerts read of each row: for the toast of every window and for genie-host's Activity alike. */
 export const alertAgents = (rows: readonly AlertAgent[]): AlertAgent[] => rows.map((a) => ({
-    id: a.id, name: a.name, workspaceId: a.workspaceId, state: a.state, reason: a.reason, ...(a.reasonComing ? { reasonComing: true as const } : {}), handoff: a.handoff ?? null,
+    id: a.id, name: a.name, workspaceId: a.workspaceId, state: a.state, reason: a.reason, ...(a.reasonComing ? { reasonComing: true as const } : {}), handoff: a.handoff ?? null, ...(a.afterStop ? { afterStop: a.afterStop } : {}),
 }));
 /** Broken, and with its reason: one alert, at the first snapshot that has both. */
 const isTold = (a: AlertAgent): boolean => a.state === 'broken' && a.reasonComing !== true;
@@ -84,7 +88,7 @@ export function alertsBetween(prev: AlertSnapshot | null, next: AlertSnapshot): 
     }
     const wasBroken = new Set(prev.agents.filter(isTold).map((a) => a.id));
     for (const a of next.agents) {
-        if (isTold(a) && !wasBroken.has(a.id)) alerts.push({ kind: 'broken', workspace: a.workspaceId, agent: a.name, agentId: a.id, detail: a.reason ?? 'broken' });
+        if (isTold(a) && !wasBroken.has(a.id)) alerts.push({ kind: 'broken', workspace: a.workspaceId, agent: a.name, agentId: a.id, detail: a.reason ?? 'broken', ...(a.afterStop === 'waits' ? { needsYou: true as const } : {}) });
     }
     return alerts;
 }

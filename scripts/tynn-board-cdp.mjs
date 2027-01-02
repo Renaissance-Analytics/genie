@@ -11,7 +11,7 @@
  *   S5 sideways the row still goes from column to column                                           P1 a repository and a release are chosen, together, and undone
  *   P4 nothing in the bar and no column moves when a release is chosen                                P5 a release shipped long ago says why its board is empty
  *   P7 and moves no column    H1 the Home offers the same releases in the same order
- *   F1 at 480 the keyboard goes into the opened Slice, and at both widths back to its card when it is closed
+ *   F1 the keyboard goes into the opened Slice, which covers the board (Tynn #1828), and back to its card when it is closed
  *   P2 the release picker is searched, leaves shipped ones out and includes them when asked         P3 both are there after another page of the tab, and after Genie's window is loaded anew
  */
 import { copyFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -195,15 +195,15 @@ try {
         await press(`[data-tynn-open="${seen}"]`);
         await there(`[data-tynn-detail="${seen}"]`);
         await sleep(400);
-        const opened = await topCard(PROPOSED), panel = await page(() => { const p = document.querySelector('[data-tynn-detail]').getBoundingClientRect(), t = document.querySelector('[data-tynn-tab]').getBoundingClientRect(); return { inside: p.left >= t.left - 1 && p.right <= t.right + 1, wide: Math.round(p.width) }; });
+        const opened = await topCard(PROPOSED), panel = await page(() => { const p = document.querySelector('[data-tynn-detail]').getBoundingClientRect(), t = document.querySelector('[data-tynn-tab]').getBoundingClientRect(); return { inside: p.left >= t.left - 1 && p.right <= t.right + 1, wide: Math.round(p.width), tab: Math.round(t.width) }; });
         await both(`${at}-slice-open`);
-        check(panel.inside && panel.wide >= 300, `S6-${at}-the-open-Slice-is-whole`, panel);
+        check(panel.inside && panel.wide >= panel.tab - 1, `S6-${at}-the-open-Slice-is-whole`, panel);
         const inside = await page(() => document.activeElement !== null && document.activeElement.closest('[data-tynn-detail]') !== null);
         await press('[data-tynn-detail] [data-tynn-detail-close]');
         await until(async () => !(await has('[data-tynn-detail]')), 10_000, 100);
         await sleep(400);
         const returned = await page(() => document.activeElement?.getAttribute('data-tynn-open') ?? document.activeElement?.tagName);
-        check((wide || inside) && returned === seen, `F1-${at}-the-focus-goes-to-the-Slice-and-back`, { inside, returned, seen });
+        check(inside && returned === seen, `F1-${at}-the-focus-goes-to-the-Slice-and-back`, { inside, returned, seen });
         const closed = await topCard(PROPOSED), reads = read.length;
         await press('[data-tynn-refresh]');
         await until(() => read.length > reads, 10_000, 100);

@@ -6,6 +6,7 @@ import type { AgentRow } from '../src/core/dashboard-view.js';
 import { needsYouCount, noticeClass, type DeckItem } from '../src/core/deck.js';
 import { EMPTY_NOTICES, noticeReducer, noticeView } from '../src/core/genie-notices.js';
 import { hostsApprovalDeckItem } from '../src/core/hosts-approval.js';
+import { terminalAskItem } from '../src/core/terminal-surface.js';
 import { waitingKind } from '../src/core/waiting.js';
 import { App } from '../src/renderer/App.js';
 import { EMPTY_SNAPSHOT, NO_FEATURES, NO_FILES, NO_TERMINALS, NO_UPDATES, type GenieBridge, type GenieSnapshot } from '../src/renderer/bridge.js';
@@ -27,6 +28,8 @@ const asks = (n: number): DeckItem => ({
     id: `appr_${n}`, source: 'agent-question', agentId: AGENT, agentName: 'atlas', workspaceId: 'ws_1', title: `npm run step-${n}`, blocking: true, priority: 'high', at: n,
     answer: { kind: 'inline', options: [{ id: 'allow', label: 'Allow', tone: 'ok' }, { id: 'deny', label: 'Deny', tone: 'bad' }] }, forwardedFrom: null,
 });
+/** A terminal of an agent that waits for the person, as the host lists it until it is answered (Tynn #1821). */
+const terminal = (agentName: string): DeckItem => terminalAskItem({ terminalId: `t_${agentName}`, workspaceId: 'ws_1', agentId: `agent_${agentName}`, agentName, since: 5 });
 const HOSTS = hostsApprovalDeckItem({ added: ['shop.gen'], removed: [], manualBlock: '127.0.0.1 shop.gen', at: 9 });
 const dnd = (on: boolean): FeatureData => ({ ...EMPTY_FEATURES, settings: { values: { do_not_disturb: on } } });
 /** An agent of the same workspace; `broke`: why it does not run. */
@@ -44,26 +47,20 @@ function hostWith(first: DeckItem[]) {
     let link: LocalProtocolState = { phase: 'ready', reason: null, revision: 0 };
     const heard = new Set<() => void>();
     const actions = new Set<Parameters<NonNullable<GenieBridge['onAction']>>[0]>();
-    /** The terminals that run, with what each has printed. */
-    const terminals = new Map<string, string>();
-    /** How the computer answers when it is asked about a terminal; absent, it says what is so. */
-    let asked: (() => Promise<never>) | null = null;
     const is = (next: Partial<LocalProtocolState>) => { link = { ...link, ...next }; for (const l of [...heard]) l(); };
     const bridge = {
         localProtocol: { state: () => link, onState: (l: () => void) => { heard.add(l); return () => { heard.delete(l); }; }, retry: () => {} },
         snapshot: async () => estate(first), subscribe: (l: typeof push) => { push = l; return () => {}; },
         agentDetail: () => new Promise(() => {}), subscribeAgent: () => () => {}, workspaces: quiet(), agents: quiet(), files: NO_FILES, updates: NO_UPDATES,
-        terminals: { ...NO_TERMINALS, list: async () => [...terminals].map(([id]) => ({ id, pid: 1, shell: 'bash' })), attach: async (_w: string | null, id: string) => (asked ? asked() : terminals.has(id) ? { id, pid: 1, shell: 'bash', scrollback: terminals.get(id)! } : null) },
+        terminals: NO_TERMINALS,
         onAction: (l: Parameters<NonNullable<GenieBridge['onAction']>>[0]) => { actions.add(l); return () => { actions.delete(l); }; },
         accounts: async () => ({ providers: [], offers: [], signInFailures: failures }),
         features: { ...NO_FEATURES, snapshot: () => new Promise<FeatureData>((a, b) => { yes = a; no = b; }), subscribe: (l: typeof tell) => { tell = l; return () => {}; }, act: () => new Promise(() => {}) },
     } as unknown as GenieBridge;
     return {
-        bridge, terminals,
-        terminalAsks: (terminalId: string, agentName: string, forPerson = false) => act(async () => { for (const l of [...actions]) l({ agentId: null, kind: 'terminal-needs-you', workspaceId: 'ws_1', terminalId, agentName, forPerson }); }),
+        bridge,
         /** What main sends the window, as it is. */
         told: (action: object) => act(async () => { for (const l of [...actions]) l({ agentId: null, kind: '', ...action }); }),
-        silent: (how: () => Promise<never>) => { asked = how; },
         failed: (next: readonly { key: string }[]) => { failures = next; },
         agents: (next: readonly AgentRow[], items: DeckItem[] = []) => act(async () => { agents = next; push(estate(items)); }),
         items: (next: DeckItem[]) => act(async () => { push(estate(next)); }),
@@ -197,24 +194,35 @@ describe('a small notice pops up no more than a card does', () => {
         expect(small().join()).toContain('Which words?');
     });
 
-    it('a terminal that needs the person waits too, and is said when Do Not Disturb goes off if it still does', async () => {
+    it('a terminal that needs the person waits too: on its row, and as a card when Do Not Disturb goes off if it still does', async () => {
         const host = hostWith([]);
         await open(host);
         await host.settings(dnd(true));
-        const ASKS = 'Publishing…' + String.fromCharCode(10) + 'Enter one-time password: ';
-        for (const [id, name, forPerson] of [['t_waits', 'atlas', false], ['t_answered', 'birch', false], ['t_closed', 'cedar', true], ['t_login', 'elm', true]] as const) {
-            host.terminals.set(id, ASKS);
-            await host.terminalAsks(id, name, forPerson);
-        }
-        expect(small()).toEqual([]);
-        // One was answered and goes on, one is closed, and one that was opened for the person prints nothing that asks.
-        host.terminals.set('t_answered', ASKS + '123456' + String.fromCharCode(10) + 'x'.repeat(500)); host.terminals.delete('t_closed'); host.terminals.set('t_login', 'Open this page to sign in.');
+        const cards = () => [...page.querySelectorAll('[data-notice-toast]')].map((e) => e.getAttribute('data-notice-toast'));
+        await host.items([terminal('atlas'), terminal('birch')]);
+        expect([cards(), small()]).toEqual([[], []]);
+        expect(page.querySelector('[data-waiting-badge="terminal"]')?.textContent).toContain('1 terminal');
+        // One is answered meanwhile.
+        await host.items([terminal('atlas')]);
         await host.turned(false);
-        await act(async () => { await new Promise((r) => { setTimeout(r, 10); }); });
-        expect(small().map((t) => /([a-z]+) needs you in a terminal/.exec(t)?.[1]).sort()).toEqual(['atlas', 'elm']);
-        // CONTROL: off, it is said at once.
-        await host.terminalAsks('t_waits', 'fir');
-        expect(small().join()).toContain('fir needs you in a terminal');
+        expect(cards()).toEqual(['terminal-asks:t_atlas']);
+        // CONTROL: off, it is there at once.
+        await host.items([terminal('atlas'), terminal('fir')]);
+        expect(cards().sort()).toEqual(['terminal-asks:t_atlas', 'terminal-asks:t_fir']);
+    });
+
+    it('a terminal that waits is there after a reload, and Show terminal opens its workspace’s Terminals and answers nothing', async () => {
+        const host = hostWith([terminal('atlas')]), acted = vi.fn(() => new Promise(() => {}));
+        Object.assign(host.bridge.features, { act: acted });
+        await open(host);
+        await host.settings(dnd(false));
+        const card = page.querySelector('[data-notice-toast="terminal-asks:t_atlas"]')!, show = [...card.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Show terminal')!;
+        // A card that has just come up rests a moment first (approval-hold.ts).
+        await vi.waitFor(async () => { await act(async () => { await new Promise((r) => { setTimeout(r, 20); }); }); expect(show.disabled).toBe(false); }, { timeout: 5_000, interval: 50 });
+        await act(async () => { show.click(); });
+        expect(window.location.hash).toBe('#genie://workspace/ws_1?view=terminals');
+        expect(acted.mock.calls.filter(([a]: unknown[]) => String((a as { kind?: string } | undefined)?.kind).startsWith('deck.'))).toEqual([]);
+        expect(page.querySelector('[data-notice-toast="terminal-asks:t_atlas"]')).not.toBeNull();
     });
 
     it('not while the settings are waited for, seen or heard; they say that it is off, and it is said and heard then', async () => {
@@ -240,26 +248,6 @@ describe('a small notice pops up no more than a card does', () => {
         expect(heard()).toBe(0);
     });
 
-    it('a terminal the computer does not answer about is said: it is not hidden on a guess', async () => {
-        const host = hostWith([]);
-        await open(host);
-        await host.settings(dnd(true));
-        await host.terminalAsks('t_1', 'atlas');
-        host.silent(async () => { throw new Error('the line closed'); });
-        await host.turned(false);
-        await act(async () => { await new Promise((r) => { setTimeout(r, 10); }); });
-        expect(small().join()).toContain('atlas needs you in a terminal');
-    });
-
-    it('nor is one it never answers about', async () => {
-        const host = hostWith([]);
-        await open(host);
-        await host.settings(dnd(true));
-        await host.terminalAsks('t_1', 'atlas');
-        host.silent(() => new Promise(() => {}));
-        await host.turned(false);
-        await vi.waitFor(async () => { await act(async () => { await new Promise((r) => { setTimeout(r, 50); }); }); expect(small().join()).toContain('atlas needs you in a terminal'); }, 8_000);
-    }, 12_000);
 });
 
 describe('a request that ran out of time waits for nothing', () => {
@@ -434,30 +422,17 @@ describe('what still needs the person comes up once when Do Not Disturb ends', (
         expect(outside).toEqual(['3 things need you | atlas: npm run step-1, npm run step-2\nbirch: npm run step-5']);
     });
 
-    it('on again while a terminal is asked about: the cards of that moment are said at the next end, once', async () => {
-        const host = await during();
-        front = false;
-        let answer = (): void => {};
-        host.silent(() => new Promise((_done, no) => { answer = () => { no(new Error('the line closed')); }; }));
-        await host.terminalAsks('t_1', 'elm');
-        await host.items([asks(1)]);
-        await host.turned(false);
-        await host.turned(true);
-        await act(async () => { answer(); });
-        expect(outside).toEqual([]);
-        await host.turned(false);
-        await act(async () => { answer(); });
-        expect(outside).toHaveLength(1);
-        expect(outside[0]).toContain('2 things need you');
-        expect(outside[0]).toContain('npm run step-1');
-    });
-
     it('Genie’s alerts stay in view while the list of cards is opened over them', async () => {
         const host = await during();
         await host.agents([agentRow('atlas', { broke: 'Codex is not installed' }), agentRow('birch'), agentRow('elm'), CEDAR], [asks(1), asks(2)]);
         await host.turned(false);
-        // At the top of what is seen of the column, whatever it is scrolled to, and never so high that no card fits under it.
-        expect(page.querySelector('[data-alert-toasts]')?.className).toMatch(/(^| )sticky top-0 .*max-h-/);
+        // The newest holds on to the top of what is seen of the column, whatever that is scrolled to, and the column is higher by as much, so that
+        // it covers no card (Tynn #1744). What the page measures is in one-open-card-1744.
+        const column = page.querySelector<HTMLElement>('[data-toast-column]')!, alert = page.querySelector<HTMLElement>('[data-alert-toasts] [data-toast-fold]')!;
+        expect([alert.hasAttribute('data-toast-holds'), column.hasAttribute('data-toast-half')]).toEqual([true, true]);
+        vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) { return { top: 0, bottom: 0, height: this === column.parentElement ? 900 : this.hasAttribute('data-toast-holds') ? 64 : 0 } as DOMRect; });
+        await host.items([asks(1), asks(2), asks(3)]);
+        expect([column.hasAttribute('data-alert-held'), column.style.getPropertyValue('--toast-alert')]).toEqual([true, '72px']);
     });
 
     it('beside another window of the same computer it asks whose notice the system shows, and keeps quiet when it is the other’s', async () => {
@@ -493,16 +468,6 @@ describe('what still needs the person comes up once when Do Not Disturb ends', (
         expect(asked[0]).toBeGreaterThanOrEqual(began);
         expect(asked[0]).toBeLessThanOrEqual(shown);
         expect(outside).toEqual([]);
-        // A terminal still has to be asked about: this one has said already that it is here.
-        await host.turned(true);
-        let answer = (): void => {};
-        host.silent(() => new Promise((_done, no) => { answer = () => { no(new Error('the line closed')); }; }));
-        await host.terminalAsks('t_1', 'elm');
-        await host.turned(false);
-        expect(asked).toEqual([asked[0], asked[0]]);
-        expect(outside).toEqual([]);
-        await act(async () => { answer(); });
-        expect(outside).toHaveLength(1);
     });
 
     it('it says nothing when the window is in front, when nothing came, or for a question, whose window comes to the front by itself', async () => {

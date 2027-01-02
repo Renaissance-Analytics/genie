@@ -173,7 +173,7 @@ async function computer(t: ReturnType<typeof tynnStandIn>, name = 'home') {
         exists: async (path: string) => existsSync(path), mkdirp: async (path: string) => { await mkdir(path, { recursive: true }); },
         register: async (input: never) => { const r = await registry.register(input); return { id: r.id, name: r.name }; },
         mountInTynn: (id: string) => prep.mount(registry.find(id as AgentId)!),
-        usedAgain: async (id: string, named: string) => archive?.usedAgain(id, named),
+        usedAgain: async (id: string, named: string, stays?: boolean) => (await archive?.usedAgain(id, named, stays)) ?? null,
         isLeaving: (id: string, named: string) => archive?.of(id).some((a) => a.name === named) ?? false,
         sharedSettings: () => sharedAgentsOf({ projectId: PROJECT, tynn: t.tynn as never, hasIt: (_r, external) => registry.agentsOf('ws').some((a) => a.id === external), isLeaving: (id: string) => archive?.isLeaving(id) ?? false } as Parameters<typeof sharedAgentsOf>[0]),
     } as unknown as AgentAdoptionPorts & AgentCreatePorts;
@@ -189,9 +189,13 @@ async function computer(t: ReturnType<typeof tynnStandIn>, name = 'home') {
     const row = (named = 'atlas') => (registry.snapshot().workspaces?.[0] as { leaving?: { id: string; name: string; state: string }[] } | undefined)?.leaving?.find((a) => a.name === named) ?? null;
     return {
         registry, broken, timers, held, listFile,
-        mount: (named = 'atlas') => then(adoptAgent(both, 'ws', named)),
-        create: (named = 'atlas') => then(createAgent(both, 'ws', { name: named, purpose: 'Made here.', provider: 'claude' })),
+        /** `stays`: by somebody who may not use the owner's Tynn (Tynn #1832). */
+        mount: (named = 'atlas', stays?: boolean) => then(adoptAgent(both, 'ws', named, undefined, stays)),
+        create: (named = 'atlas', stays?: boolean) => then(createAgent(both, 'ws', { name: named, purpose: 'Made here.', provider: 'claude' }, stays)),
         delete: (named = 'atlas') => then(deleteAgent(ops, byName(named)!.id, 'delete', [])),
+        /** By somebody who may not use the owner's Tynn (Tynn #1832). */
+        leaves: (named = 'atlas') => then(deleteAgent(ops, byName(named)!.id, 'delete', [], { leaveInTynn: true })),
+        asksLeaving: async () => { const p = await previewDelete(ops, byName('atlas')!.id, 'delete', [], true); if (!p.ok) throw new Error(p.reason); return p.plan; },
         unmount: (named = 'atlas') => then(deleteAgent(ops, byName(named)!.id, 'unmount', [])),
         asks: async (how: 'delete' | 'unmount' = 'delete') => { const p = await previewDelete(ops, byName('atlas')!.id, how, []); if (!p.ok) throw new Error(p.reason); return p.plan; },
         start: async (named = 'atlas') => (await prep.prepare(byName(named)!, new AbortController().signal)).map((s) => s.name),
@@ -245,6 +249,27 @@ describe('Delete', () => {
         expect(t.agent().status).toBe('active');
         expect(existsSync(folder())).toBe(true);
         expect((await here.list()).files).toEqual(['atlas', 'bolt']);
+    });
+    it('by somebody who may not use the owner’s Tynn: off this computer only; it stays in Tynn with its files here, they are told so, and it can be mounted again (Tynn #1832)', async () => {
+        const t = tynnStandIn(), here = await computer(t);
+        await here.mount();
+        const asked = await here.asksLeaving();
+        expect(asked).toMatchObject({ outcome: 'delete', inTynn: true, note: 'It stays in Tynn and its files stay here, so the owner of this computer can mount it again.' });
+        expect(asked).not.toHaveProperty('everyone');
+        expect(asked.removes.join()).not.toMatch(/Tynn, archived|trash/);
+        expect(asked.keeps).toEqual(expect.arrayContaining(['the agent in Tynn', '.agents/atlas/ (every file)']));
+        expect(await here.leaves()).toMatchObject({ ok: true, plan: { inTynn: true } });
+        expect(here.here()).toBe(false);
+        expect(t.agent().status).toBe('active');
+        expect(t.archivals()).toEqual([]);
+        expect(here.waits(), 'nothing is owed to Tynn').toBeNull();
+        expect(t.live(), 'this computer’s key of it is taken back').toEqual([]);
+        expect(existsSync(folder())).toBe(true);
+        expect(await inTrash()).toEqual([]);
+        expect((await here.list()).files).toEqual(['atlas', 'bolt']);
+        await here.mount();
+        expect(await here.start()).toEqual(['tynn']);
+        expect(t.agents).toHaveLength(1);
     });
     it('a file in use: nothing is deleted, archived or taken back, and the person reads why', async () => {
         const t = tynnStandIn(), here = await computer(t);
@@ -457,6 +482,21 @@ describe('a Tynn that cannot restore', () => {
         expect(t.archivals()).toEqual([]);
         expect(here.waits()).toBeNull();
         expect(await here.start()).toEqual(['tynn']);
+    });
+    it.each(['made', 'mounted'] as const)('the same name %s by somebody who may not use the owner’s Tynn: refused in a sentence, and the archive goes on (Tynn #1832)', async (how) => {
+        const { t, here } = await waiting(), was = here.waits();
+        expect(was, 'CONTROL: it waits').not.toBeNull();
+        if (how === 'mounted') { await mkdir(folder(), { recursive: true }); await writeFile(join(folder(), 'AGENT.md'), 'Put here by hand.\n'); }
+        const no = { ok: false, reason: 'An agent named atlas is being archived. The owner of this computer decides about that first.' };
+        expect(how === 'made' ? await here.create('Atlas', true) : await here.mount('atlas', true)).toEqual(no);
+        expect(here.here(), 'not on this computer').toBe(false);
+        expect(existsSync(folder()), 'nothing was written').toBe(how === 'mounted');
+        expect(here.waits()).toBe(was);
+        // Another name is nobody's.
+        expect(await here.create('cobalt', true)).toMatchObject({ ok: true });
+        t.revisions = true;
+        await here.restart();
+        expect(t.agents.find((a) => a.name === 'atlas')?.status).toBe('archived');
     });
     it.each(['Tynn was there at the delete', 'it was not'])('somebody set it up elsewhere before the archive is sent (%s): not archived, the person decides', async (how) => {
         const t = tynnStandIn(), here = await computer(t);

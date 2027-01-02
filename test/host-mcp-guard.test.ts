@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { hostOnly } from '../src/main/window-tools.js';
 
 /**
  * GENIE'S MCP SERVER AND ITS STORES ARE GENIE-HOST'S (the host split, P3.1: plan §11d), held by the source. The behaviour
@@ -21,6 +22,14 @@ describe('the window', () => {
         expect(main).toMatch(/inbox: hostOnly</);
         expect(main).toMatch(/attention: hostOnly</);
         expect(main).toMatch(/knowledge: hostOnly</);
+        // An agent is made by genie-host, which knows whose act it is: the window makes none.
+        expect(main).toContain("create: hostOnly<AgentToolsDeps['create']>('making an agent')");
+        expect(main).not.toContain('createThroughAddAgent');
+    });
+
+    it('a stand-in refuses whether it is read from or called', () => {
+        expect(() => hostOnly<{ list(): void }>('the AgentInbox').list()).toThrow(/the AgentInbox is genie-host's.*list/);
+        expect(() => hostOnly<(name: string) => void>('making an agent')('atlas')).toThrow(/making an agent is genie-host's/);
     });
 
     it('composes nothing: the stores, flows, supervisor and sites are genie-host\'s, read over the protocol (Tynn #955)', () => {

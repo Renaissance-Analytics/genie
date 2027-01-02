@@ -1,10 +1,11 @@
-import { join, relative, isAbsolute } from 'node:path';
+import { join, relative, isAbsolute, sep } from 'node:path';
 import { firstStartWords, readEnvelopeSites, siteRunFingerprint, type ServableSite } from '../core/envelope-sites.js';
 import { listRepos } from '../core/repo-registry.js';
 import { flowTrustItems } from '../core/workspace-flows.js';
 import { processTrustItems } from '../core/workspace-processes.js';
 import { npmRunTarget, recordSaysYes, trustHash, trustVerdict, unsafeGitKeys, type GitConfigEntry, type TrustFlow, type TrustHook, type TrustList, type TrustProcess, type TrustServer } from '../core/workspace-trust.js';
 import { isExactlyGenieStopHook } from './config-sync-targets.js';
+import { GitDidNotAnswer } from './git-read-policy.js';
 
 /**
  * WHAT A WORKSPACE'S OWN FILES SAY WOULD RUN, AND THE ONE VERDICT EVERYTHING READS. Git reads, agents and sites ask here. The record is on this machine, never in a repo.
@@ -138,8 +139,12 @@ export async function readTrustList(path: string, ports: TrustListPorts): Promis
     const folders = [path, ...(isRecord(manifest) ? listRepos(manifest) : []).filter((r) => r.path !== '.').map((r) => join(path, ...r.path.split('/')))];
     const seen = new Set<string>();
     const gitKeys: GitConfigEntry[] = [];
+    const unread: string[] = [];
     for (const folder of folders) {
-        for (const entry of unsafeGitKeys(await ports.gitConfig(folder))) {
+        // What could not be read is on the list as that: not nothing, and no reason that the person cannot say yes.
+        const config = await ports.gitConfig(folder).catch((error: unknown) => { if (error instanceof GitDidNotAnswer) return null; throw error; });
+        if (config === null) unread.push(relative(path, folder).split(sep).join('/') || '.');
+        for (const entry of unsafeGitKeys(config ?? [])) {
             const id = `${entry.key}\n${entry.value}`;
             if (!seen.has(id)) { seen.add(id); gitKeys.push(entry); }
         }
@@ -147,7 +152,7 @@ export async function readTrustList(path: string, ports: TrustListPorts): Promis
     // What a CLONE brings (Tynn #756, PR9b): the commands in `.flows/` and `.processes/`, shown before anything is created.
     const flows = await rowsIn(path, '.flows', ports, (file, value) => flowTrustItems([{ path: file, value }]));
     const processes = await rowsIn(path, '.processes', ports, (file, value) => processTrustItems([{ path: file, value }]));
-    return { sites, hooks, servers, gitKeys, approvals, ...(flows.length > 0 ? { flows } : {}), ...(processes.length > 0 ? { processes } : {}) };
+    return { sites, hooks, servers, gitKeys, approvals, ...(unread.length > 0 ? { unread } : {}), ...(flows.length > 0 ? { flows } : {}), ...(processes.length > 0 ? { processes } : {}) };
 }
 
 /**
@@ -389,8 +394,16 @@ export class WorkspaceTrust {
         return workspace !== undefined && !workspace.asleep && !this.#redocking.has(workspaceId) && recordSaysYes(this.#ports.record(), workspaceId);
     }
 
+    readonly #moving = new Map<string, string>();
+    /** Runs what is done while a workspace is moved: it is asleep, and `folder`, its new one, is no workspace's yet. The record's yes counts there until this is over. */
+    async whileMoved<T>(workspaceId: string, folder: string, run: () => Promise<T>): Promise<T> {
+        this.#moving.set(workspaceId, folder);
+        try { return await run(); } finally { this.#moving.delete(workspaceId); }
+    }
+
     /** `durable`, for the workspace holding `path`: the first one, as `isTrustedPath` finds it. */
     durablePath(path: string): boolean {
+        for (const [id, folder] of this.#moving) if (inside(folder, path)) return recordSaysYes(this.#ports.record(), id);
         for (const workspace of this.#ports.workspaces()) {
             if (inside(workspace.path, path)) return this.durable(workspace.id);
         }

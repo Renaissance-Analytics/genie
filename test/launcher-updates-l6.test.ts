@@ -9,7 +9,7 @@ import { UpdatesService, type UpdatesCaller } from '../src/main/updates-host.js'
  * THE HOST'S UPDATES FROM ITS LAUNCHER (Tynn #1058 L6; the spec's "What leaves the host"). A host the launcher started
  * keeps UpdateHost (its state machine, its drain, its replica: the Updates UI does not change) and gets its updates from
  * the launcher (`launcher.check`), never from the `--updater` helper, which stays only in the bridge release. Installing
- * a host update ends in `launcher.apply {track: host, afterPid}` (the launcher swaps once this host has gone); a
+ * a host update ends in `launcher.apply {track: host, afterPid, stillRuns}` (the launcher swaps once this host has gone); a
  * client-only one asks for the client alone and the host stays. The launcher may ask the host to install (its tray, its
  * Updates window), and `host.update` from a paired owner is the launcher's, not the stub.
  */
@@ -66,7 +66,7 @@ describe('the launcher feeds the host’s updater (L6)', () => {
         const port = launcherUpdaterPort(l.call, 4242);
         await port.check();
         await port.handOver();
-        expect(l.calls.at(-1)).toEqual({ method: 'launcher.apply', args: [{ track: 'host', afterPid: 4242 }] });
+        expect(l.calls.at(-1)).toEqual({ method: 'launcher.apply', args: [{ track: 'host', afterPid: 4242, stillRuns: true }] });
     });
 
     it('a client-only install asks for the client alone', async () => {
@@ -107,7 +107,7 @@ describe('a host with a launcher installs through it, never through the helper',
     it('the launcher may ask for the install with no window open; the host drains, asks for the swap, and exits', async () => {
         const { calls, helpers, exited } = await run(HOST_READY);
         expect(helpers).toBe(0);
-        expect(calls).toContainEqual({ method: 'launcher.apply', args: [{ track: 'host', afterPid: 10 }] });
+        expect(calls).toContainEqual({ method: 'launcher.apply', args: [{ track: 'host', afterPid: 10, stillRuns: true }] });
         expect(exited).toBe(1);
     });
 

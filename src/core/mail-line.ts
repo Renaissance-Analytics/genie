@@ -1,4 +1,4 @@
-import { personLine } from './person-text.js';
+import { personLine, personText } from './person-text.js';
 
 /**
  * AGENTS' MAIL IN A CHAT IS ONE LINE (Tynn #1772; core/chat-view.ts makes the rows). All that came between two messages is one entry, in
@@ -62,11 +62,15 @@ function dataWords(text: string): string {
     const words = event.replace(/[_-]+/g, ' ').trim();
     return `${words.charAt(0).toUpperCase()}${words.slice(1)}${about === null ? '' : `: ${about}`}`;
 }
+const isData = (text: string): boolean => /^\s*[{[]\s*["{[}]/.test(text);
 /** What a mail says, in one line. `subjectOf`: core/chat-view.ts `mailSubject`. */
 export function mailWords(m: Pick<MailRow, 'text' | 'subject'>, subjectOf: (text: string) => string): string {
     if (m.subject !== undefined && m.subject.trim() !== '') return personLine(m.subject);
-    return /^\s*[{[]\s*["{[}]/.test(m.text) ? personLine(dataWords(m.text)) : subjectOf(personLine(m.text));
+    return isData(m.text) ? personLine(dataWords(m.text)) : subjectOf(personLine(m.text));
 }
+
+/** A mail's words whole, where it opens in the chat itself. What was written for a program is its sentence there too. */
+export const wholeMail = (m: Pick<MailRow, 'text'>): string => (isData(m.text) ? personLine(dataWords(m.text)) : personText(m.text));
 
 /** What the person wrote: an answer to a question is what they chose and noted, under its header; anything else is as they wrote it. */
 export function ownWords(text: string): string {

@@ -49,14 +49,14 @@ describe('workspace settings: agent_cap without a second access control', () => 
 });
 
 describe('startRefusal with a cap', () => {
-    const ports = { registry: { workspace: (id: string) => (id === 'tynn' ? { id: 'tynn', path: '/w/tynn', asleep: false } : null), agentsOf: () => [] } };
-    const record = { id: 'agent_a', workspaceId: 'tynn', provider: 'claude', name: 'atlas', instructions: null, threadId: null, createdAt: 't', lastUsedAt: null, mode: 'manual', accessScope: 'self' } as never;
+    const ports = { registry: { workspace: (id: string) => (id === 'ws_01' ? { id: 'ws_01', path: '/w/tynn', asleep: false } : null), nameOf: () => 'Riverside', agentsOf: () => [] } };
+    const record = { id: 'agent_a', workspaceId: 'ws_01', provider: 'claude', name: 'atlas', instructions: null, threadId: null, createdAt: 't', lastUsedAt: null, mode: 'manual', accessScope: 'self' } as never;
 
     it('refuses at the cap, naming the number and the setting; under the cap it is null; hibernation still comes first', () => {
-        expect(startRefusal(ports as never, record, { running: 4, cap: 4 })).toBe('tynn is at its cap of 4 running agents; stop one, or raise “Running agents cap” in the workspace\'s Settings, before starting atlas');
+        expect(startRefusal(ports as never, record, { running: 4, cap: 4 })).toBe('Riverside is at its cap of 4 running agents; stop one, or raise “Running agents cap” in the workspace\'s Settings, before starting atlas');
         expect(startRefusal(ports as never, record, { running: 3, cap: 4 })).toBeNull();
         expect(startRefusal(ports as never, record)).toBeNull();
-        const asleep = { registry: { workspace: () => ({ id: 'tynn', path: '/w/tynn', asleep: true }), agentsOf: () => [] } };
-        expect(startRefusal(asleep as never, record, { running: 9, cap: 4 })).toMatch(/hibernating/);
+        const asleep = { registry: { workspace: () => ({ id: 'ws_01', path: '/w/tynn', asleep: true }), nameOf: () => 'Riverside', agentsOf: () => [] } };
+        expect(startRefusal(asleep as never, record, { running: 9, cap: 4 })).toBe('Riverside is hibernating; wake it before starting atlas');
     });
 });

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentRecord } from '../src/core/identity.js';
-import type { RemoteMethod } from '../src/core/remote-protocol.js';
+import { OWNERS_ACT, type RemoteMethod } from '../src/core/remote-protocol.js';
 import { hostAloneApi, HOST_ALONE_METHODS, type HostAloneEngine, type HostAlonePorts } from '../src/main/host-alone-api.js';
 import { hostRemoteApi } from '../src/main/remote-access-host.js';
 import type { HostApi } from '../src/main/remote-host.js';
@@ -106,7 +106,7 @@ describe('what each one does on genie-host', () => {
 
     it('addAgent registers the agent in genie-host\'s registry and writes its folder', async () => {
         const api = hostAloneApi(ports());
-        const created = await api.invoke('addAgent', ['tynn', { name: 'vega', purpose: 'reviews', provider: 'claude' }]) as { ok: boolean; id?: string };
+        const created = await api.invoke('addAgent', ['tynn', { name: 'vega', purpose: 'reviews', provider: 'claude' }], OWNERS_ACT) as { ok: boolean; id?: string };
         expect(created).toEqual({ ok: true, id: expect.any(String) });
         const record = registry.find(created.id as never);
         expect(record).toMatchObject({ name: 'vega', workspaceId: 'tynn', provider: 'claude' });
@@ -115,7 +115,7 @@ describe('what each one does on genie-host', () => {
 
     it('addAgent refuses a name already in the workspace, in words', async () => {
         const api = hostAloneApi(ports());
-        const answer = await api.invoke('addAgent', ['tynn', { name: atlas.name, purpose: 'x', provider: 'claude' }]) as { ok: boolean; reason?: string };
+        const answer = await api.invoke('addAgent', ['tynn', { name: atlas.name, purpose: 'x', provider: 'claude' }], OWNERS_ACT) as { ok: boolean; reason?: string };
         expect(answer.ok).toBe(false);
         expect(answer.reason).toEqual(expect.any(String));
     });

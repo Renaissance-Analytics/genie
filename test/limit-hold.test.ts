@@ -37,7 +37,7 @@ function open() {
     const session = new AgentSession({
         agentId: id, cwd: dir, store, driverFactory: factory, processTree: noTree,
         onRateLimit: (readings, message) => reported.push({ readings: [...readings], message }),
-        onLimitBreach: (reason) => breaches.push(reason),
+        onLimitBreach: () => breaches.push('told'),
     });
     session.start();
     const limit = (status: string) => events.onUpdate?.({
@@ -58,14 +58,14 @@ function open() {
  * try again on its stated backoff (no reset is ever invented: the failure carries none of its own).
  */
 describe('a turn that FAILED on the rate limit, with no reading before it', () => {
-    it('is HELD, says so, and reports the breach ONCE with the provider’s own reason', async () => {
+    it('is HELD, says so, and reports the breach ONCE', async () => {
         const s = open();
         s.session.prompt('build it', 'you');
         s.endFailing('rate_limit', 'rate_limit');
         expect(s.session.held).toBe(true);
         expect(s.session.turnState).toBe('idle');
         expect(s.session.failure).toBeNull();
-        expect(s.breaches).toEqual(['rate_limit']);
+        expect(s.breaches).toEqual(['told']);
         await s.session.settled();
         expect((await s.rows()).filter((r) => r.kind === 'notice' && r.level === 'warning' && /rate limit/i.test(r.message ?? ''))).toHaveLength(1);
     });

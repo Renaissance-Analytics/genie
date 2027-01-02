@@ -189,7 +189,9 @@ try {
     check(await until(async () => await cells() === 4, 30_000) && await gone(here, SAVING) && await is(here, REMOVE, free) !== null, '9c-it-is-there', `${await cells()}`);
     on = await whileHeld(g, here, '10-the-tab-is-being-removed', REMOVE, () => has(here, SAVING));
     check(await cells() === 4, '10b-it-stays-until-it-is-gone'); await here.shot(join(OUT, '10-a-tab-is-removed.png')); on();
-    check(await has(here, '[data-workspace-tab="home"][aria-selected="true"]', 30_000) && !(await has(here, '[data-designed-tab-missing], [data-workspace-tab^="tab:"]', 500)), '10c-gone-and-on-the-dashboard', await hash());
+    // The answer opens the dashboard; the list without the tab comes over the line on its own, a moment later.
+    const home = await has(here, '[data-workspace-tab="home"][aria-selected="true"]', 30_000), homeAt = Date.now(), missing = await has(here, '[data-designed-tab-missing]', 1);
+    check(home && !missing && await gone(here, '[data-workspace-tab^="tab:"]', 5_000), '10c-gone-and-on-the-dashboard', `${await hash()} ${JSON.stringify({ home, missing })} the tab left ${Date.now() - homeAt} ms after`);
 
     // ITS AGENT FILES, in a workspace that is trusted.
     const SYNC = '[data-action="ws-sync-agent-files"]', STATE = '[data-ws-agent-files]';

@@ -5,7 +5,7 @@ import { PairApprovals, type PairConfirm } from '../core/pair-confirm.js';
 import type { DriveMode } from '../core/connected-here.js';
 import type { MachineLockView } from '../core/machine-lock.js';
 import { Baton, PairingPins, type PinEnded } from '../core/remote.js';
-import { ACCOUNTS_EVENT, ACTIVITY_LOG_EVENT, COMPLIANCE_EVENT, COUNCILS_EVENT, LOCAL_EVENTS, MODEL_SERVERS_EVENT, PINS_EVENT, type CallContext, type RemoteMethod, type ServerTransport } from '../core/remote-protocol.js';
+import { ACCOUNTS_EVENT, ACTIVITY_LOG_EVENT, COMPLIANCE_EVENT, COUNCILS_EVENT, DEPLOY_EVENT, LOCAL_EVENTS, MODEL_SERVERS_EVENT, PINS_EVENT, type CallContext, type RemoteMethod, type ServerTransport } from '../core/remote-protocol.js';
 import type { LocalUploads } from './local-uploads.js';
 import type { DevicesUnread } from '../core/paired-devices-notice.js';
 import { DeviceStore, type Device } from './remote-devices.js';
@@ -94,6 +94,8 @@ export interface HostRemoteApiPorts {
     readonly accounts?: { onChange(listener: () => void): () => void };
     /** The reviews of this host's workspaces (Tynn #520): that one started, went on or ended, by its workspace, from the start too. */
     readonly complianceRuns?: { onChange(listener: (workspaceId: string) => void): () => void };
+    /** The deployments of this host's workspaces (Tynn #883): that something of one's changed. */
+    readonly deployments?: { onChange(listener: (workspaceId: string) => void): () => void };
 }
 
 export function hostRemoteApi(ports: HostRemoteApiPorts): HostApi {
@@ -146,7 +148,8 @@ export function hostRemoteApi(ports: HostRemoteApiPorts): HostApi {
             const offAccounts = ports.accounts?.onChange(() => { accountsRevision += 1; listener(ACCOUNTS_EVENT, { revision: accountsRevision }); });
             // A review of a workspace (Tynn #520): which workspace, and nothing of what it found.
             const offCompliance = ports.complianceRuns?.onChange((workspaceId) => { listener(COMPLIANCE_EVENT, { workspaceId }); listener(LOCAL_EVENTS.compliance, { workspaceId }); });
-            return () => { offServers?.(); offPins?.(); offCouncils?.(); offContacts?.(); offAccounts?.(); offReady?.(); offCompliance?.(); offAlone?.(); offRegistry?.(); offFrontDoor?.(); offSettings?.(); offSummary?.(); offRemote?.(); offActivityLog?.(); };
+            const offDeployments = ports.deployments?.onChange((workspaceId) => { listener(DEPLOY_EVENT, { workspaceId }); listener(LOCAL_EVENTS.deploy, { workspaceId }); });
+            return () => { offServers?.(); offDeployments?.(); offPins?.(); offCouncils?.(); offContacts?.(); offAccounts?.(); offReady?.(); offCompliance?.(); offAlone?.(); offRegistry?.(); offFrontDoor?.(); offSettings?.(); offSummary?.(); offRemote?.(); offActivityLog?.(); };
         },
         workspaceOfAgent: (agentId) => ports.workspaceOfAgent?.(agentId) ?? null,
         ...(ports.registry ? { registryRead: (method: string) => ports.registry!.read(method as import('./registry-protocol.js').RegistryRead), registryWatch: () => ports.registry!.watch.now() } : {}),

@@ -32,13 +32,6 @@ export const WORK_NARROW_BELOW = 520;
  * digit each, they take 754. With longer figures they go to a second line at any width. The same number is in ChipsRow's classes.
  */
 export const WORK_FILTERS_BELOW = 770;
-/**
- * Narrower than this, the bar folds what does not fit into its ⋯ menu: its right end with every word takes 416, and the tabs need
- * the rest for the agent's name between the views' icons. The same number is in TopBar's classes.
- */
-export const BAR_FOLDS_BELOW = 820;
-export const barFolds = (view: number | null): boolean => view !== null && view > 0 && view < BAR_FOLDS_BELOW;
-
 /** `view`: the view's own width, `null` or 0 before it is measured. `strip`: what the closed right column takes. */
 export function agentColumns({ view, turns, plan, strip }: { view: number | null; turns: boolean; plan: boolean; strip: number }): AgentColumns {
     if (view === null || view <= 0) return { turns: 'full', planRoom: null };

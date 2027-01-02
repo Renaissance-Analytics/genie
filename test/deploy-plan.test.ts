@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { rulesFrom, type DeployRules } from '../src/core/deploy-rules.js';
+import { DEEDS, rulesFrom, type DeployRules } from '../src/core/deploy-rules.js';
 import type { BillChange } from '../src/core/deploy-estimate.js';
 import { approvalClass, canonicalJson, makePlan, type DeployTarget, type PlanInput, type PlanStep } from '../src/main/deploy-plan.js';
 
@@ -90,9 +90,19 @@ describe('what an agent may do as the person set it', () => {
     const rules = (deeds: Partial<DeployRules['deeds']>, over: Partial<DeployRules> = {}): DeployRules => ({ ...USUAL, ...over, deeds: { ...USUAL.deeds, ...deeds } });
 
     it('a rule holds for its own deed and no other', () => {
-        const loose = rules({ destroy: 'alone' });
-        expect(agent(doing('destroy'), loose).cls).toBe('alone');
+        const loose = rules({ change: 'alone' });
+        expect(agent(doing('update'), loose).cls).toBe('alone');
         expect(agent(doing('create'), loose).cls).toBe('approval');
+    });
+    const ALL = { ...rules(Object.fromEntries(DEEDS.map((d) => [d, 'alone'])), { notKnown: 'alone', over: { amount: { amount: '0', currency: 'USD' }, then: 'alone' } }) };
+    it('destroying waits for the person whatever the rules are, alone or beside something else', () => {
+        for (const by of ['agent', 'person'] as const) expect([by, approvalClass(doing('destroy'), ALL, by)]).toEqual([by, { cls: 'approval', why: 'Destroying always waits for your yes.' }]);
+        const steps: PlanInput['steps'] = [{ kind: 'deploy', resource: { kind: 'app', name: 'shop' } }, { kind: 'destroy', resource: { kind: 'app', name: 'old' } }];
+        expect(agent(makePlan(input({ steps })), ALL).cls).toBe('approval');
+    });
+    it.each<Kind>(['deploy', 'rollback', 'create', 'update', 'set-env', 'set-budget'])('%s: Alone is for agents; what the person asks for waits for their yes', (kind) => {
+        expect(agent(doing(kind), ALL).cls).toBe('alone');
+        expect(approvalClass(doing(kind), ALL, 'person')).toEqual({ cls: 'approval', why: 'You asked for this. Nothing is done before your yes.' });
     });
     it('a deed that goes alone still asks for a price that is not known, until that is let go too', () => {
         const open: BillChange = { ...NOTHING, notKnown: true };
@@ -110,7 +120,7 @@ describe('what an agent may do as the person set it', () => {
     });
     it('never: the agent is refused in words; the person who asks for the same decides', () => {
         const none = rules({ again: 'never' });
-        expect(agent(doing('deploy'), none)).toEqual({ cls: 'refused', why: 'The rules here do not let an agent do this: deploying again.' });
+        expect(agent(doing('deploy'), none)).toEqual({ cls: 'refused', why: 'The rules here do not let an agent do this: deploying again.', rule: 'again' });
         expect(approvalClass(doing('deploy'), none, 'person').cls).toBe('approval');
     });
     describe('cleaning up after a failed deploy is a rule of its own', () => {
@@ -135,11 +145,14 @@ describe('what an agent may do as the person set it', () => {
             expect(agent(doing('destroy'), rules({ tidy: 'alone' })).cls).toBe('approval');
         });
     });
-    it('a target found at the provider that Genie may not manage is refused, whatever the rules say', () => {
+    it('a target found at the provider waits for the person whatever the rules let go, until Genie manages it', () => {
         const found = target({ adopted: true, managed: false });
         const verdict = agent(doing('deploy', { target: found }));
-        expect(verdict.cls).toBe('refused');
-        expect(verdict.why).toMatch(/read-only/i);
+        expect(verdict.cls).toBe('approval');
+        expect(verdict.why).toMatch(/was there already, and Genie does not manage it/);
+        expect(approvalClass(doing('destroy', { target: found }), rules({ tidy: 'alone' }), 'genie', true).cls).toBe('approval');
+        expect(agent(doing('deploy', { target: found }), rules({ again: 'never', first: 'never' })).cls).toBe('refused');
+        expect(agent(doing('deploy', { target: { ...found, managed: true } })).cls).toBe('alone');
         expect(agent(makePlan(input({ target: found, steps: [] }))).cls).toBe('free');
     });
 });

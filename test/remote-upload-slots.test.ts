@@ -45,13 +45,14 @@ function fakeApi() {
 let dir: string;
 let api: ReturnType<typeof fakeApi>;
 let devices: DeviceStore;
+let host: RemoteHost;
 let accept: (c: ServerConnection) => void = () => {};
 
 beforeEach(async () => {
     dir = await mkdtemp(join(tmpdir(), 'genie2-upload-slots-'));
     api = fakeApi();
     devices = await DeviceStore.open(dir, { now: () => 1, random: () => 'tok' });
-    const host = new RemoteHost({ confirm: allowEveryPairing,
+    host = new RemoteHost({ confirm: allowEveryPairing,
         api: api.api,
         hostName: 'alphar',
         baton: new Baton(),
@@ -109,11 +110,16 @@ describe('a message’s files hold upload slots only while it is being sent', ()
     });
 
     it('an upload into the workspace the host refuses frees its staged bytes', async () => {
+        // Another computer drives: where nobody does, a phone's upload takes control and goes through (Tynn #1728).
+        const other = await connect();
+        expect(await other.takeBaton()).toEqual({ ok: true });
+        host.issuePin();
         const remote = await connect({ profile: 'mobile' });
         for (let i = 0; i < 3; i++) {
-            expect(await remote.bridge.files.upload!('tynn', 'docs', `a${i}.txt`, new Uint8Array([1, 2, 3]))).toMatchObject({ ok: false });
+            expect(await remote.bridge.files.upload!('tynn', 'docs', `a${i}.txt`, new Uint8Array([1, 2, 3]))).toEqual({ ok: false, reason: 'laptop is driving. Take control to make changes.' });
         }
-        await remote.takeBaton();
+        expect(api.calls.filter((c) => c.method === 'files.upload')).toEqual([]);
+        expect(await remote.takeBaton({ force: true })).toEqual({ ok: true });
         expect(await remote.bridge.files.upload!('tynn', 'docs', 'b.txt', new Uint8Array([1, 2, 3]))).toEqual({ ok: true });
     });
 

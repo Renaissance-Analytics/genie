@@ -69,7 +69,7 @@ describe('over fancy-ws', () => {
         expect(await remote.bridge.snapshot()).toEqual(snapshot);
         remote.bridge.openAgent('agent_a');
         await settle();
-        expect(remote.state().lastRefusal).toBe('nobody is driving alphar; take the baton to make changes');
+        expect(remote.state().lastRefusal).toBe('Nobody is driving alphar. Take control to make changes.');
         expect(await remote.takeBaton()).toEqual({ ok: true });
         remote.bridge.prompt('agent_a', 'hello over the wire');
         await settle();

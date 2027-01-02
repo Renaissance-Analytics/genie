@@ -62,6 +62,8 @@ export const ICON_NAMES: readonly string[] = [
     'layout-grid', 'puzzle', 'folder-git-2', 'code', 'database',
     // Its VIP lane (row V1): the nav's flame, a story's one-click move on.
     'flame', 'chevrons-right',
+    // A Slice's own page (Tynn #1828): its evidence, run attempts, corrections, tasks, journey, the cost of a run, a decision.
+    'file-check', 'repeat', 'flag', 'list-todo', 'route', 'wallet', 'gavel',
     // The board's Proposed lane collapses back to its rail (Tynn #1126) (the state icons are listed elsewhere here).
     'chevrons-left',
     // Its claims (row B3): Claim + Start and Assign to.

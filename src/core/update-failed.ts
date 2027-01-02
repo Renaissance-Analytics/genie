@@ -18,6 +18,10 @@ export interface UpdateFailedRecord {
     readonly launcher?: true;
     /** The window's part alone was updated (Tynn #1364): `to` and `from` are its builds, so the window says whether it is in. */
     readonly window?: true;
+    /** Everything had been stopped for it (Tynn #1146), so the host after it started it again. */
+    readonly stopped?: true;
+    /** Who of them runs again, in words, as it is now. */
+    readonly back?: string;
 }
 
 /** Where a failed update is kept, and cleared by the person's Dismiss. The updater's file is one; another installer is one more. */
@@ -28,6 +32,23 @@ export interface UpdateFailedSource {
     clear(): void | Promise<void>;
     /** Told when it may have changed while this host runs. Absent = it is only read as a window connects. */
     onChange?(listener: () => void): () => void;
+}
+
+/** `source`, whose update that stopped everything says with it who runs again, and says it anew as that changes (Tynn #1146). */
+export function withWhatCameBack(source: UpdateFailedSource, back: () => string | null, onBack: (listener: () => void) => void): UpdateFailedSource {
+    return {
+        read: () => {
+            const record = source.read(), words = record?.stopped ? back() : null;
+            return record === null || words === null ? record : { ...record, back: words };
+        },
+        clear: () => source.clear(),
+        onChange: (listener) => {
+            let on = true;
+            onBack(() => { if (on && source.read()?.stopped) listener(); });
+            const off = source.onChange?.(listener);
+            return () => { on = false; off?.(); };
+        },
+    };
 }
 
 const version = (value: unknown): string | null => (typeof value === 'string' && value !== '' ? value : null);

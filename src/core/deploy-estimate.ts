@@ -101,8 +101,14 @@ export function billChange(prices: readonly StepPrice[], now: number): BillChang
     };
 }
 
+/** One sum for each currency. */
+export const sumMoney = (all: readonly Money[]): Money[] => sums(all);
+
 /** Whether the provider says that something is to be paid for it: a snapshot, a term that is not over. What only gets less is no cost. */
 export const costsMore = (price: StepPrice): boolean => isPrice(price) && [price.monthly, price.once].some((money) => size(money) !== null && !money!.amount.startsWith('-'));
+
+/** Whether a step may add to the bill; use and what is only about 0 may. A price nobody knows is not free. */
+export const stepCosts = (price: StepPrice): 'yes' | 'not-known' | null => (!isPrice(price) ? 'not-known' : costsMore(price) || price.usage || (price.how !== 'exact' && isZero(price.monthly) && isZero(price.once)) ? 'yes' : null);
 
 /** Whether it is more than `most`, a month or once. Another currency cannot be compared, so it is more. */
 export function exceeds(bill: BillChange, most: Money): boolean {

@@ -1,6 +1,7 @@
 import { observedRowFor, type TakeOverProbe } from '../core/observed.js';
 import { ACP_PROVIDERS, isAcpProvider, type AcpProvider } from '../core/engine.js';
 import type { CarryOver } from '../core/carry-over.js';
+import type { ProviderStopRecord } from '../core/provider-stops.js';
 import { OS_AGENT_NAME, agentRecord, mintAgentId, type AgentRecord, type AgentId, type AgentPermissions, type PlanStepRecord, planStepsKept, threadIdIsResumable } from '../core/identity.js';
 import type { IssueWatchSetting } from '../core/issue-watch.js';
 import { agentRowFor, type LiveSession } from '../core/roster.js';
@@ -318,7 +319,8 @@ export class Registry {
         const waiting = row.state === 'stopped' ? null : this.#waiting(row.id as AgentId);
         const stoppedByYou = row.state === 'stopped' && this.#stoppedByPerson(row.id as AgentId);
         const ending = row.state === 'stopped' ? this.#ending(row.id as AgentId) : null;
-        return coming || waiting || stoppedByYou || ending ? { ...row, ...(coming ? { coming } : {}), ...(waiting ? { waiting } : {}), ...(stoppedByYou ? { stoppedByYou: true as const } : {}), ...(ending ? { ending } : {}) } : row;
+        // One the person stopped waits for nothing else (Tynn #1771): what its record says of its provider's stops is not on top of that.
+        return coming || waiting || stoppedByYou || ending ? { ...row, ...(stoppedByYou && row.afterStop ? { afterStop: undefined } : {}), ...(coming ? { coming } : {}), ...(waiting ? { waiting } : {}), ...(stoppedByYou ? { stoppedByYou: true as const } : {}), ...(ending ? { ending } : {}) } : row;
     }
 
     /** An agent's last finished turn's handoff (the attention store's record), for the workspace dashboard (q_09d1f4a0). */
@@ -969,6 +971,14 @@ export class Registry {
     /** The agent's last turn number (identity.ts `lastTurn`): what its next session numbers on from. */
     async setLastTurn(agentId: AgentId, lastTurn: number): Promise<AgentRecord | null> {
         return this.#update(agentId, (a) => (a.lastTurn === lastTurn ? a : { ...a, lastTurn }));
+    }
+
+    /** Its provider's stops (identity.ts `providerStop`); `null` = nothing to keep. */
+    async setProviderStop(agentId: AgentId, stops: ProviderStopRecord | null): Promise<AgentRecord | null> {
+        return this.#update(agentId, (a) => {
+            const { providerStop: before, ...rest } = a;
+            return stops === null ? (before === undefined ? a : rest) : { ...rest, providerStop: stops };
+        });
     }
 
     /** The agent's latest plan (identity.ts `plan`): what its next run shows at once, and what the `plan` tool reads back. */

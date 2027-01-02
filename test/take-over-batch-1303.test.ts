@@ -78,11 +78,15 @@ describe('what Take Over starts on Windows, and with what', () => {
     it.each([
         ['a batch file nothing can be read from', { [`${NPM}\\claude.cmd`]: '@echo off\r\nsomething %*' }],
         ['its program is not there', { [`${NPM}\\claude.cmd`]: exeShim('node_modules\\gone.exe') }],
-        ['a script, and no node', { [`${NPM}\\claude.cmd`]: shim('cli.js'), [`${NPM}\\cli.js`]: '' }],
     ])('%s: it is started as it was, with the settings from a folder it can be given', async (_what, files) => {
         await expect(started('claude', undefined, machine(files))).rejects.toThrow(/has a character that cannot be given to/);
         place = join(temporary, 'plain');
         expect(await started('claude', undefined, machine(files))).toEqual(['claude', '--settings', SETTINGS]);
+    });
+
+    it('a script, and no node: it is not opened, and says what is missing (Tynn #1767)', async () => {
+        await expect(started('claude', undefined, machine({ [`${NPM}\\claude.cmd`]: shim('cli.js'), [`${NPM}\\cli.js`]: '' }))).rejects.toThrow('Claude Code needs Node.js, and Genie found none on this computer.');
+        expect(existsSync(place)).toBe(false);
     });
 
     it('elsewhere there is no batch file: the name, or the path, as it is', async () => {

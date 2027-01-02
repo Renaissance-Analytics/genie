@@ -210,8 +210,14 @@ try {
     await shot('letters-3-shown');
     await press('[data-toast-fewer]'); await sleep(800);
     const folded = await chat();
-    check('letters-folded-again', folded.says.length === 1 && !folded.offered && folded.shows, 'folded away again they are not', folded);
-    await press(folded.shows ? '[data-action="approval-show"]' : '[data-toast-more]'); await sleep(1_800);
+    // The one that is open stays open when the list is folded, and the letters with it (Tynn #1744).
+    check('letters-list-folded', folded.says.length === 1 && folded.offered && !folded.shows, 'the list folded away leaves it open, and the letters with it', folded);
+    await press('[data-toast-more]'); await sleep(300);
+    await press(`[data-toast-line*="${first.id}"]`); await sleep(1_800);
+    const other_ = await chat();
+    check('letters-other-opened', !other_.offered, 'with the other one opened they are not offered any more', other_);
+    await shot('letters-3b-the-other-opened');
+    await press(other_.shows ? '[data-action="approval-show"]' : `[data-toast-line*="${second.id}"]`); await sleep(1_800);
     await keyA();
     const answered = await until('the answer', async () => (await waits(second.id)) !== asked[1], 20_000).catch(() => false);
     check('letters-answer', answered && (await waits(first.id)) === asked[0], 'and A answers that one, and it alone', { answered });

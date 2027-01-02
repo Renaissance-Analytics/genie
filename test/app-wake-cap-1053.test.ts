@@ -379,7 +379,7 @@ describe('the setting is the agent’s record’s, in genie-host', () => {
             ...over,
         } as unknown as HostAlonePorts);
     }
-    const set = (id: string, value: unknown) => api().invoke('agents.setAppWakeCap' as RemoteMethod, [id, value]);
+    const set = (id: string, value: unknown) => api().invoke('agents.setAppWakeCap', [id, value]);
     const reopened = async (): Promise<Registry> => {
         const again = new Registry(new Store(dir));
         await again.load({ name: 'bench', healthy: true });
@@ -448,7 +448,7 @@ describe('the setting is the agent’s record’s, in genie-host', () => {
 
     it('an agent that does not exist is refused, and nothing is logged', async () => {
         expect(await set('agent_nobody', 12)).toMatchObject({ ok: false });
-        expect(await api().invoke('agents.setAppWakeCap' as RemoteMethod, [null, 12])).toMatchObject({ ok: false });
+        expect(await api().invoke('agents.setAppWakeCap', [null, 12])).toMatchObject({ ok: false });
         expect(lines).toEqual([]);
     });
 
@@ -473,7 +473,7 @@ describe('the setting is the agent’s record’s, in genie-host', () => {
     });
 
     it('a host with no log still keeps the setting (the log is never why a write fails)', async () => {
-        expect(await api({ lifecycleLog: undefined }).invoke('agents.setAppWakeCap' as RemoteMethod, [clerk.id, 12])).toMatchObject({ ok: true });
+        expect(await api({ lifecycleLog: undefined }).invoke('agents.setAppWakeCap', [clerk.id, 12])).toMatchObject({ ok: true });
         expect((await stored(clerk.id))['appWakeCap']).toBe(12);
     });
 

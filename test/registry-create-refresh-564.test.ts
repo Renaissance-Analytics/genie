@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { join } from 'node:path';
 import type { AgentId, AgentRecord } from '../src/core/identity.js';
 import { SCHEMA_REVISION } from '../src/core/workspace-model.js';
+import { OWNERS_ACT } from '../src/core/remote-protocol.js';
 import { createAgent } from '../src/main/agent-create-host.js';
 import { restartAgent, type AgentRestartPorts } from '../src/main/agent-ops-host.js';
 import { HostRegistryStore } from '../src/main/agent-stores-replica.js';
@@ -79,7 +80,7 @@ async function rig() {
         agentOps: { restart: (id, kind) => restartAgent(restartPorts, id, kind, kind === 'fresh' ? 'fresh' : 'restart') },
     } as HostApiDeps);
     const add = async () => {
-        const result = await api.invoke('addAgent', ['fixture', { name: 'new-agent', purpose: 'fixture', provider: 'codex' }]) as { ok: boolean; id: string };
+        const result = await api.invoke('addAgent', ['fixture', { name: 'new-agent', purpose: 'fixture', provider: 'codex' }], OWNERS_ACT) as { ok: boolean; id: string };
         expect(result.ok).toBe(true);
         expect(stored.some((record) => record.id === result.id)).toBe(true);
         expect(workspaces[0]?.defaultAgentId).toBe(result.id);

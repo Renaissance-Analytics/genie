@@ -2,6 +2,7 @@ import type { AgentId, AgentRecord } from './identity.js';
 import type { LiveSession } from './roster.js';
 import { isOsAgent } from './os-agent.js';
 import { isChosen } from './agent-access.js';
+import { afterStopOf } from './provider-stops.js';
 
 /** Metadata-only ownership cache. Its stable set is also the version for a filtered mail view. */
 export class WorkspaceMailVisibility {
@@ -44,12 +45,18 @@ export type Participant = AgentId | typeof HUMAN | `app:${string}` | `peer:${str
 export const HUMAN = 'human' as const;
 
 /** Read-only availability, late-bound so a provider pause or recovery applies to the next message. */
-export type InboxSessionProbe = (agentId: AgentId) => (Pick<LiveSession, 'limit' | 'accountPaused'> & { /** The person stopped it (Tynn #1771). */ readonly stoppedByPerson?: true }) | null;
+export type InboxSessionProbe = (agentId: AgentId) => (Pick<LiveSession, 'limit' | 'accountPaused' | 'providerStop'> & { /** The person stopped it (Tynn #1771). */ readonly stoppedByPerson?: true }) | null;
+
+/** What is known of an agent nobody started yet (Tynn #1804): that it waits after its provider's stops is on its record. */
+export function inboxSessionOf(record: Parameters<typeof afterStopOf>[0] | null, live: ReturnType<InboxSessionProbe>): ReturnType<InboxSessionProbe> {
+    if (live !== null || !record?.providerStop || afterStopOf(record, null) !== 'waits') return live;
+    return { providerStop: { code: record.providerStop.code, words: '', count: record.providerStop.count, next: 'waits' } };
+}
 
 /** A reported provider pause, never inferred from being idle, busy, stopped or signed out. */
 export function inboxAgentPaused(session: ReturnType<InboxSessionProbe>): boolean {
     const state = session?.limit?.state;
-    return session?.accountPaused != null || state === 'paused' || state === 'retrying' || state === 'needs-person';
+    return session?.accountPaused != null || session?.providerStop?.next === 'waits' || state === 'paused' || state === 'retrying' || state === 'needs-person';
 }
 
 /** Only public availability is reported; provider and account diagnostics stay out of the reply. */
@@ -57,6 +64,10 @@ export function pausedAgentReply(session: ReturnType<InboxSessionProbe>): string
     if (session?.stoppedByPerson === true) {
         return 'Automatic reply from Genie: the person stopped this agent, so it cannot respond now. '
             + 'Your message is kept, and it gets it when the person starts it again. Do not wait for it. If you are blocked, ask your user for guidance.';
+    }
+    if (session?.providerStop?.next === 'waits') {
+        return 'Automatic reply from Genie: this agent was stopped by its provider twice in a row, and it waits for the person. '
+            + 'Your message is kept, and it gets it when the person brings it on again. Do not wait for it. If you are blocked, ask your user for guidance.';
     }
     if (!inboxAgentPaused(session)) return null;
     return 'Automatic reply from Genie: this agent is paused and cannot respond right now. '

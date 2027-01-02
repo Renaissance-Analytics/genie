@@ -5,6 +5,8 @@ import { builtinFlowPackage } from '../core/builtin-flow-nodes.js';
 import type { BuiltinTool } from './builtin-tool.js';
 import { AGENT_TOOLS } from './mcp-tools-agents.js';
 import { ATTENTION_TOOLS } from './mcp-tools-attention.js';
+import { DEPLOYS } from '../core/deploy-on.js';
+import { DEPLOY_TOOLS } from './mcp-tools-deploy.js';
 import { COMPLIANCE_TOOLS } from './mcp-tools-compliance.js';
 import { COMPUTER_LOAD_TOOLS } from './mcp-tools-computer-load.js';
 import { COUNCIL_TOOLS } from './mcp-tools-council.js';
@@ -33,10 +35,10 @@ import { PERSON_ONLY_TOOLS } from '../core/gapp-grants.js';
 export const BUILTIN_PACKAGE_ID = 'ai.genie.core';
 const BUILTIN_VERSION = '2.0.0';
 
-/** The builtin tools, in the order agents have always been offered them (`playwright`, Tynn #846, then `council`, Tynn #865, then `compliance`, Tynn #512, then `computerLoad`, Tynn #1439, then `pin`, Tynn #1611, then `agentMcp`, Tynn #1033, last). */
+/** The builtin tools, in the order agents have always been offered them (`playwright`, Tynn #846, then `council`, Tynn #865, then `compliance`, Tynn #512, then `computerLoad`, Tynn #1439, then `pin`, Tynn #1611, then `agentMcp`, Tynn #1033, then `deploy`, Tynn #875, last, while this Genie can deploy to a provider). */
 export const BUILTIN_TOOLS: readonly BuiltinTool[] = [
     ...GENIE_TOOLS, ...MORE_TOOLS, ...ATTENTION_TOOLS, ...HOSTING_TOOLS, ...PROCESS_TOOLS, ...FLOWS_TOOLS, ...MAIL_TOOLS,
-    ...AGENT_TOOLS, ...WORKSPACE_TABS_TOOLS, ...PAGES_TOOLS, ...PLAYWRIGHT_TOOLS, ...COUNCIL_TOOLS, ...COMPLIANCE_TOOLS, ...COMPUTER_LOAD_TOOLS, ...PIN_TOOLS, ...AGENT_MCP_TOOLS,
+    ...AGENT_TOOLS, ...WORKSPACE_TABS_TOOLS, ...PAGES_TOOLS, ...PLAYWRIGHT_TOOLS, ...COUNCIL_TOOLS, ...COMPLIANCE_TOOLS, ...COMPUTER_LOAD_TOOLS, ...PIN_TOOLS, ...AGENT_MCP_TOOLS, ...(DEPLOYS ? DEPLOY_TOOLS : []),
 ];
 
 /** A package as it is handed to `Catalog.register`: plain data, validated there. */

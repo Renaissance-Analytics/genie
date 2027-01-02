@@ -175,12 +175,18 @@ describe('following the board, the issues and Features: by subscription, the con
         expect(tynn.watched.size).toBe(0);
     });
 
-    it('CONTROL: a remote connection may not watch (the live tab is this machine\'s window\'s)', async () => {
+    it('CONTROL: another computer of the owner\'s follows by its own channel, never this machine\'s (Tynn #1832)', async () => {
         const tynn = tynnPort();
         const source = serve(Object.assign(protocolContractDeps(dir), { tynnWatch: tynn.port }));
         const r = await source.connect(false);
-        expect(r.bridge.workspaces.tynnBoardWatch).toBeUndefined();
-        expect(tynn.port.watch).not.toHaveBeenCalled();
+        const heard: unknown[] = [], own: unknown[] = [];
+        const here = await source.connect();
+        here.bridge.workspaces.tynnIssuesWatch!('work', (s) => own.push(s));
+        r.bridge.workspaces.tynnBoardWatch!('work', (s) => heard.push(s));
+        await settle();
+        tynn.emit('board', 'work', { ring: 1 });
+        await settle();
+        expect([heard, own]).toEqual([[{ ring: 1 }], []]);
     });
 });
 

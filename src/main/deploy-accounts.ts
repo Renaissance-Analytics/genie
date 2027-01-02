@@ -51,12 +51,16 @@ export interface CloudAccountInput {
 
 export interface CloudAccount extends CloudAccountInput {
     readonly status: 'ok' | 'sign-in-again';
+    /** Its sign-in works, and is for this other account now: the name of that one. */
+    readonly other: string | null;
 }
 
 export interface CloudAccountBook {
     list(): CloudAccount[];
     /** Why the list cannot be read just now, or null. Then `list` is empty, and that does not mean that there is none. */
     problem(): string | null;
+    /** The sign-ins that rows of the list have, those of rows this Genie does not know too. Null: it cannot be said, so nothing that belongs to a sign-in may be deleted. */
+    signIns(): readonly string[] | null;
     /** Those this workspace may use. */
     forWorkspace(workspaceId: string): CloudAccount[];
     /** `kept`: what the keychain is to hold (a key, or a sign-in in the provider's own shape); null for the provider's own program. */
@@ -65,17 +69,17 @@ export interface CloudAccountBook {
     /** A renewed sign-in of an account that is connected, in the place of the one it was renewed from, and of no other. */
     keep(id: string, kept: string, was: string | null): Promise<KeychainResult>;
     /** Null: there is no such account. */
-    update(id: string, now: Partial<Pick<CloudAccount, 'identity' | 'capabilities' | 'tooWide' | 'tooWideKnown' | 'expiresAt' | 'status' | 'workspaces'>>): CloudAccount | null;
+    update(id: string, now: Partial<Pick<CloudAccount, 'identity' | 'capabilities' | 'tooWide' | 'tooWideKnown' | 'expiresAt' | 'status' | 'other' | 'workspaces'>>): CloudAccount | null;
     remove(id: string): Promise<{ readonly ok: true; readonly was: CloudAccount | null } | { readonly ok: false; readonly reason: string }>;
     /** Only of the sign-in that was refused, not of one that was connected meanwhile. */
-    markSignInAgain(id: string, signIn: string): void;
+    markSignInAgain(id: string, signIn: string, /** Whom it is for now, when it was not refused but is another account's. */ other?: string): void;
 }
 
 const ACCOUNT_ID = /^[A-Za-z0-9._-]{1,64}$/;
 const nameOf = (id: string): SecretName => `deploy/${id}`;
 
 /** Only the known fields, so nothing else a caller put on the object (a token) is ever written. */
-function row(account: CloudAccountInput, status: CloudAccount['status']): CloudAccount {
+function row(account: CloudAccountInput, status: CloudAccount['status'], other: string | null = null): CloudAccount {
     return {
         id: account.id,
         provider: account.provider,
@@ -89,6 +93,7 @@ function row(account: CloudAccountInput, status: CloudAccount['status']): CloudA
         workspaces: [...account.workspaces],
         expiresAt: account.expiresAt,
         status,
+        other: status === 'ok' ? null : other,
     };
 }
 
@@ -119,7 +124,7 @@ export function cloudAccountBook(file: string, keychain: Pick<Keychain, 'get' | 
             const { accounts, connecting } = JSON.parse(text) as { accounts?: unknown; connecting?: unknown };
             if (!Array.isArray(accounts)) return unreadable;
             return {
-                ok: true, accounts: accounts.filter(isRow).map((a) => row(a, a.status === 'sign-in-again' ? 'sign-in-again' : 'ok')), others: accounts.filter((a) => !isRow(a)),
+                ok: true, accounts: accounts.filter(isRow).map((a) => row(a, a.status === 'sign-in-again' ? 'sign-in-again' : 'ok', typeof a.other === 'string' ? a.other : null)), others: accounts.filter((a) => !isRow(a)),
                 connecting: texts(connecting) ? connecting.filter((id) => ACCOUNT_ID.test(id)) : [],
             };
         } catch { return unreadable; }
@@ -139,7 +144,7 @@ export function cloudAccountBook(file: string, keychain: Pick<Keychain, 'get' | 
     const update: CloudAccountBook['update'] = (id, change) => {
         const now = state(), found = now.ok ? now.accounts.find((a) => a.id === id) : undefined;
         if (!now.ok || !found) return null;
-        const next = row({ ...found, ...change }, change.status ?? found.status);
+        const next = row({ ...found, ...change }, change.status ?? found.status, change.other === undefined ? found.other : change.other);
         put(now, next);
         return next;
     };
@@ -169,6 +174,12 @@ export function cloudAccountBook(file: string, keychain: Pick<Keychain, 'get' | 
     return {
         list: () => [...read()],
         problem: () => { const now = state(); return now.ok ? null : now.reason; },
+        signIns: () => {
+            const now = state();
+            if (!now.ok) return null;
+            const all = [...now.accounts, ...now.others].map((a) => (a as { signIn?: unknown } | null)?.signIn);
+            return texts(all) ? all : null;
+        },
         forWorkspace: (workspaceId) => read().filter((a) => a.workspaces.includes(workspaceId)),
         connect: (account, kept) => inTurn(async () => {
             if (!ACCOUNT_ID.test(account.id)) return { ok: false, reason: 'A cloud account id is 1 to 64 letters, digits, dots, dashes or underscores.' };
@@ -218,6 +229,6 @@ export function cloudAccountBook(file: string, keychain: Pick<Keychain, 'get' | 
             write({ ...now, accounts: now.accounts.filter((a) => a.id !== id) });
             return { ok: true, was };
         }),
-        markSignInAgain: (id, signIn) => { if (read().some((a) => a.id === id && a.signIn === signIn)) update(id, { status: 'sign-in-again' }); },
+        markSignInAgain: (id, signIn, other) => { if (read().some((a) => a.id === id && a.signIn === signIn)) update(id, { status: 'sign-in-again', other: other ?? null }); },
     };
 }

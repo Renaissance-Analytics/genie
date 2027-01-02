@@ -70,6 +70,26 @@ async function page(at: ContactsView | (() => ContactsView) = view(), over: Part
 }
 const open = () => press('[data-dashboard-tab="contacts"]');
 
+/** What a contact may do is agreed now and used later: said where it is agreed, and nothing is promised that this Genie cannot do. */
+const LATER = 'Visits, and mail between your agents, begin to work with a later Genie.';
+describe('what works with a later Genie', () => {
+    const promises = (at: string) => { expect(at.split(LATER)).toHaveLength(2); expect(at).not.toMatch(/knock/i); };
+    it.each(['Team Member', 'Service Member', 'Client'])('inviting a %s', async (role) => {
+        await page(); await open(); await press('[data-action="contacts-invite"]');
+        await choose(role);
+        promises(words(q('[data-invite]')));
+    });
+    it.each<[string, Offer]>([['they come here', comesHere], ['I go there', goThere]])('an invitation, where %s', async (_, offer) => {
+        await page(view(), { open: async () => ({ ok: true, offer }) }); await open(); await press('[data-action="contacts-answer"]');
+        await type('[data-invitation-typed] input', LINK); await press('[data-action="contacts-open-invitation"]');
+        promises(words(q('[data-invitation-offer]')));
+    });
+    it.each([['they come here', 'rel_2'], ['I go there', 'rel_1']])('a relationship, where %s', async (_, id) => {
+        await page(); await open(); await press(`[data-contact="${id}"] [data-action="contacts-open"]`);
+        promises(words(q(`[data-relationship="${id}"]`)));
+    });
+});
+
 describe('the tab', () => {
     it('is on the Dashboard with how many there are, and not in a window without contacts of its own', async () => {
         await page();
@@ -418,7 +438,7 @@ describe('"I have an invitation"', () => {
     it('says first who invites and as what, then every right, then what is given, all before Accept', async () => {
         await start();
         const said = words(q('[data-invitation-offer]'));
-        const at = ['Tobias Renner invites you to be their Client', 'Tobias becomes your Service Member. From Workshop laptop.', 'If you accept, Tobias can, on Studio PC:', 'open and change what you tick below', 'start and stop agents and terminals there', 'without asking you each time', 'see your agents there and knock on them', 'Not allowed: see who else has access, lock or remove Studio PC, or add account keys', 'Tobias asks for the whole workstation. You can give less.', 'The whole of Studio PC', 'Ask me every time'].map((w) => said.indexOf(w));
+        const at = ['Tobias Renner invites you to be their Client', 'Tobias becomes your Service Member. From Workshop laptop.', 'If you accept, Tobias can, on Studio PC:', 'open and change what you tick below', 'start and stop agents and terminals there', 'without asking you each time', 'see your agents there', 'Not allowed: see who else has access, lock or remove Studio PC, or add account keys', 'Visits, and mail between your agents, begin to work with a later Genie.', 'Tobias asks for the whole workstation. You can give less.', 'The whole of Studio PC', 'Ask me every time'].map((w) => said.indexOf(w));
         expect(at).not.toContain(-1);
         expect(at).toEqual([...at].sort((a, b) => a - b));
     });

@@ -20,6 +20,8 @@ import type { OnKeepKey } from './components/AccountKey.js';
 import type { AccountsAction, AccountsActResult, SwitchWay } from '../core/account-settings.js';
 import { deviceExpiryAlert } from '../core/device-expiry.js';
 import { PairPrompt } from './components/PairPrompt.js';
+import type { PairRequest } from '../core/pair-confirm.js';
+import { WaitsNotice } from './components/WaitsNotice.js';
 import type { MailSignal } from '../core/mail-signals.js';
 import { chatDockDrawnWidth, readChatDockWidth } from '../core/chat-width.js';
 import { CHAT_FOLDED, chatKeep, RAIL_FOLDED, RAIL_WIDTH } from '../core/narrow-window.js';
@@ -38,17 +40,18 @@ import { chatScope, followChat } from '../core/chat-scope.js';
 import { composerMeter } from '../core/composer.js';
 import { updateChip } from '../core/update-chip.js';
 import { useControlsInset, useOverlayColors } from './window-chrome.js';
-import { ApprovalToastStack, useApprovalToasts } from './components/ApprovalToasts.js';
+import { ApprovalToastStack, cardWords, useApprovalToasts } from './components/ApprovalToasts.js';
+import { keepOnly, type KeptWords } from './kept-words.js';
 import { AlertToasts, type AlertToast } from './components/AlertToasts.js';
 import { PageFootContext } from './components/PageRefusal.js';
 import { ToastColumn } from './components/ToastColumn.js';
-import { useToastRoom } from './toast-fold.js';
+import { useOpenCard, useToastRoom } from './toast-fold.js';
 import { NoticeToastStack, useNoticeToasts } from './components/NoticeToasts.js';
 import type { OutsideExchange } from '../core/outside-comms.js';
-import { type SignalAction, earlierRuns, needsYouCount, type DeckItem } from '../core/deck.js';
-import { dismissedByTime } from '../core/genie-notices.js';
+import { type SignalAction, earlierRuns, needsYouCount, noticeClass, type DeckItem } from '../core/deck.js';
+import { dismissedByTime, isNoticeToast } from '../core/genie-notices.js';
 import { refusedOn, type RefusedAnswer } from '../core/sent-answers.js';
-import { TOAST_LIMIT } from '../core/approval-toasts.js';
+import { isApprovalToast } from '../core/approval-toasts.js';
 import type { LiveSession } from '../core/roster.js';
 import { turnNamed, turnStopOffered } from '../core/agent-view.js';
 import { railSurfacesFor, railWorkspaces, type Surface } from '../core/rail-view.js';
@@ -86,6 +89,8 @@ import { CouncilsSurface } from './components/CouncilsPage.js';
 import { councilWaitingHere } from '../core/council-deck.js';
 import { ASK_FOR_COUNCIL, isCouncilRoute } from '../core/council-page.js';
 import { ComplianceTab, type ComplianceBodyProps } from './components/CompliancePage.js';
+import { DeployTab } from './components/DeployPage.js';
+import { saveBytes } from './save-bytes.js';
 import { Reading } from './components/compliance-parts.js';
 import { KeptPlace, KeptTabs, ShownContext } from './kept-tabs.js';
 import { waitingHere } from '../core/compliance-view.js';
@@ -112,6 +117,7 @@ import type { RepoCommit } from '../core/commits.js';
 import { NO_FILES, NO_TERMINALS, NO_UPDATES, type AgentDetail, type GenieBridge, type GenieSnapshot, type UpdateState } from './bridge.js';
 import type { ToolOutputReply } from '../core/tool-row-bound.js';
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { planStepInsert, type ChatInsert } from '../core/plan-pill.js';
 import { chatRefLists } from '../core/chat-markup.js';
 import { installScreen } from '../core/install-screen.js';
@@ -144,7 +150,8 @@ function useUpdateState(updates: GenieBridge['updates']): UpdateState | null {
     const [state, setState] = useState<UpdateState | null>(null);
     useEffect(() => {
         let live = true;
-        void updates.state().then((s) => { if (live) setState(s); });
+        // A connection that closes meanwhile: nothing has been said, and the next one is asked again (Tynn #1736).
+        void updates.state().then((s) => { if (live) setState(s); }).catch((error: unknown) => console.warn('[genie] the state of Genie’s update could not be read:', error));
         const off = updates.subscribe((s) => { if (live) setState(s); });
         return () => { live = false; off(); };
     }, [updates]);
@@ -241,6 +248,9 @@ export interface ShellProps {
     features?: FeatureData | undefined;
     /** The list is the computer's this window shows. After a switch it is the one before's until the first answer (Tynn #1768). */
     listIsHere?: boolean | undefined;
+    /** A terminal to bring to the front in its workspace (Tynn #1821), and that it is. */
+    terminalAsked?: { readonly id: string; readonly workspaceId: string } | null | undefined;
+    onTerminalShown?: (() => void) | undefined;
     marketplace?: MarketplaceApi | undefined;
     /** Who has access to THIS machine (Tynn #1292); absent while the window shows another one. */
     access?: import('../core/who-has-access.js').WhoHasAccessApi | undefined;
@@ -344,11 +354,15 @@ export interface ShellProps {
     /** Read one image a sent message kept, from the host (Tynn #642): the chat's pills (messages are drawn only in the chat). */
     loadAttachment?: ((agentId: string, attachmentId: string) => Promise<AttachmentReply>) | undefined;
     /** What applies in a workspace (Tynn #518): the host's, in this window or another machine's. */
+    /** Where a workspace's repositories run (Tynn #883): the machine's this window shows. */
+    deployment?: GenieBridge['deploy'] | undefined;
     compliance?: GenieBridge['compliance'] | undefined;
     /** What waits before it is saved there, answered on the page (Tynn #519); absent = not this person's to decide. */
     onAnswerCompliance?: ComplianceBodyProps['onAnswerWaiting'];
     /** The Tynn tab's door to Tynn (genie#1295); absent = no Tynn tab in this window. */
     tynnBoard?: TynnTabHost | undefined;
+    /** Why this window has none, when only the owner of the computer it shows does (Tynn #1832); said where the tab was asked for. */
+    tynnClosed?: string | null | undefined;
     /** The Tynn tab's Issues (genie#1295 I1); absent = the tab has no Issues page in this window. */
     tynnIssues?: TynnIssuesHost | undefined;
     /** NOT DRAWN since 2026-10-19: a workspace's file panel shows inline or pops out. Removed with the pin model. */
@@ -516,11 +530,14 @@ const PANEL_NAME: Record<DockPanel, string> = { chat: 'chat', files: 'file panel
 /** What a read-only workspace share's chat says where the composer would be (Tynn #690). */
 const READ_ONLY_CHAT = { kind: 'blocked' as const, reason: 'You have read-only access to this workspace: you can follow its agents, not message them.' };
 
+/** Which of a workspace's kept tabs: its Compliance goes by the workspace alone. */
+const DEPLOYMENT_OF = 'deployment:';
 /** Why Compliance takes no answer here, before its own words. */
 export const COMPLIANCE_LOOKS: Readonly<Record<OnlyLook, string>> = { link: 'This link only reads.', view: 'This window only watches.', locked: 'Changes to this machine are blocked.' };
 
 /** No Deck items yet: one array, so the toasts see the same list on every render until the snapshot brings one. */
 const NO_DECK_ITEMS: readonly DeckItem[] = [];
+const NOBODY_WAITS: readonly PairRequest[] = [];
 
 /**
  * WHAT A WINDOW THAT MAY ONLY LOOK IS NOT GIVEN (Tynn #1265; core/only-look.ts): every handler below changes something on the
@@ -582,6 +599,8 @@ function ShellBody({
     servable,
     features = EMPTY_FEATURES,
     listIsHere = true,
+    terminalAsked = null,
+    onTerminalShown,
     marketplace,
     access,
     contacts,
@@ -626,9 +645,11 @@ function ShellBody({
     readCommits,
     loadToolOutput,
     loadAttachment,
+    deployment,
     compliance,
     onAnswerCompliance,
     tynnBoard,
+    tynnClosed = null,
     tynnIssues,
     onPopOutFiles,
     onBringBackFiles,
@@ -783,8 +804,14 @@ function ShellBody({
     const pageSession = useMemo(() => { const own = agentDetail?.session ?? null; return own && !own.pendingApproval && chatAsks ? { ...own, pendingApproval: chatAsks } : own; }, [agentDetail?.session, chatAsks]);
     // THE APPROVAL TOASTS' STATE (Tynn #730), held here because the agent's page and the chat need to know which approvals a
     // toast carries: the toast is where those are answered, and they show a marker instead of a second set of buttons.
+    // An answer that came back, or a link to a notice, opens its card; and the open one is drawn, whatever arrives (toast-fold.tsx).
+    const linked = parsed.surface === 'dashboard' ? parsed.item ?? null : null;
+    const wanted = cardItems.find((i) => isApprovalToast(i) && refusedOn(refusedAnswer, i).refusal !== undefined) ?? cardItems.find((i) => i.id === linked && (isApprovalToast(i) || isNoticeToast(i, onBoard)));
+    const { card: openCard, urgent, always } = useOpenCard(cardItems, scoped ? null : wanted?.id ?? null);
+    const keptWords = useRef<KeptWords>(new Map());
+    useEffect(() => { if (snapshot.deckItems) keepOnly(keptWords.current, new Set(snapshot.deckItems.map(cardWords))); }, [snapshot.deckItems]);
     const cardsHeld = !listIsHere || cardsWait(features.settings);
-    const toasts = useApprovalToasts(cardItems, cardsHeld);
+    const toasts = useApprovalToasts(cardItems, cardsHeld, always);
     const toastIds = useMemo(() => new Set(toasts.view.ids), [toasts.view.ids]);
     // Those with no card drawn: where the chat and the page say it is answered, they say it is behind "+N more" (Tynn #1342).
     const drawnIds = new Set(toasts.view.shown.map((i) => i.id));
@@ -795,16 +822,13 @@ function ShellBody({
     const cardAlerts = alertToasts?.filter((t) => t.deckId === undefined || !(onPage.has(t.deckId) || t.deckId === chatHas || (!scoped && toastIds.has(t.deckId))));
     const notices = useNoticeToasts(cardItems, onBoard, cardsHeld, (item) => {
         if (!readOnly && dismissedByTime(item)) onAnswerDeckItem(item, 'dismiss');
-    });
-    // IN A SMALL PAGE ONE CARD IS OPEN (Tynn #1435): of all of them, in the column's own order. An answer that came back, or a link to a
-    // notice, opens its card.
-    const itemIds = scoped ? [] : [...toasts.view.shown, ...notices.view.shown].map((i) => i.id), told = cardAlerts?.length ?? 0;
+    }, always);
+    // OF THOSE THAT WAIT ONE CARD IS OPEN (Tynn #1744), in a small page of all of them (Tynn #1435), in the column's own order.
+    const itemIds = scoped ? [] : [...toasts.view.shown, ...notices.view.shown].map((i) => i.id);
     const cardIds = [...itemIds, ...(cardAlerts ?? []).map((t) => t.id).reverse()];
-    // "+N more" and "Show fewer" are lines as well.
-    const counted = scoped ? 0 : [toasts.view, notices.view].filter((v) => v.more > 0 || v.expanded).length, toastLines = itemIds.length + Math.min(told, TOAST_LIMIT + 1) + counted - 1;
-    const linked = parsed.surface === 'dashboard' ? parsed.item ?? null : null;
+    const waiting = scoped ? [] : [...toasts.view.shown, ...notices.view.shown.filter((i) => noticeClass(i) === 'action')], waits = waiting.map((i) => i.id);
     const [foot, setFoot] = useState<HTMLElement | null>(null);
-    const { room: toastRoom, page: toastPage } = useToastRoom(cardIds, toasts.view.shown.find((i) => refusedOn(refusedAnswer, i).refusal !== undefined)?.id ?? cardIds.find((id) => id === linked) ?? null);
+    const { room: toastRoom, page: toastPage } = useToastRoom(cardIds, waits, openCard, waiting.filter(urgent).map((i) => i.id));
     showCard.current = toastRoom.onOpen;
     const inToast = (agentId: string): boolean => !scoped && toastIds.has(`approval:${agentId}`);
     // The open workspace's agents' activity feeds, kept live by the host's pushes — its Dashboard's lanes.
@@ -850,6 +874,10 @@ function ShellBody({
             return agent ? agent.workspaceId === scoped.workspaceId : item.workspaceId === scoped.workspaceId && !deckItemsNow.some((i) => i.id === item.id);
         })
         : NO_DECK_ITEMS;
+    // Whose notice was pressed: this window's own (WaitsNotice), or the app's of this computer (Tynn #1817).
+    const [pressedAsk, setPressedAsk] = useState<{ readonly id: string } | null>(null);
+    const askPressed = useCallback((id: string) => setPressedAsk({ id }), []);
+    useEffect(() => (typeof window === 'undefined' ? undefined : window.genie?.remoteWindows?.onAskPressed?.((id) => { flushSync(() => askPressed(id)); })), [askPressed]);
     const [installAsked, setInstallAsked] = useState(false);
     const askInstall = (): Promise<unknown> => {
         setInstallAsked(true);
@@ -972,11 +1000,31 @@ function ShellBody({
         setChatInsert({ agentId, seq: insertSeq.current, pill: { id: `ask-${insertSeq.current}`, text, label }, focus: true });
         onChatAgent(agentId);
     };
+    /** Whom a workspace's tab can ask: the agent the chat is with when it is of that workspace, else the workspace's default, else its first. */
+    const agentToAsk = (workspaceId: string) => {
+        const whom = chatSubjectInScope(chatThread?.agentId ?? null, { kind: 'workspace', workspaceId, readonly: false }, snapshot.agents, snapshot.workspaces);
+        return snapshot.agents.find((a) => a.id === whom);
+    };
+    /** One place of it, opened from the chat. */
+    const [deployAt, setDeployAt] = useState<{ readonly workspaceId: string; readonly placeId: string; readonly seq: number } | null>(null);
+    const openDeployment = (workspaceId: string, placeId: string): void => {
+        setDeployAt((was) => ({ workspaceId, placeId, seq: (was?.seq ?? 0) + 1 }));
+        onNavigate(workspaceViewRoute(workspaceId, 'deployment'));
+    };
+    /** One workspace's Deployment tab (Tynn #883). */
+    const deploymentOf = (workspaceId: string) => {
+        const agent = agentToAsk(workspaceId), one = (a: { readonly id: string; readonly name: string }) => ({ name: a.name, run: (text: string, label: string) => askAgent(a.id, text, label) });
+        const to = (name: string) => { const a = snapshot.agents.find((x) => x.workspaceId === workspaceId && x.name === name); return a && one(a); };
+        return (
+            <ErrorBoundary surface="Deployment" resetKeys={[workspaceId]}>
+                <DeployTab bridge={deployment} workspaceId={workspaceId} open={deployAt?.workspaceId === workspaceId ? deployAt : undefined} ask={agent && !readOnly ? { ...one(agent), to } : undefined}
+                    onSave={(name, text) => saveBytes(name, [new TextEncoder().encode(text)])} />
+            </ErrorBoundary>
+        );
+    };
     /** One workspace's Compliance tab (Tynn #1290). */
     const complianceOf = (workspaceId: string) => {
-        // Whom it can ask: the agent the chat is with when it is of that workspace, else the workspace's default, else its first.
-        const whom = chatSubjectInScope(chatThread?.agentId ?? null, { kind: 'workspace', workspaceId, readonly: false }, snapshot.agents, snapshot.workspaces);
-        const agent = snapshot.agents.find((a) => a.id === whom);
+        const agent = agentToAsk(workspaceId);
         return (
             <ErrorBoundary surface="Compliance" resetKeys={[workspaceId]}>
                 <ComplianceTab
@@ -1137,9 +1185,9 @@ function ShellBody({
             {dockNotice?.kind === 'kept' ? (
                 <KeptAnswer key={dockNotice.agentId} agentId={dockNotice.agentId} name={dockNotice.name} onStart={!readOnly && onStartAgent ? () => onStartAgent(dockNotice.agentId) : undefined} onClose={() => onDismissDockNotice?.()} />
             ) : dockNotice ? (
-                <div data-dock-notice={dockNotice.kind} className="flex h-8 shrink-0 items-center gap-3 border-b border-[var(--border-1)] bg-[var(--bg-1)] px-4 text-[12px] text-[var(--fg-2)]">
-                    <Icon name={dockNotice.kind === 'refused' ? 'circle-alert' : dockNotice.kind === 'held' ? 'loader' : 'arrow-right-left'} size="xs" className={dockNotice.kind === 'refused' ? 'text-[var(--warning)]' : dockNotice.kind === 'held' ? 'animate-spin text-[var(--fg-3)]' : 'text-[var(--fg-3)]'} />
-                    <span className="min-w-0 flex-1 truncate">
+                <div data-dock-notice={dockNotice.kind} className="flex min-h-8 shrink-0 items-center gap-3 border-b border-[var(--border-1)] bg-[var(--bg-1)] px-4 text-[12px] text-[var(--fg-2)]">
+                    <Icon name={dockNotice.kind === 'refused' ? 'circle-alert' : dockNotice.kind === 'held' ? 'loader' : dockNotice.kind === 'left' ? 'circle-check' : 'arrow-right-left'} size="xs" className={dockNotice.kind === 'refused' ? 'text-[var(--warning)]' : dockNotice.kind === 'held' ? 'animate-spin text-[var(--fg-3)]' : 'text-[var(--fg-3)]'} />
+                    <span className={`min-w-0 flex-1 ${dockNotice.kind === 'left' ? 'break-words py-1' : 'truncate'}`}>
                         {dockNotice.kind === 'replaced'
                             ? `The ${PANEL_NAME[dockNotice.replaced]} is no longer pinned; the ${dockNotice.pinned ? PANEL_NAME[dockNotice.pinned] : 'dock'} took the dock.`
                             : dockNotice.reason}
@@ -1151,7 +1199,7 @@ function ShellBody({
                 </div>
             ) : null}
 
-            {takeOvers.map((ask) => <TakeOverNotice key={ask.agentId} ask={ask} name={snapshot.agents.find((a) => a.id === ask.agentId)?.name ?? 'the agent'} onAgain={onTakeOver} onClose={onDismissTakeOver} />)}
+            {takeOvers.map((ask) => <TakeOverNotice key={ask.agentId} ask={ask} nodes={features.toolchain?.node?.managed.length} name={snapshot.agents.find((a) => a.id === ask.agentId)?.name ?? 'the agent'} onAgain={onTakeOver} onSignIn={onProviderLogin} onNavigate={onNavigate} onClose={onDismissTakeOver} />)}
 
             {/* TYNN ENDED THIS SIGN-IN (Tynn #1587): until they sign in again or close it. */}
             {tynnEnded.shown ? <TynnEndedBar waiting={tynnEnded.waiting} onGo={() => onNavigate('genie://settings/tynn')} onAction={onFeature} onClose={tynnEnded.close} /> : null}
@@ -1209,7 +1257,7 @@ function ShellBody({
                     // An old address still names the page the Inbox was a panel over (Tynn #1258): the Inbox's row is the lit one.
                     route={parsed.surface === 'mail' ? formatRoute(parsed) : route}
                     // The badge is what is WAITING on you (§4.5) — a finished agent's handoff is read, not resolved.
-                    deckCount={snapshot.deckItems === null ? null : needsYouCount(snapshot.deckItems)}
+                    deckCount={snapshot.deckItems === null ? null : needsYouCount(snapshot.deckItems, [...snapshot.agents.filter((a) => onBoard.has(a.id)), ...(snapshot.osAgent ? [snapshot.osAgent] : [])])}
                     deckStaleCount={snapshot.deckItems === null ? null : earlierRuns(snapshot.deckItems).length}
                     // Genie 1's row: the pulse from the agents' sessions, and the process / site indicators from Hosting.
                     workspaces={[...railWorkspaces(snapshot.workspaces ?? [], snapshot.agents, { processes: features.hosting?.processes ?? [], sites: features.hosting?.sites ?? [] }), ...(snapshot.hibernatedWorkspaces ?? []).map((workspace) => ({ ...workspace, count: null, alert: null }))]}
@@ -1246,9 +1294,11 @@ function ShellBody({
                 <ErrorBoundary surface="Pair prompt">
                 <PairPrompt
                     requests={features.remote?.pairRequests ?? []}
+                    first={pressedAsk}
                     elsewhere={remote !== undefined && remote !== null}
                     onAnswer={(id, allow) => (featureAsk ? featureAsk({ kind: 'remote.answerPair', id, allow }) : Promise.resolve(onFeature({ kind: 'remote.answerPair', id, allow })))}
                 />
+                <WaitsNotice requests={features.remote?.pairRequests ?? NOBODY_WAITS} elsewhere={remote !== undefined && remote !== null} settings={features.settings.values ?? null} unread={features.settings.waiting === true} onPressed={askPressed} />
                 </ErrorBoundary>
                 </>}
 
@@ -1257,10 +1307,11 @@ function ShellBody({
                 <div ref={toastPage} data-toast-region="" className="relative flex min-h-0 min-w-0 flex-1">
                 <PageFootContext.Provider value={foot}>
                 <OnPageContext.Provider value={tell}>
-                <KeptTabs keep={(id) => snapshot.workspaces === null || workspaceFor(id) !== null} draw={complianceOf}>
+                <KeptTabs keep={(id) => snapshot.workspaces === null || workspaceFor(id.replace(DEPLOYMENT_OF, '')) !== null} draw={(id) => (id.startsWith(DEPLOYMENT_OF) ? deploymentOf(id.slice(DEPLOYMENT_OF.length)) : complianceOf(id))}>
                 {/* On the Dashboard the scroll bar's room is kept when there is none: a tab with few rows is as wide as one with many, so
-                    choosing a tab, or a row that comes or goes, moves nothing under the mouse (Tynn #1555). */}
-                <main className={`min-w-0 flex-1 overflow-auto ${parsed.surface === 'dashboard' ? '[scrollbar-gutter:stable]' : ''}`}>
+                    choosing a tab, or a row that comes or goes, moves nothing under the mouse (Tynn #1555). On an agent's page too: a card that comes
+                    gives the page a scroll bar while the agent works, and no button of its bar or its row may move or go for that (Tynn #1664). */}
+                <main className={`min-w-0 flex-1 overflow-auto ${parsed.surface === 'dashboard' || parsed.surface === 'agent' ? '[scrollbar-gutter:stable]' : ''}`}>
                     {/* THE LIST ITSELF COULD NOT BE READ (Tynn #1260): said, in place of loading for good; over a list that stands still, one line. */}
                     {listProblem ? (snapshot.workspaces === null ? (
                         <div data-surface="agents-unread" className="flex h-full flex-col items-center justify-center">
@@ -1319,7 +1370,7 @@ function ShellBody({
                             onLocateRepo={readOnly ? undefined : onLocateRepo ?? ((id) => onNavigate(`genie://workspace/${id}`))}
                             onLocateFolder={onLocateFolder}
                             // The board's fix buttons act (`fixRoute`): two verbs Genie performs, else the agent's page.
-                            onFix={readOnly ? undefined : (fix) => (fix.kind === 'restart' ? onRestartAgent?.(fix.agentId) : onTakeOver?.(fix.agentId))}
+                            onFix={readOnly ? undefined : (fix) => (fix.kind === 'restart' ? onRestartAgent?.(fix.agentId) : fix.kind === 'fresh' ? onFixStart?.(fix.agentId, 'new-conversation') : onTakeOver?.(fix.agentId))}
                             onStopAgent={readOnly ? undefined : onStopAgent}
                             onStartAgent={readOnly ? undefined : onStartAgent}
                             onOpenAgentPage={onOpenAgent}
@@ -1383,7 +1434,7 @@ function ShellBody({
                     {canServe && parsed.surface === 'councils' ? <ErrorBoundary surface="Councils" resetKeys={[parsed.council, parsed.ref]}><CouncilsSurface bridge={councils} council={parsed.council} proposal={parsed.ref} onNavigate={onNavigate} onAsk={readOnly ? undefined : askForCouncil} waiting={councilWaiting} onAnswerWaiting={readOnly ? undefined : (item, optionId, note) => onAnswerDeckItem(item, optionId, note)} refusedAnswer={refusedAnswer} /></ErrorBoundary> : null}
                     {/* A link that names no workspace, before they are read (Tynn #1290): the window opens the tab once they are. */}
                     {parsed.surface === 'compliance' && !listProblem ? <div className="px-7 py-5"><Reading /></div> : null}
-                    {canServe && parsed.surface === 'settings' ? <ErrorBoundary surface="Settings" resetKeys={[parsed.section]}><SettingsSurface data={features} onAction={onFeature} onNavigate={onNavigate} section={parsed.section} providers={providerStatuses(features, snapshot.agents, onProviderLogin)} workspaces={snapshot.workspaces ?? []} remoteConnect={remoteConnect} update={{ state: updaterSays, onCheck: () => updates.check(), ...(onTynn ? { onTynn } : {}) }} marketplace={marketplace} access={access} accountsSettings={{ snapshot: accounts, onSwitch: onSwitchAccount, onAct: onAccountsAct, onKeepKey: onKeepAccountKey, replaceKeyOf, onReplaceShown: () => setReplaceKeyOf(null), showFailureOf, onFailureShown }} /></ErrorBoundary> : null}
+                    {canServe && parsed.surface === 'settings' ? <ErrorBoundary surface="Settings" resetKeys={[parsed.section]}><SettingsSurface tynnOwnersOnly={tynnClosed !== null} data={features} onAction={onFeature} onNavigate={onNavigate} section={parsed.section} tool={parsed.tool} providers={providerStatuses(features, snapshot.agents, onProviderLogin)} workspaces={snapshot.workspaces ?? []} remoteConnect={remoteConnect} update={{ state: updaterSays, onCheck: () => updates.check(), ...(onTynn ? { onTynn } : {}) }} marketplace={marketplace} access={access} accountsSettings={{ snapshot: accounts, onSwitch: onSwitchAccount, onAct: onAccountsAct, onKeepKey: onKeepAccountKey, replaceKeyOf, onReplaceShown: () => setReplaceKeyOf(null), showFailureOf, onFailureShown }} /></ErrorBoundary> : null}
                     {canServe && parsed.surface === 'browser' ? <ErrorBoundary surface="Browser"><BrowserSurface data={features} onAction={onFeature} onNavigate={onNavigate} onBrowserBounds={onBrowserBounds} /></ErrorBoundary> : null}
 
 
@@ -1450,6 +1501,7 @@ function ShellBody({
                                 chatSubject={parsed.chat}
                                 // The chat holds the side for good: when it is this agent's, the bar's Chat would open what is open.
                                 chatInView={chatThread?.agentId === agentDetail.agent.id}
+                                chatShown={chatThread?.agentId === agentDetail.agent.id && chatPlace !== 'folded'}
                                 onLanes={(next) => {
                                     const value = formatLanes(next);
                                     const base = `genie://agent/${agentDetail.agent.id}?tab=${parsed.tab}`;
@@ -1506,6 +1558,8 @@ function ShellBody({
                             key={parsed.workspaceId}
                             missing={workspaceFaults?.[parsed.workspaceId]?.kind === 'folder' ? (scoped || readOnly || !onLocateFolder ? {} : { onLocate: (theirs) => onLocateFolder(parsed.workspaceId, theirs) }) : null}
                             trustStep={features.trust?.find((row) => row.workspaceId === parsed.workspaceId) ?? null}
+                            withheld={features.leavingOut?.find((l) => l.workspaceId === parsed.workspaceId)?.what}
+                            gitRuns={features.leavingOut?.find((l) => l.workspaceId === parsed.workspaceId)?.runs}
                             onTrust={scoped || readOnly ? undefined : () => Promise.resolve(onFeature({ kind: 'workspace.trust', workspaceId: parsed.workspaceId, workspacePath: workspaceFor(parsed.workspaceId)!.path }))}
                             // Offered once the trust steps are known (so a workspace not read yet is not offered an Untrust).
                             onUntrust={features.trust && !scoped && !readOnly ? () => Promise.resolve(onFeature({ kind: 'workspace.untrust', workspaceId: parsed.workspaceId })) : undefined}
@@ -1515,6 +1569,7 @@ function ShellBody({
                             workspace={workspaceFor(parsed.workspaceId)!}
                             terminals={shownTerminals}
                             readOnly={readOnly}
+                            deployment={<KeptPlace id={`${DEPLOYMENT_OF}${parsed.workspaceId}`} />}
                             compliance={<KeptPlace id={parsed.workspaceId} />}
                             files={files}
                             {...(onOpenScratchTerminal && !readOnly ? { onOpenScratchTerminal: () => onOpenScratchTerminal(parsed.workspaceId) } : {})}
@@ -1526,13 +1581,20 @@ function ShellBody({
                             panel={parsed.panel}
                             view={parsed.view}
                             artboardItem={parsed.artboardItem ?? null}
+                            terminalAsked={terminalAsked?.workspaceId === parsed.workspaceId ? terminalAsked.id : null}
+                            onAnswerTerminal={(item, optionId) => onAnswerDeckItem(item, optionId)}
+                            answerRefusal={deckRefusal ?? deckFormRefusal ?? null}
+                            onTerminalShown={onTerminalShown}
                             issueWatch={features.issueWatch?.[parsed.workspaceId] ?? null}
                             tynnBoard={tynnBoard}
+                            tynnClosed={tynnClosed}
+                            tabsRead={features.settings.values !== null}
+                            shared={scoped !== null && Boolean(remote)}
                             tynnUpdates={tynnUpdates}
                             tynnIssues={tynnIssues}
-                            onRefreshIssueWatch={readOnly ? undefined : () => onFeature({ kind: 'issueWatch.refresh', workspaceId: parsed.workspaceId })}
+                            onRefreshIssueWatch={readOnly || tynnClosed !== null ? undefined : () => onFeature({ kind: 'issueWatch.refresh', workspaceId: parsed.workspaceId })}
                             {...(features.storage ? { storage: features.storage[parsed.workspaceId] ?? null, onStorageAction: onFeature } : {})}
-                            onSetIssueWatchRepo={readOnly ? undefined : (owner, repo, change) => onFeature({ kind: 'issueWatch.setRepo', workspaceId: parsed.workspaceId, owner, repo, ...change })}
+                            onSetIssueWatchRepo={readOnly || tynnClosed !== null ? undefined : (owner, repo, change) => onFeature({ kind: 'issueWatch.setRepo', workspaceId: parsed.workspaceId, owner, repo, ...change })}
                             rows={snapshot.agents}
                             // The workspace dashboard's "waiting on you" (q_09d1f4a0): a row opens its item on the Dashboard, on its agent's row.
                             deckItems={snapshot.deckItems ?? NO_DECK_ITEMS}
@@ -1633,9 +1695,10 @@ function ShellBody({
                 </KeptTabs>
                 </OnPageContext.Provider>
                 </PageFootContext.Provider>
-                <ToastColumn leaveRoom={parsed.surface === 'councils' || parsed.surface === 'mail' || toasts.view.total > 0} room={toastRoom} others={toastLines} counted={counted}>
+                <ToastColumn leaveRoom={parsed.surface === 'councils' || parsed.surface === 'mail' || toasts.view.total > 0} room={toastRoom}>
                 {scoped ? null : <ErrorBoundary surface="Approvals">
                 <ApprovalToastStack
+                    kept={keptWords.current}
                     view={toasts.view}
                     onAnswer={(item, optionId, note) => onAnswerDeckItem(item, optionId, note)}
                     refusedAnswer={refusedAnswer}
@@ -1719,6 +1782,7 @@ function ShellBody({
                         peerTyping={peerTyping ? { label: peerTyping.label ?? remote?.host ?? 'This machine', text: peerTyping.text } : null}
                         insert={chatInsert}
                         onInserted={onInserted}
+                        onOpenDeployment={chatThread && deployment ? (placeId) => { const of = snapshot.agents.find((a) => a.id === chatThread.agentId)?.workspaceId; if (of) openDeployment(of, placeId); } : undefined}
                         onWindowLines={onChatWindowLines}
                         onRetryEarlier={onChatRetryEarlier}
                         readProblem={chatProblem}

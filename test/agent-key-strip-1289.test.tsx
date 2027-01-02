@@ -73,6 +73,14 @@ describe('the line', () => {
         expect(place.querySelector('[role="alert"]'), 'nor when it is back').toBeNull();
     });
 
+    it('a window whose person may not make one reads whose it is, where there is one to make (Tynn #1832)', async () => {
+        const TynnKeyStrip = await strip(), ONLY = 'Only the owner of this computer can change this.';
+        const said = (state: string, ownersOnly: boolean) => { act(() => root.render(<TynnKeyStrip state={state} ownersOnly={ownersOnly} />)); return [text().includes(ONLY), place.querySelectorAll('button').length]; };
+        for (const state of ['revoked', 'unused-key']) expect(said(state, true), state).toEqual([true, 0]);
+        expect(said('suspended', true), 'nobody makes one for it').toEqual([false, 0]);
+        expect(said('revoked', false), 'CONTROL').toEqual([false, 0]);
+    });
+
     it.each(['suspended', 'archived'])('%s: says which, and offers no key', async (state) => {
         await draw(state, async () => ({ ok: true, made: true }));
         expect(text()).toContain(`This agent is ${state} in Tynn`);
@@ -91,16 +99,17 @@ describe('the line', () => {
     });
 });
 
-it('whose button it is: this machine’s own window, its owner, and a guest with Control of the workstation; who may only look has none', async () => {
+it('whose button it is: this machine’s own window, and its owner from another of their computers; nobody it is shared with, and nobody who may only look', async () => {
     const asked: string[] = [];
     const revokes: boolean[] = [];
     const renew = async (id: string, revokeUnused: boolean) => { asked.push(id); revokes.push(revokeUnused); return { ok: true as const, made: true }; };
     const whole = { connected: true, isOwner: false, workspaceId: null };
-    const may = [undefined, null, { ...whole, connected: false }, { ...whole, isOwner: true }, whole];
-    for (const state of may) await renewKeyDoor(state, renew, 'atlas')!(state === whole);
+    const owner = { ...whole, isOwner: true };
+    const may = [undefined, null, { ...whole, connected: false }, owner];
+    for (const state of may) await renewKeyDoor(state, renew, 'atlas')!(state === owner);
     expect(asked).toEqual(may.map(() => 'atlas'));
-    expect(revokes, 'what the button does goes with it').toEqual(may.map((state) => state === whole));
-    for (const state of [{ ...whole, readonly: true }, { ...whole, viewOnly: true }, { ...whole, isOwner: true, viewOnly: true }, { ...whole, workspaceId: 'tynn' }]) {
+    expect(revokes, 'what the button does goes with it').toEqual(may.map((state) => state === owner));
+    for (const state of [whole, { ...whole, readonly: true }, { ...whole, viewOnly: true }, { ...whole, isOwner: true, viewOnly: true }, { ...whole, workspaceId: 'tynn' }]) {
         expect(renewKeyDoor(state, renew, 'atlas'), JSON.stringify(state)).toBeUndefined();
     }
     expect(renewKeyDoor(undefined, undefined, 'atlas'), 'an older host makes none').toBeUndefined();

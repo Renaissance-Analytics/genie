@@ -1,3 +1,4 @@
+// @vitest-environment happy-dom
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -12,6 +13,7 @@ import { ProvidersBlock } from '../src/renderer/components/FeatureSurfaces.js';
 import { MobileShell } from '../src/renderer/components/MobileShell.js';
 import { NewAgentView } from '../src/renderer/components/NewAgentModal.js';
 import { ProviderLogo, PROVIDER_LOGO_PX } from '../src/renderer/components/ProviderLogo.js';
+import { pageWithMenu } from './helpers/agent-page.js';
 import { markupText } from './helpers/markup-text.js';
 
 /**
@@ -121,32 +123,27 @@ describe('every place Genie shows a provider wears its logo, not its name', () =
 
     const agent = { id: 'a1', name: 'atlas', provider: 'claude', fidelity: 'declared' as const, cwd: '/w/tynn' };
     const running = { running: true, turnState: 'working', startedAt: 0, pendingApproval: null, failure: null, contextUsed: null, contextSize: null, plan: null } as unknown as LiveSession;
-    const view = (props: Partial<Parameters<typeof AgentView>[0]> = {}) =>
-        renderToStaticMarkup(<AgentView agent={agent} session={running} rows={[]} tab="stream" lanes={null} at={null} selectedId={null} turns={1} cost={null} onNavigate={() => {}} onSelect={() => {}} now={() => 0} {...props} />);
+    const page = (props: Partial<Parameters<typeof AgentView>[0]> = {}) =>
+        <AgentView agent={agent} session={running} rows={[]} tab="stream" lanes={null} at={null} selectedId={null} turns={1} cost={null} onNavigate={() => {}} onSelect={() => {}} now={() => 0} {...props} />;
 
-    // The one bar (the owner on beta.64: as few words as possible): the chip is the logo; the engine is its tooltip.
-    it('the Agent view\'s bar: the chip is the logo, no provider word; the engine — `ACP` / `pty` — on hover', () => {
-        const chip = element(view(), 'data-provider-chip="claude"');
-        expect(chip).toContain('data-provider-logo="claude"');
-        expect(visible(chip)).toBe('');
-        expect(chip).toMatch(/title="[^"]*· ACP"/);
-        const observed = element(view({ agent: { ...agent, provider: 'aider', fidelity: 'observed' }, session: null }), 'data-provider-chip="aider"');
-        expect(observed).toContain('data-provider-logo="aider"');
-        expect(visible(observed)).toBe('A');
-        expect(observed).toMatch(/title="[^"]*· pty"/);
+    it('the Agent view: what it runs on is said once, at the head of its menu, with the logo', () => {
+        const { html, head } = pageWithMenu(page());
+        expect(html).not.toContain('data-provider-chip');
+        expect(head!.querySelector('[data-provider-chip="claude"] [data-provider-logo="claude"]')).not.toBeNull();
+        const observed = pageWithMenu(page({ agent: { ...agent, provider: 'aider', fidelity: 'observed' }, session: null }));
+        expect(observed.head!.querySelector('[data-provider-chip="aider"] [data-provider-logo="aider"]')).not.toBeNull();
     });
 
-    it('signed out: the header’s login is the logo and `Log in` — the provider is the logo, the sentence is on hover', () => {
-        const html = view({ session: { ...running, running: false, turnState: 'idle', signedOut: true } as unknown as LiveSession, onProviderLogin: () => {} });
+    it('signed out: the row says so, and `Log in` beside it says on hover whose sign-in opens', () => {
+        const html = renderToStaticMarkup(page({ session: { ...running, running: false, turnState: 'idle', signedOut: true } as unknown as LiveSession, onProviderLogin: () => {} }));
         const button = element(html, 'data-action="provider-login"');
-        expect(button).toContain('data-provider-logo="claude"');
         expect(visible(button)).toBe('Log in');
         expect(button).toMatch(/title="Open the Claude Code login/);
     });
 
     it('the agent’s Settings: the provider picker leads with the chosen provider’s logo; its options carry logo-and-name as Genie 1’s driver menu did', () => {
         const ops = { mode: 'automated', accessScope: 'self', autoApprove: true, onMode: () => {}, onSetAutoApprove: () => {}, onSwitchDriver: () => {}, onRestart: () => {}, onDelete: () => {} } as never;
-        const html = view({ agent: { ...agent, provider: 'codex' }, tab: 'settings', settingsSection: 'general', ops });
+        const html = renderToStaticMarkup(page({ agent: { ...agent, provider: 'codex' }, tab: 'settings', settingsSection: 'general', ops }));
         const picker = element(html, 'data-rail="provider"');
         expect(picker).toContain('data-provider-logo="codex"');
         expect(picker).toMatch(/<option value="claude"[^>]*>Claude Code<\/option>/);

@@ -9,7 +9,7 @@ import {
 import { sizeOf as defaultSizeOf, type DirSize } from './dir-size.js';
 import { gitExecFile } from './git-exec.js';
 import { GitDidNotAnswer, withinGitLimit } from './git-ports.js';
-import { GIT_NEEDS_TRUST, gitMayRun } from './git-read-policy.js';
+import { GIT_NEEDS_TRUST, gitArgs, leavesOut } from './git-read-policy.js';
 import { restoreArtboardPayload } from './artboard-trash.js';
 import { TRASH_ID, TRASH_PAYLOAD, TRASH_RECORD, trashFolder } from './trash-entry.js';
 
@@ -89,16 +89,17 @@ const WALKS_AT_ONCE = 4;
 const toSlash = (p: string): string => p.split(sep).join('/');
 
 async function git(cwd: string, args: readonly string[]): Promise<{ ok: true; out: string } | { ok: false; error: string }> {
-    if (!(await gitMayRun(cwd))) return { ok: false, error: GIT_NEEDS_TRUST };
     try {
+        const given = await gitArgs(cwd, args);
+        if (!given) return { ok: false, error: GIT_NEEDS_TRUST };
         return await withinGitLimit((limit) => new Promise((done) => {
             const options = { cwd, maxBuffer: 16 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } };
             const answered = (error: Error | null, stdout: string | Buffer, stderr: string | Buffer): void => {
                 if (error) done({ ok: false, error: String(stderr ?? '').trim() || error.message });
                 else done({ ok: true, out: String(stdout) });
             };
-            if (limit) limit.git(args, options, answered);
-            else gitExecFile(resolveProgram('git'), [...args], { ...options, windowsHide: true }, answered);
+            if (limit) limit.git(given[0], options, answered);
+            else gitExecFile(resolveProgram('git'), given[0], { ...options, windowsHide: true }, answered);
         }));
     } catch (error) {
         if (error instanceof GitDidNotAnswer) return { ok: false, error: error.message };
@@ -282,12 +283,14 @@ export class WorkspaceStorage {
         const ahead = await git(w.abs, ['rev-list', '--count', 'HEAD', '--not', '--remotes']);
         const unpushed = ahead.ok && /^\d+\s*$/.test(ahead.out) ? Number(ahead.out.trim()) : null;
         const contains = await git(w.abs, ['for-each-ref', '--contains', 'HEAD', '--format=%(refname)', 'refs/remotes']);
-        const dirty = !status.ok || status.out.trim() !== '';
+        const dirty = !status.ok || status.out.trim() !== '', unseen = !dirty && await leavesOut(w.abs);
         const merged = contains.ok && mergedIntoLine(contains.out.split(/\r?\n/).filter((l) => l !== ''));
         const refusal = user ? `In use: ${user.by} is working in it.`
             : gitBusy ? 'In use: git is working in it right now.'
-            : !status.ok ? `Genie could not read its status: ${status.error}` : worktreeRefusal({ locked: w.locked, dirty, unpushed });
-        return { ...w, state: worktreeState({ locked: w.locked, dirty, unpushed, merged }), refusal };
+            : !status.ok ? `Genie could not read its status: ${status.error}`
+            : !lock.ok ? `Genie could not read its status: ${lock.error}`
+            : unseen ? 'Genie does not look for changes inside the repositories in it until you trust this workspace.' : worktreeRefusal({ locked: w.locked, dirty, unpushed });
+        return { ...w, state: unseen ? 'unknown' : worktreeState({ locked: w.locked, dirty, unpushed, merged }), refusal };
     }
 
     /** One worktree of the workspace by its id, checked now; `null` when git does not list it. */

@@ -16,6 +16,8 @@ import { drivablePages } from './page-navigation-electron.js';
 import { livenessOf } from '../core/liveness.js';
 import { CallerBook, sessionCallerOf } from './mcp-callers.js';
 import type { Caller } from './mcp-tools.js';
+import { DesktopNotices } from './desktop-notices.js';
+import { WaitsNotices } from './waits-notices.js';
 import { BrowserWindow, ClipboardItem, Menu, Notification, app, clipboard, dialog, ipcMain, nativeTheme, net, powerMonitor, safeStorage, session, shell, webContents } from 'electron';
 import { configureWindowPages, loadWindowPage } from './window-pages.js';
 import { electronClipboardPort, registerClipboardIpc } from './clipboard-ipc.js';
@@ -30,7 +32,7 @@ import { homedir, hostname } from 'node:os';
 import { basename, dirname, join, resolve as resolvePath } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { type AgentId, type AgentRecord } from '../core/identity.js';
-import { createThroughAddAgent } from './mcp-tools-agents.js';
+import type { AgentToolsDeps } from './mcp-tools-agents.js';
 import { AGENT_PUSH_INTERVAL_MS } from './agent-push.js';
 import { Coalescer, realSchedule } from '../core/coalesce.js';
 import { OS_WORKSPACE, Registry } from './registry.js';
@@ -112,7 +114,7 @@ import { readV1Catalog } from './v1-import.js';
 import { planV1Import, v1DefaultAgents } from '../core/v1-import.js';
 import { v1Leftovers } from '../core/v1-reap.js';
 import { windowNumber } from './window-number.js';
-import { OneNotice } from './one-notice.js';
+import { OneAlert, OneNotice } from './one-notice.js';
 import { TITLE_BAR_HEIGHT, hostDirectoryWindowOptions, mainWindowOptions, overlayColorsOk } from '../core/window.js';
 import { loginName } from './tray.js';
 import { needsYouCount, type DeckItem } from '../core/deck.js';
@@ -167,7 +169,6 @@ import { allGenieTools } from './mcp-registrations.js';
 import { gappWindowsElectron } from './gapp-windows-electron.js';
 import { genieToolDeps, toolRoster } from './genie-tool-deps.js';
 import type { OpenInBrowser } from './hosting-actions.js';
-import { TERMINAL_NEEDS_YOU } from '../core/terminal-surface.js';
 import { clearGenieRunning, markGenieRunning } from './genie-running-file.js';
 import { followWorkspaceColors, WorkspaceColors, type Kept } from './workspace-color-host.js';
 import { nodeEnvelopeFs } from './envelope-sites-host.js';
@@ -380,7 +381,7 @@ function endClientOnLastWindow(reason: string): void {
     const settings = mainWindowDeps?.settings ?? null;
     if (launcherLink(process.env) !== null && settings && settings.snapshot().tray_notice_shown !== true && Notification.isSupported()) {
         void settings.set('tray_notice_shown', true).catch(() => undefined);
-        new Notification({ title: TRAY_NOTICE.title, body: TRAY_NOTICE.body }).show();
+        desktopNotices.show(TRAY_NOTICE.title, TRAY_NOTICE.body);
     }
     endClient(reason);
 }
@@ -447,13 +448,11 @@ function alertAccountPaused(provider: string): void {
     const pause = first ? host?.probe(first)?.accountPaused ?? null : null;
     const count = host?.pausedAgents(provider).length ?? 0;
     console.warn(`[genie] ${provider} account paused (${pause?.reason ?? 'unknown'}): ${count} agent(s) stopped`);
-    if (!Notification.isSupported()) return;
-    const n = new Notification({
-        title: `${loginName(provider)}: account paused`,
-        body: `${pause ? `${pause.words[0]!.toUpperCase()}${pause.words.slice(1)}` : 'The provider refused this account'}. Genie stopped ${count === 1 ? 'the agent' : `${count} agents`} on it. Check the subscription and its billing with ${loginName(provider)}, then use Try again.`,
-    });
-    n.on('click', () => { revealMainWindow('notification click: account paused'); });
-    n.show();
+    desktopNotices.show(
+        `${loginName(provider)}: account paused`,
+        `${pause ? `${pause.words[0]!.toUpperCase()}${pause.words.slice(1)}` : 'The provider refused this account'}. Genie stopped ${count === 1 ? 'the agent' : `${count} agents`} on it. Check the subscription and its billing with ${loginName(provider)}, then use Try again.`,
+        () => { revealMainWindow('notification click: account paused'); },
+    );
 }
 
 /** The automatic update checks (§7, genie2#91): stopped on quit so no check fires into a closing app. */
@@ -933,6 +932,8 @@ function openRemoteWindow(url: string, name?: string | null): boolean {
     win.on('closed', () => { if (remoteWindows.get(url) === win) remoteWindows.delete(url); remoteWindowAccount.delete(win); });
     return remoteWindowThere();
 }
+/** Whose notice was pressed (somebody waits to be let in), until the main window has taken it. */
+let pressedAsk: string | null = null;
 /** The Tynn account changed: a relay window opened under another account holds that account's grant, and goes. */
 function closeRelayWindowsOfOtherAccounts(): void {
     const account = tynnAccountKeyNow();
@@ -949,6 +950,8 @@ function closeRelayWindowsOfOtherAccounts(): void {
  * `browser-window-focus` logs which window took the keyboard and what asked for it.
  */
 const activationLedger = new ActivationLedger();
+/** Every notice on the desktop, held until it is pressed or gone. */
+const desktopNotices = new DesktopNotices((title, body) => (Notification.isSupported() ? new Notification({ title, body }) : null));
 
 /**
  * Bring the main window back FOR THE PERSON: the tray, a menu, a Genie notification they clicked, a second launch they
@@ -1250,12 +1253,7 @@ async function boot(): Promise<void> {
         // A tool's moment, from the host's own tools: the glow, the thumbs-up, the action on the agent's row.
         onToolSignal: (raw: unknown) => {
             const signal = raw as { kind?: string; terminalId?: string; agentId?: string; action?: string; tool?: string; reason?: string; workspaceId?: string; agentName?: string; sound?: string; title?: string; body?: string; bodyTimes?: unknown };
-            // A terminal an agent started needs the person (Tynn #722): a Show terminal notice in the window they are using — the
-            // focused one, else the main window — and never a navigation (core/view-requests.ts).
-            if (signal.kind === 'terminal-needs-you' && typeof signal.workspaceId === 'string' && typeof signal.terminalId === 'string') {
-                const target = BrowserWindow.getFocusedWindow() ?? window;
-                if (target && !target.isDestroyed()) target.webContents.send('genie:action', { agentId: null, kind: TERMINAL_NEEDS_YOU, workspaceId: signal.workspaceId, terminalId: signal.terminalId, agentName: signal.agentName ?? 'An agent', forPerson: (raw as { forPerson?: unknown }).forPerson === true });
-            } else if (signal.kind === 'limit-alert' && limitAction(signal) !== null) broadcast('genie:action', limitAction(signal));
+            if (signal.kind === 'limit-alert' && limitAction(signal) !== null) broadcast('genie:action', limitAction(signal));
             // How an account switch came out (Tynn #482): every window shows it, with Retry when nothing changed.
             else if (signal.kind === 'account-switch') broadcast('genie:action', { agentId: null, kind: 'account-switch', outcome: (raw as { outcome?: unknown }).outcome });
             // Something about the accounts changed in the host: windows read them again.
@@ -1555,6 +1553,14 @@ async function boot(): Promise<void> {
     // Do Not Disturb ended: of all the windows that show that computer, one has the system say it (Tynn #1768).
     const oneNotice = new OneNotice({ now: () => Date.now(), after: (ms, run) => { setTimeout(run, ms); } });
     ipcMain.handle('genie:one-notice', (_event, at: unknown, inFront: unknown, since: unknown) => (typeof at === 'string' ? oneNotice.asks(at, inFront === true, typeof since === 'number' ? since : Date.now()) : false));
+    // And which of them plays an alert's sound, or has the system say it (Tynn #1841).
+    const oneAlert = new OneAlert({ now: () => Date.now(), after: (ms, run) => { setTimeout(run, ms); } }), alerting = new Set<number>();
+    ipcMain.handle('genie:one-alert', (event, raw: unknown) => {
+        const ask = (raw ?? {}) as { what?: unknown; event?: unknown; lasting?: unknown; inFront?: unknown }, window = event.sender.id;
+        if ((ask.what !== 'sound' && ask.what !== 'notice') || typeof ask.event !== 'string') return true;
+        if (!alerting.has(window)) { alerting.add(window); event.sender.once('destroyed', () => { alerting.delete(window); oneAlert.gone(window); }); }
+        return oneAlert.asks({ window, what: ask.what, event: ask.event.slice(0, 2_000), lasting: ask.lasting === true, inFront: ask.inFront === true });
+    });
 
 
     /*
@@ -1633,6 +1639,19 @@ async function boot(): Promise<void> {
         if (win) remoteWindowOver.set(win, over === true);
         // Connected again, though this Genie was signed out meanwhile: it holds a grant once more, and goes like any other.
         if (was && over !== true) closeRelayWindowsOfOtherAccounts();
+    });
+    ipcMain.handle('genie:ask-pressed', (event) => {
+        if (!window || window.isDestroyed() || event.sender !== window.webContents) return null;
+        const id = pressedAsk;
+        pressedAsk = null;
+        return id;
+    });
+    const waitsNotices = new WaitsNotices<Electron.WebContents>((title, body) => desktopNotices.make(title, body), (sender, id) => { if (!sender.isDestroyed()) sender.send('genie:waits-pressed', id); });
+    ipcMain.on('genie:waits-notice', (event, id: unknown, title: unknown, body: unknown) => { if (isRemoteWindow(event.sender)) waitsNotices.show(event.sender, id, title, body); });
+    ipcMain.on('genie:waits-notice-off', (event, id: unknown) => { waitsNotices.off(event.sender, id); });
+    ipcMain.handle('genie:remote-window-front', (event) => {
+        const win = BrowserWindow.fromWebContents(event.sender);
+        if (win && !win.isDestroyed()) bringUp(win, { activation: 'user-gesture', reason: 'notification click: somebody waits to be let in', ledger: activationLedger, label: 'remote' });
     });
     ipcMain.handle('genie:remote-open-window', (_event, url: unknown, name: unknown) => { if (typeof url !== 'string') return; openRemoteWindow(url, typeof name === 'string' ? name : null); });
     // THE TYNN NETWORK, AS A MEMBER (Tynn #837; Genie 1's workstation:connectable / workstation:open): the workstations
@@ -1774,25 +1793,23 @@ async function boot(): Promise<void> {
             const fresh = newGuestAsks(guestAsksSeen, view.pairRequests);
             if (view.pairRequests.length > 0) {
                 flashWindows();
-                if (Notification.isSupported()) {
-                    for (const request of fresh) {
-                        const notice = guestAskNotice(request);
-                        const n = new Notification({ title: notice.title, body: notice.body });
-                        n.on('click', () => { revealMainWindow('notification click: guest asks'); });
-                        n.show();
-                    }
+                for (const request of fresh) {
+                    const notice = guestAskNotice(request, Date.now());
+                    desktopNotices.show(notice.title, notice.body, () => {
+                        // Its card first, before the window is up; one that is built for it asks for itself (Tynn #1817).
+                        pressedAsk = request.id;
+                        if (window && !window.isDestroyed()) window.webContents.send('genie:ask-pressed');
+                        revealMainWindow('notification click: guest asks');
+                    });
                 }
             }
         }
         const arrived = arrivals.next(view.connections);
         if (arrived.length === 0) return;
         flashWindows();
-        if (!Notification.isSupported()) return;
         for (const label of arrived) {
             const notice = connectNotice(label, view.hostName);
-            const n = new Notification({ title: notice.title, body: notice.body });
-            n.on('click', () => { revealMainWindow('notification click: connected'); });
-            n.show();
+            desktopNotices.show(notice.title, notice.body, () => { revealMainWindow('notification click: connected'); });
         }
     });
     // The Services and Hosting tabs redraw when an AGENT acts through its `services` / `sites` tools, not only when the
@@ -1850,8 +1867,7 @@ async function boot(): Promise<void> {
             // createAgent: any agent asks, the person approves in the Deck, the registry registers (genie-host's own since Tynn #1015).
             agents: {
                 defaultAgentOf: (workspaceId) => registry?.defaultAgentOf(workspaceId) ?? null,
-                // genie-host's Add agent, as the form calls it (the window's registry is its replica).
-                create: createThroughAddAgent(async (method, args) => { const answer = await ownProtocol.call(method, args); return answer.ok ? answer.value : answer; }, (id) => registry?.find(id as AgentId) ?? null),
+                create: hostOnly<AgentToolsDeps['create']>('making an agent'),
             },
             // workspaceTabs (beta.35 item 36): the workspace's tabs setting (every window reloads it), and its sites' hosts.
             workspaceTabs: {

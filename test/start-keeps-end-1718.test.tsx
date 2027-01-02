@@ -37,6 +37,8 @@ const scroller = () => {
     Object.defineProperties(el, { scrollHeight: { configurable: true, get: high }, clientHeight: { configurable: true, value: VIEW }, scrollTop: { configurable: true, get: () => within(top), set: (to: number) => { top = within(to); } } });
     return el;
 };
+/** The browser moves it up as rows come and go, to hold what is in view in place; not where it is told not to (`overflow-anchor`), as at the end. */
+const browserHolds = (el: HTMLElement, by: number) => { if (el.style.overflowAnchor !== 'none') el.scrollTop -= by; };
 const moved = (el: HTMLElement) => act(() => { el.dispatchEvent(new Event('scroll', { bubbles: true })); });
 
 it('a chat at its end stays there through the moment in which it has only the first rows of the new run', () => {
@@ -101,8 +103,7 @@ for (const full of [true, false]) for (const under of [0, 15]) for (const n of [
         el.scrollTop = el.scrollHeight; moved(el);
         const end = el.scrollTop;
         expect(end, 'CONTROL').toBe(before.length * HIGH - VIEW);
-        // What the browser does as rows above go: it holds what is in view in place.
-        el.scrollTop = end - n * HIGH;
+        browserHolds(el, n * HIGH);
         show(after);
         moved(el);
         expect(el.scrollTop).toBe(after.length * HIGH - VIEW);

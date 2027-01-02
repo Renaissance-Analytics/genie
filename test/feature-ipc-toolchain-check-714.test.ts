@@ -71,6 +71,24 @@ afterEach(async () => {
     await rm(dir, { recursive: true, force: true });
 });
 
+describe('Node.js installed (Tynn #1767)', () => {
+    const before = (): FeatureState => ({ ...scanned(), toolStatuses: [tool('node', null, 'not-installed'), tool('npm', null, 'not-installed'), tool('claude-code', '2.1.0', 'up-to-date'), { ...tool('codex', null, 'broken'), problem: 'node is not recognized' }] });
+    const press = async (state: FeatureState, outcome: object) => {
+        const p = ports();
+        Object.assign(p.toolchain!, { node: { install: async () => outcome, list: async () => ({ managed: [], available: [] }) } });
+        return handleFeatureAction(services, { kind: 'toolchain.installNode', version: '26.15.1', consent: true }, state, p);
+    };
+    it('an agent CLI that could not run is asked again, so nothing says that it still cannot; one that ran is left alone', async () => {
+        const snap = await press(before(), { kind: 'installed', version: '26.15.1' });
+        expect(order).toEqual(['node', 'npm', 'codex']);
+        expect((snap.toolchain as unknown as { tools: ToolStatus[] }).tools.find((x) => x.tool === 'codex')).toMatchObject({ tone: 'up-to-date', installed: '1.0.0' });
+    });
+    it('CONTROL: not installed, it is not asked', async () => {
+        await press(before(), { kind: 'not-installed', reason: 'no answer' });
+        expect(order).toEqual(['node', 'npm']);
+    });
+});
+
 describe('#714 — the check, one tool at a time', () => {
     it('checks each installed tool in the list order, never two at once, then looks for what was not installed', async () => {
         await act({ kind: 'toolchain.checkUpdates' } as FeatureAction);

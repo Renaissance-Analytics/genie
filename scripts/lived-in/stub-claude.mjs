@@ -2,9 +2,12 @@
 /**
  * A STAND-IN CLAUDE CODE THAT IS IN THE MIDDLE OF ITS WORK, for the lived-in workspace (Tynn #1665); never in the suite. Its first
  * turn starts helpers and many commands in the background, says its plan, and then goes on calling tools until it is ended. Two
- * accounts are signed in, one a folder of its own.
+ * accounts are signed in, one a folder of its own. `next.json` beside it says how the turns begun from then on go instead (`next` in
+ * world.mjs): one that ends, or what an agent stands still over.
  */
-import { join } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, join } from 'node:path';
 
 const VERSION = '2.1.330', MODEL = 'claude-opus-5-5', SESSION = '7d1f0a52-3c4b-4e8a-9b6d-166500000001';
 const args = process.argv.slice(2);
@@ -87,12 +90,60 @@ function usageTurn() {
     send({ type: 'result', subtype: 'success', is_error: false, stop_reason: 'end_turn', num_turns: 1, result: 'OK', usage });
 }
 
-let begun = false;
+/** How this turn goes: `works` is the one that goes on. */
+const HERE = dirname(process.argv[1]);
+const goes = () => { try { return JSON.parse(readFileSync(join(HERE, 'next.json'), 'utf8')); } catch { return 'works'; } };
+const result = (words, wrong = false, why = 'stop_sequence') => send({ type: 'result', subtype: 'success', is_error: wrong, stop_reason: wrong ? why : 'end_turn', num_turns: 1, result: words, usage });
+/** Ended by the provider, as Claude Code says it. */
+function refused(error, words) {
+    send({ type: 'assistant', parent_tool_use_id: null, error, message: { id: `msg_lived_${++messages}`, model: '<synthetic>', content: [{ type: 'text', text: words }], usage } });
+    result(words, true);
+}
+async function shortTurn() {
+    for (const [name, input, answer] of WORK.slice(0, 4)) { const c = call(name, input); await sleep(900); c.ends(answer); await sleep(300); }
+    message({ type: 'text', text: 'Done. The total is read from one place now.' });
+    result('Done.');
+}
+/** 300 letters, as a real one can be: with a path in it that has no place to break the line. */
+const LONG_REASON = `${`the storefront settings could not be read: /srv/riverside-print-works/shared-storefront/${'orders-and-returns-'.repeat(5)}settings.json is not the file it was when this chat began, so nothing in it was used`.padEnd(299, ', and')}.`;
+/** The CLI's own plugin guard, and a plugin from a marketplace that an agent which asks first does not let in: Genie ends such a session (Tynn #1541). */
+const GUARD = { name: 'cc-plugin-sec-default', path: 'builtin', source: 'cc-plugin-sec-default@builtin' };
+const PLUGIN = 'supplier-price-import-and-catalogue-review', MARKET = 'riverside-print-works-shared-tools';
+async function told(how) {
+    const plugins = how === 'plugin' ? [GUARD, { name: PLUGIN, path: join(homedir(), '.claude', 'plugins', 'cache', MARKET, PLUGIN, '1.4.0'), source: `${PLUGIN}@${MARKET}` }] : [GUARD];
+    send({ type: 'system', subtype: 'init', claude_code_version: VERSION, model: MODEL, tools: [], mcp_servers: [], plugins, cwd: process.cwd() });
+    if (how === 'plugin') return;
+    if (how === 'ends') return shortTurn();
+    call('Read', { file_path: file('src/orders/list.ts') }).ends('export const list = 1;');
+    if (how === 'signed-out') return refused('authentication_failed', 'Invalid authentication credentials');
+    if (how === 'paused') return refused('billing_error', 'Your payment method was declined');
+    if (how === 'limit' || how === 'week') {
+        const week = how === 'week', window = week ? 'seven_day' : 'five_hour', resetsAt = Math.floor(Date.now() / 1000) + (week ? 5 * 86_400 : 9_000);
+        send({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', rateLimitType: window, resetsAt, isUsingOverage: false, unifiedWindows: { [window]: { utilization: 1, resetsAt } } } });
+        return refused('rate_limit', 'You have hit your session limit');
+    }
+    // Its turn ends with the reason, and then the program does. What a page says of it is the reason the turn stopped for, not the turn's words.
+    result(LONG_REASON, true, LONG_REASON);
+    await sleep(400);
+    process.exit(1);
+}
+
+/** The policy it was started with, and what was set since, as it says them back. */
+const managed = args.indexOf('--managed-settings'), policy = managed < 0 ? {} : JSON.parse(args[managed + 1]);
+let flags = {}, begun = false, chain = Promise.resolve();
 function handle(frame) {
     if (frame?.type === 'control_request') {
-        const response = frame.request?.subtype === 'initialize' ? { models: MODELS, claude_code_version: VERSION } : {};
+        const what = frame.request?.subtype;
+        if (what === 'apply_flag_settings') flags = { ...flags, ...frame.request.settings };
+        const response = what === 'initialize' ? { models: MODELS, claude_code_version: VERSION }
+            : what === 'list_permission_rules' ? { state: { managedOnly: false, rules: (policy.permissions?.deny ?? []).map((rule) => ({ rule, source: 'policySettings', behavior: 'deny' })) } }
+            : what === 'get_settings' ? { effective: { disableSkillShellExecution: flags.disableSkillShellExecution === true, sandbox: flags.sandbox ?? {} } } : {};
         send({ type: 'control_response', response: { subtype: 'success', request_id: frame.request_id, response } });
-    } else if (frame?.type === 'user' && !begun) { begun = true; if (reading) usageTurn(); else void turn(); }
+    } else if (frame?.type === 'user' && !begun) {
+        const how = reading ? 'works' : goes();
+        if (how !== 'works') chain = chain.then(() => told(how));
+        else { begun = true; if (reading) usageTurn(); else void turn(); }
+    }
 }
 let buffer = '';
 process.stdin.setEncoding('utf8');
@@ -101,4 +152,4 @@ process.stdin.on('data', (chunk) => {
     buffer = lines.pop() ?? '';
     for (const line of lines) if (line.trim()) { try { handle(JSON.parse(line)); } catch { process.stderr.write('[lived-in stand-in] a frame that is not JSON\n'); } }
 });
-process.stdin.on('end', () => process.exit(0));
+process.stdin.on('end', () => { void chain.then(() => process.exit(0)); });

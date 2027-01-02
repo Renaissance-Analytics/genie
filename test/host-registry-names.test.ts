@@ -33,4 +33,21 @@ describe('the host names workspaces from their project.json', () => {
         expect([...registry.workspaceSlugs()]).toEqual([...window]);
         expect(registry.workspaceSlugs().get('w1')).not.toBe(slugsFor([{ id: 'w1', path: named, name: named.split(/[\\/]/).pop()! }]).get('w1')); // CONTROL: not the folder's
     });
+
+    // Tynn #1784: a refused start said "01MB… is at its cap" where the sidebar has a name.
+    it('a person reads the name the sidebar has, also after a rename and while it sleeps; the id only of one that is not here', async () => {
+        const home = await mkdtemp(join(tmpdir(), 'host-names-')), named = await mkdtemp(join(tmpdir(), 'folder-xyz-'));
+        dirs.push(home, named);
+        await writeFile(join(named, 'project.json'), JSON.stringify({ name: 'Riverside' }));
+        const store = new Store(home);
+        await store.writeWorkspaces([{ id: 'w1', path: named }, { id: 'w2', path: join(home, 'gone'), asleep: true, hibernatedName: 'Old mill' }]);
+        const registry = new HostRegistry(store);
+        await registry.refresh();
+        expect(registry.nameOf('w1')).toBe('Riverside');
+        expect(registry.nameOf('w2')).toBe('Old mill');
+        expect(registry.nameOf('w3')).toBe('w3');
+        // The sidebar's names, as the window hands them over.
+        registry.setNames(new Map([['w1', 'Riverside shop']]));
+        expect(registry.nameOf('w1')).toBe('Riverside shop');
+    });
 });

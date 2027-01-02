@@ -31,7 +31,7 @@ import { mkdir } from 'node:fs/promises';
 import type { InboxMessage } from './inbox-store.js';
 import type { Registry } from './registry.js';
 import type { TynnKeyState } from '../core/tynn-key-state.js';
-import type { HostApi } from './remote-host.js';
+import type { AskedHostApi } from './remote-host.js';
 import type { SessionHost } from './session-host.js';
 import { startForWork, startForYourMessage } from './start-on-demand.js';
 import type { SettingsStore } from './settings-store.js';
@@ -90,7 +90,8 @@ export const HOST_WORKSPACE_LIFECYCLE_METHODS: ReadonlySet<RemoteMethod> = new S
 ]);
 
 /** The Tynn tab, read and changed (Tynn #553, P5d.5f); its live view's change reads too (Tynn #898 step 2d-3a). */
-export const HOST_TYNN_TAB_METHODS: ReadonlySet<RemoteMethod> = new Set<RemoteMethod>(['workspaces.tynnBoard', 'workspaces.tynnPage', 'workspaces.tynnIssues', 'workspaces.tynnBoardAction', 'workspaces.tynnIssueAction', 'workspaces.tynnPageAction']);
+export const HOST_TYNN_TAB_METHODS: ReadonlySet<RemoteMethod> = new Set<RemoteMethod>(['workspaces.tynnBoard', 'workspaces.tynnPage', 'workspaces.tynnIssues', 'workspaces.tynnBoardAction', 'workspaces.tynnIssueAction', 'workspaces.tynnPageAction',
+    'workspaces.tynnBoardChanges', 'workspaces.tynnIssueChanges']);
 
 /**
  * THE LAST A WINDOW ANSWERED (Tynn #898 step 2d-2b): opening, stopping and interrupting an agent, a queued draft's action,
@@ -284,7 +285,7 @@ const NO_TYNN_NETWORK: Omit<LocalOwnerDeps['tynnNetwork'], 'shares'> = {
     workstations: cannot('reach its Tynn network'),
 };
 
-export function hostAloneApi(ports: HostAlonePorts): HostApi {
+export function hostAloneApi(ports: HostAlonePorts): AskedHostApi {
     const { hostName, registry } = ports;
     /*
      * WHAT GENIE-HOST LACKS IS ABSENT (Tynn #898 step 2e-3). There is no Proxy inventing members: an optional member that is
@@ -408,7 +409,7 @@ export function hostAloneApi(ports: HostAlonePorts): HostApi {
             subscribe: (listener) => ports.engine()?.subscribe(listener) ?? (() => {}),
         },
         // ADDING AN AGENT, here (Tynn #898): the same creation a window ran, over genie-host's registry and the disk.
-        registerAgent: (workspaceId, input) => createAgent(agentCreate, workspaceId, input),
+        registerAgent: (workspaceId, input, archiveStays) => createAgent(agentCreate, workspaceId, input, archiveStays),
         // TRY AGAIN for a paused account (step 2d-4a): genie-host's session host says which agents the provider stopped.
         retryPausedAccount: (provider) => {
             void retryPausedAgents({

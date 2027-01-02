@@ -6,6 +6,7 @@ import { agentTools, type AgentToolsDeps } from './mcp-tools-agents.js';
 import { pluginTools, type PluginToolsDeps } from './mcp-tools-plugins.js';
 import { processTools, type ProcessToolsDeps } from './mcp-tools-processes.js';
 import { flowTools, type FlowToolsDeps } from './mcp-tools-flows.js';
+import { deployTools, type DeployToolDeps } from './mcp-tools-deploy.js';
 import { complianceTools, type ComplianceToolDeps } from './mcp-tools-compliance.js';
 import { computerLoadTools, type ComputerLoadToolDeps } from './mcp-tools-computer-load.js';
 import { agentMcpTools, type AgentMcpToolDeps } from './mcp-tools-agent-mcp.js';
@@ -53,6 +54,8 @@ export interface AllToolsDeps {
     readonly pin?: PinToolDeps;
     /** `compliance` (Tynn #512): this host's compliance answers. Absent = not registered (the window, doctor mode). */
     readonly compliance?: ComplianceToolDeps;
+    /** `deploy` (Tynn #875): this host's deployments. Absent = not registered (the window, doctor mode). */
+    readonly deploy?: DeployToolDeps;
     /** `computerLoad` (Tynn #1439): what uses this computer. Absent = not registered (the window, doctor mode). */
     readonly computerLoad?: ComputerLoadToolDeps;
 }
@@ -87,6 +90,7 @@ export function allGenieTools(deps: AllToolsDeps, catalog: Catalog = genieCatalo
     if (deps.council) bind(councilTools(deps.council));
     if (deps.pin) bind(pinTools(deps.pin));
     if (deps.compliance) bind(complianceTools(deps.compliance));
+    if (deps.deploy) bind(deployTools(deps.deploy));
     if (deps.agentMcp) bind(agentMcpTools(deps.agentMcp));
     if (deps.computerLoad) bind(computerLoadTools(deps.computerLoad));
     bind(pluginTools({ ...deps.plugins, plugins: { ...deps.plugins.plugins, tools: () => refs.filter((ref) => admitted.has(ref.pluginId)) } }));

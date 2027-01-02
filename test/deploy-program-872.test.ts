@@ -28,10 +28,10 @@ function machine(over: Partial<ProgramPorts> = {}) {
     const own = [join(person, '.aws', 'credentials'), join(person, '.azure', 'token'), join(roaming, 'cloud', 'token'), join(person, 'own.config')];
     for (const file of own) { mkdirSync(join(file, '..'), { recursive: true }); writeFileSync(file, 'canary-of-the-person'); }
     const parent = { ...process.env, HOME: person, USERPROFILE: person, APPDATA: roaming, XDG_CONFIG_HOME: join(person, '.config'), AWS_PROFILE: 'canary-profile', AWS_CONFIG_FILE: join(person, 'own.config') };
-    const programs = providerPrograms({ root, parent, program: async () => ({ file: process.execPath, args: [script] }), run: execInProcess, ...over });
+    const ports: ProgramPorts = { root, parent, program: async () => ({ file: process.execPath, args: [script] }), run: execInProcess, ...over }, programs = providerPrograms(ports);
     const run = (signIn: string, args: string[] = ['who']) => programs.run({ provider: 'aws', signIn, args, signal: new AbortController().signal });
     const everything = () => readdirSync(person, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => [e.name, readFileSync(join(e.parentPath, e.name), 'utf8')]);
-    return { dir, root, script, parent, programs, run, everything };
+    return { dir, root, script, parent, ports, programs, run, everything };
 }
 
 describe('the program of a provider', () => {
@@ -65,11 +65,23 @@ describe('the program of a provider', () => {
         expect(await m.programs.leave('../person')).toBe(false);
         expect(await m.programs.leave(ONE)).toBe(true);
         expect(readdirSync(m.root).sort()).toEqual([TWO, 'something-else']);
-        await m.programs.sweep([TWO]);
+        const next = providerPrograms(m.ports);
+        await next.sweep({ signIns: () => [TWO] });
         expect(readdirSync(m.root)).toContain(TWO);
-        await m.programs.sweep([]);
+        await next.sweep({ signIns: () => [] });
         expect(readdirSync(m.root)).toEqual(['something-else']);
         expect(m.everything()).toHaveLength(4);
+    }, 60_000);
+
+    it('at start nothing is deleted while nobody can say which sign-ins are used, nor one that is being made just now', async () => {
+        const m = machine();
+        await m.run(ONE, ['login', 'token-one']);
+        await m.run(TWO, ['login', 'token-two']);
+        await providerPrograms(m.ports).sweep({ signIns: () => null });
+        expect(readdirSync(m.root).sort()).toEqual([ONE, TWO]);
+        // The one that made them is still at it: they get their account when the sign-in is over.
+        await m.programs.sweep({ signIns: () => [] });
+        expect(readdirSync(m.root).sort()).toEqual([ONE, TWO]);
     }, 60_000);
 
     it('not installed, stopped and too slow are three reasons', async () => {

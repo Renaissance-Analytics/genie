@@ -11,22 +11,22 @@ import * as ops from '../src/main/workspace-ops-host.js';
  * It is refused BEFORE the stop, in the same words, and the agent is left as it was.
  */
 
-interface WithMissing { missingFolderRefusal(missing: { pathIfMissing(workspaceId: string): string | null } | undefined, record: { workspaceId: string; name: string }): string | null }
+interface WithMissing { missingFolderRefusal(missing: { pathIfMissing(workspaceId: string): string | null } | undefined, record: { workspaceId: string; name: string }, registry: { nameOf(id: string): string }): string | null }
 const missingFolderRefusal = (ops as unknown as WithMissing).missingFolderRefusal;
 const record = agentRecord({ id: mintAgentId(), workspaceId: 'ws-gone', provider: 'claude', name: 'builder' });
 const missing = { pathIfMissing: (id: string): string | null => (id === 'ws-gone' ? '/mnt/drive/ws-gone' : null) };
+const registry = { workspace: (id: string) => ({ id }), nameOf: (id: string) => `Name of ${id}` };
 
 describe('the refusal for a workspace whose folder is gone, on its own', () => {
     it('says the workspace, the folder and the agent; nothing for a workspace that is there, or where no such flag is kept', () => {
-        expect(missingFolderRefusal(missing, record)).toBe('ws-gone\'s folder is not there (/mnt/drive/ws-gone): locate it from the Dashboard before starting builder');
+        expect(missingFolderRefusal(missing, record, registry)).toBe('Name of ws-gone\'s folder is not there (/mnt/drive/ws-gone): locate it from the Dashboard before starting builder');
         // CONTROL: the same agent in a workspace that is there.
-        expect(missingFolderRefusal(missing, { ...record, workspaceId: 'ws-here' })).toBeNull();
-        expect(missingFolderRefusal(undefined, record)).toBeNull();
+        expect(missingFolderRefusal(missing, { ...record, workspaceId: 'ws-here' }, registry)).toBeNull();
+        expect(missingFolderRefusal(undefined, record, registry)).toBeNull();
     });
 
     it('is the one startRefusal gives: one sentence, one place', () => {
-        const registry = { workspace: (id: string) => ({ id }) };
-        expect(ops.startRefusal({ registry, missing } as never, record)).toBe(missingFolderRefusal(missing, record));
+        expect(ops.startRefusal({ registry, missing } as never, record)).toBe(missingFolderRefusal(missing, record, registry));
     });
 });
 
@@ -48,7 +48,7 @@ describe('wired: trustRestart refuses before it stops anything', () => {
     });
 
     it('asks for the missing-folder refusal with this host’s flag, and returns it, before host.stop', () => {
-        expect(src).toMatch(/trustRestartOf\(\{[\s\S]{0,120}folderGone: \(record\) => missingFolderRefusal\(missingWorkspaces, record\)/);
+        expect(src).toMatch(/trustRestartOf\(\{[\s\S]{0,120}folderGone: \(record\) => missingFolderRefusal\(missingWorkspaces, record, hostRegistry\)/);
         const asked = body.indexOf('ports.folderGone(record)');
         expect(asked).toBeGreaterThan(0);
         expect(asked).toBeLessThan(body.indexOf('host.stop(id, { again: true })'));

@@ -146,6 +146,8 @@ export interface ReleaseDecisionView {
     readonly signed: boolean;
     readonly valid: boolean;
     readonly signedBy: string | null;
+    /** An agent signed it; `signedBy` then says so (Tynn #1820). */
+    readonly signedByAgent: boolean;
     readonly signedAt: string | null;
     /** Tynn's word for why it does not hold (unsigned, stale, used); null when it does. */
     readonly problem: string | null;
@@ -316,6 +318,7 @@ export function parseReleaseDecision(json: unknown): ReleaseDecisionView | null 
         signed,
         valid: d.valid === true,
         signedBy: nameOf(d.signed_by),
+        signedByAgent: isRow(d.signed_by) && isRow(d.signed_by.agent),
         signedAt: str(d.signed_at),
         problem,
         in: decisionItems(from.in),

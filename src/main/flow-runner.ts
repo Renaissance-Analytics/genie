@@ -1,7 +1,7 @@
 import { timedText, type TimeInText } from '../core/timed-text.js';
 import { confinePathSync, OutsideWorkspaceError } from './workspace-confine.js';
 import { getNodeKind, runFlow, type NodeExecutor } from '@particle-academy/fancy-flow/engine';
-import { canonicalKind, type NodeOutcome } from '../core/flow-canvas.js';
+import { canonicalKind, startedOutside, type NodeOutcome } from '../core/flow-canvas.js';
 import type { FlowRunStepDetail } from '../core/flow-run-review.js';
 import { stepLabel } from '../core/flow-reach.js';
 import type { Resolution } from '../core/inbox.js';
@@ -167,6 +167,7 @@ export function createFlowRunner(deps: FlowRunnerDeps): (flow: FlowRecord, trigg
             now,
             ...(base.callTool ? { callTool: (tool: string, args: Record<string, unknown>) => watch(base.callTool!(tool, args)) } : {}),
             ...(base.awaitQuestion ? { awaitQuestion: base.awaitQuestion } : {}),
+            outside: startedOutside(flow.document),
         };
         const firedAt = new Date(now()).toISOString();
         // The schedule trigger is host-implemented in fancy-flow: it hands its downstream what fired.
@@ -377,7 +378,7 @@ export interface AgentLimitView {
 
 /** The live sessions, as the runner needs them (main.ts wires the session host). */
 export interface AgentSessionsPort {
-    session(agentId: string): { readonly running: boolean; readonly turnState: string; readonly pendingApproval?: unknown; readonly limit?: AgentLimitView | undefined; readonly background?: number | null | undefined } | null;
+    session(agentId: string): { readonly running: boolean; readonly turnState: string; readonly pendingApproval?: unknown; readonly limit?: AgentLimitView | undefined; readonly providerStop?: { readonly next?: 'goes-on' | 'waits' | undefined } | null | undefined; readonly background?: number | null | undefined } | null;
     /**
      * Start an agent that is not running, for a prompt (q_04ce323c: a flow's prompt is work, and work starts it) — main's
      * start-on-demand, refusing an asleep workspace or the agent cap. `false` = not started. Absent = never started here.
@@ -543,6 +544,8 @@ export function agentPrompter(deps: AgentPrompterDeps): FlowPorts['promptAgent']
             session = deps.sessions.session(id);
             if (gone || !session || !session.running) return keep(`${name} stopped before the prompt could be delivered`);
         }
+        // Its provider stopped it twice in a row (Tynn #1804): only the person brings it on, and the prompt is kept.
+        if (session.providerStop?.next === 'waits') return keep(`${name} was stopped by its provider twice in a row and waits for you`);
         const busy = session.turnState === 'working' || (session.pendingApproval !== null && session.pendingApproval !== undefined);
         const after = deps.after ?? ((ms: number, fire: () => void) => { const t = setTimeout(fire, ms); return () => clearTimeout(t); });
         const mark = (): { n: number; last: unknown } => { const r = deps.sessions.rows(id); return { n: r.length, last: r[r.length - 1] }; };

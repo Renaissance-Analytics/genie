@@ -35,7 +35,7 @@ describe('hostActivityOf', () => {
         expect(call).toMatch(/browserUp: browserService\.up,/);
         expect(call).toMatch(/summary: hostSummary\.now\(\),/);
         // The Deck badge's own number, from this host's own Deck.
-        expect(call).toMatch(/needsYou: needsYouCount\(featureDeckItems\(\)\),/);
+        expect(call).toMatch(/needsYou: needsYouCount\(featureDeckItems\(\), hostRegistry\.listAgents\(\)\.map\(\(a\) => \(\{ id: a\.id, afterStop: afterStopOf\(a, host\.probe\(a\.id as AgentId\), stoppedByPerson\.has\(a\.id\)\) \}\)\)\),/);
         expect(readFileSync('src/main/session-engine-server.ts', 'utf8')).toMatch(/case 'engine\.activity':\s*\n\s*if \(!this\.#options\.activity\) throw new Error\('This host does not say what it runs\.'\);\s*\n\s*return this\.#options\.activity\(\);/);
     });
 });

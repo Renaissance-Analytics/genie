@@ -243,7 +243,15 @@ describe('the words and the wiring (Tynn #731)', () => {
     });
 
     it('a desktop notification asks for the answer, so a hidden window cannot let the request lapse unseen', () => {
-        expect(guestAskNotice(guestRequest())).toEqual({ title: 'wren wants to connect to alphar', body: 'Allow or Deny in Genie within 2 minutes.' });
+        expect(guestAskNotice(guestRequest(), 400)).toEqual({ title: 'wren wants to connect to alphar', body: 'Allow or Deny in Genie within 2 minutes.' });
+    });
+
+    it('it promises no more time than is left (Tynn #1817)', () => {
+        const at = (ms: number) => guestAskNotice(guestRequest(), ms).body;
+        expect(at(30_000)).toBe('Allow or Deny in Genie within 1 minute.');
+        expect(at(90_000)).toBe('Allow or Deny in Genie. Less than a minute is left.');
+        // A clock that is behind the other computer's adds none.
+        expect(at(-600_000)).toBe('Allow or Deny in Genie within 2 minutes.');
     });
 
     it('each guest request is notified once; a PIN pairing never is; what was answered is forgotten', () => {

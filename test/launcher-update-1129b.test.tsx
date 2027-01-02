@@ -68,12 +68,13 @@ describe('1. the window stays through the drain, and leaves once the launcher ha
         await host.s.call('install', [], LAUNCHER);
         await ticks();
         expect(l.calls).toContain('launcher.apply');
-        expect(host.steps()).toContain('processes');
-        expect(host.steps()).not.toContain('restarting');
+        // Nothing is stopped before its yes (Tynn #1146).
+        expect(host.steps()).toEqual(['agents']);
         expect(told).toEqual([]);
         expect(host.exits()).toBe(0);
         accept({ ok: true, value: { accepted: true } });
         await ticks();
+        expect(host.steps()).toContain('processes');
         expect(host.steps().at(-1)).toBe('restarting');
         expect(told).toHaveLength(1);
         expect(host.exits()).toBe(1);

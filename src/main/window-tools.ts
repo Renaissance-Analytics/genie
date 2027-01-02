@@ -10,14 +10,15 @@ import type { Caller, Registration } from './mcp-tools.js';
  * host's tools: a flow's steps run in genie-host, and the stores those tools write are the host's (Tynn #1043).
  */
 
-/** A store the host owns, where the window must never reach it: any use says so instead of acting on nothing. */
+/** A store or an act that is the host's, where the window must never reach it: any use says so instead of acting on nothing. */
 export function hostOnly<T extends object>(what: string): T {
-    return new Proxy({}, {
+    return new Proxy(() => undefined, {
+        apply: () => { throw new Error(`${what} is genie-host's (the host split, P3.1); the window was asked to do it`); },
         get: (_target, key) => {
             if (key === 'then') return undefined; // not a promise
             throw new Error(`${what} is genie-host's (the host split, P3.1); ${String(key)} was asked of it in the window`);
         },
-    }) as T;
+    }) as unknown as T;
 }
 
 /**

@@ -401,7 +401,7 @@ try {
     // Over some of its own dials, which fail: none of them brings the form.
     let formSeen = 0;
     for (const until = Date.now() + 6_000; Date.now() < until;) { if (!(await win.evaluate(NO_FORM))) formSeen++; await sleep(200); }
-    check('5d-a-restart-without-an-update-says-so-and-shows-no-form', away && proof.seen.returning.includes('studio is restarting, reconnecting…') && formSeen === 0, { said: proof.seen.returning, formSeen });
+    check('5d-a-restart-without-an-update-says-so-and-shows-no-form', away && proof.seen.returning.includes('The connection to studio was lost. Connecting again…') && formSeen === 0, { said: proof.seen.returning, formSeen });
     for (const width of [WIDTH, 480]) {
         await win.send('Emulation.setDeviceMetricsOverride', { width, height: HEIGHT, deviceScaleFactor: 1, mobile: false });
         await sleep(500);

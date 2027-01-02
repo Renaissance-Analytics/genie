@@ -44,7 +44,7 @@ describe('the chat transcript', () => {
     });
 
     it('the context line sits under the chips in its tone; absent when there is none', () => {
-        expect(render(thread)).toMatch(/data-chat-context="ok"[^>]*>Working · Plan 4\/7 · Passkey enrolment endpoint/);
+        expect(render(thread)).toMatch(/data-chat-context="ok"[^>]*><span data-chat-doing=""[^>]*>Working · Plan 4\/7 · Passkey enrolment endpoint/);
         expect(render({ ...thread, context: { text: 'Parked · waiting on you', tone: 'warn' } })).toContain('data-chat-context="warn"');
         expect(render({ ...thread, context: null })).not.toContain('data-chat-context');
     });

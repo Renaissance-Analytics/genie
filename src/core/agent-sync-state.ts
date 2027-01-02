@@ -50,19 +50,22 @@ export interface SyncedHere {
     readonly issueWatch?: AgentRecord['issueWatch'] | null; readonly purpose?: string;
 }
 
-/** The mark's few words (none where all is well), and the whole of it, on hover and for a screen reader. */
-const WORDS: Record<AgentSyncState, readonly [string, string]> = {
+/** The mark's few words (none where all is well), the whole of it, on hover and for a screen reader, and what the person can do where nothing under the bar says it. */
+const WORDS: Record<AgentSyncState, readonly [string, string, string?]> = {
     synced: ['', 'Tynn has this agent’s settings.'],
     waiting: ['Waiting for Tynn', 'A change made here is kept, and goes to Tynn by itself.'],
     clash: ['Differs from Tynn', 'Somebody else changed the same setting. Say below whose is used.'],
     refused: ['Something stays here', 'A setting is not sent to Tynn. It is named below.'],
-    'not-allowed': ['Not changed in Tynn', 'Tynn has no such project for the account signed in here, or that account may not change its agents. The change is kept here.'],
+    'not-allowed': ['Not changed in Tynn', 'Tynn has no such project for the account signed in here, or that account may not change its agents. The change is kept here.', 'Sign in to Tynn with an account that may change them, or ask whoever runs the project.'],
     archived: ['Archived in Tynn', 'This agent is archived in Tynn, so its settings stay here until it is restored there.'],
-    gone: ['Not in Tynn', 'Tynn has no such agent, or not for the person signed in here. Its settings stay here.'],
-    'other-account': ['Other Tynn account', 'A change was made under another Tynn account. It goes when that person signs in here again.'],
+    gone: ['Not in Tynn', 'Tynn has no such agent, or not for the person signed in here. Its settings stay here.', 'Sign in to Tynn with the account that has it. If it was deleted there, there is nothing to do.'],
+    'other-account': ['Other Tynn account', 'A change was made here under another Tynn account, and is kept.', 'Sign in to Tynn with that account to send the change.'],
     unreadable: ['List unreadable', 'Genie cannot read its list of changes, so nothing is sent to Tynn.'],
 };
 /** The mark for what arrives, beside a state that says nothing itself: a field of its own, so a window from before it draws the state. */
 export const COMES: readonly [string, string] = ['New at next start', 'A setting was changed elsewhere. It is used from this agent’s next session.'];
 export const ASKS: readonly [string, string] = ['May do more', 'Somebody else let this agent do more. Say below whether it may on this computer.'];
-export const syncWords = (state: AgentSyncState): { readonly short: string; readonly long: string } => ({ short: WORDS[state][0], long: WORDS[state][1] });
+export const syncWords = (state: AgentSyncState): { readonly short: string; readonly long: string; readonly todo: string | null } => {
+    const [short, long, todo] = WORDS[state];
+    return { short, long: todo === undefined ? long : `${long} ${todo}`, todo: todo ?? null };
+};

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { agentRecord, mintAgentId, type AgentRecord } from '../src/core/identity.js';
 import { agentSyncQueue, type SyncFile } from '../src/main/agent-sync-queue.js';
 import { agentTynn, type Config } from './support/agent-tynn-stand-in.js';
@@ -28,6 +28,8 @@ function disk(text: string | null = null) {
 function genie(t: ReturnType<typeof agentTynn>, roster: AgentRecord[], d = disk(), purposes: Record<string, string> = {}) {
     const timers: Array<{ ms: number; fn: () => void; off: boolean }> = [];
     const applied: Array<Record<string, unknown>> = [];
+    /** What the record waits for before it takes a narrower value. */
+    const writing: { until: Promise<void> | null } = { until: null };
     const log: string[] = [];
     let ids = 0;
     const bound = { on: true, person: 'user-7' };
@@ -39,13 +41,13 @@ function genie(t: ReturnType<typeof agentTynn>, roster: AgentRecord[], d = disk(
         bindings: async (a) => (bound.on ? [{ userId: bound.person, projectId: t.project, remoteId: `remote-${a.name}` }] : []),
         purposeOf: async (a) => purposes[a.name] ?? null,
         tynn: () => t.tynn as never,
-        applyNarrower: async (id, settings) => { applied.push(settings as Record<string, unknown>); const i = roster.findIndex((a) => a.id === id); roster[i] = { ...roster[i]!, ...settings } as AgentRecord; },
+        applyNarrower: async (id, settings) => { await writing.until; applied.push(settings as Record<string, unknown>); const i = roster.findIndex((a) => a.id === id); roster[i] = { ...roster[i]!, ...settings } as AgentRecord; },
         schedule: (ms, fn) => { const timer = { ms, fn, off: false }; timers.push(timer); return () => { timer.off = true; }; },
         newId: () => `change-${String(++ids).padStart(4, '0')}`,
         log: (line) => log.push(line),
     });
     const g = {
-        roster, disk: d, timers, applied, log, bound, asleep, sync: make(),
+        roster, disk: d, timers, applied, writing, log, bound, asleep, sync: make(),
         set(name: string, over: Partial<AgentRecord>) { const i = roster.findIndex((a) => a.name === name); roster[i] = { ...roster[i]!, ...over }; return g.sync.look('write'); },
         async restart() { g.sync = make(); timers.length = 0; await g.sync.look('start'); },
         async signIn() { t.state.signedIn = true; await g.sync.look('signed-in'); },
@@ -359,6 +361,21 @@ describe('access: Tynn’s value wins', () => {
         expect(remote.config?.permissions, 'nothing goes back').toEqual(['edits']);
         await g.resolve('permissions', 'tynn');
         expect(g.view()?.state).toBe('synced');
+    });
+
+    it('the page says it is in use once it is written down here, and not while that goes on', async () => {
+        const { t, g, remote } = await start();
+        t.state.signedIn = false;
+        await g.set('atlas', { permissions: 'ask' });
+        t.elsewhere(remote, { permissions: ['edits'] });
+        let written = () => {};
+        g.writing.until = new Promise((done) => { written = done; });
+        const settled = g.signIn();
+        await vi.waitFor(() => { expect(g.view()?.state).toBe('clash'); });
+        expect(g.roster[0]?.permissions).toBe('ask');
+        expect(g.view()?.lines?.[0]).not.toHaveProperty('applied');
+        written(); await settled;
+        expect([g.roster[0]?.permissions, g.view()?.lines?.[0]?.applied]).toEqual(['edits', true]);
     });
 
     it('…and one click puts this person’s back, here and in Tynn', async () => {

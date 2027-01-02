@@ -8,7 +8,6 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { JsonObject } from '@particle-academy/prism-mcp';
 import { activityNeeds, activityTabCounts, activityView } from '../src/core/activity.js';
 import { alertsBetween } from '../src/core/alert-diff.js';
-import { CARD_HEIGHT } from '../src/core/approval-toasts.js';
 import { needsYouCount, noticeClass, type DeckItem } from '../src/core/deck.js';
 import { isNoticeToast } from '../src/core/genie-notices.js';
 import { agentRecord, mintAgentId } from '../src/core/identity.js';
@@ -296,14 +295,12 @@ describe('several asking are one notice with a list', () => {
         expect(said(() => { book.add([alertOf(3, 'secret-scanning'), alertOf(4, 'secret-scanning')]); })).toEqual([SECURITY_GROUP_DECK_ID]);
     });
 
-    it('its list breaks a word wider than the card, and scrolls with the card’s other words where the card’s height ends, above its buttons (Tynn #1435)', () => {
+    it('its list breaks a word wider than the card, and scrolls with the card’s other words in the column, above its buttons (Tynn #1435, #1744)', () => {
         const box = new DOMParser().parseFromString(drawNoticeToasts(three().book.items(), T0), 'text/html');
         const list = box.querySelector('[data-deck-lines]')!, words = list.closest('[data-deck-words]')!, card = list.closest('[data-notice-toast]')!;
         expect([...list.classList]).toContain('[overflow-wrap:anywhere]');
-        expect([...words.classList]).toEqual(expect.arrayContaining(['min-h-0', 'overflow-y-auto']));
-        expect([...card.classList]).toEqual(expect.arrayContaining(['flex', 'flex-col', CARD_HEIGHT]));
+        for (const part of [card, words, list]) expect(part.className).not.toMatch(/overflow-(y-)?(auto|scroll)|max-h-/);
         // One place to scroll, and the buttons are not in it.
-        expect([...list.classList]).not.toContain('overflow-y-auto');
         expect(words.querySelector('[data-approval-option]')).toBeNull();
         expect(card.querySelector('[data-approval-option]')).not.toBeNull();
     });
@@ -598,7 +595,7 @@ async function rig(agents: Record<string, unknown>[], opts: { file?: unknown; fi
     const reads: string[] = [];
     const timers: { run: () => void; ms: number }[] = [];
     const book = new SecurityNoticeBook({ load: () => opts.file ?? null, now: () => clock.now });
-    const alerts = new SecurityAlertsHost({ book, read: async (path) => { reads.push(path); if (!(path in github)) throw new Error('not read'); return github[path]; }, every: (run, ms) => { timers.push({ run, ms }); return () => {}; } });
+    const alerts = new SecurityAlertsHost({ book, projectOf: () => PROJECT, read: async (path) => { reads.push(path); if (!(path in github)) throw new Error('not read'); return github[path]; }, every: (run, ms) => { timers.push({ run, ms }); return () => {}; } });
     const service = new IssueWatchService({
         tynn: () => tynn, socket: () => socket, schedule: () => () => {}, projectFor: () => PROJECT, security: alerts, now: () => clock.now,
         delivery: { agents: () => agents as never, workspaceFor: (p) => (p === PROJECT ? { id: 'ws', name: 'Acme' } : null) },
@@ -796,16 +793,17 @@ describe('GitHub is asked about the alert at hand at once, and about every one i
     it('an agent\'s word re-reads just that alert, though a pass is under way, and never closes it', async () => {
         const { book } = clocked();
         const reads: string[] = [];
-        const host = new SecurityAlertsHost({ book, read: (path) => { reads.push(path); return path.endsWith('/1') ? Promise.resolve({ state: 'open' }) : new Promise(() => {}); }, every: () => () => {} });
-        book.add([alertOf(2), alertOf(1)]);
+        const by = { workspaceId: 'ws', agentId: 'agent-atlas' };
+        const host = new SecurityAlertsHost({ book, projectOf: () => 'acme', read: (path) => { reads.push(path); return path.endsWith('/1') ? Promise.resolve({ state: 'open' }) : new Promise(() => {}); }, every: () => () => {} });
+        book.add([alertOf(2), alertOf(1)].map((a) => ({ ...a, projects: ['acme'] })));
         book.hand(hand(1, 'has'));
         host.start();
         expect(reads).toEqual(['/repos/acme/app/dependabot/alerts/2']);
-        expect(host.handled('acme/app#1', { by: 'atlas', verb: 'fixed', note: 'bumped it' })).toBe(true);
+        expect(host.handled('acme/app#1', { by: 'atlas', verb: 'fixed', note: 'bumped it' }, by)).toBe(true);
         await new Promise((r) => setTimeout(r, 0));
         expect(reads).toEqual(['/repos/acme/app/dependabot/alerts/2', PATH1]);
         expect(itemOf(book, 1).handled).toBe('atlas says: bumped it (still open on GitHub)');
-        expect(host.handled('acme/app#99', { by: 'atlas', verb: 'fixed', note: '' })).toBe(false);
+        expect(host.handled('acme/app#99', { by: 'atlas', verb: 'fixed', note: '' }, by)).toBe(false);
     });
 
     it('with more alerts than one pass reads, the next pass begins with those not read yet', async () => {
@@ -883,13 +881,13 @@ describe('an agent says an alert needs the person (checkIssues handled, outcome:
         const atlas = agentRecord({ id: mintAgentId(), workspaceId: 'ws', provider: 'claude', name: 'atlas' });
         const caller: Caller = { agentId: atlas.id, agentName: 'atlas', workspaceId: 'ws', workspacePath: '/w/acme' };
         const { book } = clocked();
-        book.add([alertOf(1), alertOf(2), alertOf(2, 'code-scanning')]);
+        book.add([alertOf(1), alertOf(2), alertOf(2, 'code-scanning')].map((a) => ({ ...a, projects: ['acme'] })));
         book.hand(hand(1, 'has'));
-        const host = new SecurityAlertsHost({ book, read: () => Promise.reject(new Error('no')), every: () => () => {} });
+        const host = new SecurityAlertsHost({ book, projectOf: () => 'acme', read: () => Promise.reject(new Error('no')), every: () => () => {} });
         const tools = genieTools({
             inbox, attention, roster: () => [atlas], resolveCaller: (id) => (id === 't' ? caller : null), userActive: () => true, glow: () => true, thumbsUp: () => {},
             issueWatch: { forWorkspace: (): IssueWatchSummary => ({ state: 'live', linked: true, entry: null } as unknown as IssueWatchSummary) },
-            securityNotices: { handled: (_w, ref, mark) => host.handled(ref, mark) },
+            securityNotices: { handled: (workspaceId, ref, mark, agentId) => host.handled(ref, mark, { workspaceId, agentId }) },
         });
         const tool = tools.find((t) => t.definition.name === 'checkIssues')!;
         const call = async (args: JsonObject) => JSON.parse((await tool.handler({ terminalId: 't', action: 'handled', ...args }, { server: 'genie', tool: 'checkIssues', headers: {} })).text) as Record<string, unknown>;

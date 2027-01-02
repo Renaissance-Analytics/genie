@@ -26,7 +26,7 @@ export interface AgentCreatePorts extends AgentConfigFs {
     /** The mount's Tynn half (agent-tynn-prep.ts `mount`, Tynn #1016): what is still missing, in words, or null. */
     mountInTynn?(agentId: string): Promise<string | null>;
     /** See AgentAdoptionPorts.usedAgain (Tynn #1275). */
-    usedAgain?(workspaceId: string, name: string): Promise<void>;
+    usedAgain?(workspaceId: string, name: string, stays?: boolean): Promise<string | null>;
     /** The workspace's sacred grant from its linked Tynn project; a failure grants nothing. */
     sacredName?(workspaceId: string): Promise<string | null>;
 }
@@ -40,6 +40,8 @@ export async function createAgent(
     ports: AgentCreatePorts,
     workspaceId: string,
     input: { name: string; purpose: string; provider: string },
+    /** By somebody who may not use the owner's Tynn (Tynn #1832): what waits to be archived there stays. */
+    archiveStays = false,
 ): Promise<AgentCreateResult> {
     const workspace = ports.workspace(workspaceId);
     if (!workspace) return { ok: false, reason: `no workspace ${workspaceId}` };
@@ -52,6 +54,9 @@ export async function createAgent(
         try { sacredName = (await ports.sacredName?.(workspaceId)) ?? null; } catch { sacredName = null; }
         const refusal = newAgentRefusal({ name, purpose: input.purpose, provider: input.provider, existing: ports.agentsOf(workspaceId).map((a) => a.name), sacredName });
         if (refusal !== null) return { ok: false, reason: refusal };
+        // Refused before anything is written; who may decide about it ends that archive below, once the files are here.
+        const waits = archiveStays ? (await ports.usedAgain?.(workspaceId, name, true)) ?? null : null;
+        if (waits !== null) return { ok: false, reason: waits };
 
         await moveAgentFrontmatter(ports, workspace.path);
         const purpose = input.purpose.replace(/\s+/g, ' ').trim();
@@ -63,7 +68,8 @@ export async function createAgent(
             await ports.mkdirp(dir);
             await ports.writeTextAtomic(file, agentFileText({ name, purpose }));
         }
-        await ports.usedAgain?.(workspaceId, name);
+        const leaving = (await ports.usedAgain?.(workspaceId, name, archiveStays)) ?? null;
+        if (leaving !== null) return { ok: false, reason: leaving };
         const record = await ports.register({ workspaceId, provider: input.provider as AcpProvider, name, instructions: `.agents/${name}/AGENT.md` });
         const note = (await ports.mountInTynn?.(record.id).catch(() => null)) ?? null;
         return { ok: true, id: record.id, name: record.name, ...(note === null ? {} : { note }) };

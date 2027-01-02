@@ -116,7 +116,7 @@ describe('what comes later', () => {
         'marketplace.prepare', 'marketplace.search', 'registry.write', 'repo.call', 'terminals.localAck', 'terminals.localAttach', 'terminals.localBegin',
         'terminals.localChunk', 'terminals.localClose', 'terminals.localFinish', 'terminals.localList', 'terminals.localOpen', 'terminals.localReady',
         'terminals.localResize', 'terminals.localUnwatch', 'terminals.localWatch', 'terminals.localWrite', 'tynn.recheck', 'tynnNetwork.classifyLink',
-        'tynnNetwork.workstations', 'updates.notes', 'updates.openLauncher', 'window.view', 'workspaces.tynnBoardChanges', 'workspaces.tynnIssueChanges',
+        'tynnNetwork.workstations', 'updates.notes', 'updates.openLauncher', 'window.view',
     ]);
     it('a `local` call added later asks itself where it came from, as RemoteHost lets every window of this computer through', async () => {
         const later = REMOTE_METHODS.filter((m) => capabilityOf(m) === 'local' && !BEFORE.has(m));

@@ -46,6 +46,11 @@ export function momentDay(value: string | number | null | undefined, options: Da
     return value === null || value === undefined || value === '' ? '' : words(new Date(value), options);
 }
 
+/** A day from somebody else, who may give either: the day alone, or a full time. */
+export function givenDay(value: string, options: DayWords = {}): string {
+    return (/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(value) ? plainDay : momentDay)(value, options);
+}
+
 export function agoDay(value: string | number | null | undefined, { now = new Date() }: Pick<DayWords, 'now'> = {}): string {
     const at = new Date(value === null || value === undefined || value === '' ? NaN : value);
     if (Number.isNaN(at.getTime())) return '';

@@ -16,7 +16,7 @@ import { ChatFlyout, type ChatThread } from '../src/renderer/components/ChatFlyo
 
 /**
  * WHAT THE PERSON READS OF AN AGENT THAT SWITCHES WITH ITS NEXT WORK (Tynn #1480): its header, its chat, its row on the Dashboard, and the
- * Accounts panel, which counts those apart from the ones that are on their way.
+ * Accounts panel, which does not name it: nothing is under way and nothing is to be done (Tynn #1749).
  */
 const NEW = 'account_new', OLD = 'account_old';
 const KNOWN: KnownAccountRecord[] = [
@@ -30,41 +30,40 @@ let host: HTMLDivElement, root: Root;
 beforeEach(() => { g.IS_REACT_ACT_ENVIRONMENT = true; host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host); });
 afterEach(() => { act(() => root.unmount()); host.remove(); document.body.innerHTML = ''; });
 
-function banner(...on: StillOnAccount[]): { lines: (string | null)[]; idle: string | undefined; html: string; buttons: number } {
+function banner(...on: StillOnAccount[]): { lines: (string | null)[]; html: string; buttons: number } | null {
     const view = accountsView(KNOWN, [], { claude: NEW }, {}, { stillOn: { claude: on } })[0]!;
     act(() => root.render(<AccountsChip view={view} offer={null} now={0} onAccountsAct={() => Promise.resolve({ ok: true })} />));
     act(() => { host.querySelector('[data-account-chip="claude"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
-    const box = document.querySelector('[data-accounts-still-on]')!;
-    return { lines: [...box.querySelectorAll('p')].map((p) => p.textContent), idle: box.querySelector('[data-accounts-idle]')?.textContent ?? undefined, html: box.outerHTML, buttons: box.querySelectorAll('button').length };
+    const box = document.querySelector('[data-accounts-still-on]');
+    return box && { lines: [...box.querySelectorAll('p')].map((p) => p.textContent), html: box.outerHTML, buttons: box.querySelectorAll('button').length };
 }
 
 describe('the Accounts panel', () => {
-    it('counts them apart from those on their way', () => {
-        const { lines, idle, buttons } = banner(still(2), still(25, { withWork: true }));
-        expect(lines).toEqual(['2 agents switching to Account 2', '25 agents switch to Account 2 with their next work']);
-        expect([idle, buttons]).toEqual(['25 agents switch to Account 2 with their next work', 0]);
+    it.each([1, 9])('%s that only wait for work: no notice, and the active account is the first thing there', (count) => {
+        expect(banner(still(count, { withWork: true }))).toBeNull();
+        const pane = document.querySelector('[data-accounts-pane="active"]')!;
+        expect(pane.querySelector('[data-notice-place]')).toBeNull();
+        expect(pane.querySelector('[data-account]')!.getAttribute('data-account')).toBe(NEW);
+        expect(document.querySelector('[data-account-popover="claude"]')!.textContent).not.toContain('next work');
+    });
+
+    it.each([
+        ['on its way', {}, '1 agent switching to Account 2'],
+        ['waiting for an answer', { after: 'answer' }, '1 agent switches to Account 2 after you answer'],
+        ['waiting for a message', { after: 'message' }, '1 agent switches to Account 2 with your next message'],
+        ['waiting for the account', { after: 'account' }, '1 agent switches to Account 2 once it is ready'],
+        ['that stays', { stays: 'its chat was not found' }, '1 agent stays on Account 1: its chat was not found'],
+    ] as [string, Partial<StillOnAccount>, string][])('one %s is still named, a warning, and nine that wait for work are not beside it', (_what, more, line) => {
+        const { lines, html } = banner(still(9, { withWork: true }), still(1, more))!;
+        expect([lines, html.includes('amber')]).toEqual([[line], true]);
     });
 
     it('one that its helpers hold (Tynn #1542) is named, with what holds it and "Move now"; a note, no warning', () => {
-        const { lines, html, buttons } = banner(still(1, { agentId: 'agent_x', name: 'atlas', holds: { helpers: 3, commands: 0, until: null } }));
+        const { lines, html, buttons } = banner(still(1, { agentId: 'agent_x', name: 'atlas', holds: { helpers: 3, commands: 0, until: null } }), still(9, { withWork: true }))!;
         expect([lines, buttons, html.includes('amber')]).toEqual([[], 1, false]);
         expect(document.querySelector('[data-accounts-holds="agent_x"]')?.textContent).toBe('atlas switches to Account 2 when its 3 helpers are doneMove now');
     });
 
-    it('one is said as one', () => {
-        expect(banner(still(1, { withWork: true })).lines).toEqual(['1 agent switches to Account 2 with its next work']);
-    });
-
-    it('only such ones: a note, no warning; CONTROL: with one on its way it is one', () => {
-        const note = banner(still(3, { withWork: true })).html;
-        act(() => { host.querySelector('[data-account-chip="claude"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
-        const warning = banner(still(3, { withWork: true }), still(1)).html;
-        expect([note.includes('amber'), warning.includes('amber')]).toEqual([false, true]);
-    });
-
-    it('CONTROL: with nobody idle that line is not there', () => {
-        expect(banner(still(2)).idle).toBeUndefined();
-    });
 });
 
 const session = { running: true, turnState: 'idle', inTurn: false, startedAt: 1, pendingApproval: null, failure: null, contextUsed: null, contextSize: null, plan: null, account: { id: OLD, label: 'Account 1', movesTo: { id: NEW, label: 'Account 2', withWork: true } } } as unknown as LiveSession;

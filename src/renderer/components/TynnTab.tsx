@@ -17,9 +17,14 @@ import type { SpikesView } from '../../core/tynn-spikes.js';
 import { TynnRulesPanel, type RulesOp } from './TynnRulesPanel.js';
 import type { RulesView } from '../../core/tynn-rules.js';
 import { TynnIssuesTab } from './TynnIssuesPanel.js';
+import { TynnPlaces, type TynnPlace } from './TynnOpen.js';
+import { SliceHead } from './TynnSlicePanel.js';
+import { TynnSliceTab } from './TynnSliceTab.js';
 import { tooOldSaidByOldHost, type TynnTooOld } from '../../core/tynn-too-old.js';
 import { TynnTooOldContext, TynnTooOldNotice } from './TynnTooOldNotice.js';
 import type { TynnIssuesHost } from '../../core/tynn-issues.js';
+import { lookOnlyIssues, lookOnlyTynn } from '../../core/tynn-look.js';
+import { useOnlyLook } from '../only-look.js';
 import type { TynnUpdateControls } from '../../core/tynn-update-notice.js';
 import { guardMismatch, TynnMismatchNotice, type TynnMismatchShown } from './TynnMismatchNotice.js';
 
@@ -213,9 +218,9 @@ export function TynnReleasesTab({ workspaceId, host }: { workspaceId: string; ho
  * page's write; a person's decide is a draft memo, so the group is read again and shows it waiting for its signer on
  * tynn.ai. A refused decide stays on the page in Tynn's words until the next decide.
  */
-export function TynnSpikesTab({ workspaceId, host }: { workspaceId: string; host: TynnTabHost }) {
+export function TynnSpikesTab({ workspaceId, host, opens = null }: { workspaceId: string; host: TynnTabHost; /** The group it opens on. */ opens?: number | null }) {
     const [state, setState] = useState<TynnPageState<SpikesView>>({ state: 'loading' });
-    const [group, setGroup] = useState<number | null>(null);
+    const [group, setGroup] = useState<number | null>(opens);
     const [decide, setDecide] = useState<SpikeDecideOp | null>(null);
     const read = useCallback(async () => {
         if (!host.page) { setState({ state: 'error', reason: 'This Genie cannot read Tynn\'s Spike page.' }); return; }
@@ -278,18 +283,20 @@ export function TynnRulesTab({ workspaceId, host }: { workspaceId: string; host:
 export function TynnTab({ workspaceId, host: rawHost, issues: rawIssues, initialSection, updates }: { workspaceId: string; host: TynnTabHost; issues?: TynnIssuesHost | undefined; initialSection?: TynnSectionId; updates?: TynnUpdateControls | undefined }) {
     // A GENIE AND A TYNN THAT DO NOT MATCH (PM GC-1) are one notice in place of the page, whichever page found out.
     const [mismatch, setMismatch] = useState<TynnMismatchShown | null>(null);
-    const [attempt, setAttempt] = useState(0);
+    const [attempt, setAttempt] = useState(0), [begun, setBegun] = useState(0);
     // A host from before beta.68 says Tynn's refusal only as a page's error; it is the host that is old (Tynn #1129).
     const [oldHostSaid, setOldHostSaid] = useState<TynnTooOld | null>(null);
     const heardOldHost = useCallback((reason: string) => { const said = tooOldSaidByOldHost(reason); if (said) setOldHostSaid(said); }, []);
-    const host = useMemo(() => guardMismatch(rawHost, setMismatch, heardOldHost), [rawHost, heardOldHost]);
-    const issues = useMemo(() => (rawIssues ? guardMismatch(rawIssues, setMismatch, heardOldHost) : undefined), [rawIssues, heardOldHost]);
+    // A window that may only look (Tynn #1832): the same pages, to read.
+    const why = useOnlyLook();
+    const host = useMemo(() => guardMismatch(why === null ? rawHost : lookOnlyTynn(rawHost, why), setMismatch, heardOldHost), [rawHost, why, heardOldHost]);
+    const issues = useMemo(() => (rawIssues ? guardMismatch(why === null ? rawIssues : lookOnlyIssues(rawIssues, why), setMismatch, heardOldHost) : undefined), [rawIssues, why, heardOldHost]);
     // A page this host cannot read is not offered; the board always is. Issues has its own door (row I1).
     const offered = TYNN_SECTIONS.map((s) => s.id).filter((id) => id === 'board' || (id === 'issues' ? issues !== undefined : host.page !== undefined));
     // A link that names a page wins; else the page you were on (Tynn #545); else Home, as tynn.ai's project opens, or the
     // board in a window with no page door.
     const [section, setSection] = useState<TynnSectionId>(() => initialSection ?? readTynnSection(deviceStore(), workspaceId, offered) ?? (host.page ? TYNN_FIRST_SECTION : 'board'));
-    const choose = (id: TynnSectionId) => { setSection(id); writeTynnSection(deviceStore(), workspaceId, id); };
+    const choose = (id: TynnSectionId) => { setBegun((n) => n + 1); setSection(id); writeTynnSection(deviceStore(), workspaceId, id); };
     // Genie too old for Tynn (Tynn #1106): one notice in place of every page, and no page asks Tynn for anything.
     // Genie's own update controls: the ones this tab was handed (PM GC-1), else the ones Shell provides (Tynn #1106).
     const { tooOld: hostSays, updates: shellUpdates, hostOlder } = useContext(TynnTooOldContext);
@@ -305,11 +312,32 @@ export function TynnTab({ workspaceId, host: rawHost, issues: rawIssues, initial
     return (
         <div data-tynn-tab="" className="flex min-h-0 min-w-0 flex-1 flex-col">
             {offered.length > 1 ? <TynnSectionNav current={section} onSection={choose} offered={offered} /> : null}
-            <div className="flex min-h-0 min-w-0 flex-1 overflow-auto">
-                {mismatch ? <TynnMismatchNotice shown={mismatch} updates={updateControls} onRecheck={() => { setMismatch(null); setAttempt((n) => n + 1); }} />
-                    : <FormsOfWorkspace.Provider value={workspaceId}><TynnSectionPage key={`${section} ${attempt}`} section={section} workspaceId={workspaceId} host={host} issues={issues} /></FormsOfWorkspace.Provider>}
-            </div>
+            {mismatch ? (
+                <div className="flex min-h-0 min-w-0 flex-1 overflow-auto">
+                    <TynnMismatchNotice shown={mismatch} updates={updateControls} onRecheck={() => { setMismatch(null); setAttempt((n) => n + 1); }} />
+                </div>
+            ) : (
+                <FormsOfWorkspace.Provider value={workspaceId}>
+                    {/* A page of the nav, pressed again too, leads to that page: what was opened out of one is left. */}
+                    <TynnPlaces key={`${section} ${attempt}`} begun={begun} name={TYNN_SECTIONS.find((s) => s.id === section)?.label ?? 'Back'} issues={issues !== undefined} spikes={host.page !== undefined}
+                        base={<TynnSectionPage section={section} workspaceId={workspaceId} host={host} issues={issues} />}
+                        draw={(place, backTo, back) => <TynnPlaceOpen place={place} backTo={backTo} onBack={back} workspaceId={workspaceId} host={host} issues={issues} />} />
+                </FormsOfWorkspace.Provider>
+            )}
         </div>
+    );
+}
+
+/** What was opened out of a page: a Slice, or the issue or Spike group it came from, which is its page with the way back over it. */
+function TynnPlaceOpen({ place, backTo, onBack, workspaceId, host, issues }: { place: TynnPlace; backTo: string; onBack: () => void; workspaceId: string; host: TynnTabHost; issues: TynnIssuesHost | undefined }) {
+    if (place.kind === 'slice') return <TynnSliceTab workspaceId={workspaceId} host={host} id={place.id} name={place.name} backTo={backTo} onBack={onBack} />;
+    return (
+        <section aria-label={place.name} tabIndex={-1} data-tynn-place-top="" className="absolute inset-0 flex min-w-0 flex-col outline-none">
+            <SliceHead backTo={backTo} onBack={onBack}><span className="text-[12px] text-[var(--fg-2)]">{place.name}</span></SliceHead>
+            <div className="flex min-h-0 min-w-0 flex-1 overflow-auto">
+                {place.kind === 'issue' ? (issues ? <TynnIssuesTab workspaceId={workspaceId} host={issues} issue={place} /> : null) : <TynnSpikesTab workspaceId={workspaceId} host={host} opens={place.group} />}
+            </div>
+        </section>
     );
 }
 

@@ -102,7 +102,7 @@ describe('the bridge over the wire', () => {
 
         bridge.openAgent('agent_a');
         await tick();
-        expect(remote.state().lastRefusal).toBe('nobody is driving alphar; take the baton to make changes');
+        expect(remote.state().lastRefusal).toBe('Nobody is driving alphar. Take control to make changes.');
         expect(api.calls.some((c) => c.method === 'openAgent')).toBe(false);
 
         expect(await remote.takeBaton()).toEqual({ ok: true });
@@ -227,7 +227,7 @@ describe('driving: two windows on one host (Tynn #529)', () => {
         // A write it cannot do yet says why, and that taking control is what it needs.
         b.bridge.prompt('agent_a', 'hi');
         await settle();
-        expect(b.state()).toMatchObject({ lastRefusal: 'laptop is driving; take the baton to make changes', needsBaton: true });
+        expect(b.state()).toMatchObject({ lastRefusal: 'laptop is driving. Take control to make changes.', needsBaton: true });
 
         // Take control: the second drives, and the first is told at once, and by whom.
         expect(await b.takeBaton({ force: true })).toEqual({ ok: true });
@@ -249,8 +249,8 @@ describe('driving: two windows on one host (Tynn #529)', () => {
         const a = dial({ kind: 'pin', code: '482913', label: 'laptop' }, 'laptop');
         await a.ready;
         await settle();
-        expect(await a.bridge.takeOver('agent_a')).toEqual({ ok: false, reason: 'nobody is driving alphar; take the baton to make changes' });
-        expect(a.state()).toMatchObject({ lastRefusal: 'nobody is driving alphar; take the baton to make changes', needsBaton: true });
+        expect(await a.bridge.takeOver('agent_a')).toEqual({ ok: false, reason: 'Nobody is driving alphar. Take control to make changes.' });
+        expect(a.state()).toMatchObject({ lastRefusal: 'Nobody is driving alphar. Take control to make changes.', needsBaton: true });
     });
 
     // Tynn #529 part A: the person's own Take Over window is a COMPANION connection, opened with the ticket the driving

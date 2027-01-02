@@ -86,10 +86,10 @@ describe('Jump to latest', () => {
         const el = mount();
         scrollTo(el, 1200);
         act(() => jump()!.click());
-        // Somewhere the layout did not put it: following would move it back to the end when the next message arrives.
-        el.scrollTop = 0;
+        // The next message makes it higher: following puts that end in view. (Further up than it was left would be the person, Tynn #1718.)
+        Object.defineProperty(el, 'scrollHeight', { configurable: true, get: () => HEIGHT + 100 });
         act(() => root.render(<ChatFlyout thread={{ ...thread, messages: [...many, { id: 'm40', who: 'agent', from: 'atlas', text: 'newest', delivered: true, at: null }] }} onSend={() => {}} onClose={() => {}} widthStorage={null} />));
-        expect(el.scrollTop).toBe(HEIGHT);
+        expect(el.scrollTop).toBe(HEIGHT + 100);
     });
 
     it('CONTROL for the above: scrolled up and NOT jumped, a new message leaves the reader where they are', () => {

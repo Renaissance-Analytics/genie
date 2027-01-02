@@ -1,3 +1,5 @@
+import { FIRST_COMMIT_WAITS, isChecksWait, PUSH_WAITS } from '../core/withheld.js';
+import { firstCommitWaits } from './git-read-policy.js';
 import { join } from 'node:path';
 import type { PublishProblem, Published, RemoteChoice } from '../core/agi-remote.js';
 import { GithubNotInstalledError, GithubPermissionError, type CreatedRepo } from '../core/github.js';
@@ -95,11 +97,13 @@ export async function publishEnvelope(ports: AgiRemotePorts, at: { path: string;
     }
 
     let pushed = false;
-    try {
+    // Nothing is committed yet, so there is nothing to push: both are the person's, after the yes.
+    if (await firstCommitWaits(at.path)) problems.push({ step: 'push', message: `${FIRST_COMMIT_WAITS} The workspace keeps ${url} as its origin.` });
+    else try {
         await ports.git.pushMain(at.path, url);
         pushed = true;
     } catch (error) {
-        problems.push({ step: 'push', message: `The workspace is on this machine with ${url} as its origin, but git could not push main to it: ${words(error)}` });
+        problems.push({ step: 'push', message: words(error) === PUSH_WAITS || isChecksWait(words(error)) ? `${words(error)} The workspace is on this machine and keeps ${url} as its origin.` : `The workspace is on this machine with ${url} as its origin, but git could not push main to it: ${words(error)}` });
     }
 
     let tynn: Published['tynn'] = 'not-linked';

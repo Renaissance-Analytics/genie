@@ -105,8 +105,8 @@ describe('2 — the chat follows a reply as it grows', () => {
         expect(src).toMatch(/const drawn = thread[?][.]messages \? withSends<ChatThreadMessage>\(thread, mine\)/);
         // The one scroll effect: it follows to the end when the reader is there, keyed on the list (and on the live
         // window's size, core/chat-window.ts, so a page of history keeps the reader's place) —
-        // never on a message count.
-        expect(src.match(/if \(followRef\.current\) \{ toEnd\(\); return; \}[^}]*\}, \[drawn, lines, thread\?\.agentId, [^\]]*\]\);/g) ?? []).toHaveLength(1);
+        // never on a message count. `follow` is renderer/follow-end.ts: to the end, or not where the person has just left it.
+        expect(src.match(/if \(follow\(\)\) return;[^}]*\}, \[drawn, lines, thread\?\.agentId, [^\]]*\]\);/g) ?? []).toHaveLength(1);
         expect(src).not.toMatch(/\[thread\?\.agentId, messageCount\]/);
     });
 });

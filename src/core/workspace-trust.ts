@@ -23,6 +23,8 @@ export interface TrustList {
     readonly gitKeys: readonly GitConfigEntry[];
     /** Commands a person approved one at a time in an untracked settings.local.json: shown on the list, and not hashed, or each approval would ask again. */
     readonly approvals: readonly string[];
+    /** The folders whose git settings could not be read whole, `.` for the workspace's own: what is in them is not known (absent = none). */
+    readonly unread?: readonly string[];
     /** The flows the workspace's `.flows/` files would create, and what they would run (absent = none). */
     readonly flows?: readonly TrustFlow[];
     /** The processes its `.processes/` files would keep, and what they would run (absent = none). */
@@ -73,6 +75,7 @@ export function trustHash(list: TrustList): string {
         hooks: sorted(list.hooks.map((hook) => [hook.file, hook.event, hook.command])),
         servers: sorted(list.servers.map((server) => [server.file, server.name, server.command])),
         gitKeys: sorted(list.gitKeys.map((entry) => [entry.key, entry.value])),
+        ...(list.unread && list.unread.length > 0 ? { unread: sorted(list.unread) } : {}),
         flows: sorted((list.flows ?? []).map((flow) => [flow.file, ...flow.commands])),
         processes: sorted((list.processes ?? []).map((process) => [process.file, ...process.commands])),
     };

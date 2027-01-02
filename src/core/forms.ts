@@ -168,7 +168,7 @@ export function validateFlowForm(form: FlowForm): Problem[] {
         }
     }
     const moves = new Set(flowNodes(form.document).filter((n) => canonicalKind(n.kind) === 'genie/file_move').map((n) => String(n.id)));
-    for (const p of [...programValueProblems(form.document), ...moveFolderProblems(form.document)]) problems.push({ field: moves.has(String(p.nodeId)) ? 'moveTo' : 'command', message: `Node ${p.nodeId}: ${p.message}.` });
+    for (const p of [...programValueProblems(form.document), ...moveFolderProblems(form.document)]) problems.push({ field: p.setting === 'from' ? 'moveFrom' : moves.has(String(p.nodeId)) ? 'moveTo' : 'command', message: `Node ${p.nodeId}: ${p.message}.` });
     return problems;
 }
 

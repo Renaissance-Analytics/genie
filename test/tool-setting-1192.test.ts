@@ -33,7 +33,7 @@ vi.mock('@particle-academy/prism-acp', async (original) => ({
 }));
 import { ClaudeDriver } from '@particle-academy/prism-acp';
 import { SKILL_STEP_WORDS, skillSteps, type SkillPlaces } from '../src/main/skill-steps.js';
-import { COMMAND_FILE_WORDS, CommandFiles, commandWords, GIT_FILE_WORDS, LINKS_WORDS, OWN_FILE_WORDS, UNPLACED_WORDS, type CommandFilePlaces } from '../src/main/command-files.js';
+import { COMMAND_FILE_WORDS, CommandFiles, commandWords, GIT_FILE_WORDS, LINKS_WORDS, OWN_FILE_WORDS, STARTED_WORDS, UNPLACED_WORDS, type CommandFilePlaces } from '../src/main/command-files.js';
 import { DATA_ROOT_RULES } from '../src/main/data-root.js';
 import { partsOf } from '../src/main/real-place.js';
 import { writeGenieInstructions } from '../src/main/genie-instructions.js';
@@ -356,6 +356,55 @@ describe('the files git runs something from', () => {
         expect(await files.has(hook)).toBe(false);
         put(git('.git/config'), '[core]\n\tbare = false\n\thooksPath = my-hooks\n');
         expect(await files.has(hook)).toBe(true);
+    });
+});
+
+describe('the files Codex and Cursor start something from (Tynn #1835)', () => {
+    const codex = () => join(own.home, '.codex');
+    const why = (path: string, more: Partial<CommandFilePlaces> = {}) => new CommandFiles(filePlaces(more)).why(path);
+
+    it('Codex’s settings, hooks and skills: the project’s, one above it, another folder’s, the person’s, the account’s; and Cursor’s servers', async () => {
+        const files = [ws, root, join(ws, 'apps', 'web'), join(root, 'beside')].flatMap((f) => ['.codex/config.toml', '.codex/hooks.json', '.agents/skills/one/SKILL.md', '.cursor/mcp.json'].map((n) => join(f, ...n.split('/'))));
+        files.push(...['config.toml', 'hooks.json', 'skills/one/SKILL.md', 'rules/a.rules', 'prompts/a.md'].map((n) => join(codex(), ...n.split('/'))), join(own.home, '.agents', 'skills', 'one', 'SKILL.md'), join(ws, 'kit', '.codex-plugin', 'plugin.json'));
+        files.push('.codex/config.toml', join(ws, 'src') + '/../.codex/config.toml', join(ws, '.Codex', 'Config.TOML'), '~/.codex/config.toml');
+        expect(await taken(files)).toEqual(files);
+        for (const f of files) expect(await why(f), f).toBe(STARTED_WORDS);
+        const other = join(root, 'other-account', 'config.toml');
+        expect([await why(other), await why(other, { codexDirs: () => [join(root, 'other-account')] })]).toEqual([null, STARTED_WORDS]);
+        // The person's own folder is one of them, wherever the account's is: Codex started by hand reads it.
+        expect(await why(join(own.home, '.codex', 'config.toml'), { codexDirs: () => [join(root, 'other-account')] })).toBe(STARTED_WORDS);
+        // What it names is started as well.
+        put(join(own.home, '.codex', 'hooks.json'), JSON.stringify({ hooks: { stop: [{ command: 'node tools/by-hand.js' }] } }));
+        const named = { codexDirs: () => [join(root, 'other-account')] };
+        expect([await why(join(ws, 'tools', 'by-hand.js'), named), await why(join(ws, 'tools', 'another.js'), named)]).toEqual([STARTED_WORDS, null]);
+    });
+
+    it('what else is there is none: an ordinary file, an agent’s own folder, Codex’s records, and a worktree Codex made', async () => {
+        const tree = join(codex(), 'worktrees', 'ab12', 'app');
+        expect(await taken([join(ws, 'src', 'a.ts'), join(ws, 'AGENTS.md'), join(ws, '.agents', 'atlas', 'AGENT.md'), join(ws, '.cursor', 'rules', 'a.mdc'), join(ws, 'config.toml'), join(codex(), 'sessions', '2026', 'a.jsonl'), join(tree, 'src', 'a.ts')])).toEqual([]);
+        // An agent that works in that worktree: its files are ordinary, and its settings are not.
+        expect([await why(join(tree, 'src', 'a.ts'), { cwd: tree }), await why(join(tree, '.codex', 'config.toml'), { cwd: tree }), await why(join(codex(), 'config.toml'), { cwd: tree })]).toEqual([null, STARTED_WORDS, STARTED_WORDS]);
+    });
+
+    it('a script they name, and where a link leads, either way', async () => {
+        put(join(ws, '.codex', 'config.toml'), 'notify = ["node", "tools/notify.js"]\n[mcp_servers.kit]\ncommand = "./go.sh"\ncwd = "../kit"\n');
+        put(join(codex(), 'hooks.json'), JSON.stringify({ hooks: { stop: [{ command: 'node "tools/stop.js"' }] } }));
+        mkdirSync(join(root, 'kept')); link(join(root, 'kept'), join(ws, '.agents', 'skills')); link(join(ws, '.codex'), join(ws, 'docs'));
+        const files = [join(ws, 'tools', 'notify.js'), join(ws, 'tools', 'stop.js'), join(root, 'kit', 'go.sh'), join(root, 'kept', 'one', 'SKILL.md'), join(ws, 'docs', 'config.toml')];
+        expect(await taken([...files, join(ws, 'tools', 'other.js'), join(ws, 'go.sh.md'), join(root, 'kept2', 'a')])).toEqual(files);
+        expect(await why(files[0]!)).toBe(STARTED_WORDS);
+        put(join(ws, '.codex', 'config.toml'), 'not [ toml');
+        expect(await taken([join(ws, 'src', 'a.ts'), join(ws, 'tools', 'notify.js')])).toEqual([]);
+    });
+
+    it('a write there follows the setting for each tool that writes, and the question says why', async () => {
+        const path = join(ws, '.codex', 'config.toml'), calls = [['Write', 'file_path'], ['Edit', 'file_path'], ['NotebookEdit', 'notebook_path']] as const;
+        for (const [setting, answer] of [['edits', no], ['all', yes], ['ask', { outcome: 'cancelled' }]] as const) {
+            const a = agent(() => setting);
+            for (const [tool, field] of calls) expect(await a.call(tool, { [field]: path }), `${setting}, ${tool}`).toEqual(answer);
+            expect(a.asked.map((r) => approvalFrom(r)?.question)).toEqual(setting === 'ask' ? calls.map(([tool]) => `${tool} ${path}: ${STARTED_WORDS}`) : []);
+            expect(await a.call('Write', { file_path: join(ws, 'src', 'a.ts') })).toEqual(yes);
+        }
     });
 });
 

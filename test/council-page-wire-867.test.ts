@@ -92,7 +92,7 @@ describe('the councils on the one protocol', () => {
     it('a window on another machine that does not drive is told to take control, and decides nothing', async () => {
         const { rig, ref, window } = await served();
         const mine = await window(true, {});
-        expect(await mine.act(await rig.decision('approve', ref))).toEqual({ ok: false, reason: 'nobody is driving council-host; take the baton to make changes' });
+        expect(await mine.act(await rig.decision('approve', ref))).toEqual({ ok: false, reason: 'Nobody is driving council-host. Take control to make changes.' });
         expect(rig.store().proposal(rig.council.id, ref)!.state).toBe('escalated');
     });
 

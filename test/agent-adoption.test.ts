@@ -121,6 +121,22 @@ describe('reading and adopting on the host', () => {
         expect(f.registered).toEqual([]);
     });
 
+    it('of those archived in Tynn, who may not use Tynn here is told only of the ones whose files or place are here (Tynn #1832)', async () => {
+        const f = fakes(), archived = ['Bolt', 'cass', 'elsewhere'].map((name) => ({ remoteId: `remote-${name}`, name, provider: 'codex' }));
+        const ports = { ...f.ports, sharedSettings: async () => ({ wider: () => null, agents: [], archived }) } as AgentAdoptionPorts;
+        const names = async (options: object) => ((await readImportedAgents(ports, 'acme', options)) as { archived?: { name: string }[] }).archived?.map((a) => a.name);
+        expect(await names({ hereOnly: true })).toEqual(['Bolt', 'cass']);
+        expect(await names({}), 'CONTROL').toEqual(['Bolt', 'cass', 'elsewhere']);
+    });
+
+    it('the project’s agents that are not on this computer: only for who may use its owner’s Tynn (Tynn #1832)', async () => {
+        const f = fakes(), ports = { ...f.ports, sharedSettings: async () => ({ wider: () => null, agents: ['Bolt', 'cass', 'elsewhere'].map((name) => ({ name, provider: 'codex' })) }) } as AgentAdoptionPorts;
+        const theirs = await readImportedAgents(ports, 'acme', { hereOnly: true });
+        expect(theirs).toMatchObject({ ok: true, agents: [{ name: 'atlas' }, { name: 'bolt' }, { name: 'tynn' }] });
+        expect(JSON.stringify(theirs)).not.toContain('elsewhere');
+        expect(await readImportedAgents(ports, 'acme'), 'CONTROL').toMatchObject({ inTynn: [{ name: 'elsewhere' }] });
+    });
+
     it('a workspace with no .agents/ brings nothing; an unknown workspace is refused', async () => {
         expect(await readImportedAgents(fakes({ dirs: [] }).ports, 'acme')).toEqual({ ok: true, agents: [] });
         const missing = fakes();

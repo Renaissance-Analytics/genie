@@ -51,7 +51,7 @@ describe('what is still being saved', () => {
 it('the host waits for it after everything that saves has stopped, and before the next host may start', () => {
     const source = readFileSync('src/main/genie-host.ts', 'utf8');
     const stop = source.slice(source.indexOf('async function shutdown(why: string)'), source.indexOf('safeMode.writeCleanExit(why);'));
-    const order = ['await stopHostedOnce();', 'await takeOverFilesGone();', "stopping.step('saves');", 'await savesSettled(SAVES_ON_STOP_MS)', 'server.close();'].map((text) => stop.indexOf(text));
+    const order = ['await stopHostedSaid();', 'await takeOverFilesGone();', "stopping.step('saves');", 'await savesSettled(SAVES_ON_STOP_MS)', 'server.close();'].map((text) => stop.indexOf(text));
     expect(order.every((at) => at > 0), String(order)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
 });

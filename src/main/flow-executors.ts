@@ -1,5 +1,5 @@
 import type { ExecutorRegistry, NodeExecutor } from '@particle-academy/fancy-flow/engine';
-import { QUESTION_DISMISSED, QUESTION_NONE_CHOSEN, toolKinds, waitMs } from '../core/flow-canvas.js';
+import { QUESTION_DISMISSED, QUESTION_NONE_CHOSEN, savedNameProblem, toolKinds, waitMs } from '../core/flow-canvas.js';
 import type { QuestionOutcome } from './flow-tools.js';
 import type { MemoryClass, Scope } from './knowledge-store.js';
 
@@ -62,6 +62,8 @@ export interface FlowPorts {
     now?(): number;
     /** A `@genie/<tool>` step (genie#1204, main/flow-tools.ts): the tool's own handler, called as the flow. */
     callTool?(tool: string, args: Record<string, unknown>): Promise<{ ok: true; result: unknown } | { ok: false; error: string }>;
+    /** Somebody outside started this run (core/flow-canvas.ts startedOutside): what of theirs is in a file's name is a name only. */
+    readonly outside?: boolean;
     /** A flow's question waits for the person (genie#1204, main/flow-tools.ts `questionWaiter`). Absent = it goes on at once. */
     awaitQuestion?(questionId: string, waitMs: number): Promise<QuestionOutcome>;
 }
@@ -140,6 +142,8 @@ export function genieExecutors(ports: FlowPorts): ExecutorRegistry {
         const tool = kind.slice('@genie/'.length);
         if (!ports.callTool) ctx.abort(`Genie’s tools are not reachable from this run; ${tool} was not called`);
         const args = renderDeep(configOf(ctx), ctx.inputs as Record<string, unknown>) as Record<string, unknown>;
+        const noName = tool === 'agentinbox' && args['action'] === 'saveAttachment' && ports.outside === true ? savedNameProblem(configOf(ctx)['path'], args['path']) : null;
+        if (noName !== null) ctx.abort(noName);
         const r = await ports.callTool!(tool, args);
         if (!r.ok) ctx.abort(r.error);
         const result = (r as { result: unknown }).result;

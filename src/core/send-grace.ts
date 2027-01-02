@@ -259,6 +259,11 @@ export class SendGrace {
         this.#drop(this.#items.filter((x) => x.chat === chat).map((x) => x.id));
     }
 
+    /** A refused one that could not be sent again either, and why now (Tynn #1728). */
+    notSent(id: string, reason: string): void {
+        if (this.#items.some((x) => x.id === id && !x.sending && x.stage === 'refused')) this.#set(id, { reason });
+    }
+
     /** Send it now, without waiting out the window; one that was refused, once more. `false` when it is not held. */
     sendNow(id: string, deliver?: Deliver): boolean {
         if (!this.#items.some((x) => x.id === id && !x.behind && !x.sending && (x.stage === undefined || x.stage === 'refused'))) return false;

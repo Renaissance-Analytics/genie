@@ -19,7 +19,7 @@ import type { TynnUpdateControls } from '../../core/tynn-update-notice.js';
 import type { TynnIssuesHost } from '../../core/tynn-issues.js';
 import type { IssueWatchPanelView } from '../../core/issue-watch.js';
 import { FormRefused, useSend } from '../typed.js';
-import { useCallback, useContext, useEffect, useRef, useState, type ComponentType, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ComponentType, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { DesignedTab } from './DesignedTab.js';
 import { programOf, terminalName } from '../../core/terminal-names.js';
 import { useTerminalFolders } from '../terminal-folders.js';
@@ -28,7 +28,7 @@ import { SitePanel } from './SitePanel.js';
 import type { Bounds } from '../../core/site-panel-views.js';
 import { popBackInto, popOutOf, siteWebviewLayerFor, tabsChanged, type SeenTabs } from '../site-webview-layer.js';
 import { TerminalCell } from './TerminalCell.js';
-import { TrustStep, useTrust } from './TrustStep.js';
+import { TrustStep, useTrust, WithheldLine } from './TrustStep.js';
 import { AgentFilesCard } from './AgentFilesCard.js';
 import type { ActOutcome, FeatureAction, TrustStepView } from '../features.js';
 import type { StorageView } from '../../core/workspace-storage.js';
@@ -59,7 +59,10 @@ import { workspaceFileOf } from '../../core/terminal-links.js';
 import { FilesPanelContainer } from './FilesPanelContainer.js';
 import { HostChoice, isNo } from './HostChoice.js';
 import { reattachWithState, type ReattachState } from '../reattach.js';
+import { useTerminalAsked } from '../use-terminal-asks.js';
 import { ReattachBanner } from './ReattachBanner.js';
+import { TerminalWaitLines } from './TerminalWaitLines.js';
+import { withheldWords, type GitRunsAt, type Withheld } from '../../core/withheld.js';
 import { PanelHostContext, PluginPane, type PluginPanelView } from './PluginPane.js';
 import { HostButton } from './HostButton.js';
 import { ToolsSettingLine } from './ToolsSettingLine.js';
@@ -70,6 +73,7 @@ import type { AgentRow } from '../../core/dashboard-view.js';
 import { folderNotFound } from '../../core/dashboard-view.js';
 import { workspacePress } from '../../core/feature-press.js';
 import type { WorkspaceView } from '../../core/route.js';
+import { viewMissing } from '../../core/view-missing.js';
 import { workspaceDashboard } from '../../core/workspace-dashboard.js';
 import type { DeckItem } from '../../core/deck.js';
 import { lockedRepos, repoChip } from '../../core/repo-status.js';
@@ -78,7 +82,7 @@ import { WorkspaceDashboard, type WorkspaceDashboardProps } from './WorkspaceDas
 import { AgentRosterView, type AgentRosterViewProps } from './ImportedAgents.js';
 import { WorkspaceColorPicker } from './WorkspaceColorPicker.js';
 import { AppInboxCard, type AppInboxCardProps } from './AppInboxCard.js';
-import { KeptAway, LookOff, OnlyLookLine, useOnlyLook } from '../only-look.js';
+import { LookOff, OnlyLookLine, useOnlyLook } from '../only-look.js';
 import { MoveWorkspaceCard, type MoveWorkspaceOps } from './MoveWorkspaceCard.js';
 import { useWorkspaceColor } from '../workspace-colors.js';
 
@@ -196,6 +200,10 @@ export interface WorkspaceProps {
     missing?: { readonly onLocate?: ((theirs: Theirs) => unknown) | undefined } | null | undefined;
     /** This workspace is waiting for the person's yes. */
     trustStep?: TrustStepView | null | undefined;
+    /** What Genie does not do here until the person has said yes. */
+    withheld?: readonly Withheld[] | undefined;
+    /** What the yes lets git run here. */
+    gitRuns?: readonly GitRunsAt[] | undefined;
     onTrust?: (() => Promise<unknown>) | undefined;
     /** Untrust this workspace, from its Settings: the only thing that ends its trust (Tynn #618). Absent = not offered. */
     onUntrust?: (() => Promise<unknown>) | undefined;
@@ -223,6 +231,12 @@ export interface WorkspaceProps {
     pluginPanels?: readonly PluginPanelView[] | undefined;
     /** The ArtBoard item a link points at (the route's `item=`): the ArtBoard tab opens on it, decided or not (Tynn #739). */
     artboardItem?: string | null | undefined;
+    /** A terminal to bring to the front (Tynn #1821). `onTerminalShown`: it is, or there is none by that id. */
+    terminalAsked?: string | null | undefined;
+    onTerminalShown?: (() => void) | undefined;
+    /** The answer of a terminal that waits, pressed on the page that shows it, and why the last one was refused. */
+    onAnswerTerminal?: ((item: DeckItem, optionId: string) => unknown) | undefined;
+    answerRefusal?: { readonly itemId: string; readonly reason: string } | null | undefined;
     /** The plugins as the host lists them (Settings, Plugins): why an open pane's panel is gone (ADF A6). */
     pluginEntries?: readonly { readonly id: string; readonly name: string; readonly state: string }[] | undefined;
     /** IssueWatch's view of this workspace (Tynn #806); absent = none to show, and no GitHub tab. */
@@ -234,6 +248,12 @@ export interface WorkspaceProps {
     onStorageAction?: ((action: FeatureAction) => void | Promise<ActOutcome | void>) | undefined;
     /** The Tynn tab's door to Tynn (genie#1295): the board of THIS workspace's linked project. Absent = no Tynn tab. */
     tynnBoard?: TynnTabHost | undefined;
+    /** Why this window has no Tynn tab, when it is only the owner's (Tynn #1832). */
+    tynnClosed?: string | null | undefined;
+    /** What the computer has of this workspace's tabs was read; absent = it was. */
+    tabsRead?: boolean | undefined;
+    /** The window shows this one workspace, shared by somebody else. */
+    shared?: boolean | undefined;
     /** Genie's own update, for the Tynn tab's "Update Genie to use this Tynn" notice (PM GC-1). */
     tynnUpdates?: TynnUpdateControls | undefined;
     /** The Tynn tab's Issues page (genie#1295 I1); absent = the tab has no Issues page. */
@@ -290,6 +310,8 @@ export interface WorkspaceProps {
     onOpenDeckItem?: ((itemId: string) => void) | undefined;
     /** The questions its page draws itself (Tynn #1264): a window of one workspace, with Control. */
     questions?: WorkspaceDashboardProps['questions'];
+    /** The Deployment tab's page (Tynn #883). */
+    deployment?: ReactNode | undefined;
     /** The Compliance tab's page (Tynn #1290). */
     compliance?: ReactNode | undefined;
     onOpenAgent?: ((agentId: string) => void) | undefined;
@@ -328,7 +350,7 @@ function formatHeld(bytes: number): string {
     return bytes >= 1024 ? `${(bytes / 1024).toFixed(1)} kB` : `${bytes} B`;
 }
 
-export function Workspace({ compliance, missing = null, trustStep, onTrust, onUntrust, workspace, terminals, ops, onOpenRuntime, sitesOnly = false, initialState, files, sitePanels, onOpenSiteInYourBrowser, yoursOf, feeds, onStartAgent, panel, onTogglePanel, onOpenScratchTerminal, filesFile, filesLine = null, filesLineAsked, filesFilter, onFilesRoute, filesPinned, onPinFiles, filesPopped, filesWaiting, onPopOutFiles, onBringBackFiles, onPauseAgent, onResumeAgent, pluginPanels = [], artboardItem = null, pluginEntries, issueWatch = null, onRefreshIssueWatch, onSetIssueWatchRepo, storage = null, onStorageAction, tynnBoard, tynnUpdates, tynnIssues, view = 'home', rows = [], deckItems = [], onOpenDeckItem, questions, onOpenAgent, onAddAgent, onSaveToRepo, offers, onViewChange, agentTabs = [], onOpenFile, terminalPane, readOnly = false }: WorkspaceProps) {
+export function Workspace({ deployment, compliance, missing = null, trustStep, withheld = [], gitRuns, onTrust, onUntrust, workspace, terminals, ops, onOpenRuntime, sitesOnly = false, initialState, files, sitePanels, onOpenSiteInYourBrowser, yoursOf, feeds, onStartAgent, panel, onTogglePanel, onOpenScratchTerminal, filesFile, filesLine = null, filesLineAsked, filesFilter, onFilesRoute, filesPinned, onPinFiles, filesPopped, filesWaiting, onPopOutFiles, onBringBackFiles, onPauseAgent, onResumeAgent, pluginPanels = [], artboardItem = null, terminalAsked = null, onTerminalShown, onAnswerTerminal, answerRefusal = null, pluginEntries, issueWatch = null, onRefreshIssueWatch, onSetIssueWatchRepo, storage = null, onStorageAction, tynnBoard, tynnClosed = null, tabsRead = true, shared = false, tynnUpdates, tynnIssues, view = 'home', rows = [], deckItems = [], onOpenDeckItem, questions, onOpenAgent, onAddAgent, onSaveToRepo, offers, onViewChange, agentTabs = [], onOpenFile, terminalPane, readOnly = false }: WorkspaceProps) {
     const [state, setState] = useState<WorkspaceState>(() => initialState ?? emptyWorkspace());
     const [terminalError, setTerminalError] = useState<string | null>(null);
     const trust = useTrust(trustStep, onTrust);
@@ -386,6 +408,11 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
     const filesInline = panel === 'files' && files !== undefined && !filesPinned && !filesPopped;
     // What the body shows: the Files tab while the files are open here (beta.35 #41), else the route's view.
     const onScreen: WorkspaceView | 'files' = filesInline ? 'files' : view;
+    // A tab this window does not have can still be asked for, by a saved address or a link: why it is not there (Tynn #1832).
+    const notHere = onScreen === 'files' ? null : viewMissing({
+        view: onScreen, workspace: workspace.name ?? workspace.id, linked: issueWatch?.linked === true, read: tabsRead, shared, closed: tynnClosed,
+        here: onScreen === 'tynn' ? tynnBoard !== undefined : onScreen === 'github' ? Boolean(issueWatch) : onStorageAction !== undefined,
+    });
     // Its folder is not there: nothing that is read from it or written into it is offered (Tynn #1490).
     const settingsShown = onScreen === 'settings' && !missing;
     const label = workspace.name ?? workspace.id;
@@ -426,6 +453,13 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
         return () => { live = false; };
     }, [terminals, workspace.id, reattachRun]);
 
+    useTerminalAsked({
+        asked: terminalAsked, workspaceId: workspace.id, terminals, open: [...state.terminals, ...(state.hidden ?? [])], joining: reattach.phase === 'idle' || reattach.phase === 'reattaching',
+        show: (id) => setState((s) => activate(terminalShown(s, id), id)),
+        join: (t) => setState((s) => (s.terminals.some((x) => x.id === t.id) ? activate(s, t.id) : terminalOpened(s, { id: t.id, pid: t.pid, shell: t.shell, workspaceId: workspace.id, exited: null }, t.scrollback))),
+        refuse: setTerminalError, shown: onTerminalShown,
+    });
+
     const openTerminal = useCallback((): Promise<string> => {
         return terminals.open(workspace.id, { ...lastSize.current }).then((opened) => {
             if (!opened) throw new Error('The terminal could not be opened; its workspace or terminal service is unavailable.');
@@ -456,6 +490,8 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
         }));
         return () => { batch.close(); for (const stop of stops) stop(); };
     }, [terminals, workspace.id, terminalMembership]);
+    // What waits in a terminal that is on the screen is said by this page (Tynn #1821).
+    const waitsHere = useMemo(() => { const here = JSON.parse(terminalMembership) as string[]; return deckItems.filter((i) => i.terminal !== undefined && here.includes(i.terminal)); }, [deckItems, terminalMembership]);
     // The head of a terminal in a tab of one's own says its folder; the tabs over the terminals say its program. Each has its number (Tynn #1855).
     const everyTerminal = [...state.terminals, ...(state.hidden ?? [])];
     const named = onScreen === 'terminals' ? everyTerminal.map((t) => t.id) : onScreen.startsWith('tab:') ? JSON.parse(terminalMembership) as string[] : [];
@@ -689,7 +725,7 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
                                 const panel = pluginPanels.find((x) => x.pluginId === plugin.pluginId && x.id === plugin.panelId);
                                 return (
                                     <div key={id} data-pane-slot={id} data-pane-kind="plugin" {...(id === state.active ? { 'data-pane-active': '' } : {})} className="min-h-0 min-w-0 bg-[var(--bg-0)]" onFocusCapture={() => { if (id !== state.active) setState((s) => activate(s, id)); }}>
-                                        {panel ? <PluginPane panel={panel} workspace={workspace} /> : (
+                                        {panel ? <PluginPane panel={panel} workspace={workspace} pushWaits={withheld.includes('push')} checksHeld={withheld.includes('checks')} gitRuns={gitRuns} untrusted={Boolean(trustStep) || withheld.length > 0 || (gitRuns ?? []).length > 0} onTrust={onTrust} /> : (
                                             // ADF A6 (Tynn #450): never drawn from a panel its package no longer offers; said why, in words.
                                             <p data-plugin-pane-missing={`${plugin.pluginId}/${plugin.panelId}`} data-plugin-pane-unavailable="" className="p-3 text-[13px] text-[var(--fg-3)]">
                                                 {(() => { const s = pluginPaneState(pluginPanels, pluginEntries ?? [], plugin.pluginId, plugin.panelId); return s.available ? null : s.reason; })()}
@@ -784,7 +820,8 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
             {/* THE TRUST STEP COMES FIRST ON THE PAGE, above even the bar (scripts/trust-step-cdp.mjs check 5): nothing of an
                 untrusted workspace is offered before it asks. A terminal that could not open says so beside it. */}
             {terminalError ? <p role="alert" className="p-2 text-sm text-[var(--danger)]">{terminalError}</p> : null}
-            {trustStep && trust ? <TrustStep step={trustStep} trust={trust} /> : null}
+            {trustStep && trust ? <TrustStep step={trustStep} trust={trust} withheld={withheld} gitRuns={gitRuns} /> : null}
+            {withheldWords(withheld) !== null && !(trustStep && trust) ? <WithheldLine workspaceId={workspace.id} what={withheld} gitRuns={gitRuns} onTrust={onTrust} /> : null}
             {/*
               * THE STRIP (Tynn #282): Agents, the tabs you designed, a small +, Settings — + always just before Settings,
               * Settings always last. Labelled tabs, never a shortcut-only door (§4.0). The + needs somewhere to keep a tab:
@@ -1047,13 +1084,22 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
                     </ErrorBoundary>
                 </div>
             ) : null}
+            <TerminalWaitLines items={waitsHere} nameOf={(id) => { const t = everyTerminal.find((one) => one.id === id); return t ? saidAs(t).name : null; }} onAnswer={readOnly ? undefined : onAnswerTerminal} refusal={answerRefusal} />
             {onScreen === 'terminals' ? <ErrorBoundary surface="Terminals" resetKeys={[workspace.id]}>{terminalsBody}</ErrorBoundary> : null}
             {/* GITHUB, THROUGH ISSUEWATCH (Tynn #806): what is open and what happened, for a workspace linked to Tynn. */}
             {onScreen === 'storage' && onStorageAction ? <div data-workspace-body="storage" className="min-h-0 flex-1 overflow-auto"><ErrorBoundary surface="Storage" resetKeys={[workspace.id]}><StoragePanel workspaceId={workspace.id} view={storage} onAction={onStorageAction} /></ErrorBoundary></div> : null}
-            {onScreen === 'github' && issueWatch ? <div data-workspace-body="github" className="min-h-0 flex-1 overflow-auto"><ErrorBoundary surface="GitHub" resetKeys={[workspace.id]}><IssueWatchPanel view={issueWatch} {...(onRefreshIssueWatch ? { onRefresh: onRefreshIssueWatch } : {})} {...(onSetIssueWatchRepo ? { onSetRepo: onSetIssueWatchRepo } : {})} /></ErrorBoundary></div> : null}
+            {onScreen === 'github' && issueWatch ? <div data-workspace-body="github" className="min-h-0 flex-1 overflow-auto"><ErrorBoundary surface="GitHub" resetKeys={[workspace.id]}><IssueWatchPanel view={issueWatch} ownersOnly={typeof tynnClosed === 'string'} {...(onRefreshIssueWatch ? { onRefresh: onRefreshIssueWatch } : {})} {...(onSetIssueWatchRepo ? { onSetRepo: onSetIssueWatchRepo } : {})} /></ErrorBoundary></div> : null}
             {/* THE TYNN TAB (genie#1295): the linked project's workspace (its pages, the board among them), natively — no user menu, no project picker. */}
-            {/* A window that may only look is refused the project itself (its host: full control only), so it is told why (Tynn #1265). */}
-            {onScreen === 'tynn' && tynnBoard && issueWatch?.linked === true ? <div data-workspace-body="tynn" className="flex min-h-0 flex-1 overflow-auto"><ErrorBoundary surface="Tynn" resetKeys={[workspace.id]}><OnlyLookLine className="p-5" /><KeptAway><TynnTab workspaceId={workspace.id} host={tynnBoard} issues={tynnIssues} updates={tynnUpdates} /></KeptAway></ErrorBoundary></div> : null}
+            {/* DEPLOYMENT (Tynn #883): kept by the Shell, as the next one. */}
+            {onScreen === 'deployment' ? <div data-workspace-body="deployment" className="flex min-h-0 flex-1 flex-col">{deployment}</div> : null}
+            {/* A window that may only look reads all of it, and is told why it cannot change it (Tynn #1265, #1832). */}
+            {onScreen === 'tynn' && tynnBoard && issueWatch?.linked === true ? <div data-workspace-body="tynn" className="flex min-h-0 flex-1 overflow-auto"><ErrorBoundary surface="Tynn" resetKeys={[workspace.id]}><div className="flex min-h-0 min-w-0 flex-1 flex-col"><OnlyLookLine className="shrink-0 border-b border-[var(--border-1)] px-3 py-2" /><TynnTab workspaceId={workspace.id} host={tynnBoard} issues={tynnIssues} updates={tynnUpdates} /></div></ErrorBoundary></div> : null}
+            {notHere !== null ? (
+                <div data-view-missing={view} role="status" className="flex flex-1 flex-col items-center justify-center gap-2 p-5 text-center text-[13px] text-[var(--fg-3)]">
+                    <p>{notHere}</p>
+                    <Button size="xs" type="button" onClick={() => onViewChange?.('home')} className="rounded-md border border-[var(--border-1)] px-2 py-1 text-xs hover:bg-[var(--bg-2)]">Back to the dashboard</Button>
+                </div>
+            ) : null}
             {/* COMPLIANCE (Tynn #1290): the Shell's, which keeps the person's place in it (kept-tabs.tsx). */}
             {onScreen === 'compliance' ? <div data-workspace-body="compliance" className="flex min-h-0 flex-1 flex-col">{compliance}</div> : null}
             {/* A TAB YOU DESIGNED (Tynn #282): its grid of panels, designed in place. */}

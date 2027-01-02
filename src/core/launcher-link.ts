@@ -14,6 +14,14 @@ import { parseTrackBuild } from './protocol-version.js';
  */
 export const LAUNCHER_ENV = ['GENIE_LAUNCHER_EXE', 'GENIE_LAUNCHER_HOST_BUILD'] as const;
 
+/** What the launcher gives each host as it starts it (native/launcher/src/host.rs): that host's own, and no later one's. */
+const HOST_START_ENV: ReadonlySet<string> = new Set([...LAUNCHER_ENV, 'ELECTRON_RUN_AS_NODE', 'GENIE_HOST_BUILD', 'GENIE_RESOURCES']);
+
+/** The environment of a launcher that a host starts (Tynn #1146): the host's, without what is that host's alone. */
+export function launcherEnvFrom(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+    return Object.fromEntries(Object.entries(env).filter(([name]) => !HOST_START_ENV.has(name)));
+}
+
 export interface LauncherLink {
     /** The launcher's program, an absolute path. */
     readonly launcherExe: string;

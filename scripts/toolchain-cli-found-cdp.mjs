@@ -307,9 +307,9 @@ const agentSays = () => cdp.evaluate((id) => window.genieTest.agentDetail(id).th
     // The header, the chat's line and the notices: everything here that names a state.
     bar: document.querySelector('[data-pill]')?.textContent ?? null, chat: document.querySelector('[data-chat-context]')?.textContent ?? null,
     toasts: [...document.querySelectorAll('[data-alert-toast]')].map((t) => t.textContent),
-    canStart: Boolean(document.querySelector('[data-bar-actions] [data-action="start"], [data-bar-actions] [data-action="restart"]')) })), AGENT);
-/** Start, or Restart on an agent whose last start failed: the bar has one of the two. */
-const pressStart = () => click(cdp, '[data-bar-actions] [data-action="start"], [data-bar-actions] [data-action="restart"]');
+    canStart: Boolean(document.querySelector('[data-top-bar] [data-action="start"], [data-agent-row] [data-action="restart"]')) })), AGENT);
+/** Start, or Restart on an agent whose last start failed: the bar has the one, the row under it the other. */
+const pressStart = () => click(cdp, '[data-top-bar] [data-action="start"], [data-agent-row] [data-action="restart"]');
 /** The page as it is now, wide and at the two narrow widths; then as it was. */
 async function inThreeWidths(name) {
     for (const [as, width, height] of [['wide', 1440, 900], ['1050', 1050, 800], ['480', 480, 900]]) {
@@ -567,8 +567,10 @@ try {
             program(broken, 'curl', `require('node:fs').writeFileSync(process.argv[process.argv.indexOf('-o') + 1], ${JSON.stringify(`sleep 4; cp "${good}" "${copy}"`)});`);
         }
         await goTo(`#genie://agent/${AGENT}?tab=stream`);
-        await agentUntil((s) => s.canStart, 30_000);
-        check(await pressStart(), '7a-restarted-with-a-damaged-cli');
+        // It runs, so its Restart is in the menu.
+        const more = '[data-surface="agent"] [data-action="agent-more"]', item = '[role="menuitem"]:has([data-menu-item="restart"])';
+        await waitFor(cdp, [(s) => Boolean(document.querySelector(s)), more], 30_000);
+        check((await click(cdp, more)) && (await waitFor(cdp, [(s) => Boolean(document.querySelector(s)), item], 10_000)) && (await click(cdp, item)), '7a-restarted-with-a-damaged-cli');
         const late = await agentUntil((s) => s.fix === REPAIR, 90_000);
         check(!late.running && late.fix === REPAIR, '7b-genie-looks-and-offers-repair', JSON.stringify(late));
         check(await click(cdp, '[data-action="start-fix"]'), '7c-repair-pressed');

@@ -421,11 +421,11 @@ describe('never dropped, and nothing written by the look', () => {
 
 describe('a missing workspace starts no agent, said in words', () => {
     const record = { id: 'agent_a', workspaceId: 'tynn', provider: 'claude', name: 'atlas', instructions: null, threadId: null, createdAt: 't', lastUsedAt: null, mode: 'manual', accessScope: 'self' } as unknown as AgentRecord;
-    const awake = { workspace: (id: string) => (id === 'tynn' ? { id: 'tynn', path: '/w/tynn', asleep: false } : null) };
-    const asleep = { workspace: (id: string) => (id === 'tynn' ? { id: 'tynn', path: '/w/tynn', asleep: true } : null) };
+    const awake = { workspace: (id: string) => (id === 'tynn' ? { id: 'tynn', path: '/w/tynn', asleep: false } : null), nameOf: () => 'Riverside' };
+    const asleep = { workspace: (id: string) => (id === 'tynn' ? { id: 'tynn', path: '/w/tynn', asleep: true } : null), nameOf: () => 'Riverside' };
     const gone = { pathIfMissing: (id: string) => (id === 'tynn' ? '/w/tynn' : null) };
     const there = { pathIfMissing: () => null };
-    const WORDS = 'tynn\'s folder is not there (/w/tynn): locate it from the Dashboard before starting atlas';
+    const WORDS = 'Riverside\'s folder is not there (/w/tynn): locate it from the Dashboard before starting atlas';
 
     it('refused, naming the workspace, the path, where to fix it and the agent', () => {
         expect(startRefusal({ registry: awake, missing: gone }, record)).toBe(WORDS);
@@ -443,7 +443,7 @@ describe('a missing workspace starts no agent, said in words', () => {
     });
 
     it('the cap still applies to a workspace that is there, and a missing folder is said before the cap', () => {
-        expect(startRefusal({ registry: awake, missing: there }, record, { running: 4, cap: 4 })).toBe('tynn is at its cap of 4 running agents; stop one, or raise “Running agents cap” in the workspace\'s Settings, before starting atlas');
+        expect(startRefusal({ registry: awake, missing: there }, record, { running: 4, cap: 4 })).toBe('Riverside is at its cap of 4 running agents; stop one, or raise “Running agents cap” in the workspace\'s Settings, before starting atlas');
         expect(startRefusal({ registry: awake, missing: there }, record, { running: 3, cap: 4 })).toBeNull();
         expect(startRefusal({ registry: awake, missing: gone }, record, { running: 4, cap: 4 })).toBe(WORDS);
         expect(startRefusal({ registry: awake, missing: gone }, record, { running: 0, cap: 4 })).toBe(WORDS);

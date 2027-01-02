@@ -118,7 +118,7 @@ describe('the pill reads them', () => {
 
     it('broken: the reason and when Genie recorded it; the reason alone without a stamp', () => {
         const at = Date.UTC(2026, 9, 12, 14, 31);
-        expect(statePill(session({ failure: { reason: 'stream closed', fixes: [], at } }), now, { turns: 3 })).toEqual({ word: `Broken · stream closed ${fmt(at)}`, elapsed: null, tone: 'bad' });
+        expect(statePill(session({ failure: { reason: 'stream closed', fixes: [], at } }), now, { turns: 3 })).toEqual({ word: `Broken · stream closed ${fmt(at)}`, short: `Broken ${fmt(at)}`, elapsed: null, tone: 'bad' });
         expect(statePill(session({ failure: { reason: 'stream closed', fixes: [] } }), now, { turns: 3 }).word).toBe('Broken · stream closed');
     });
 });

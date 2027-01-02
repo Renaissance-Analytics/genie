@@ -4,6 +4,7 @@ import { isAcpProvider, type AcpProvider } from '../core/engine.js';
 import { agentRecord, type AgentId, type AgentRecord } from '../core/identity.js';
 import { callerFrom } from './mcp-callers.js';
 import type { Caller, McpCall, Registration } from './mcp-tools.js';
+import { agentsAct, type CallContext } from '../core/remote-protocol.js';
 import { refusalWords } from '../core/approval-words.js';
 
 /**
@@ -31,11 +32,12 @@ export const NO_PURPOSE = 'give the agent a purpose: say in instructions what it
 /**
  * createAgent's `create`, through genie-host's own Add agent (`addAgent`, host-api.ts: the form's path, agent-create-host.ts):
  * the record afterwards from the registry that registered it, or a stand-in with the id it answered when that registry has
- * not seen it yet (a window's replica a moment behind).
+ * not seen it yet (a window's replica a moment behind). It is asked as the agent's act, so a
+ * name that waits to be archived in Tynn is refused, also when that came in while the person decided (Tynn #1832).
  */
-export function createThroughAddAgent(invoke: (method: 'addAgent', args: unknown[]) => Promise<unknown>, find: (id: string) => AgentRecord | null, createdBy?: (id: string, by: string) => Promise<unknown>): AgentToolsDeps['create'] {
+export function createThroughAddAgent(invoke: (method: 'addAgent', args: unknown[], context: CallContext) => Promise<unknown>, find: (id: string) => AgentRecord | null, createdBy?: (id: string, by: string) => Promise<unknown>): AgentToolsDeps['create'] {
     return async (input) => {
-        const answer = (await invoke('addAgent', [input.workspaceId, { name: input.name, purpose: input.purpose, provider: input.provider }])) as { ok?: unknown; id?: unknown; reason?: unknown } | null;
+        const answer = (await invoke('addAgent', [input.workspaceId, { name: input.name, purpose: input.purpose, provider: input.provider }], agentsAct(input.workspaceId))) as { ok?: unknown; id?: unknown; reason?: unknown } | null;
         if (answer?.ok !== true || typeof answer.id !== 'string') return { ok: false, reason: typeof answer?.reason === 'string' ? answer.reason : 'the agent was not created' };
         // Whose it is (Tynn #1033). Not kept, it is an agent like any other: the person is asked about every change to it.
         await createdBy?.(answer.id, input.createdBy).catch(() => undefined);
@@ -51,6 +53,8 @@ export interface AgentToolsDeps {
     /** Make the agent as Add agent does (project.json + AGENT.md + the registry): the record, or the refusal in words. */
     readonly create: (input: { workspaceId: string; provider: AcpProvider; name: string; purpose: string; /** The agent that asked. */ createdBy: string }) => Promise<CreateOutcome>;
     readonly addressOf: (record: AgentRecord) => string;
+    /** Why an agent of this name cannot be asked for while it waits to be archived in Tynn (Tynn #1832), or null. Nobody is asked then. */
+    readonly nameWaits?: (workspaceId: string, name: string) => Promise<string | null>;
     /** The agent of this name the person already approved in Tynn and nobody runs yet (tynn-approved-agent.ts), or null. */
     readonly approvedInTynn?: (workspaceId: string, name: string) => Promise<{ readonly purpose: string } | null>;
 }
@@ -76,6 +80,8 @@ export function agentTools(deps: AgentToolsDeps): Registration[] {
             if (!isAcpProvider(provider)) return err('provider is claude or codex');
             if (instructions === null) return err(NO_PURPOSE);
             if (deps.roster().some((a) => a.workspaceId === found.workspaceId && a.name === name)) return err(`${found.workspaceId} already has an agent named ${name}`);
+            const waits = (await deps.nameWaits?.(found.workspaceId, name)) ?? null;
+            if (waits !== null) return err(waits);
             const detail = `Create a new agent “${name}” (${provider}) in ${found.workspaceId}${instructions ? ` — instructions: ${instructions}` : ''}`;
             // The person decided this one in Tynn (Tynn #1180): not asked twice, and made with the purpose they read there.
             const approved = (await deps.approvedInTynn?.(found.workspaceId, name)) ?? null;

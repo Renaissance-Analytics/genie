@@ -29,10 +29,10 @@ const PLACED: Readonly<Record<string, readonly string[]>> = {
         'agents.olderMessages', 'activity', 'workspaces.listRepos', 'workspaces.commitsSince', 'workspaces.settings', 'terminals.list',
         'terminals.attach', 'files.children', 'files.open', 'files.readMedia', 'questions.files', 'questions.file', 'questions.visuals',
         'questions.visualPart', 'host.listDir', 'host.home', 'activityLog.list', 'activityLog.see', 'activityLog.clear', 'compliance.scope', 'compliance.record',
-        'compliance.reviews', 'compliance.report', 'compliance.guides',
+        'compliance.reviews', 'compliance.report', 'compliance.guides', 'deploy.page', 'deploy.place',
     ],
     'OCVR-': [
-        'features.snapshot', 'councils.overview', 'councils.proposal', 'pins.list',
+        'features.snapshot', 'councils.overview', 'councils.proposal', 'pins.list', 'deploy.costs', 'deploy.logs', 'deploy.record',
     ],
     'OC--W': [
         'openAgent', 'stopAgent', 'cancelTurn', 'stopToolCall', 'resumeLimit', 'prompt', 'resolvePrompt', 'addAgent', 'answerApproval',
@@ -44,14 +44,13 @@ const PLACED: Readonly<Record<string, readonly string[]>> = {
         'terminals.close', 'files.upload', 'compliance.answer', 'compliance.run', 'compliance.stop', 'inbox.sendFile',
     ],
     'OC---': [
-        'providerLogin', 'agents.setAppWakeCap', 'agents.renewTynnKey', 'agents.settleTynnSync', 'agents.repairClaudeConfig', 'agents.switchOffCodexEntry', 'agents.putBackCodexEntry', 'takeOver', 'workspaces.previewAdd', 'workspaces.confirmAdd', 'workspaces.create',
+        'providerLogin', 'agents.setAppWakeCap', 'agents.repairClaudeConfig', 'agents.switchOffCodexEntry', 'agents.putBackCodexEntry', 'takeOver', 'workspaces.previewAdd', 'workspaces.confirmAdd', 'workspaces.create',
         'workspaces.previewAddFromGit', 'workspaces.confirmAddFromGit', 'workspaces.readSource', 'workspaces.stageFromGit',
-        'workspaces.registerExisting', 'workspaces.buildEnvelope', 'workspaces.discardStaged', 'workspaces.githubRepos', 'workspaces.tynnProjects',
-        'workspaces.tynnOwnerOptions', 'workspaces.createTynnProject', 'workspaces.importedAgents', 'workspaces.adoptAgent', 'workspaces.restoreAgent', 'workspaces.settleLeaving',
-        'workspaces.previewAddFromTynn', 'workspaces.confirmAddFromTynn', 'workspaces.hibernate', 'workspaces.wake', 'workspaces.remove',
+        'workspaces.registerExisting', 'workspaces.buildEnvelope', 'workspaces.discardStaged', 'workspaces.githubRepos',
+        'workspaces.importedAgents', 'workspaces.adoptAgent',
+        'workspaces.hibernate', 'workspaces.wake', 'workspaces.remove',
         'workspaces.setGoverns', 'workspaces.savePreview', 'workspaces.save', 'workspaces.cloneOffers', 'workspaces.applyOffer',
-        'workspaces.relocate', 'workspaces.movePreview', 'workspaces.move', 'workspaces.moveStatus', 'workspaces.moveCancel', 'workspaces.tynnBoard',
-        'workspaces.tynnBoardAction', 'workspaces.tynnPage', 'workspaces.tynnIssues', 'workspaces.tynnIssueAction', 'workspaces.tynnPageAction',
+        'workspaces.relocate', 'workspaces.movePreview', 'workspaces.move', 'workspaces.moveStatus', 'workspaces.moveCancel',
         'accounts.list', 'accounts.act', 'accounts.dismissOffer', 'logins.design', 'accounts.switch', 'logins.provider', 'crashReport.draft',
         'crashReport.send', 'providers.chooseProgram', 'files.openExternal', 'files.reveal', 'host.mkdir', 'features.act', 'elevation.answer',
         'updates.state', 'updates.check', 'updates.download', 'updates.install', 'updates.forceDrain', 'councils.act', 'pins.act',
@@ -63,6 +62,12 @@ const PLACED: Readonly<Record<string, readonly string[]>> = {
         'accounts.keepKey',
         // What agents on such a server read and write goes to its address (Tynn #1610).
         'modelServers.save', 'modelServers.try', 'modelServers.act',
+        // It is built with the owner's accounts, and paid by them (Tynn #883).
+        'deploy.ask', 'deploy.act',
+        // Tynn on this computer is signed in as its owner (Tynn #1832; core/owners-tynn.ts).
+        'workspaces.tynnBoard', 'workspaces.tynnBoardAction', 'workspaces.tynnBoardChanges', 'workspaces.tynnPage', 'workspaces.tynnPageAction', 'workspaces.tynnIssues', 'workspaces.tynnIssueAction',
+        'workspaces.tynnIssueChanges', 'workspaces.tynnProjects', 'workspaces.tynnOwnerOptions', 'workspaces.createTynnProject', 'workspaces.previewAddFromTynn', 'workspaces.confirmAddFromTynn',
+        'agents.renewTynnKey', 'agents.settleTynnSync', 'workspaces.restoreAgent', 'workspaces.settleLeaving',
     ],
     '-----': [
         'features.setBrowserBounds',
@@ -76,7 +81,7 @@ const deckItems = [
     question('q_ours', A, 'tynn'), question('q_ours_2', A, 'tynn'), question('q_theirs', B, 'fancy'),
     // Its workspace says ours and its agent is another workspace's: the agent decides.
     question('q_mislabelled', B, 'tynn'),
-    { id: 'tynnreq_1', source: 'approval', agentId: A, workspaceId: 'tynn', title: 'Create a release', answer: { kind: 'options', options: [] } },
+    { id: 'tynnreq_1', source: 'agent-question', agentId: A, workspaceId: 'tynn', title: 'Create a release', answer: { kind: 'options', options: [] } },
     { id: 'genie:hosts', source: 'genie', agentId: null, workspaceId: null, title: 'Hosts file', answer: { kind: 'options', options: [] } },
 ];
 const features = {
@@ -347,10 +352,12 @@ describe('what a person with Control of the workstation does', () => {
         }
     });
 
-    it('makes a new Tynn key for an agent; who may only look is refused by the host itself, whatever its window shows (Tynn #1289)', async () => {
-        expect(await (await admitted('C')).call('agents.renewTynnKey', A)).toMatchObject({ ok: true });
+    it('makes no new Tynn key for an agent: the owner does, and everybody else is refused by the host itself, whatever its window shows (Tynn #1289, #1832)', async () => {
+        const o = await admitted('O');
+        expect(await o.call('agents.renewTynnKey', A)).toMatchObject({ ok: true });
         expect(asked('agents.renewTynnKey')).toBe(1);
-        for (const letter of ['V', 'R'] as const) {
+        await o.call('baton.release');
+        for (const letter of ['C', 'V', 'R'] as const) {
             const reply = await (await admitted(letter)).call('agents.renewTynnKey', A);
             expect(reply, letter).toMatchObject({ ok: false });
             plain(reply);

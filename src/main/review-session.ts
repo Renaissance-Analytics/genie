@@ -7,6 +7,7 @@ import { paysThrough, type AccountRecord } from '../core/accounts.js';
 import type { CliReading } from '../core/cli-readings.js';
 import { CodexTooOld, codexServerNames, reviewPrompt, reviewRefusal, REVIEW_TOOLS, whoCanReview } from '../core/compliance/review-rules.js';
 import type { AgentRecord } from '../core/identity.js';
+import { failureWords } from '../core/provider-stops.js';
 import { processTreesOf } from '../core/leftover-providers.js';
 import { mcpReportsFromMeta } from '../core/mcp-missing.js';
 import type { SessionDriver, SessionDriverFactory } from '../core/session.js';
@@ -250,7 +251,7 @@ export class ReviewSessions {
             onTurnEnd: (outcome) => {
                 const { turn } = going;
                 if (turn === null) return;
-                if (outcome.isError || outcome.stopReason !== 'end_turn') this.#over(going, `Its session failed: ${outcome.failure?.reason ?? outcome.raw ?? outcome.stopReason ?? 'it gave no reason'}.`);
+                if (outcome.isError || outcome.stopReason !== 'end_turn') this.#over(going, `Its session failed: ${failureWords(outcome.failure?.reason ?? outcome.raw ?? outcome.stopReason ?? 'it gave no reason')}.`);
                 else turn.done(turn.text.trim());
             },
             onProtocolError: (problem, detail) => { if (detail?.recoverable !== true) this.#over(going, `Its session failed: ${problem}`); },

@@ -33,9 +33,10 @@ describe('P5a: the entry points are wired to the host’s hosting', () => {
         // P5b: the stop runs ONCE, whichever comes first — an update's install (in its order) or this shutdown.
         const fn = host.slice(host.indexOf('async function shutdown('));
         const agents = fn.indexOf('host.stopAll()');
-        const hosted = fn.indexOf('await stopHostedOnce();');
+        const hosted = fn.indexOf('await stopHostedSaid();');
         expect(agents).toBeGreaterThan(-1);
         expect(hosted).toBeGreaterThan(agents);
+        expect(host).toContain('try { await stopHostedOnce(); } finally');
         expect(host).toMatch(/const stopHostedOnce = \(\): Promise<void> => \{\s*hostedStop \?\?= shutDownHosted\(\{\s*supervisor: processSupervisor,\s*hosting: hostingStack,\s*endChildren: async \(\) => \{ await relay\?\.stop\(\); \},/);
     });
 

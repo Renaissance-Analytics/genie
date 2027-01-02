@@ -1,3 +1,4 @@
+import type { AuditActor } from './deploy-audit.js';
 import { keptList, notRead } from './deploy-kept.js';
 import type { DeployTarget } from './deploy-plan.js';
 import type { ProviderRef } from './deploy-provider.js';
@@ -14,15 +15,21 @@ export interface KeptTarget extends DeployTarget {
     readonly repo: { readonly url: string; readonly branch: string; readonly folder: string | null } | null;
     /** What it is at the provider; null: it is not made yet. */
     readonly service: ProviderRef | null;
+    /** Its workers that are services of their own there, as Genie made them. */
+    readonly workers?: readonly ProviderRef[] | undefined;
+    /** Of one that was there already: when it was given to Genie to manage, and by whom. */
+    readonly managedSince?: { readonly at: number; readonly by: AuditActor } | null | undefined;
 }
 
 export interface TargetBook {
     forWorkspace(workspaceId: string): KeptTarget[];
+    /** Of every workspace: several can have one account, and a service is a place of one of them. */
+    atAccount(accountId: string): KeptTarget[];
     get(id: string): KeptTarget | null;
     /** Refused, with why, while the list cannot be read. */
     put(target: KeptTarget): { readonly ok: true } | { readonly ok: false; readonly reason: string };
     /** Null: there is no such target. */
-    update(id: string, now: Partial<Pick<KeptTarget, 'service' | 'deployedBefore' | 'managed'>>): KeptTarget | null;
+    update(id: string, now: Partial<Pick<KeptTarget, 'service' | 'workers' | 'deployedBefore' | 'managed' | 'managedSince'>>): KeptTarget | null;
     /** Genie forgets it. Nothing is changed at the provider. */
     remove(id: string): void;
     /** Null, or why there are none to see: the list is there and cannot be read. */
@@ -31,13 +38,15 @@ export interface TargetBook {
 
 const isText = (value: unknown): value is string => typeof value === 'string' && value !== '';
 
+const isRef = (r: ProviderRef | null | undefined): boolean => isText(r?.id) && isText(r.kind) && typeof r.name === 'string';
+
 function isTarget(value: unknown): value is KeptTarget {
     const t = value as Partial<KeptTarget> | null;
     return t !== null && typeof t === 'object' && [t.id, t.accountId, t.provider, t.workspaceId, t.name].every(isText)
         && [t.deployedBefore, t.adopted, t.managed].every((x) => typeof x === 'boolean')
         && (t.environment === null || isText(t.environment))
         && (t.repo === null || (isText(t.repo?.url) && isText(t.repo.branch) && (t.repo.folder === null || typeof t.repo.folder === 'string')))
-        && (t.service === null || (isText(t.service?.id) && isText(t.service.kind) && typeof t.service.name === 'string'));
+        && (t.service === null || isRef(t.service)) && (t.workers === undefined || (Array.isArray(t.workers) && t.workers.every(isRef)));
 }
 
 export function targetBook(file: string): TargetBook {
@@ -52,6 +61,7 @@ export function targetBook(file: string): TargetBook {
     };
     return {
         forWorkspace: (workspaceId) => (kept.get() ?? []).filter((t) => t.workspaceId === workspaceId),
+        atAccount: (accountId) => (kept.get() ?? []).filter((t) => t.accountId === accountId),
         get, put,
         update: (id, now) => {
             const found = get(id);

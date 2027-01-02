@@ -86,51 +86,48 @@ describe('a change on a running session', () => {
         answered();
     });
 
-    it('to `run`: once each open question is answered; meanwhile a call is judged at once, by the stricter mode', async () => {
+    it('to `run`: never on the running session; a new start is asked for, once, when each open question is answered (Tynn #1886)', async () => {
         const { gate, state, asked } = gateOf(ask, async () => {});
         const first = gate.asked(), second = gate.asked();
         state.setting = all;
         gate.sync();
         first(); first();
-        expect(asked).toEqual([]);
+        expect([state.failed, gate.restart]).toEqual([[], null]);
         expect(await gate.ready()).toEqual({ ...all, mode: 'run', sure: true });
-        // It is safe as it is, so work goes in.
-        expect(gate.takesWork()).toBe(true);
         second();
+        gate.sync();
         await tick();
-        expect(asked).toEqual(['run']);
-        expect(gate.now()).toMatchObject({ mode: 'run' });
+        expect([asked, state.failed, gate.restart]).toEqual([[], [['run', false]], { mode: 'run', ended: false }]);
+        // It is safe as it is: a call is judged at once, and work goes in.
+        expect([gate.blocks, gate.takesWork(), (await gate.ready()).sure]).toEqual([true, true, true]);
     });
 
-    it('a `block` replaces a `run` that is under way, and what becomes of that one is nobody’s concern', async () => {
-        let replaced = (_: Error): void => {};
-        const { gate, state, asked } = gateOf(ask, (mode) => (mode === 'run' ? new Promise((_, no) => { replaced = no; }) : Promise.resolve()));
+    it('a stricter setting again before the new start: the session has it already, and nothing starts again', async () => {
+        const { gate, state, asked } = gateOf(ask, async () => {});
         state.setting = all;
         gate.sync();
-        state.setting = ask;
-        expect(gate.unsure).toBe(true);
-        const now = gate.ready();
-        expect(asked).toEqual(['run', 'block']);
-        replaced(refusal('shell_lines_unavailable'));
-        expect(await now).toEqual({ ...ask, mode: 'block', sure: true });
-        await tick();
-        expect([state.failed, gate.restart, gate.takesWork()]).toEqual([[], null, true]);
+        state.setting = edits;
+        gate.sync();
+        expect(await gate.ready()).toEqual({ ...edits, mode: 'block', sure: true });
+        expect([gate.restart, gate.takesWork(), asked]).toEqual([null, true, []]);
+        // And all tools once more is asked for once more.
+        state.setting = all;
+        gate.sync();
+        expect([gate.restart, state.failed]).toEqual([{ mode: 'run', ended: false }, [['run', false], ['run', false]]]);
     });
 
-    it('one made while a `block` is under way comes after it', async () => {
+    it('all tools again while a `block` is under way: that one is waited for, and then the new start is asked for', async () => {
         const confirm: Array<() => void> = [];
         const { gate, state, asked } = gateOf(all, () => new Promise((r) => { confirm.push(r); }));
         state.setting = ask;
-        gate.sync();
+        // A message that came meanwhile waits for it, and for no more than that.
+        expect(gate.takesWork()).toBe(false);
         state.setting = all;
         gate.sync();
-        expect(asked).toEqual(['block']);
+        expect([asked, state.failed, state.changed]).toEqual([['block'], [], 0]);
         confirm[0]!();
         await tick();
-        expect(asked).toEqual(['block', 'run']);
-        confirm[1]!();
-        await tick();
-        expect(gate.now()).toMatchObject({ mode: 'run', sure: true });
+        expect([asked, state.failed, gate.blocks, state.changed, gate.takesWork()]).toEqual([['block'], [['run', false]], true, 1, true]);
     });
 
     it('a `block` that failed, whatever the reason: no yes by itself and no work until the next start, and told once', async () => {
@@ -153,39 +150,6 @@ describe('a change on a running session', () => {
             state.setting = all;
             expect(await gate.ready(), name).toMatchObject({ mode: 'run', sure: true });
             expect(gate.takesWork(), name).toBe(false);
-        }
-    });
-
-    it('a `run` that failed leaves the stricter mode, which is safe: work goes on, and the next `block` is still made sure of', async () => {
-        for (const [code, ended] of [['shell_lines_refused', false], ['shell_lines_no_answer', true], ['shell_lines_unavailable', false], [undefined, false]] as const) {
-            const { gate, state, asked } = gateOf(ask, (mode) => (mode === 'run' ? Promise.reject(refusal(code)) : Promise.resolve()));
-            state.setting = all;
-            gate.sync();
-            await tick();
-            expect([state.failed, gate.restart, gate.unsure, gate.takesWork()], code).toEqual([[['run', ended]], { mode: 'run', ended }, false, true]);
-            expect(gate.now(), code).toMatchObject({ sure: true });
-            gate.sync();
-            expect(asked, code).toEqual(['run']);
-            state.setting = ask;
-            expect(await gate.ready(), code).toMatchObject({ mode: 'block', sure: true });
-            // Refused, it is known to have `block`; else it is asked for again.
-            expect(asked, code).toEqual(code === 'shell_lines_refused' ? ['run'] : ['run', 'block']);
-        }
-    });
-
-    it('`shell_lines_question_open` is no failure: tried again after the answer, or a little later when no question is known', async () => {
-        for (const known of [true, false]) {
-            let open = true;
-            const { gate, state, asked } = gateOf(ask, () => (open ? Promise.reject(refusal('shell_lines_question_open')) : Promise.resolve()));
-            state.setting = all;
-            gate.sync();
-            const answered = known ? gate.asked() : () => {};
-            await tick();
-            expect([asked, state.failed, gate.restart, gate.takesWork(), gate.blocks]).toEqual([['run'], [], null, true, true]);
-            open = false;
-            answered();
-            await vi.waitFor(() => { expect([asked, gate.blocks]).toEqual([['run', 'run'], false]); }, { timeout: 3_000 });
-            expect([asked, state.failed]).toEqual([['run', 'run'], []]);
         }
     });
 
@@ -282,13 +246,13 @@ describe('a call that comes while the setting changes', () => {
 });
 
 /** A driver with the mode, for the host: what it was launched with, and what it was changed to. */
-interface Fake { readonly launched: ShellLines; readonly changed: ShellLines[]; readonly events: DriverEvents; readonly prompts: unknown[]; readonly resumed: string | undefined }
+interface Fake { readonly launched: ShellLines; readonly changed: ShellLines[]; readonly events: DriverEvents; readonly gate: ShellLinesGate; readonly prompts: unknown[]; readonly resumed: string | undefined }
 const noProcessTree: ProcessTree = { snapshot: () => [], killTree: (pids) => ({ killed: pids.length, refused: false }) };
 
 describe('a Claude agent whose tool setting changes while it runs', () => {
     let runs: Fake[], record: AgentRecord, host: SessionHost, change: ((mode: ShellLines) => Promise<void>) | undefined, untrusted: boolean, dir: string;
     const driverFor: DriverFor = () => (options) => {
-        const fake: Fake = { launched: options.shellLines!.launch(), changed: [], events: options.events, prompts: [], resumed: options.resumeSessionId };
+        const fake: Fake = { launched: options.shellLines!.launch(), changed: [], events: options.events, gate: options.shellLines!, prompts: [], resumed: options.resumeSessionId };
         runs.push(fake);
         return {
             start: () => {}, prompt: (content: unknown) => { fake.prompts.push(content); }, kill: () => { options.events.onExit?.(0, null); }, cliSessionId: null,
@@ -308,12 +272,13 @@ describe('a Claude agent whose tool setting changes while it runs', () => {
     });
     afterEach(async () => { vi.useRealTimers(); host.stopAll(); await host.settled(); });
 
-    it('starts with the mode of its setting, and each change reaches the same session; nothing starts again', async () => {
+    it('starts with the mode of its setting; a stricter one reaches the same session, and all tools comes with a new start on the same conversation', async () => {
         await start('all');
-        for (const p of ['ask', 'edits', 'all'] as const) { set(p); await tick(); }
-        expect(runs.map((r) => [r.launched, r.changed])).toEqual([['run', ['block', 'run']]]);
-        await start('edits');
-        expect(runs[1]!.launched).toBe('block');
+        for (const p of ['ask', 'edits', 'ask'] as const) { set(p); await tick(20); }
+        expect(runs.map((r) => [r.launched, r.changed])).toEqual([['run', ['block']]]);
+        set('all');
+        await vi.waitFor(() => { expect(runs).toHaveLength(2); }, { timeout: 5_000 });
+        expect(runs.map((r) => [r.launched, r.changed, r.resumed])).toEqual([['run', ['block'], record.threadId], ['run', [], record.threadId]]);
         expect(notices()).not.toContain(BLOCK_FAILED);
     });
 
@@ -418,8 +383,7 @@ describe('a Claude agent whose tool setting changes while it runs', () => {
         expect(runs).toHaveLength(1);
     });
 
-    it('all tools refused while it runs: it is safe as it is, so it works on, says so, and starts again only when it is quiet', async () => {
-        change = () => Promise.reject(refusal('shell_lines_refused'));
+    it('all tools while it works: it works on as it is, says so, and starts again only when it is quiet, with what waited', async () => {
         await start('ask');
         busy();
         set('all');
@@ -427,21 +391,32 @@ describe('a Claude agent whose tool setting changes while it runs', () => {
         expect(notices().filter((n) => n === RUN_FAILED)).toHaveLength(1);
         host.prompt(record.id, 'second', 'you');
         await tick(20);
-        expect([runs.length, runs[0]!.prompts.length]).toEqual([1, 2]);
+        expect([runs.length, runs[0]!.prompts.length, runs[0]!.changed]).toEqual([1, 2, []]);
         expect(await runs[0]!.events.onRequestPermission!(request('Bash: ls', { command: 'ls' }))).toEqual(yes);
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
+        for (let i = 0; i < 2; i++) runs[0]!.events.onTurnEnd!({ stopReason: 'end_turn', isError: false, raw: null });
+        await vi.advanceTimersByTimeAsync(20_000);
+        await vi.waitFor(() => { expect(runs).toHaveLength(2); });
+        expect(runs[1]).toMatchObject({ launched: 'run', resumed: record.threadId });
+        expect(runs[0]!.changed).toEqual([]);
     });
 
-    it('all tools while a question is undecided: nothing starts again and nothing is said; the session changes after the answer', async () => {
-        let open = true;
-        change = () => (open ? Promise.reject(refusal('shell_lines_question_open')) : Promise.resolve());
+    it('all tools while a question is undecided, and a stricter setting again before the answer: nothing starts again and nothing is said', async () => {
         await start('ask');
+        busy();
+        // As the real driver's events count it (main/tool-setting.ts).
+        const answered = runs[0]!.gate.asked();
+        const open = runs[0]!.events.onRequestPermission!(request('Bash: ls', { command: 'ls' }));
+        await vi.waitFor(() => { expect(host.probe(record.id)?.pendingApproval).toBeTruthy(); });
         set('all');
         await tick(20);
-        expect(runs[0]!.changed).toEqual(['run']);
-        open = false;
-        await vi.waitFor(() => { expect(runs[0]!.changed).toEqual(['run', 'run']); }, { timeout: 3_000 });
+        expect(notices()).not.toContain(RUN_FAILED);
+        set('ask');
+        host.settleParked(record.id, 'deny');
+        await open;
+        answered();
         await tick(50);
-        expect(runs).toHaveLength(1);
+        expect([runs.length, runs[0]!.changed]).toEqual([1, []]);
         for (const words of [BLOCK_FAILED, RUN_FAILED, SETTING_RESTARTED]) expect(notices()).not.toContain(words);
     });
 

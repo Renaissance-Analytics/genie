@@ -64,7 +64,7 @@ describe('the column', () => {
 
     it('COLLAPSED: a narrow strip of the numbers, each a door to its turn, the live dot kept, nothing else; an expand control', () => {
         const html = render(memory({ [INDEX_COLLAPSED_KEY]: '1' }));
-        expect(html).toMatch(/data-index-column="collapsed"[^>]*w-\[52px\]/);
+        expect(html).toMatch(/data-index-column="collapsed"[^>]*w-\[48px\]/);
         // COUNTED: one number per turn, no item rows, no files.
         expect(html.match(/data-index-number="/g) ?? []).toHaveLength(3);
         expect(html).not.toContain('data-index-item=');

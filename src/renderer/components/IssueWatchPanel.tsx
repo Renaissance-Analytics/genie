@@ -1,5 +1,6 @@
 import { Button, Checkbox, Icon } from '@particle-academy/react-fancy';
-import type { IssueWatchPanelView, IssueWatchRepo, IssueWatchRow, WatchedReposView } from '../../core/issue-watch.js';
+import { REFRESH_ASKS, type IssueWatchPanelView, type IssueWatchRepo, type IssueWatchRow, type WatchedReposView } from '../../core/issue-watch.js';
+import { OwnersOnlyLine } from './OwnersOnlyLine.js';
 
 /**
  * A WORKSPACE'S GITHUB, THROUGH ISSUEWATCH (Tynn #806; Genie 1's IssueWatch flyout — "open issues, PRs and security alerts
@@ -64,7 +65,7 @@ export type WatchedRepoChange = { enabled: boolean } | { includeUpstream: boolea
  * fork also offers its upstream. A Tynn that does not offer the choice (or refuses it) says why — no checkbox that would
  * do nothing.
  */
-function WatchedRepos({ watched, onSetRepo }: { watched: WatchedReposView; onSetRepo?: ((owner: string, repo: string, change: WatchedRepoChange) => void) | undefined }) {
+function WatchedRepos({ watched, ownersOnly, onSetRepo }: { watched: WatchedReposView; ownersOnly: boolean; onSetRepo?: ((owner: string, repo: string, change: WatchedRepoChange) => void) | undefined }) {
     return (
         <details data-issue-watch-watched="" className="rounded-md border border-[var(--border-1)] px-3 py-2" {...(watched.state !== 'ok' ? { open: true } : {})}>
             <summary className="cursor-pointer text-[12px] font-semibold text-[var(--fg-2)]">Watched repos</summary>
@@ -85,6 +86,7 @@ function WatchedRepos({ watched, onSetRepo }: { watched: WatchedReposView; onSet
                         </li>
                     ))}
                     {watched.repos.length === 0 ? <li className="text-[12px] text-[var(--fg-3)]">This workspace has no GitHub repos for IssueWatch to watch.</li> : null}
+                    {ownersOnly && watched.repos.length > 0 ? <li><OwnersOnlyLine /></li> : null}
                     {!watched.entitled ? <li className="text-[12px] text-[var(--warning)]">This workspace’s owner’s plan does not include IssueWatch, so these cannot be changed.</li> : null}
                 </ul>
             )}
@@ -92,13 +94,14 @@ function WatchedRepos({ watched, onSetRepo }: { watched: WatchedReposView; onSet
     );
 }
 
-export function IssueWatchPanel({ view, onRefresh, onSetRepo }: { view: IssueWatchPanelView; onRefresh?: () => void; onSetRepo?: (owner: string, repo: string, change: WatchedRepoChange) => void }) {
+/** `ownersOnly`: what Tynn watches is the computer's owner's to change, and this is somebody else (Tynn #1832). */
+export function IssueWatchPanel({ view, ownersOnly = false, onRefresh, onSetRepo }: { view: IssueWatchPanelView; ownersOnly?: boolean; onRefresh?: () => void; onSetRepo?: (owner: string, repo: string, change: WatchedRepoChange) => void }) {
     return (
         <section data-issue-watch-panel="" className="mx-auto flex w-full max-w-3xl flex-col gap-5 p-5 text-[13px]">
             <header className="flex items-center gap-2">
                 <Icon name="git-pull-request" size="sm" />
                 <h2 className="text-[14px] font-semibold">GitHub</h2>
-                <span data-issue-watch-line={view.line.tone} className={`ml-2 min-w-0 flex-1 truncate text-[12px] ${TONE[view.line.tone]}`}>{view.line.text}</span>
+                <span data-issue-watch-line={view.line.tone} className={`ml-2 min-w-0 flex-1 truncate text-[12px] ${TONE[view.line.tone]}`}>{onRefresh ? view.line.text : view.line.text.replace(REFRESH_ASKS, '')}</span>
                 {onRefresh ? (
                     <Button variant="ghost" size="xs" labelClassName="contents" type="button" data-issue-watch-refresh="" onClick={onRefresh} className="flex shrink-0 items-center gap-1 rounded-md border border-[var(--border-1)] px-2 py-0.5 text-[12px] text-[var(--fg-2)] hover:bg-[var(--bg-2)]">
                         <Icon name="refresh-cw" size="xs" /> Refresh
@@ -106,7 +109,7 @@ export function IssueWatchPanel({ view, onRefresh, onSetRepo }: { view: IssueWat
                 ) : null}
             </header>
 
-            {view.watched ? <WatchedRepos watched={view.watched} onSetRepo={onSetRepo} /> : null}
+            {view.watched ? <WatchedRepos watched={view.watched} ownersOnly={ownersOnly} onSetRepo={onSetRepo} /> : null}
 
             {view.empty ? <p data-issue-watch-empty="" className="text-[var(--fg-3)]">{view.empty}</p> : null}
 

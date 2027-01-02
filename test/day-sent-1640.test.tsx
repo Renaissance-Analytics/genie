@@ -80,14 +80,14 @@ describe('the day a Spike’s time-box ends', () => {
     });
 });
 
-/** A new date field in a window makes this red until it is said here what Tynn is sent for it. */
+/** A new date field in a window makes this red until it is said here what is sent for it. */
 describe('every field for a date in Genie’s windows', () => {
-    it('is the time-box, which goes through endOfDay', async () => {
+    it('is the time-box, or the day a cloud key ends on (test/deploy-tab-883): both go through endOfDay', async () => {
         const { readdirSync, readFileSync } = await import('node:fs'), { join, sep } = await import('node:path');
         const dir = join(process.cwd(), 'src', 'renderer');
         const files = readdirSync(dir, { recursive: true }).map((f) => String(f).split(sep).join('/')).filter((f) => f.endsWith('.tsx'));
         expect(files.length).toBeGreaterThan(100);
         const fields = files.flatMap((f) => (readFileSync(join(dir, f), 'utf8').match(/type="(?:date|datetime-local|month|week)"|<DatePicker\b/g) ?? []).map((what) => `${f}: ${what}`));
-        expect(fields).toEqual(['components/TynnIssuesPanel.tsx: type="date"']);
+        expect(fields.sort()).toEqual(['components/DeployConnect.tsx: type="date"', 'components/TynnIssuesPanel.tsx: type="date"']);
     });
 });

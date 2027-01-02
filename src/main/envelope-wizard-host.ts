@@ -1,3 +1,4 @@
+import { ChecksWait } from './git-read-policy.js';
 import { basename, join, normalize } from 'node:path';
 import { convertCommitMessage, envelopeRepos, isLocalPathLike, planProblem, type EntryKind, type EnvelopePlan, type SourceAnalysis } from '../core/envelope-plan.js';
 import { repoFolderName } from '../core/workspace-model.js';
@@ -150,7 +151,8 @@ export async function buildEnvelope(ops: WorkspaceOpsPorts, env: EnvelopePorts, 
         try {
             await ops.fs.gitCommit(ws, subject);
         } catch (error) {
-            return { ok: false, reason: `Genie made ${ws}, but git could not commit the repositories and knowledge: ${message(error)}` };
+            // It waits for the yes, all staged: the workspace is whole without it.
+            if (!(error instanceof ChecksWait)) return { ok: false, reason: `Genie made ${ws}, but git could not commit the repositories and knowledge: ${message(error)}` };
         }
     }
     await ops.registry.addWorkspace({ id: made.id, path: ws, envFile: registeredEnvFile(ops) });

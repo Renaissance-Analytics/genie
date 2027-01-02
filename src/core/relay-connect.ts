@@ -24,7 +24,7 @@ export type RelayConnect =
      */
     | { readonly kind: 'failed'; readonly step: RelayStep; readonly reason: string; /** The person disconnected here. */ readonly left?: true; readonly offline?: boolean; /** The way in is gone for good (a share link cancelled or ended): trying again cannot help. */ readonly over?: boolean; /** What is missing is the sign-in of the Genie on THIS computer: set where that is known, never read from `reason` (Tynn #1654). */ readonly signIn?: true; readonly skew?: { readonly host: string | null; readonly client: string | null } }
     /** The host went away after it was up (an upgrade's restart, a quit): the window dials again by itself (Tynn #651). */
-    | { readonly kind: 'reconnecting' }
+    | { readonly kind: 'reconnecting'; /** Known, as this window had it updated; a lost line alone does not say so (Tynn #1736). */ readonly restarts?: boolean }
     /** Tynn took the access back, and is asked once for a new one (Tynn #1587). */
     | { readonly kind: 'reconnecting'; readonly because: 'access'; readonly step: RelayStep }
     /** The connection ended for `reason`, which is no restart, and the window dials again by itself (Tynn #1587). */
@@ -33,7 +33,7 @@ export interface RelayConnectView {
     readonly title: string;
     readonly steps: ReadonlyArray<{ readonly step: RelayStep; readonly label: string; readonly status: 'done' | 'working' | 'failed' | 'waiting' }>;
     readonly problem: string | null;
-    /** What is happening that needs no click ("aion is restarting, reconnecting…"); `null` otherwise. */
+    /** What is happening that needs no click ("The connection to aion was lost. Connecting again…"); `null` otherwise. */
     readonly notice: string | null;
 }
 
@@ -73,9 +73,11 @@ export const TYNN_SILENT = 'Tynn did not answer for 2 minutes whether this acces
 /** What a machine says that got no answer from Tynn about a grant (main/tynn-network.ts). */
 export const GRANT_UNANSWERED = 'Tynn did not answer whether this access still holds. Try again in a moment.';
 
-/** The ends that are a lost line or a Genie shutting down. Only these are called a restart; every other reason is said (Tynn #1587). */
-export const RESTARTS: ReadonlySet<string> = new Set(['The connection dropped.', 'the relay closed the connection', 'closed by the host']);
-export const saysRestart = (reason: string): boolean => RESTARTS.has(reason);
+/** The ends that say no more than that the line is gone: a lost network, or a Genie that quit or restarts. Every other reason is said (Tynn #1587). */
+export const LINE_LOST: ReadonlySet<string> = new Set(['The connection dropped.', 'the relay closed the connection', 'closed by the host']);
+export const lineLost = (reason: string): boolean => LINE_LOST.has(reason);
+/** While such a connection is made again. That the machine restarts is said only where it is known (Tynn #1736). */
+export const lostSentence = (who: string, restarts: boolean): string => restarts ? `${who} is restarting, reconnecting…` : `The connection to ${who} was lost. Connecting again…`;
 
 /** Whether a dial failed because Tynn did not answer: it is worth dialling again for as long as that lasts. */
 export const noAnswer = (o: { readonly reason: string; readonly unanswered?: boolean }): boolean =>
@@ -146,7 +148,7 @@ export function relayConnectView(name: string | null, state: RelayConnect): Rela
             title: `Connecting to ${who}`,
             steps: ORDER.map((step) => ({ step, label: labels[step], status: step === 'host' ? 'working' as const : 'done' as const })),
             problem: null,
-            notice: `${who} is restarting, reconnecting…`,
+            notice: lostSentence(who, state.restarts === true),
         };
     }
     // Nothing went wrong: no step is shown as failed.

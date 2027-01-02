@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { asksSignIn, connectEnded, DEVICE_REMOVED, endedView, GRANT_UNANSWERED, noAnswer, NOT_ALLOWED, overForGood, relayConnectView, RESTARTS, saysRestart, TYNN_SILENT } from '../src/core/relay-connect.js';
+import { asksSignIn, connectEnded, DEVICE_REMOVED, endedView, GRANT_UNANSWERED, LINE_LOST, lineLost, noAnswer, NOT_ALLOWED, overForGood, relayConnectView, TYNN_SILENT } from '../src/core/relay-connect.js';
 import { E2E_HOST_WORDS, e2eWords } from '../src/main/relay-e2e.js';
 import { UNBOUND_GRANT } from '../src/main/relay-host.js';
 import { DeviceLinkService } from '../src/main/device-link-service.js';
@@ -21,7 +21,7 @@ const host = read('../src/main/relay-host.ts'), grants = read('../src/main/relay
 /** What the window says of a connection that ended with `reason`: said for good, or while it dials again. */
 const said = (reason: string): string => {
     if (overForGood(reason)) return relayConnectView(NAME, { kind: 'failed', step: 'host', reason }).problem!;
-    if (saysRestart(reason)) return relayConnectView(NAME, { kind: 'reconnecting' }).notice!;
+    if (lineLost(reason)) return relayConnectView(NAME, { kind: 'reconnecting' }).notice!;
     return relayConnectView(NAME, { kind: 'reconnecting', because: 'ended', reason, step: 'tynn' }).notice!;
 };
 const goesOn = (reason: string): string => `The connection to ${NAME} ended: ${reason}. Genie keeps trying.`;
@@ -40,7 +40,7 @@ const VALUE: Record<string, string> = { TYNN_SILENT, UNBOUND_GRANT, ...Object.fr
 
 /** Reasons written out where they are given. */
 const WRITTEN: Record<string, string> = {
-    'closed by the host': `${NAME} is restarting, reconnecting…`,
+    'closed by the host': `The connection to ${NAME} was lost. Connecting again…`,
     'missing grant': goesOn('missing grant'),
     'grant validation error': goesOn('grant validation error'),
     'revalidation error': goesOn('revalidation error'),
@@ -133,9 +133,9 @@ describe('every reason a connection to another machine ends with', () => {
         expect(said(e2eWords.limit(NAME))).toBe('This connection to Aionima carried as much as one connection may, so it was closed. Genie keeps trying.');
         expect(said(e2eWords.oldHost(NAME))).not.toMatch(/restarting/);
     });
-    it('only a lost line and a Genie shutting down are called a restart', () => {
-        expect([...RESTARTS].sort()).toEqual(['The connection dropped.', 'closed by the host', 'the relay closed the connection']);
-        expect(saysRestart('something no Genie says today')).toBe(false);
+    it('only what says no more than that the line is gone is called lost; that the machine restarts is not guessed (Tynn #1736)', () => {
+        expect([...LINE_LOST].sort()).toEqual(['The connection dropped.', 'closed by the host', 'the relay closed the connection']);
+        expect(lineLost('something no Genie says today')).toBe(false);
         expect(said('something no Genie says today')).toBe(goesOn('something no Genie says today'));
     });
     it('a machine with no name we know is never called by its id', () => {
@@ -155,7 +155,7 @@ describe('which of them asks for a sign-in on THIS computer (Tynn #1654)', () =>
         expect(Object.keys(e2eWords).sort()).toEqual(Object.keys(OWN).sort());
         // A machine may be called anything.
         const own = Object.values(e2eWords).flatMap((words) => [NAME, 'sign in to Tynn', 'This device was removed in Tynn', DEVICE_REMOVED].map((name) => words(name)));
-        const all = [...Object.keys(WRITTEN), ...Object.values(VALUE), ...Object.values(BUILT).flatMap((b) => Object.keys(b)), ...own, ...RESTARTS, NOT_ALLOWED, GRANT_UNANSWERED, DEVICE_REMOVED];
+        const all = [...Object.keys(WRITTEN), ...Object.values(VALUE), ...Object.values(BUILT).flatMap((b) => Object.keys(b)), ...own, ...LINE_LOST, NOT_ALLOWED, GRANT_UNANSWERED, DEVICE_REMOVED];
         expect(own.some((reason) => /sign in to Tynn/i.test(reason))).toBe(true); // CONTROL: the words are there
         expect(all.filter(asks)).toEqual([DEVICE_REMOVED]);
     });
@@ -196,7 +196,9 @@ describe('which of them asks for a sign-in on THIS computer (Tynn #1654)', () =>
         const app = read('../src/renderer/App.tsx');
         expect(app).toMatch(/\(opened\.signIn === true && reason === opened\.reason \? \{ signIn: true \} : \{\}\)/);
         expect(app).toMatch(/useOwnTynnSignIn\(ownWindowBridge\(\), [^\n]*asksSignIn\(remote\.relayConnect\)/);
+        // The dial that failed, and the connection that ended; the person's own Disconnect has its one view (Tynn #1737). Each replaces the mark whole.
         expect(app.match(/setRelayConnect\(connectEnded\(/g)).toHaveLength(2);
+        expect(app.match(/setRelayConnect\(YOU_LEFT[)]/g)).toHaveLength(1);
     });
 });
 
@@ -248,9 +250,9 @@ describe('it goes on dialling by itself', () => {
         keep.ended(); await run(60 * 60_000);
         expect([w.at.length, w.holds]).toEqual([2, ['ended', null]]);
     });
-    it('a restart, a Retry and the one question after a changed access go as before when Tynn does not answer', async () => {
-        const restart = dials(['unanswered']); restart.keep.dropped(); await restart.run(60 * 60_000);
-        expect([restart.w.holds, restart.w.gaveUp]).toEqual([['restarting', null], 1]);
+    it('a lost line, a Retry and the one question after a changed access go as before when Tynn does not answer', async () => {
+        const lost = dials(['unanswered']); lost.keep.dropped(); await lost.run(60 * 60_000);
+        expect([lost.w.holds, lost.w.gaveUp]).toEqual([['lost', null], 1]);
         for (const how of ['retryNow', 'accessChanged'] as const) { const one = dials(['unanswered']); one.keep[how](); await one.run(60 * 60_000); expect([how, one.w.at.length]).toEqual([how, 1]); }
     });
     it('what counts as Tynn not answering: its own faults, not reached, and a machine that got no answer from it', () => {
@@ -261,8 +263,8 @@ describe('it goes on dialling by itself', () => {
 
 describe('the window does it so', () => {
     const app = read('../src/renderer/App.tsx');
-    it('an end that is no restart is said, and dialled again as such', () => {
-        expect(app).toMatch(/if \(overForGood\(why\)\) return;\s*if \(saysRestart\(why\)\) \{ hostRedial\.dropped\(\); return; \}\s*setEndedWith\(why\);\s*hostRedial\.ended\(\);/);
+    it('an end with a reason of its own is said, and dialled again as such', () => {
+        expect(app).toMatch(/if \(overForGood\(why\)\) return;\s*if \(lineLost\(why\)\) \{ hostRedial\.dropped\(\); return; \}\s*setEndedWith\(why\);\s*hostRedial\.ended\(\);/);
         expect(app).toMatch(/hostHold === 'ended' && endedWith !== null \? endedView\(endedWith, asked\)/);
     });
     it('while a person there is asked to let them in, that is what it says', () => {

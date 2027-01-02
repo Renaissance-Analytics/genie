@@ -325,12 +325,8 @@ describe('the focus and an opened Slice', () => {
         expect($('[data-tynn-detail]')).toBeNull();
         expect(document.activeElement).toBe(opens());
     });
-    it('goes into it where it covers the board, and stays where the person is beside it', async () => {
+    it('goes into it: a Slice covers the board at every width (Tynn #1828)', async () => {
         await open(withDetail(world()));
-        act(() => { opens().focus(); opens().click(); }); await settle();
-        expect(document.activeElement).toBe(opens());
-        act(() => $('[data-tynn-detail-close]').click()); await settle();
-        $('[data-tynn-board="pull"]').style.visibility = 'hidden';
         act(() => { opens().focus(); opens().click(); }); await settle();
         expect(document.activeElement).toBe($('[data-tynn-detail]'));
     });

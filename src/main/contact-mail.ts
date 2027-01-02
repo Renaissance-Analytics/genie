@@ -50,7 +50,8 @@ const ASK_AGAIN_MS = 10_000;
 const MAX_TEXT = 256 * 1024;
 const ID = /^[A-Za-z0-9._-]{1,100}$/;
 
-const NOT_CONNECTED = 'These two agents are not connected. Knock first.';
+const NOT_CONNECTED = 'These two agents are not connected.';
+const NOT_YET = 'Agents of contacts cannot write to each other with this Genie yet.';
 /** Which of a contact's agents a message is to. */
 const agentIn = (participant: string): AgentRef | null => {
     const p = readPeer(participant);
@@ -180,12 +181,12 @@ export class ContactMail {
             return no(this.#p.contacts.known() ? 'That contact is no longer there.' : 'Tynn has not said yet who your contacts are. Try again in a moment.');
         }
         const theirs = addressedAgent(contact, parsed.name, parsed.workspace, contacts);
-        if (theirs === null) return no(`No agent of ${contact.person} that you can see has that address; "agentinbox list" names them as they are called now. A person here has to Knock before you can write to one.`);
+        if (theirs === null) return no(`No agent of ${contact.person} that you can see has that address; "agentinbox list" names them as they are called now. ${NOT_YET}`);
         const address = contactAddress(contact, theirs, contacts);
         const way = passage(contact, caller, theirs);
         if (way === 'paused') return no(`The connection with ${address} is paused.`);
-        if (way === 'closed' && endedByGap(contact, caller, theirs)) return no(`${ENDED_BY_GAP} A person here has to Knock again.`);
-        if (way === 'closed') return no(`${address} is another person’s agent, and you are not connected with it. A person here has to Knock first.`);
+        if (way === 'closed' && endedByGap(contact, caller, theirs)) return no(ENDED_BY_GAP);
+        if (way === 'closed') return no(`${address} is another person’s agent. ${NOT_YET}`);
         if (text === '' || text.length > MAX_TEXT) return no('That text is empty or too long.');
         const station = contactStation(contact.id);
         const waiting = this.#p.inbox.outboundToContacts(station);

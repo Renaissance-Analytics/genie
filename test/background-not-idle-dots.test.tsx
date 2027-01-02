@@ -56,7 +56,8 @@ describe.each(CASES)('%s', (_name, r, shown) => {
             <WorkspaceTabs designed={{ tabs: [] }} agents={agentTabsOf([r], 'ws')} current={{ kind: 'view', view: 'home' }} canDesign hasSettings onView={() => {}} onAdd={() => {}} onOpenAgent={() => {}} />,
         );
         expect(html).toContain(`data-agent-state="${shown}"`);
-        expect(html).toContain(`title="atlas · ${shown}"`);
+        // In words since Tynn #1664, not by the state's own name.
+        expect(html).toContain(`title="atlas · ${{ working: 'works', waiting: 'waits for you' }[shown as string] ?? shown}"`);
     });
 });
 

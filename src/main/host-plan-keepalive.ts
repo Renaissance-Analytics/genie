@@ -45,6 +45,7 @@ export function keepGoingStateOf(
         waitingOnPerson: asked(agentId) || live.pendingApproval !== null,
         background: live.background ?? null,
         stoppedByYou: host.stoppedByYou(agentId),
+        ...(live.providerStop?.next === 'goes-on' ? { goesOn: true } : {}),
     };
 }
 
@@ -69,7 +70,10 @@ export function helperAt(p: {
     if (p.host.inTurn(id) || live.starting === true || (live.background ?? 0) !== 0 || live.overloadRetry) return 'works';
     const end = p.host.lastTurnEnd(id);
     if (end === 'held' || end === 'signed-out') return end;
+    const next = live.providerStop?.next;
+    if (next === 'waits') return 'provider-waits';
     if (p.toCome(id)) return 'works';
+    if (next === 'goes-on') return 'provider-stopped';
     if (end === 'failed') return 'failed';
     return end === 'stopped' && p.host.stoppedByYou(id) ? 'stopped' : 'rests';
 }
@@ -133,7 +137,9 @@ export function wireHostPlanKeepalive(p: {
         return record && p.registry.workspaceStates?.().some((w) => w.id === record.workspaceId && w.asleep === true) ? 'asleep' : 'gone';
     };
     const toCome = (id: AgentId): boolean => {
-        const oldest = p.inbox?.unread(id).find((m) => !restsUntilWork(m.from));
+        // What began a stopped turn is not sent again: it is not on its way (Tynn #1804).
+        const stopped = p.host.stoppedMail?.(id) ?? [];
+        const oldest = p.inbox?.unread(id).find((m) => !stopped.includes(m.id) && !restsUntilWork(m.from));
         return keepalive.pending(id) || (oldest !== undefined && Date.parse(oldest.sentAt) + UNREAD_MS > Date.now());
     };
     let last = { to: 0, pause: 0 };

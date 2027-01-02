@@ -18,7 +18,7 @@ const NOT_YET = 'not looked at yet: whether it is a row is decided in a Slice of
 
 /** In no whole run of either system. */
 const LEFT_OUT: Readonly<Record<string, string>> = {
-    'composer-page-cdp': OUTSIDE, 'toolchain-patch-cdp': OUTSIDE, 'php-live-shots-cdp': OUTSIDE, 'published-host-update-row': OUTSIDE,
+    'composer-page-cdp': OUTSIDE, 'toolchain-patch-cdp': OUTSIDE, 'php-live-shots-cdp': OUTSIDE, 'published-host-update-row': OUTSIDE, 'node-missing-cdp': OUTSIDE,
     'github-live-cdp': 'it needs a person who signs in to GitHub',
     'bring-back-cdp': MODEL, 'goes-on-cdp': MODEL, 'switch-keeps-helpers-cdp': MODEL, 'kept-message-cdp': MODEL, 'update-hold-cdp': MODEL, 'real-claude-cdp': MODEL, 'real-compliance-cdp': MODEL, 'skill-off-real-cdp': MODEL,
     'comms-arcs-proof': PICTURES, 'one-bar-proof': PICTURES, 'mcp-shots-cdp': PICTURES, 'real-buttons-shots-cdp': PICTURES, 'toolchain-shots-cdp': PICTURES, 'ui-shots-cdp': PICTURES,
@@ -41,7 +41,6 @@ const ONE_SYSTEM: Readonly<Record<string, readonly ['linux' | 'windows', string]
     'councils-page-cdp': ['linux', `${OWN_CA}; and it gives the test account a password`], 'compliance-write-cdp': ['linux', OWN_CA],
     'helpers-cdp': ['linux', 'it ends what it started, and reads what runs, with the programs of Linux'],
     'genie-mail-cdp': ['linux', DOCKER], 'mail-html-cdp': ['linux', 'on Windows it downloads Mailpit\'s own build: asked for by name there'],
-    'full-disk-start-row': ['linux', 'it fills a small disk, and Windows makes one for an administrator only: asked for by name there'],
     'browser-process-cdp': ['linux', 'it reads the processes of Linux'],
     'toolchain-real-cdp': ['linux', 'it installs with the package manager of Omarchy'],
     'launcher-setup-cdp': ['windows', 'the window of the launcher that it drives is WebView2'],
@@ -115,7 +114,7 @@ describe('a check with several ways to run is one row (Tynn #1530)', () => {
     it('it is what the rows of such a check run', () => {
         for (const file of ['linux.sh', 'windows.ps1']) {
             const text = readFileSync(join('scripts', 'ci', file), 'utf8').replaceAll("'", '');
-            for (const ways of ['queued,first-run,tabs,notice scripts/narrow-words-cdp.mjs', 'one,long,many scripts/dashboard-badge-cdp.mjs']) expect(text, file).toContain(`scripts/ci/each-way.mjs ${ways}`);
+            for (const ways of ['queued,first-run,tabs,notice scripts/narrow-words-cdp.mjs', 'one,long,many scripts/dashboard-badge-cdp.mjs', 'notices,form scripts/notices-narrow-cdp.mjs']) expect(text, file).toContain(`scripts/ci/each-way.mjs ${ways}`);
         }
     });
 });

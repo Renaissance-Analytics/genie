@@ -264,7 +264,7 @@ describe('no agent decides one', () => {
         expect(g.posts()).toEqual([]);
     });
 
-    it.each([['the owner’s phone', { profile: 'mobile' }], ['a guest with full control', { isOwner: false }]] as const)('the features door gives it to who has full control only: a one-workspace link, View and a read-only link are refused, %s decides', async (_who, over) => {
+    it('the features door gives it to its owner with full control only: whoever it is shared with, in full too, View and a read-only link are refused, and the owner’s phone decides', async () => {
         const f = await presentationFixture();
         try {
             const g = genie();
@@ -276,8 +276,9 @@ describe('no agent decides one', () => {
             await expect(act({ readonly: true, connectionId: 'g2' })).rejects.toThrow('only someone with full control');
             await expect(act({ isOwner: false, readonly: true, origin: 'relay', connectionId: 'g3' })).rejects.toThrow('only someone with full control');
             await expect(act({ isOwner: false, viewOnly: true, origin: 'relay', connectionId: 'g4' })).rejects.toThrow('only someone with full control');
+            await expect(act({ isOwner: false, origin: 'relay', connectionId: 'g5' })).rejects.toThrow('only someone with full control');
             expect(g.posts()).toEqual([]);
-            await act({ origin: 'relay', connectionId: 'phone', ...over });
+            await act({ origin: 'relay', connectionId: 'phone', profile: 'mobile' });
             expect(g.posts()).toHaveLength(1);
         } finally { await f.close(); }
     });

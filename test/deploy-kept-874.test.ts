@@ -68,7 +68,7 @@ describe('the places of a workspace', () => {
 });
 
 describe('what waits for the person', () => {
-    const runner = (log: string[] = []) => new DeployRunner({ file, log: (line: string) => { log.push(line); }, changed: () => undefined, targets: { get: () => null } } as unknown as RunnerPorts);
+    const runner = (log: string[] = []) => new DeployRunner({ file, log: (line: string) => { log.push(line); }, changed: () => undefined, targets: { get: () => null, problem: () => null } } as unknown as RunnerPorts);
     const ask = { workspaceId: 'ws-1', targetId: 't-1', want: { kind: 'deploy', commit: 'c' }, by: { kind: 'person' } } as const;
     it('a list of plans that cannot be read takes no new one, and stays as it is', async () => {
         writeFileSync(file, 'half of a li');

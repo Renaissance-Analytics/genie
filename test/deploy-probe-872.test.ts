@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { accountWarnings, scopesOf, type Capability } from '../src/core/deploy-account.js';
 import { cloudAccountBook } from '../src/main/deploy-accounts.js';
-import { checkAccount, connectAccount, disconnectAccount } from '../src/main/deploy-connect.js';
+import { checkAccount, connectAccount, disconnectAccount, handleOf } from '../src/main/deploy-connect.js';
 import type { Applied, ApplyPorts, ConnectWay, HttpRequest, ProviderAdapter, ProviderSession, ProviderStep, Reply } from '../src/main/deploy-provider.js';
 import { ProviderSessions, refusalOf, type SessionPorts } from '../src/main/deploy-session.js';
 import type { KeychainRead, KeychainResult, SecretName } from '../src/main/keychain.js';
@@ -48,7 +48,7 @@ function world(answer: (asked: Asked) => Response | Promise<Response>, ways?: Co
         identity: (s) => read(s, '/me', (b: { id: string; name: string }) => ({ identity: { id: b.id, name: b.name } })),
         probeScopes: (s) => read(s, '/scopes', (b: { scopes: string[] | null; ends?: string }) => ({ scopes: { ...scopesOf(b.scopes, NEEDS, ['api:write'], WIDE), expiresAt: b.ends ?? null } })),
     } as Partial<ProviderAdapter> as ProviderAdapter;
-    return { asked, store, file, book, sessions, adapter, clock, key };
+    return { asked, store, file, book, again: () => cloudAccountBook(file, keychain), sessions, adapter, clock, key };
 }
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status });
 const provider = (scopes: string[] | null, who = { id: 'team-1', name: 'Main team' }) => (a: Asked) => (a.url.endsWith('/me') ? json(who) : json({ scopes }));
@@ -81,7 +81,7 @@ describe('what a sign-in may do', () => {
 });
 
 describe('what is said about an account', () => {
-    const says = (over: object) => accountWarnings({ provider: 'digitalocean', how: 'key', status: 'ok', expiresAt: null, tooWide: null, ...over }, NOW).map((x) => x.kind);
+    const says = (over: object) => accountWarnings({ provider: 'digitalocean', how: 'key', status: 'ok', other: null, identity: { id: 'team-1', name: 'Main team' }, expiresAt: null, tooWide: null, ...over }, NOW).map((x) => x.kind);
     it.each([[13, ['expires']], [14, ['expires']], [15, []], [0, ['expired']], [-3, ['expired']]])('a key that ends in %i days', (days, kinds) => {
         expect(says({ expiresAt: new Date(NOW + days * DAY).toISOString() })).toEqual(kinds);
     });
@@ -152,7 +152,21 @@ describe('looking again', () => {
         const answer = { now: provider(['app:read']) as (a: Asked) => Response }, w = await connected(answer);
         answer.now = provider(['app:read'], { id: 'team-9', name: 'Another team' });
         expect(await checkAccount(w.sessions, w.book, w.adapter, w.id)).toMatchObject({ ok: false, reason: 'This sign-in is for Another team now, not for Main team. Connect Main team again.' });
-        expect(w.book.list()[0]).toMatchObject({ identity: { id: 'team-1' }, status: 'sign-in-again' });
+        const [kept] = w.book.list();
+        expect(kept).toMatchObject({ identity: { id: 'team-1' }, status: 'sign-in-again', other: 'Another team' });
+        expect(accountWarnings(kept!, NOW)).toEqual([{ kind: 'another-account', says: 'This sign-in is for Another team now, not for Main team. Connect Main team again.' }]);
+        // After a restart it is still said so; and no more once the right one answers.
+        expect(w.again().list()[0]).toMatchObject({ status: 'sign-in-again', other: 'Another team' });
+        answer.now = provider(['app:read']);
+        expect(await checkAccount(w.sessions, w.book, w.adapter, w.id)).toMatchObject({ ok: true, account: { status: 'ok', other: null } });
+        expect(accountWarnings(w.book.list()[0]!, NOW)).toEqual([]);
+    });
+
+    it('any other call that meets another account says which one it was', async () => {
+        const answer = { now: provider(['app:read']) as (a: Asked) => Response }, w = await connected(answer), account = w.book.list()[0]!;
+        w.sessions.forget(w.id);
+        answer.now = provider(['app:read'], { id: 'team-9', name: 'Another team' });
+        expect(await w.sessions.call(w.adapter, handleOf(w.book, account), (s) => w.adapter.identity(s))).toMatchObject({ ok: false, why: 'sign-in-again', other: 'Another team' });
     });
 });
 
@@ -221,7 +235,7 @@ describe('the way to a provider', () => {
 /** The link's address is the credential: whoever has it can deploy. */
 describe('a deploy hook', () => {
     const LINK = 'https://api.cloud.example/hooks/canary-5eed5eed5eed', OTHER = 'https://api.cloud.example/hooks/canary-of-another';
-    const step = (over: Partial<ProviderStep> = {}): ProviderStep => ({ kind: 'deploy', resource: { kind: 'environment', name: 'web', providerId: 'env-1' }, with: { commit: '4f2a91c' }, price: { known: false, why: 'x', pricesUrl: 'https://cloud.example/pricing' }, ...over });
+    const step = (over: Partial<ProviderStep> = {}): ProviderStep => ({ kind: 'deploy', resource: { kind: 'environment', name: 'web', providerId: 'env-1' }, with: { commit: '4f2a91c' }, gives: [], price: { known: false, why: 'x', pricesUrl: 'https://cloud.example/pricing' }, ...over });
     const handle = { accountId: 'a', how: 'key' as const, signIn: 's', identity: null, kept: { read: async () => ({ ok: true, kept: KEY }) as const, write: async () => ({ ok: true }) as const } };
     const ports: ApplyPorts = { newestCommit: async () => ({ ok: false, why: 'refused', reason: 'x' }), secret: async () => '', operationKey: 'k', made: new Map() };
     const target = (a: Asked) => (a.url.endsWith('/near') ? json({ data: { hook_url: OTHER } }) : a.url.endsWith('/env-1?all=1') ? json({ data: { hook_url: LINK, others: [{ hook_url: OTHER }] } }) : json(a.url.endsWith('/env-2') ? { data: { name: 'other', hook_url: OTHER } } : { data: { name: 'web', hook_url: LINK } }));
@@ -384,7 +398,7 @@ describe('a sign-in that renews itself', () => {
 });
 
 /** What the reviewer found at cbfc1852, each in a test of its own. */
-const plain: ProviderStep = { kind: 'update', resource: { kind: 'app', name: 'web', providerId: 'web' }, with: {}, price: { known: false, why: 'x', pricesUrl: 'https://cloud.example/pricing' } };
+const plain: ProviderStep = { kind: 'update', resource: { kind: 'app', name: 'web', providerId: 'web' }, with: {}, gives: [], price: { known: false, why: 'x', pricesUrl: 'https://cloud.example/pricing' } };
 const noValues: ApplyPorts = { secret: async () => '', newestCommit: async () => ({ ok: true, commit: 'c-1' }), operationKey: 'k', made: new Map() };
 const changing = (w: ReturnType<typeof world>, handle: Parameters<ProviderSessions['apply']>[1], apply: ProviderAdapter['apply'], ports: ApplyPorts = noValues) => w.sessions.apply({ ...w.adapter, apply }, handle, plain, ports, new AbortController().signal);
 const keyed = { accountId: 'a', how: 'key' as const, signIn: 's', identity: null, kept: { read: async () => ({ ok: true, kept: KEY }) as const, write: async () => ({ ok: true }) as const } };
@@ -425,6 +439,18 @@ describe('what a failure may not say', () => {
         const wrong = { ok: false, why: 'refused', reason: `No ${said} here.` } as const, get = { method: 'GET', url: 'https://api.cloud.example/x' };
         expect(await w.sessions.call(w.adapter, handle, async (s) => { await s.http(get); return wrong; })).toMatchObject({ reason: 'No [redacted] here.' });
         expect(await changing(w, handle, async (s) => { await s.http(get); return { ...wrong, made: 'nothing' }; })).toMatchObject({ reason: 'No [redacted] here.' });
+    });
+});
+
+describe('what the sign-in was opened with', () => {
+    it('is taken out of a reason also when the keychain does not answer any more', async () => {
+        const w = world(() => json({}), [{ how: 'key', allows: 'x', pageUrl: 'x', scopes: [], open: async (kept) => ({ ok: true, kept, until: null, sign: async () => ({ authorization: 'Bearer short-lived-7' }) }) }]);
+        let reads = 0;
+        const handle = { accountId: 'a', how: 'key' as const, signIn: 's', identity: null, kept: { read: async () => (reads++ === 0 ? { ok: true, kept: JSON.stringify({ refresh_token: 'long-lived-canary-7' }) } as const : { ok: false, why: 'unreachable', reason: 'It is locked.' } as const), write: async () => ({ ok: true }) as const } };
+        const wrong = { ok: false, why: 'refused', reason: 'No long-lived-canary-7 here.' } as const, get = { method: 'GET', url: 'https://api.cloud.example/x' };
+        expect(await w.sessions.call(w.adapter, handle, async (s) => { await s.http(get); return wrong; })).toMatchObject({ reason: 'No [redacted] here.' });
+        expect(await changing(w, handle, async (s) => { await s.http(get); return { ...wrong, made: 'nothing' }; })).toMatchObject({ reason: 'No [redacted] here.' });
+        expect(reads).toBeGreaterThan(2);
     });
 });
 
@@ -564,7 +590,7 @@ describe('disconnecting', () => {
 
 describe('words that say what to do next', () => {
     it('a key and a sign-in that have ended', () => {
-        const says = (how: 'key' | 'browser') => accountWarnings({ provider: 'vercel', how, status: 'ok', expiresAt: new Date(NOW - DAY).toISOString(), tooWide: null }, NOW).map((x) => x.says);
+        const says = (how: 'key' | 'browser') => accountWarnings({ provider: 'vercel', how, status: 'ok', other: null, identity: { id: 'team-1', name: 'Main team' }, expiresAt: new Date(NOW - DAY).toISOString(), tooWide: null }, NOW).map((x) => x.says);
         expect([says('key'), says('browser')]).toEqual([['This key has expired. Make a new one at Vercel and connect again.'], ['This sign-in has expired. Sign in at Vercel again.']]);
     });
 

@@ -26,6 +26,12 @@ export function updateChip(u: UpdateSignalInput | null | undefined): UpdateChip 
     return chip ? { ...chip, version: u.version, ...(u.changelog !== undefined ? { changelog: u.changelog } : {}) } : null;
 }
 
+/** What an install that did not happen left as it was (Tynn #1146). */
+const STILL_RUNS = {
+    'nothing-stopped': 'Nothing was stopped: your agents and sites still run.',
+    'agents-go-on': 'Nothing was installed. Your sites still run, and agents that had stopped for it start again by themselves.',
+} as const;
+
 function phaseChip(u: UpdateSignalInput): Omit<UpdateChip, 'version' | 'changelog'> | null {
     // UNDER THE LAUNCHER (Tynn #1058 L6) the launcher downloads, verifies and offers every update; the person never downloads
     // anything (the owner). The pill says how many it has ready and opens its Updates window.
@@ -36,7 +42,7 @@ function phaseChip(u: UpdateSignalInput): Omit<UpdateChip, 'version' | 'changelo
         case 'checking':
             return { phase: 'checking', label: 'Checking for Genie updates…', action: null };
         case 'error':
-            return { phase: 'error', label: 'Genie update failed — retry', action: 'update-check', error: u.error?.trim() || 'The update could not be checked or downloaded. Try again.' };
+            return { phase: 'error', label: 'Genie update failed — retry', action: 'update-check', error: u.notInstalled && u.error?.trim() ? `${u.error.trim().replace(/[.]$/, '')}. ${STILL_RUNS[u.notInstalled]} Retry looks for the update again.` : u.error?.trim() || 'The update could not be checked or downloaded. Try again.' };
         case 'available':
             return { phase: 'available', label: `Genie ${u.version} is available — download`, action: 'update-download' };
         case 'downloading':

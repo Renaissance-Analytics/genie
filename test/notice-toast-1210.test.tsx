@@ -136,7 +136,7 @@ describe('the cap on running agents', () => {
             settings: { values: { agent_cap: '4' }, overridden: [], onSet: () => {}, onReset: () => {} },
         };
         const html = renderToStaticMarkup(<Workspace view="settings" workspace={{ id: 'shop', name: 'shop', path: '/w/shop' }} terminals={NO_TERMINALS} ops={ops} />);
-        const said = startRefusal({ registry: { workspace: () => ({ id: 'shop' }) } }, { workspaceId: 'shop', name: 'writer' } as never, { running: 4, cap: 4 })!;
+        const said = startRefusal({ registry: { workspace: () => ({ id: 'shop' }), nameOf: () => 'shop' } }, { workspaceId: 'shop', name: 'writer' } as never, { running: 4, cap: 4 })!;
         const named = /“([^”]+)”/.exec(said)?.[1];
         expect(named).toBeTruthy();
         const row = html.slice(html.indexOf('data-ws-setting="agent_cap"'));

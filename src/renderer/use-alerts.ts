@@ -42,7 +42,10 @@ export function useAlerts(snapshot: GenieSnapshot | null, raised: Raise, activit
         const hasCard = alert.kind === 'genieneeds' || alert.deckId?.startsWith(COUNCIL_DECK_PREFIX) === true;
         const broken = alert.kind === 'broken' && alert.agentId ? alert.agentId : null;
         const toast = { ...toastFor(alert, slugsFor(addressed({ workspaces: snapshot?.workspaces ?? [], hibernatedWorkspaces: snapshot?.hibernatedWorkspaces }))), ...(color ? { color } : {}), ...(hasCard ? { osOnly: true } : {}), ...(alert.deckId ? { deckId: alert.deckId } : {}), ...(broken ? { brokenAgents: [broken] } : {}) };
-        raised({ toast, sound: alert.kind, ...(broken ? { key: `broken:${broken}`, needs: true } : {}) });
+        // The same in every window of that computer (Tynn #1841): the item, or when that agent finished. One that breaks again has no time of its own.
+        const finished = alert.kind === 'finished' ? snapshot?.agents.find((a) => a.id === alert.agentId)?.handoff?.at : undefined;
+        const event = alert.deckId ? { lasting: `${alert.kind} ${alert.deckId}` } : finished !== undefined ? { lasting: `finished ${alert.agentId} ${finished}` } : `${alert.kind} ${alert.agentId ?? ''}`;
+        raised({ toast, sound: alert.kind, event, ...(broken ? { key: `broken:${broken}`, needs: true } : {}) });
     };
     useEffect(() => {
         if (snapshot === null) return;

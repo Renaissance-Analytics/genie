@@ -7,15 +7,19 @@ import { sentFrom, useFormHere, wasSaved, whenDeleted, type KeptForm } from '../
 import type { PickableRelease } from '../../core/release-picker.js';
 import { ReleasePicker } from './ReleasePicker.js';
 import { deviceStore } from '../device-store.js';
+import { AssignControl, Avatar, iconButtonClass, MenuTrigger, menuClass, menuItemBody, menuItemClass } from './TynnClaimControls.js';
+import { LiveMark } from './TynnLiveMark.js';
 import { useReleaseList } from '../release-list.js';
 import { TynnSlicePanel } from './TynnSlicePanel.js';
+
+export { LiveMark };
 import {
     applyBoardChanges,
     BOARD_ACCEPTED_DAYS,
     BOARD_LENSES,
     BoardFollower,
+    cardOf,
     idsOf,
-    initialsOf,
     LANE_GAP,
     laneFirstFor,
     laneFit,
@@ -96,9 +100,6 @@ export interface TynnBoardPanelProps {
     readonly gone?: string | null | undefined;
 }
 
-/** The board's small icon actions: a react-fancy Button (ghost), its look kept (Tynn #1115). */
-const iconButtonClass = 'h-auto w-auto rounded p-1 text-[var(--fg-3)] hover:bg-[var(--bg-2)] hover:text-[var(--fg-1)] disabled:opacity-40';
-
 function IconButton({ icon, label, onClick, disabled = false, data }: { icon: string; label: string; onClick: () => void; disabled?: boolean; data: Record<string, string> }) {
     return (
         <Button
@@ -178,39 +179,6 @@ const VERB_WORDS: Record<string, { running: string; done: string }> = {
 
 /** The claim actions: their progress is said on the board's own line, not in a form. */
 const CLAIM_OP = /\.(claim-start|unclaim|assign)$/;
-
-/** Who holds a card: a person's initials or an agent's mark, the name on hover and for a screen reader. */
-export function Avatar({ who }: { who: { type: 'user' | 'agent'; id: string; name: string; initials?: string } }) {
-    const label = `Claimed by ${who.name}${who.type === 'agent' ? ' (agent)' : ''}`;
-    return (
-        <span
-            data-tynn-claimant={who.id}
-            data-tynn-claimant-kind={who.type}
-            title={label}
-            aria-label={label}
-            role="img"
-            className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[var(--bg-2)] text-[9px] font-semibold text-[var(--fg-2)]"
-        >
-            {who.type === 'agent' ? <Icon name="bot" size="xs" /> : (who.initials ?? who.name.charAt(0).toUpperCase())}
-        </span>
-    );
-}
-
-/** A small menu under an icon button (the Run choice, the Assign picker): react-fancy's Dropdown (Tynn #1115). */
-const menuItemClass = 'gap-1.5 px-2.5 py-1.5 text-[12px]';
-/** Dropdown.Item takes no data-* attributes, so each item's test hook rides on its content. */
-const menuItemBody = 'flex min-w-0 items-center gap-1.5';
-const menuClass = 'max-h-56 min-w-[10rem] overflow-y-auto';
-
-function MenuTrigger({ icon, label, disabled = false, onOpen, data }: { icon: string; label: string; disabled?: boolean; onOpen?: () => void; data: Record<string, string> }) {
-    return (
-        <Dropdown.Trigger>
-            <Button variant="ghost" size="xs" icon={icon} type="button" aria-label={label} title={label} aria-haspopup="menu" disabled={disabled}
-                // Our handler runs before the Dropdown toggles, so aria-expanded still says whether this click OPENS it.
-                onClick={(e) => { e.stopPropagation(); if (e.currentTarget.getAttribute('aria-expanded') !== 'true') onOpen?.(); }} className={iconButtonClass} {...data} />
-        </Dropdown.Trigger>
-    );
-}
 
 /** What an action is doing, or how it ended: running, done (a Flash), or Tynn's reason with Retry. */
 export function OpLine({ op, onRetry }: { op: BoardOp; onRetry?: (() => void) | undefined }) {
@@ -331,29 +299,6 @@ function RunControl({ card, step, claims, onAction }: { card: BoardCard; step: B
         );
     }
     return <VerbButton step={step} onClick={run} />;
-}
-
-/** The Assign picker: the project's eligible claimants (read when first opened), each with their avatar. */
-function AssignControl({ card, claimants, onLoadClaimants, onAction }: { card: BoardCard; claimants: TynnBoardPanelProps['claimants']; onLoadClaimants?: (() => void) | undefined; onAction: TynnBoardPanelProps['onAction'] }) {
-    // Read the claimants when the picker opens and they are not read yet (closing it, or opening it again once read, asks nothing).
-    const load = () => { if (claimants === null || claimants === undefined) onLoadClaimants?.(); };
-    return (
-        <Dropdown placement="bottom-end">
-            <MenuTrigger icon="user-plus" label="Assign to…" onOpen={load} data={{ 'data-tynn-assign': card.id }} />
-            <Dropdown.Items className={menuClass}>
-                {claimants === 'loading' || claimants === null || claimants === undefined
-                    ? <span className="flex items-center gap-1.5 px-2.5 py-1.5 text-[12px] text-[var(--fg-3)]"><Icon name="loader" size="xs" className="animate-spin" /> Loading…</span>
-                    : claimants.length === 0
-                        ? <span className="px-2.5 py-1.5 text-[12px] text-[var(--fg-3)]">No one can be assigned here</span>
-                        : claimants.map((c) => (
-                            <Dropdown.Item key={`${c.type}:${c.id}`} className={menuItemClass}
-                                onClick={() => onAction({ action: 'slice.assign', ids: idsOf(card), body: { type: c.type, id: c.id } })}>
-                                <span data-tynn-assign-to={`${c.type}:${c.id}`} className={menuItemBody}><Avatar who={{ ...c, initials: initialsOf(c.name) }} /> <span className="min-w-0 truncate">{c.name}</span></span>
-                            </Dropdown.Item>
-                        ))}
-            </Dropdown.Items>
-        </Dropdown>
-    );
 }
 
 interface ClaimProps { readonly claims: BoardView['claims']; readonly claimants: TynnBoardPanelProps['claimants']; readonly onLoadClaimants?: (() => void) | undefined }
@@ -545,17 +490,6 @@ function ProposedRail({ count, onOpen }: { count: number; onOpen: () => void }) 
     );
 }
 
-/** The live icon: following Tynn, getting there, or reconnecting; nothing when not live. */
-export function LiveMark({ live }: { live: LiveState | undefined }) {
-    if (live === undefined || live === 'off') return null;
-    const look = live === 'live'
-        ? { label: 'Live: following Tynn', className: 'text-[var(--success)]', glyph: <Icon name="radio" size="xs" /> }
-        : live === 'reconnecting'
-            ? { label: 'Reconnecting to Tynn', className: 'text-[var(--warning)]', glyph: <Icon name="wifi-off" size="xs" /> }
-            : { label: 'Connecting to Tynn', className: 'text-[var(--fg-3)]', glyph: <Icon name="loader" size="xs" className="animate-spin" /> };
-    return <span data-tynn-live={live} role="img" aria-label={look.label} title={look.label} className={`inline-flex p-1 ${look.className}`}>{look.glyph}</span>;
-}
-
 const LENS_LABEL: Readonly<Record<BoardLens | 'all', string>> = { all: 'All', mine: 'Mine', attention: 'Needs attention', blocked: 'Blocked' };
 const toggleClass = (on: boolean) => `rounded px-1.5 py-0.5 ${on ? 'bg-[var(--bg-2)] text-[var(--fg-1)]' : 'text-[var(--fg-3)] hover:text-[var(--fg-1)]'}`;
 
@@ -647,7 +581,7 @@ function Board({ state, scope, onScope, onAction, onRefresh, onRetry, claimants,
         : (Array.isArray(releases) ? releases.find((r) => r.id === scope.release) : undefined) ?? { id: scope.release, number: '', title: '', status: '', kind: 'roadmap' };
     const lens = scope.lens ?? 'all';
     const pickers = { scope, onScope, releases, releasesUnread, onLoadReleases, repositories, shipped, onShipped };
-    // THE FOCUS GOES WITH THE OPEN SLICE (Tynn #1815): into it where it covers the board, whose card can hold the focus no longer, and
+    // THE FOCUS GOES WITH THE OPEN SLICE (Tynn #1815): into it, for it covers the board, whose card can hold the focus no longer, and
     // back to that card when it is closed, unless the person is somewhere else by then.
     const boardRef = useRef<HTMLDivElement | null>(null);
     const openedFrom = useRef<string | null>(null);
@@ -656,7 +590,7 @@ function Board({ state, scope, onScope, onAction, onRefresh, onRetry, claimants,
         openedFrom.current = focusId;
         if (el === null) return;
         if (focusId !== null) {
-            if (window.getComputedStyle(el).visibility === 'hidden') el.parentElement?.querySelector<HTMLElement>('[data-tynn-detail]')?.focus({ preventScroll: true });
+            el.parentElement?.querySelector<HTMLElement>('[data-tynn-detail]')?.focus({ preventScroll: true });
         } else if (was !== null && (document.activeElement === null || document.activeElement === document.body)) {
             [...el.querySelectorAll<HTMLElement>('[data-tynn-open]')].find((card) => card.getAttribute('data-tynn-open') === was)?.focus({ preventScroll: true });
         }
@@ -668,9 +602,9 @@ function Board({ state, scope, onScope, onAction, onRefresh, onRetry, claimants,
         onAction(plan === 'claim-then-start' ? { action: 'slice.claim-start', ids: idsOf(next) } : { action: 'slice.run', ids: idsOf(next) });
     };
     return (
-        // Too narrow for both, the open Slice stands over the board, which keeps its width and with it each column's place.
+        // The open Slice is its own page over the board (Tynn #1828), which keeps its width and with it each column's place.
         <div className="@container relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
-            <div ref={boardRef} data-tynn-board="pull" className={`${detail ? '@max-[36rem]:invisible ' : ''}flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-y-auto overflow-x-hidden p-3`}>
+            <div ref={boardRef} data-tynn-board="pull" inert={detail !== null} className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-y-auto overflow-x-hidden p-3">
                 {/* Nothing here comes, goes or changes its width when a release is chosen (Tynn #1815): under the pointer everything stays. */}
                 <div data-tynn-bar="" className="flex flex-col gap-2 text-[12px]">
                 <div className="flex flex-wrap items-center gap-2 @min-[36rem]:flex-nowrap">
@@ -737,7 +671,8 @@ function Board({ state, scope, onScope, onAction, onRefresh, onRetry, claimants,
                     </div>
                 </div>
             </div>
-            {detail ? <TynnSlicePanel key={detail.id} detail={detail} readOnly={view.readOnly} op={op} releases={releases} onLoadReleases={onLoadReleases} onAction={onAction} onClose={() => onScope(without(scope, 'focus'))} /> : null}
+            {detail ? <TynnSlicePanel key={detail.id} detail={detail} readOnly={view.readOnly} op={op} releases={releases} onLoadReleases={onLoadReleases} onAction={onAction} onClose={() => onScope(without(scope, 'focus'))} live={live}
+                card={cardOf(view, detail.id)} claims={view.claims} claimants={claimants} onLoadClaimants={onLoadClaimants} /> : null}
         </div>
     );
 }
@@ -898,7 +833,8 @@ export function TynnBoardTab({ workspaceId, host }: { workspaceId: string; host:
         return () => { stop(); follower.stop(); setLive(undefined); };
     }, [host, workspaceId, read]);
     const act = async (input: BoardActionInput) => {
-        const tracked = REPORTS_PROGRESS.test(input.action);
+        // On an open Slice's page every step says how it goes there: the board's own line is behind it (Tynn #1828).
+        const tracked = REPORTS_PROGRESS.test(input.action) || scopeRef.current.focus !== undefined;
         if (tracked) setLastInput(input);
         const gone = input.action === 'slice.delete' && input.ids.sliceId ? whenDeleted({ record: input.ids.sliceId }) : null;
         const r = input.action === 'slice.claim-start'

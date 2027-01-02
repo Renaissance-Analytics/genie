@@ -152,6 +152,13 @@ async function waitFor(cdp, expression, label) {
 
 const target = await findTarget();
 const cdp = await Cdp.connect(target.webSocketDebuggerUrl);
+/** Chat stands in the agent's menu, where its chat is not open already. */
+const openChat = async () => {
+    if (await cdp.evaluate(`Boolean(document.querySelector('[data-action="chat"]'))`)) { await cdp.evaluate(`document.querySelector('[data-action="chat"]').click(); true`); return true; }
+    await cdp.evaluate(`document.querySelector('[data-surface="agent"] [data-action="agent-more"]')?.click(); true`);
+    const there = await waitFor(cdp, `Boolean(document.querySelector('[data-menu-item]'))`, 'the agent’s menu');
+    return there && cdp.evaluate(`(() => { const chat = document.querySelector('[role="menuitem"]:has([data-menu-item="chat"])'); if (chat) { chat.click(); return true; } document.querySelector('[data-surface="agent"] [data-action="agent-more"]').click(); return document.querySelector('[data-chat="pinned"]')?.getAttribute('data-chat-subject') === document.querySelector('[data-surface="agent"]')?.getAttribute('data-agent'); })()`);
+};
 
 /*
  * Collect console errors from the moment we attach.
@@ -493,7 +500,7 @@ if (typeof agentRow === 'string') {
     // agent page's first child is its workspace's tab strip, and nothing else of chrome — no breadcrumb, no second row of
     // tabs. At its right end: the provider chip (the provider's LOGO, named; `ACP` is its tooltip, not words), the pill in
     // the board's words (`Turn N · running` / `Idle` / `No turns yet` / `Not started` / `Broken · …`), the agent's own views
-    // as a segmented control, and Take over / Chat as icons whose tooltips carry the chords. One right column at most.
+    // as a segmented control in the row under the bar, and one menu for what is done with it (Tynn #1664). One right column at most.
     const header = await cdp.evaluate(`JSON.stringify((() => {
         const surface = document.querySelector('[data-surface="agent"]');
         const bar = surface?.firstElementChild ?? null;
@@ -501,19 +508,28 @@ if (typeof agentRow === 'string') {
             bar: Boolean(bar?.hasAttribute('data-top-bar') && bar.hasAttribute('data-workspace-tabs')),
             bars: document.querySelectorAll('[data-surface="agent"] [data-top-bar]').length,
             crumb: Boolean(document.querySelector('[data-crumb], [data-react-fancy-breadcrumbs]')),
-            subviews: Boolean(bar?.querySelector('[data-agent-subviews] [data-tab="stream"]')),
-            chip: (bar?.querySelector('[data-provider-chip]')?.textContent ?? '').trim(),
-            chipTitle: bar?.querySelector('[data-provider-chip]')?.getAttribute('title') ?? null,
-            logo: bar?.querySelector('[data-provider-chip] [data-provider-logo] svg') ? (bar.querySelector('[data-provider-chip] [data-provider-logo]')?.getAttribute('aria-label') ?? '') : null,
-            pill: bar?.querySelector('[data-pill]')?.getAttribute('data-pill') ?? null,
-            // Chat is not drawn while this agent's chat is the docked one (it would open what is open); otherwise it carries ⌘J.
-            chords: (bar?.querySelector('[data-action="take-over"]')?.getAttribute('title') ?? '').includes('⌘⇧T') && (bar?.querySelector('[data-action="chat"]') ? (bar.querySelector('[data-action="chat"]').getAttribute('title') ?? '').includes('⌘J') : document.querySelector('[data-chat="pinned"]')?.getAttribute('data-chat-subject') === surface?.getAttribute('data-agent')),
+            subviews: Boolean(surface?.querySelector('[data-agent-row] [data-agent-subviews] [data-tab="stream"]')),
+            more: Boolean(bar?.querySelector('[data-action="agent-more"]')),
+            // Two controls at most beside the tabs (Tynn #1664); its views and the turn are the thin row under them.
+            controls: [...(bar?.querySelectorAll('[data-bar-actions] [data-action]') ?? [])].map((b) => b.getAttribute('data-action')),
+            row: Math.round(surface?.querySelector('[data-agent-row]')?.getBoundingClientRect().height ?? 0),
+            pill: surface?.querySelector('[data-agent-row] [data-pill]')?.getAttribute('data-pill') ?? null,
             height: bar ? Math.round(bar.getBoundingClientRect().height) : null,
             columns: document.querySelectorAll('[data-right-column]').length,
         };
     })())`);
     const h = JSON.parse(header || '{}');
-    check(h.bar && h.bars === 1 && !h.crumb && h.subviews && h.chip === '' && /ACP/.test(h.chipTitle ?? '') && Boolean(h.logo) && /^(Turn \d+ · |Idle$|No turns yet$|Not started$|Broken · )/.test(h.pill ?? '') && h.chords && h.height >= 32 && h.columns <= 1, '54. the Agent view has ONE bar, its workspace\'s strip: no crumbs, its views and icon actions at its right end, one right column', header);
+    check(h.bar && h.bars === 1 && !h.crumb && h.subviews && h.more && h.controls.length <= 2 && h.row === 28 && /^(Turn \d+ · |Idle$|No turns yet$|Not started$|Broken · )/.test(h.pill ?? '') && h.height === 32 && h.columns <= 1, '54. the Agent view has ONE bar, its workspace\'s strip: no crumbs, two controls at most beside the tabs, its views and the turn in the thin row under it, one right column', header);
+    // What can be done with it is in one menu: what it runs on, and Take over and Chat with their keys.
+    await cdp.evaluate(`document.querySelector('[data-surface="agent"] [data-action="agent-more"]').click(); true`);
+    await waitFor(cdp, `Boolean(document.querySelector('[data-menu-item="take-over"]'))`, 'the agent’s menu');
+    const inMenu = JSON.parse(await cdp.evaluate(`JSON.stringify((() => {
+        const chip = document.querySelector('[data-menu-head] [data-provider-chip]'), words = (id) => document.querySelector('[data-menu-item="' + id + '"]')?.textContent ?? null;
+        return { chip: chip?.textContent ?? null, logo: Boolean(chip?.querySelector('[data-provider-logo] svg')), takeOver: words('take-over'), chat: words('chat'), chatHere: document.querySelector('[data-chat="pinned"]')?.getAttribute('data-chat-subject') === document.querySelector('[data-surface="agent"]')?.getAttribute('data-agent') };
+    })())`));
+    check(inMenu.chip !== null && inMenu.logo && (inMenu.takeOver ?? '').includes('⌘⇧T') && (inMenu.chatHere ? inMenu.chat === null : (inMenu.chat ?? '').includes('⌘J')), '54b. its menu says what it runs on, and has Take over and Chat with their keys', JSON.stringify(inMenu));
+    await cdp.evaluate(`document.querySelector('[data-surface="agent"] [data-action="agent-more"]').click(); true`);
+    await waitFor(cdp, `!document.querySelector('[data-menu-item]')`, 'the menu to close');
 
     // 51. EVERY TAB HAS A BODY (board audit, 2026-10-12: only Stream had one). Changes lists this agent's changed files or
     // says there are none. No Files tab (the owner, 2026-11-16): files are the workspace's Files tab. Then back to Stream,
@@ -536,11 +552,10 @@ if (typeof agentRow === 'string') {
      * to it is read-only — someone can open an agent and then do nothing with it. The first
      * screenshot of this view showed exactly that, and no test said a word about it.
      */
-    const chatButton = await cdp.evaluate(`Boolean(document.querySelector('[data-action="chat"]'))`);
+    const chatButton = await openChat();
     check(chatButton === true, '20. the Agent view offers a route to the composer');
 
     if (chatButton) {
-        await cdp.evaluate(`document.querySelector('[data-action="chat"]').click(); true`);
         const composer = await waitFor(
             cdp,
             `Boolean(document.querySelector('[data-chat]')?.querySelector(${JSON.stringify(CHAT_COMPOSER_INPUT)}))`,
@@ -708,7 +723,7 @@ if (!approvalEnabled) {
     await waitFor(cdp, `Boolean(document.querySelector('[data-surface="agent"]'))`, 'the codex agent');
 
     // The composer must be REACHABLE — that is a claim about this screen and worth asserting.
-    await cdp.evaluate(`document.querySelector('[data-action="chat"]')?.click(); true`);
+    await openChat();
     const composer = await waitFor(cdp, `Boolean(document.querySelector(${JSON.stringify(CHAT_COMPOSER_INPUT)}))`, 'the composer');
     check(composer, '28a. the composer is open on the codex agent');
 
@@ -1335,13 +1350,15 @@ if (!approvalEnabled) {
     await waitFor(cdp, `Boolean(document.querySelector('[data-surface="dashboard"]'))`, 'the Dashboard');
     // The agent's PAGE, by its route (a row click opens its chat beside the board, genie#1209).
     await cdp.evaluate(`(() => { const id = document.querySelector('${SEEDED_AGENT_ROW}')?.getAttribute('data-agent'); if (id) window.location.hash = '#genie://agent/' + id + '?tab=stream'; return true; })()`);
-    const onAgent = await waitFor(cdp, `Boolean(document.querySelector('[data-action="take-over"]'))`, 'the Agent view with its Take over control');
+    const onAgent = await waitFor(cdp, `Boolean(document.querySelector('[data-surface="agent"] [data-action="agent-more"]'))`, 'the Agent view with its menu');
     /** The notice under the title bar once Take over has its answer: its words, and whether it offers Try again. */
     const notice = async () => JSON.parse(await cdp.evaluate(`(() => { const n = document.querySelector('[data-take-over-notice]'); return JSON.stringify(n ? { is: n.getAttribute('data-take-over-notice'), says: n.textContent, again: Boolean(n.querySelector('[data-action="take-over-again"]')) } : null); })()`));
     const WHERE = process.env.SMOKE_PROGRAMS, PROGRAM = WHERE ? `${WHERE}/${process.platform === 'win32' ? 'claude.exe' : 'claude'}` : null;
     if (onAgent && PROGRAM) {
         const { copyFileSync, rmSync, writeFileSync } = await import('node:fs');
-        await cdp.evaluate(`document.querySelector('[data-action="take-over"]').click(); true`);
+        await cdp.evaluate(`document.querySelector('[data-surface="agent"] [data-action="agent-more"]').click(); true`);
+        await waitFor(cdp, `Boolean(document.querySelector('[data-menu-item="take-over"]'))`, 'Take over in its menu');
+        await cdp.evaluate(`document.querySelector('[role="menuitem"]:has([data-menu-item="take-over"])').click(); true`);
         await waitFor(cdp, `Boolean(document.querySelector('[data-take-over-notice="refused"]'))`, 'why Take over did not open');
         const why = await notice(), none = (await takeoverTargets()).length;
         const said = await cdp.send('Page.captureScreenshot', { format: 'png' });
