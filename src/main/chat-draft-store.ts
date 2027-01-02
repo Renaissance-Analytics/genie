@@ -3,6 +3,7 @@ import { constants } from 'node:fs';
 import { lstat, mkdir, open, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { draftRefs, isDraftRef, isEmptyDraft, parseChatDrafts, pruneChatDrafts, readChatDraft, type ChatDraft, type ChatDrafts } from '../core/chat-drafts.js';
+import { readHeld, setAside } from '../core/atomic-rename.js';
 import { runtimeDir } from './paths.js';
 import { writeJsonAtomic } from './store.js';
 import { BLOB_READ_BYTES, type BlobSource } from '../core/local-blobs.js';
@@ -28,32 +29,69 @@ import { BLOB_READ_BYTES, type BlobSource } from '../core/local-blobs.js';
  * - **A send** releases exactly the files it sent (`release`), once the message holds their bytes.
  * - **A deleted agent** takes its draft and its files with it (`prune`, when the roster changes: core/chat-drafts.ts rosterPruner).
  * - **At open**, files no draft points at — a chip removed, a quit before the ref was saved — are swept.
+ *
+ * ## A file that cannot be read (Tynn #1847)
+ *
+ * It is the person's own, so it is never written over and nothing attached is swept: a damaged one is set aside, and one that another
+ * program has stays. Until it can be read a save is refused and kept here, and the two become one with the first save that can.
  */
 /** Larger than this is not kept with a draft: its chip restores, without its bytes. */
 export const MAX_DRAFT_FILE_BYTES = 100 * 1024 * 1024;
 
+const why = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
 export class ChatDraftStore {
     readonly file: string;
     readonly filesDir: string;
-    #drafts: ChatDrafts;
+    readonly #delaysMs: readonly number[] | undefined;
+    #drafts: ChatDrafts = {};
+    /** The chats saved while the file could not be read: newer than what it has. `null`: it is read. */
+    #unread: Set<string> | null = new Set();
+    #reading: Promise<boolean> | null = null;
 
-    private constructor(dir: string, drafts: ChatDrafts) {
+    private constructor(dir: string, delaysMs: readonly number[] | undefined) {
         this.file = join(dir, 'chat-drafts.json');
         this.filesDir = join(dir, 'chat-drafts');
-        this.#drafts = drafts;
+        this.#delaysMs = delaysMs;
     }
 
-    static async open(home: string): Promise<ChatDraftStore> {
-        const dir = runtimeDir(home);
-        let raw: unknown = {};
-        try {
-            raw = JSON.parse(await readFile(join(dir, 'chat-drafts.json'), 'utf8'));
-        } catch {
-            // Missing (a first run) or unreadable: no drafts. Genie 1's rule — a lost draft must never take the chat down.
-        }
-        const store = new ChatDraftStore(dir, parseChatDrafts(raw));
-        await store.#sweep();
+    static async open(home: string, options: { readonly delaysMs?: readonly number[] } = {}): Promise<ChatDraftStore> {
+        const store = new ChatDraftStore(runtimeDir(home), options.delaysMs);
+        // Genie 1's rule: a lost draft must never take the chat down.
+        const whole = await store.#read().catch((error: unknown) => { console.error(`[genie] ${why(error)}`); return false; });
+        if (whole) await store.#sweep();
         return store;
+    }
+
+    /** The file, once. `false`: it was set aside. Throws while it can be neither read nor set aside. One read at a time: the second would find what the first has written. */
+    #read(): Promise<boolean> { return this.#reading ??= this.#readFile().finally(() => { this.#reading = null; }); }
+
+    async #readFile(): Promise<boolean> {
+        let text: string | null, disk: ChatDrafts = {}, whole = true;
+        try { text = await readHeld(this.file, this.#delaysMs); }
+        catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw new Error(`the drafts of the chats could not be read: ${why(error)}; ${this.file} stays as it is and is tried again`);
+            text = null;
+        }
+        try {
+            const raw: unknown = text === null ? {} : JSON.parse(text);
+            if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new Error('not a file this Genie knows');
+            disk = parseChatDrafts(raw);
+        } catch (error) {
+            const aside = `${this.file}.unreadable-${Date.now()}`;
+            try { await setAside(this.file, aside); }
+            catch (failed) { throw new Error(`the drafts of the chats could not be read (${why(error)}), nor be set aside: ${why(failed)}; ${this.file} stays as it is and is tried again`); }
+            console.error(`[genie] the drafts of the chats could not be read (${why(error)}); the file is kept as ${aside}`);
+            whole = false;
+        }
+        this.#drafts = { ...Object.fromEntries(Object.entries(disk).filter(([id]) => !this.#unread?.has(id))), ...this.#drafts };
+        this.#unread = null;
+        return whole;
+    }
+
+    async #write(): Promise<void> {
+        if (this.#unread !== null) await this.#read();
+        await writeJsonAtomic(this.file, this.#drafts);
     }
 
     all(): ChatDrafts {
@@ -65,14 +103,16 @@ export class ChatDraftStore {
         const draft = raw === null ? null : readChatDraft(raw);
         if (raw !== null && draft === null) return; // not a draft this Genie can read: refused, nothing overwritten
         const next: Record<string, ChatDraft> = { ...this.#drafts };
+        this.#unread?.add(agentId);
         if (draft === null || isEmptyDraft(draft)) {
-            if (!(agentId in next)) return;
+            // Not here, and it may be in the file that could not be read.
+            if (!(agentId in next) && this.#unread === null) return;
             delete next[agentId];
         } else {
             next[agentId] = draft;
         }
         this.#drafts = next;
-        await writeJsonAtomic(this.file, next);
+        await this.#write();
     }
 
     /** Keep an attached file's bytes; the ref is the draft's handle for them. */
@@ -144,7 +184,7 @@ export class ChatDraftStore {
         if (kept === this.#drafts) return;
         const gone = Object.keys(this.#drafts).filter((id) => !(id in kept)).flatMap((id) => draftRefs(this.#drafts[id]!));
         this.#drafts = kept;
-        await writeJsonAtomic(this.file, kept);
+        await this.#write();
         await this.release(gone);
     }
 

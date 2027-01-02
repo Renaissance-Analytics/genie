@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { renameOverSync } from '../core/atomic-rename.js';
+import { readHeldSync, renameOverSync, setAsideSync } from '../core/atomic-rename.js';
 import { readUnsent, type UnsentMessage } from '../core/unsent.js';
 import { MAX_DRAFT_FILE_BYTES } from './chat-draft-store.js';
 
@@ -102,7 +102,7 @@ export class UnsentStore {
     #write(): void {
         this.#dirty = true;
         try {
-            if (this.#beside !== null && this.#readList(this.#file) !== 'stays') { this.#merged.add(this.#beside); this.#beside = null; }
+            if (this.#beside !== null && this.#readList(this.#file, []) !== 'stays') { this.#merged.add(this.#beside); this.#beside = null; }
             const to = this.#beside ?? this.#file, part = `${to}.${process.pid}.tmp`;
             writeFileSync(part, JSON.stringify({ format: FORMAT, messages: Object.fromEntries([...this.#kept].map(([machine, of]) => [machine, [...of.values()].map((k) => k.message)])) }), { mode: 0o600 });
             renameOverSync(part, to);
@@ -117,9 +117,9 @@ export class UnsentStore {
     }
 
     /** Takes what a list has into memory; what is there already is newer. `stays`: it could not be read, and must not be written over. */
-    #readList(file: string): 'read' | 'aside' | 'stays' {
+    #readList(file: string, delaysMs?: readonly number[]): 'read' | 'aside' | 'stays' {
         let text: string;
-        try { text = readFileSync(file, 'utf8'); }
+        try { text = readHeldSync(file, delaysMs); }
         catch (error) {
             if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 'read';
             this.#log(`[genie] unsent messages could not be read: ${why(error)}; ${file} stays as it is and is tried again`);
@@ -136,8 +136,7 @@ export class UnsentStore {
         } catch (error) {
             const aside = `${file}.unreadable-${Date.now()}`;
             this.#log(`[genie] unsent messages could not be read (${why(error)}); the file is kept as ${aside}`);
-            // Where the move fails, the other use of it clears its own half-written file away; this one is the person's list.
-            try { renameOverSync(file, aside, { remove: () => {} }); return 'aside'; }
+            try { setAsideSync(file, aside); return 'aside'; }
             catch (failed) { this.#log(`[genie] and it could not be set aside, so it stays and is tried again: ${why(failed)}`); return 'stays'; }
         }
     }
