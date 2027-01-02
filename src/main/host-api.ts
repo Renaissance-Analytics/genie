@@ -1,6 +1,7 @@
 import type { ApprovalAnswered } from '../core/approval-answering.js';
 import type { ActivityFeed } from '../core/activity-feed.js';
 import type { VisualContentField } from '../core/question-visual-parts.js';
+import { terminalPlaces } from './terminal-places.js';
 import type { NativeTerminalPort } from './local-terminal-native.js';
 import { startWhyOf, type StartWhy } from '../core/start-why.js';
 import { isLocalTerminalMethod, decodeTerminalNativeArguments } from '../core/local-terminals.js';
@@ -213,7 +214,7 @@ export interface HostApiDeps {
         write(id: string, data: string): boolean;
         resize(id: string, cols: number, rows: number): boolean;
         close(id: string): boolean;
-        list(): readonly { id: string; pid: number; shell: string; workspaceId: string }[];
+        list(): readonly { id: string; pid: number; shell: string; workspaceId: string; cwd?: string; number?: number; spec?: { readonly cwd?: string } }[];
         attach(id: string): { id: string; pid: number; shell: string; workspaceId: string; scrollback: string } | null;
         onData(listener: (id: string, data: string) => void): () => void;
         onExit(listener: (id: string, exitCode: number) => void): () => void;
@@ -1020,7 +1021,9 @@ export function buildHostApi(deps: HostApiDeps): HostApi {
             }
             case 'terminals.list': {
                 const workspaceId = str(args[0]);
-                return deps.terminals.list().filter((t) => t.workspaceId === workspaceId).map(({ id, pid, shell }) => ({ id, pid, shell }));
+                const root = deps.snapshot().workspaces?.find((w) => w.id === workspaceId)?.path ?? '';
+                // The whole path is for the person whose Genie this is (Tynn #1855).
+                return terminalPlaces(deps.terminals.list(), workspaceId, root, context.isOwner);
             }
             case 'features.snapshot':
                 if (!context.connectionId) throw new Error('features.snapshot needs an admitted caller before reading its state');

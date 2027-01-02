@@ -27,6 +27,8 @@ export interface DesignedTabProps {
     /** All of them, as the host has them: each change is saved whole. */
     readonly tabs: TabsState;
     readonly renderPanel: (panel: Panel) => ReactNode;
+    /** What a panel's head says instead of its kind and what it shows: a terminal's name is not its id (Tynn #1855). */
+    readonly nameOf?: ((panel: Panel) => { readonly name: string; readonly title: string } | null) | undefined;
     /** Which piece of work a change is, here and in every other window. */
     readonly press: AtWork;
     /** Saves them; its answer is shown in the bar. `removed`: this tab is not among them. */
@@ -35,7 +37,7 @@ export interface DesignedTabProps {
     readonly looking?: boolean | undefined;
 }
 
-export function DesignedTab({ tab, tabs, renderPanel, press, onSave, looking = false }: DesignedTabProps) {
+export function DesignedTab({ tab, tabs, renderPanel, nameOf, press, onSave, looking = false }: DesignedTabProps) {
     const layout = LAYOUTS.find((l) => l.id === tab.layout) ?? LAYOUTS[0]!;
     const [naming, setNaming] = useState<string | null>(null);
     /** What came of a change: a panel that did not fit. */
@@ -117,6 +119,8 @@ export function DesignedTab({ tab, tabs, renderPanel, press, onSave, looking = f
             >
                 {tab.cells.map((cell, i) => {
                     const area = areas[i];
+                    const plain = cell === null ? '' : `${KIND_LABEL[cell.kind]}${cell.ref ? ` · ${cell.ref}` : ''}`;
+                    const head = (cell === null ? null : nameOf?.(cell)) ?? { name: plain, title: plain };
                     return (
                         <div key={i} data-cell={i} className="flex min-h-0 min-w-0 flex-col bg-[var(--bg-0)] [grid-area:var(--cell-area,auto)] @max-[560px]:[grid-area:auto]" style={area ? { '--cell-area': area } as CSSProperties : undefined}>
                             {cell === null ? (
@@ -135,7 +139,7 @@ export function DesignedTab({ tab, tabs, renderPanel, press, onSave, looking = f
                                 <>
                                     <div className="flex h-7 shrink-0 items-center gap-1.5 border-b border-[var(--border-1)] bg-[var(--bg-1)] px-2 text-[11px] text-[var(--fg-3)]">
                                         <Icon name={KIND_ICON[cell.kind]} size="xs" />
-                                        <span title={`${KIND_LABEL[cell.kind]}${cell.ref ? ` · ${cell.ref}` : ''}`} className="min-w-0 truncate">{KIND_LABEL[cell.kind]}{cell.ref ? ` · ${cell.ref}` : ''}</span>
+                                        <span data-panel-name="" title={head.title} className="min-w-0 truncate">{head.name}</span>
                                         {looking ? null : <Button variant="ghost" size="xs" type="button" data-action="clear-cell" aria-label="Remove this panel" title="Remove this panel" disabled={busy} onClick={() => ask(clearCell(tabs, tab.id, i))} className="ml-auto shrink-0 rounded px-1 hover:bg-[var(--bg-2)]">✕</Button>}
                                     </div>
                                     <div data-panel={cell.kind} className="flex min-h-0 flex-1 flex-col overflow-auto">{renderPanel(cell)}</div>
