@@ -83,6 +83,11 @@ describe('the host reads what GitHub has published', () => {
     it('a row that could not be sent back exactly is not shown', () => {
         expect(seen([row(1, { at: null }), row(2, { number: null }), row(3)]).releases.map((r) => r.id)).toEqual(['v3']);
     });
+
+    it('an answer of another kind is not taken for this one', () => {
+        expect(parsePublishedEarlier(answer([row(1)]))).not.toBeNull();
+        expect(parsePublishedEarlier(answer([row(1)], { schema: 'release.published_marked.v1' }))).toBeNull();
+    });
 });
 
 describe('the host marks them', () => {
