@@ -92,8 +92,7 @@ export class SafeMode {
         if (cleanExit !== null && options.untilServed !== undefined) {
             mode.#holdsMarker = true;
             mode.#replace(CLEAN_EXIT_FILE, { at: cleanExit.at, reason: cleanExit.reason, pid: cleanExit.pid, boot: { pid: mode.#pid, build: options.untilServed, at: now() } });
-        } else if (mode.#starting) mode.#putAside(CLEAN_EXIT_FILE);
-        else rmSync(join(runtimeDir, CLEAN_EXIT_FILE), { force: true });
+        } else if (!mode.#starting || !mode.#putAside(CLEAN_EXIT_FILE)) rmSync(join(runtimeDir, CLEAN_EXIT_FILE), { force: true });
         if (mode.#starting) mode.#replace(SAFE_MODE_FILE, mode.#record);
         else mode.#writeRecord();
         if (view.active) log(`safe mode: the last run did not end cleanly${decision.crashLoop ? ' (a crash loop: kept until the person leaves it)' : ''}; nothing starts by itself`);
@@ -162,20 +161,23 @@ export class SafeMode {
         this.#aside.clear();
     }
 
-    #putAside(name: string): void {
+    /** `false`: what was there could not be moved and is still in its place. */
+    #putAside(name: string): boolean {
         try {
             renameOverSync(join(this.#dir, name), asideOf(this.#dir, name), { remove: () => {} });
             this.#aside.set(name, true);
         } catch (error) {
-            if ((error as NodeJS.ErrnoException).code === 'ENOENT') { this.#aside.set(name, false); return; }
-            // Not put aside, so nothing to put back: gone, as it has to be.
-            rmSync(join(this.#dir, name), { force: true });
+            if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return false;
+            this.#aside.set(name, false);
         }
+        return true;
     }
 
-    /** `#writeAtomic`, with what was there put aside. Where the new one cannot be written the old one stays in its place. */
+    /** `#writeAtomic`, with what was there put aside. Where the new one cannot be put in its place the old one is there again. */
     #replace(name: string, value: unknown): void {
-        this.#writeAtomic(name, value, () => { this.#putAside(name); });
+        if (this.#writeAtomic(name, value, () => { this.#putAside(name); }) || this.#aside.get(name) !== true) return;
+        this.#aside.delete(name);
+        try { renameOverSync(asideOf(this.#dir, name), join(this.#dir, name), { remove: () => {} }); } catch (error) { this.#log(`safe mode: ${name} could not be put back: ${error instanceof Error ? error.message : String(error)}`); }
     }
 
     active(): boolean {
@@ -290,16 +292,19 @@ export class SafeMode {
         this.#writeAtomic(SAFE_MODE_FILE, this.#record);
     }
 
-    #writeAtomic(name: string, value: unknown, before?: () => void): void {
+    /** `false`: it is not written; said in the log. */
+    #writeAtomic(name: string, value: unknown, before?: () => void): boolean {
         const file = join(this.#dir, name);
         const temp = `${file}.${this.#pid}.tmp`;
         try {
             writeFileSync(temp, JSON.stringify(value), 'utf8');
             before?.();
             renameOverSync(temp, file);
+            return true;
         } catch (error) {
             rmSync(temp, { force: true });
             this.#log(`safe mode: ${name} could not be written: ${error instanceof Error ? error.message : String(error)}`);
+            return false;
         }
     }
 

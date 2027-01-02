@@ -13,14 +13,16 @@ import { SafeMode } from '../src/main/safe-mode-host.js';
  * one that ended before that took it along, so after a full disk the next start was in safe mode and nothing came back by itself.
  * Such a start now leaves everything as it found it: the next one decides as if it had not been.
  */
-const disk = vi.hoisted(() => ({ full: false, code: 'ENOSPC' }));
+const disk = vi.hoisted(() => ({ full: false, code: 'ENOSPC', held: (_from: string, _to: string): boolean => false }));
 vi.mock('node:fs', async (original) => {
     const real = await original<typeof import('node:fs')>();
-    return { ...real, writeFileSync: (...args: Parameters<typeof real.writeFileSync>) => { if (disk.full) throw Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' }); real.writeFileSync(...args); },
+    return { ...real,
+        renameSync: (...args: Parameters<typeof real.renameSync>) => { if (disk.held(String(args[0]), String(args[1]))) throw Object.assign(new Error('EBUSY: resource busy or locked, rename'), { code: 'EBUSY' }); real.renameSync(...args); },
+        writeFileSync: (...args: Parameters<typeof real.writeFileSync>) => { if (disk.full) throw Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' }); real.writeFileSync(...args); },
         writeSync: ((...args: Parameters<typeof real.writeSync>) => { if (disk.full) throw Object.assign(new Error(disk.code), { code: disk.code }); return real.writeSync(...args); }) as typeof real.writeSync };
 });
 const dirs: string[] = [];
-afterEach(() => { disk.full = false; disk.code = 'ENOSPC'; for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
+afterEach(() => { disk.full = false; disk.held = () => false; disk.code = 'ENOSPC'; for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
 const T0 = Date.UTC(2027, 0, 1, 9, 0, 0);
 const BUILD = '2027.1.1-1', BEFORE = '2026.12.31-1';
 const boot = (dir: string, at: number, pid: number, more: { build?: string; unattended?: boolean } = {}) => SafeMode.open(dir, { now: () => at, pid, untilServed: more.build ?? BUILD, ...(more.unattended ? { unattended: true } : {}) });
@@ -68,6 +70,39 @@ describe('once there is room, the next start is an ordinary one', () => {
         const next = boot(dir, T0 + 600_000, 9, { unattended: true });
         expect(next.view().active).toBe(false);
         expect(next.comingBack()).toEqual({ running: ['a', 'b'], midTurn: ['a'] });
+    });
+});
+
+describe('what was there is never lost because the new one could not take its place', () => {
+    const newOne = (name: string) => (from: string, to: string) => from.endsWith('.tmp') && to.endsWith(name);
+    it('the record of crashes: it is there again, and two more crashes are still a loop', () => {
+        const dir = ran(true);
+        boot(dir, T0 + 60_000, 2).served();
+        const was = text(dir, SAFE_MODE_FILE);
+        expect(was).not.toBeNull();
+        disk.held = newOne(SAFE_MODE_FILE);
+        const host = boot(dir, T0 + 90_000, 3);
+        expect(text(dir, SAFE_MODE_FILE)).toBe(was);
+        host.served();
+        expect(text(dir, SAFE_MODE_FILE)).toBe(was);
+        expect(readdirSync(dir).filter((n) => /[.](before|tmp)$/.test(n))).toEqual([]);
+        disk.held = () => false;
+        expect(boot(dir, T0 + 120_000, 4).active()).toBe(true);
+    });
+    it('the clean end: a start that then finds no room still leaves it for the next', () => {
+        const dir = ran(true), was = text(dir, CLEAN_EXIT_FILE);
+        disk.held = newOne(CLEAN_EXIT_FILE);
+        const host = boot(dir, T0 + 60_000, 2);
+        expect(text(dir, CLEAN_EXIT_FILE)).toBe(was);
+        host.neverBegan(); host.endedBeforeServing();
+        disk.held = () => false;
+        expect(boot(dir, T0 + 120_000, 3).active()).toBe(false);
+    });
+    it('one that cannot even be put aside stays in its place', () => {
+        const dir = ran(true), was = text(dir, SAFE_MODE_FILE);
+        disk.held = (from, to) => from.endsWith(SAFE_MODE_FILE) || to.endsWith(SAFE_MODE_FILE);
+        boot(dir, T0 + 60_000, 2).served();
+        expect(text(dir, SAFE_MODE_FILE)).toBe(was);
     });
 });
 
