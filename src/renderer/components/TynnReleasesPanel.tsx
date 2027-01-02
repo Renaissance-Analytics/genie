@@ -2,7 +2,7 @@ import { Badge, Button, Icon } from '@particle-academy/react-fancy';
 import type { ReleaseKind } from '../../core/release-kind.js';
 import { sliceStateLabel } from '../../core/slice-state.js';
 import type { LiveState } from '../../core/tynn-board.js';
-import type { DecisionItem, Release, ReleaseDecisionView, ReleasesView, TynnPageState, WaitingRelease } from '../../core/tynn-pages.js';
+import type { DecisionItem, PublishedEarlier, PublishedEarlierView, PublishedMarked, Release, ReleaseDecisionView, ReleasesView, TynnPageState, WaitingRelease } from '../../core/tynn-pages.js';
 import { momentDay, plainDay } from '../day.js';
 import { ReleaseKindMark } from './ReleaseKindMark.js';
 import { LiveMark } from './TynnBoardPanel.js';
@@ -18,7 +18,11 @@ export interface TynnReleasesPanelProps {
     readonly live?: LiveState | undefined;
     /** Narrow the page to one kind (null = every kind): the contract's `kind` state (PM GC-3). */
     readonly onKind?: ((kind: ReleaseKind | null) => void) | undefined;
+    /** Mark the releases GitHub has published, exactly those shown, and how the last press went (Tynn #1819). */
+    readonly onMarkPublished?: ((shown: readonly PublishedEarlier[]) => void) | undefined;
+    readonly marking?: PublishedOp | null | undefined;
 }
+export type PublishedOp = { readonly phase: 'running' } | { readonly phase: 'done'; readonly did: PublishedMarked } | { readonly phase: 'refused'; readonly reason: string };
 
 const KIND_FILTERS: ReadonlyArray<{ id: 'all' | ReleaseKind; label: string }> = [{ id: 'all', label: 'All' }, { id: 'roadmap', label: 'Roadmap' }, { id: 'hotfix', label: 'Hotfix' }];
 
@@ -139,7 +143,58 @@ function Card({ release: r }: { release: Release }) {
     );
 }
 
-export function TynnReleasesPanel({ state, live, onKind }: TynnReleasesPanelProps) {
+/** Unfinished releases that GitHub has published, named first and marked by one press: tynn.ai's own card, in its words (Tynn #1812, #1839). */
+function Published({ earlier, busy, onMark }: { earlier: PublishedEarlierView; busy: boolean; onMark: TynnReleasesPanelProps['onMarkPublished'] }) {
+    const all = earlier.releases;
+    if (all.length === 0) return null;
+    const one = all.length === 1;
+    const there = earlier.canMark && onMark ? all.filter((r) => !r.gone) : [];
+    const most = there.length > earlier.atOnce;
+    const whole = there.length === all.length;
+    const label = most ? `Mark the first ${earlier.atOnce} as released` : there.length === 1 ? 'Mark as released' : `Mark ${whole ? 'all ' : ''}${there.length} as released`;
+    const final = there.length === 0 ? '' : ` GitHub has already published ${there.length === 1 ? 'it' : 'them'}, so this ${there.length > 1 && whole && !most ? 'marks all of them and ' : ''}cannot be undone.${most ? ` It marks ${earlier.atOnce} at a time.` : ''}`;
+    return (
+        <section data-published-earlier="" className="shrink-0 overflow-hidden rounded-lg border border-[var(--border-1)] bg-[var(--bg-1)]">
+            <header className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-[var(--border-1)] px-3 py-2.5">
+                <div className="min-w-0 flex-1 basis-60">
+                    <h2 className="text-[13px] font-semibold text-[var(--fg-1)]">{one ? 'This release is already published on GitHub' : `These ${all.length} releases are already published on GitHub`}</h2>
+                    <p className="mt-0.5 text-[12px] text-[var(--fg-2)]">{`Here ${one ? 'it is' : 'they are'} still unfinished.${final} Work that is open in ${one ? 'it' : 'them'} stays open.`}</p>
+                </div>
+                {there.length > 0 ? <Button type="button" size="sm" color="violet" icon="rocket" data-mark-published="" loading={busy} disabled={busy} className="shrink-0 whitespace-nowrap" onClick={() => onMark?.(there)}>{label}</Button> : null}
+            </header>
+            <ul className="divide-y divide-[var(--border-1)]">
+                {all.map((r) => {
+                    const published = `Published ${momentDay(r.at, { year: true })}`;
+                    return (
+                        <li key={r.id} data-earlier={r.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2">
+                            <span className="shrink-0 rounded bg-[var(--bg-2)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--fg-2)]">{r.number}</span>
+                            <span className="min-w-0 flex-1 basis-40 text-[13px] break-words text-[var(--fg-1)]">{r.title}</span>
+                            {r.url ? <Button variant="ghost" size="sm" href={r.url} target="_blank" rel="noreferrer" icon="rocket" iconTrailing="external-link" className="shrink-0 whitespace-nowrap text-[12px]">{published}</Button>
+                                : <span className="shrink-0 text-[12px] whitespace-nowrap text-[var(--fg-3)]">{published}</span>}
+                            {r.numberedAt ? <p data-numbered-later="" className="flex basis-full items-start gap-1.5 text-[12px] text-[var(--warning)]"><Icon name="triangle-alert" size="xs" className="mt-0.5 shrink-0" />{`${r.numberBefore ? `Its number was changed here from ${r.numberBefore} on` : 'It got its number here on'} ${momentDay(r.numberedAt, { year: true })}, after it was published. Check that it is the same release.`}</p> : null}
+                            {r.gone ? <p data-tag-gone="" className="flex basis-full items-start gap-1.5 text-[12px] text-[var(--warning)]"><Icon name="triangle-alert" size="xs" className="mt-0.5 shrink-0" />Its tag is not on GitHub any more, so it cannot be marked from there. It can be released here once its work is finished.</p> : null}
+                        </li>
+                    );
+                })}
+            </ul>
+        </section>
+    );
+}
+
+/** What the last press did. It stands beside the card, which is gone when all of them were marked. */
+function PublishedSaid({ op }: { op: PublishedOp | null | undefined }) {
+    if (!op || op.phase === 'running') return null;
+    const { marked, notMarked, left }: PublishedMarked = op.phase === 'done' ? op.did : { marked: [], notMarked: [op.reason], left: 0 };
+    const said = [...(marked.length > 0 ? [`Marked as released: ${marked.join(', ')}.`] : []), ...(left > 0 ? [`Press again for the ${left} that ${left === 1 ? 'is' : 'are'} left.`] : [])].join(' ');
+    return (
+        <>
+            {said ? <p data-published-said="" role="status" className="flex shrink-0 items-start gap-1.5 text-[12px] text-[var(--fg-2)]"><Icon name="check" size="xs" className="mt-0.5 shrink-0" />{said}</p> : null}
+            {notMarked.length > 0 ? <div data-published-refused="" role="alert" className="flex shrink-0 flex-col gap-1 rounded bg-[var(--warning)]/10 px-2 py-1.5 text-[12px] text-[var(--warning)]">{notMarked.map((why, i) => <span key={i}>{why}</span>)}</div> : null}
+        </>
+    );
+}
+
+export function TynnReleasesPanel({ state, live, onKind, onMarkPublished, marking }: TynnReleasesPanelProps) {
     if (state.state !== 'ready') {
         const line = state.state === 'loading' ? <><Icon name="loader" size="xs" className="animate-spin" /> Reading Tynn…</> : state.state === 'not-linked' ? 'This workspace has no Tynn project.' : state.reason;
         return <p data-tynn-page-state={state.state} className="flex items-center gap-1.5 p-4 text-[12px] text-[var(--fg-3)]">{line}</p>;
@@ -156,6 +211,8 @@ export function TynnReleasesPanel({ state, live, onKind }: TynnReleasesPanelProp
                 <div className="text-center"><div data-releases-total="slices" className="text-[18px] font-semibold text-[var(--fg-1)]">{view.totalSlices}</div><div className="text-[10px] text-[var(--fg-3)]">Slices delivered</div></div>
                 <LiveMark live={live} />
             </div>
+            {view.published ? <Published earlier={view.published} busy={marking?.phase === 'running'} onMark={onMarkPublished} /> : null}
+            <PublishedSaid op={marking} />
             {onKind ? <KindFilter kind={view.kind} onKind={onKind} /> : null}
             {view.waiting.map((w) => <WaitingCard key={w.id} w={w} />)}
             {view.releases.length === 0 ? (
