@@ -3,7 +3,7 @@ import {
     COUNCIL_ACKNOWLEDGE, COUNCIL_APPROVE, COUNCIL_DECK_PREFIX, COUNCIL_LET_RUN, COUNCIL_REJECT, COUNCIL_REMOVE, COUNCILS_STOPPED_DISMISS, COUNCILS_STOPPED_ID, councilDeckItem, councilsStoppedItem, type CouncilAsk, type CouncilItemInput, type Words,
 } from '../core/council-deck.js';
 import { appSenderId, appSenderLabel, type AppSource } from '../core/app-inbox.js';
-import { COUNCIL_SOURCE, type CouncilMail, type Frame, type MailRole } from '../core/council-mail.js';
+import { COUNCIL_DECISION_SOURCE, COUNCIL_SOURCE, type CouncilMail, type Frame, type MailRole } from '../core/council-mail.js';
 import type { DeckItem } from '../core/deck.js';
 import { DECK_ITEM_GONE } from '../core/deck-answer-wire.js';
 import type { AgentId } from '../core/identity.js';
@@ -269,12 +269,14 @@ export class CouncilNotices {
         const { proposal: p } = news;
         const on = { ...about, ref: p.ref, project: p.project, kind: p.kind };
         const read = role === 'escalate_to' ? {} : { read_it: { tool: 'council', action: 'get', ref: p.ref } };
+        // Whoever started it may be waiting for what is decided (Tynn #1868).
+        const asked = role === 'initiator' ? { decides: true as const } : {};
         const start = (event: string, more: object): Readonly<Record<string, unknown>> => ({ event, ...on, ...more });
         const byInitiator = (more: object = {}) => this.#frame(p.initiator, { title: p.title, summary: p.summary, ...more });
         const byVoters = (votes: readonly SaidVote[]) => Promise.all(votes.map(async (v) => ({ ballot_id: v.ballot_id, verdict: v.verdict, written_by: await this.#frame(v.member, wordsIn(v)) })));
         switch (news.kind) {
             case 'waits': return { subject: `${p.ref} waits for an owner of ${council.name}`, level: 'info', body: start('waits_for_owner', { what_now: 'An owner has been asked whether the members vote on it. You are told when one has decided.', ...read }) };
-            case 'noted': return { subject: `A note from the owner on ${p.ref}`, level: 'info', body: start('owner_note', { owner_says: news.note, ...read }) };
+            case 'noted': return { subject: `A note from the owner on ${p.ref}`, level: 'info', body: start('owner_note', { owner_says: news.note, ...read }), ...asked };
             case 'opened': {
                 const { number: round, digest, approach, deadline } = news.round;
                 const names = (news.because[agent] ?? []).join(', ');
@@ -300,7 +302,7 @@ export class CouncilNotices {
             };
             case 'ruled': return {
                 subject: `${p.ref} is ${news.state}`, level: news.state === 'approved' ? 'success' : 'failure',
-                body: start('ruling', { state: news.state, decided_by: news.by, ...(news.reason === null ? {} : { owner_says: news.reason }), ruling: { tool: 'council', action: 'ruling', ref: p.ref } }),
+                body: start('ruling', { state: news.state, decided_by: news.by, ...(news.reason === null ? {} : { owner_says: news.reason }), ruling: { tool: 'council', action: 'ruling', ref: p.ref } }), ...asked,
             };
         }
     }
@@ -405,8 +407,8 @@ export class CouncilNotices {
 
 /** Puts a council's mail in the inbox as Genie's own, once for each key. */
 export function councilMailer(inbox: Pick<InboxStore, 'send'>, workspaceOf: (agent: string) => string, slug: (workspaceId: string) => string): CouncilNoticePorts['send'] {
-    return async ({ to, key, subject, level, body }) => {
-        const source: AppSource = { ...COUNCIL_SOURCE, workspaceId: workspaceOf(to) };
+    return async ({ to, key, subject, level, body, decides }) => {
+        const source: AppSource = { ...(decides ? COUNCIL_DECISION_SOURCE : COUNCIL_SOURCE), workspaceId: workspaceOf(to) };
         await inbox.send({ from: appSenderId(source), to: to as AgentId, text: JSON.stringify(body, null, 2), key, app: { source, label: appSenderLabel(source, slug(source.workspaceId)), subject, level } });
     };
 }

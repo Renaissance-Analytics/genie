@@ -1,3 +1,4 @@
+import { restsUntilWork } from '../core/app-inbox.js';
 import type { AgentId, AgentRecord } from '../core/identity.js';
 import { AgentWaits, UNREAD_MS, mailPairs, planKey, waitsOf, type HelperAt, type MailPairs, type Reading, type Wait } from '../core/agent-waits.js';
 import { isPeer } from '../core/cross-station.js';
@@ -132,7 +133,7 @@ export function wireHostPlanKeepalive(p: {
         return record && p.registry.workspaceStates?.().some((w) => w.id === record.workspaceId && w.asleep === true) ? 'asleep' : 'gone';
     };
     const toCome = (id: AgentId): boolean => {
-        const oldest = p.inbox?.unread(id)[0];
+        const oldest = p.inbox?.unread(id).find((m) => !restsUntilWork(m.from));
         return keepalive.pending(id) || (oldest !== undefined && Date.parse(oldest.sentAt) + UNREAD_MS > Date.now());
     };
     let last = { to: 0, pause: 0 };

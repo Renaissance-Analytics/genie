@@ -332,7 +332,7 @@ import { NotStarted } from './not-started.js';
 import { PhpPatchNotices } from './php-patch-keeper.js';
 import { keptProcessesUnder, programsUnder } from './patch-replace.js';
 import { langsOf } from './feature-toolchain.js';
-import { appSenderId, appSenderLabel, type AppMessageMeta, type AppSource } from '../core/app-inbox.js';
+import { appSenderId, appSenderLabel, type AppMessageMeta, type AppSource, restsUntilWork } from '../core/app-inbox.js';
 import { nodePlaywrightFs, readyOnDisk } from './playwright-browsers.js';
 import { PLAYWRIGHT_AUTO_INSTALL_ENV, autoInstallEnabled } from '../core/playwright-managed.js';
 import { applyPlaywrightEnv, nodeToolchainFs, processEnv } from './toolchain-ops.js';
@@ -370,6 +370,7 @@ import { CAP_CROSS_STATION, CROSS_STATION_MAIL, sharedWorkspaceId } from '../cor
 import { deviceSocket } from './device-socket.js';
 import { configWriter, removeEarlierStopHook, writeWorkspaceConfig } from './workspace-config-sync.js';
 import { deviceTokenStore } from './device-tokens.js';
+import { AddAgain } from './add-again.js';
 import { KeyringService, restartBrowserOnUnlock } from './keyring-service.js';
 import { hostTynnRecovery, wallClockJumps } from './host-tynn-recovery.js';
 import { hostTynnPorts } from './host-tynn-account.js';
@@ -1754,8 +1755,10 @@ async function main(): Promise<void> {
     let lookWhoIsHeld: (now?: true) => void = () => {};
     /** Said once remote access, this machine's lock and its shared sites stand, below: Tynn may answer before that (Tynn #1732). */
     let letsPeopleIn!: () => void;
+    let addAgainNow: AddAgain | null = null;
     const relayHostService: RelayHostService = new RelayHostService({
         ready: new Promise<void>((resolve) => { letsPeopleIn = resolve; }),
+        addingAgain: () => addAgainNow?.view() ?? {},
         managed: managed !== null,
         account: () => tynnAccountNow,
         workstation: workstationService,
@@ -1978,6 +1981,20 @@ async function main(): Promise<void> {
         schedule: (ms, fn) => { const t = setTimeout(fn, ms); t.unref?.(); return () => clearTimeout(t); },
         log: say,
     });
+    const addAgain: AddAgain = new AddAgain({
+        // Added again it is another machine to Tynn: whether that one is locked is asked at once.
+        add: async () => { const added = await relayHostService.addAgain(); if (added.ok) await machineLock.check(); return added; },
+        link: async () => {
+            const account = await tynnOpening;
+            if (featureKeyring.dump().view) throw new Error('No keyring is answering, so a sign-in could not be kept. Set one up in Settings, under Integrations.');
+            return account.startSignIn();
+        },
+        open: async (url, context) => { await (context ? featureCallers.presentation(context) : null)?.openExternal?.(url); },
+        schedule: (ms, fn) => { const t = setTimeout(fn, ms); t.unref?.(); return () => clearTimeout(t); },
+        changed: () => relayHostService.addingChanged(),
+        log: (line) => say(`[tynn] adding this computer again: ${line}`),
+    });
+    addAgainNow = addAgain;
     // Settings > Network > Who has access (Tynn #1292): this machine's people and share links, as Tynn has them.
     const accessPort = whoHasAccess({
         ready: () => tynnOpening,
@@ -1986,8 +2003,10 @@ async function main(): Promise<void> {
         register: () => relayHostService.register(),
         endSessions: async () => { await relayHostService.call('revalidate', []); },
         removed: (id) => relayHostService.removed(id),
-        // Added again it is another machine to Tynn: whether that one is locked is asked at once.
-        addAgain: async () => { const added = await relayHostService.addAgain(); if (added.ok) await machineLock.check(); return added; },
+        addAgain: (context) => addAgain.press(context),
+        openSignIn: (context) => addAgain.openAgain(context),
+        cancelAddAgain: () => addAgain.cancel(),
+        addingAgain: () => addAgain.view(),
         locked: (id) => machineLock.lockedHere(id),
         notLetIn: (id, count) => relayHostService.notLetIn(id, count),
         log: say,
@@ -3376,7 +3395,7 @@ async function main(): Promise<void> {
     councils.asksChange = (me, input) => memberChanges.ask(me, input);
     /*
      * THE COUNCILS' MAIL AND THE PERSON'S DECISIONS (Tynn #866). Its `answer` is handed to the features' deck alone, as
-     * tynnApprovals' is. The mail is Genie's own and wakes its agent as another agent's mail does.
+     * tynnApprovals' is. The mail is Genie's own and starts no agent: it is read with the agent's next work (#1868).
      */
     const councilNotices = new CouncilNotices({
         store: () => councils.existing(),
@@ -3468,7 +3487,7 @@ async function main(): Promise<void> {
     // GitHub account, Tynn #959). Flows in flight are the window's to say (Tynn #551 notes it); with no window they read none.
     phoneRegistry.setSignals(() => ({
         flowsRunning: 0,
-        uncollectedMail: hostRegistry.listAgents().reduce((n, a) => n + own.inbox.unread(a.id).length, 0),
+        uncollectedMail: hostRegistry.listAgents().reduce((n, a) => n + own.inbox.unread(a.id).filter((m) => !restsUntilWork(m.from)).length, 0),
         githubBlocked: (githubAccountNow?.view().signal ?? null) !== null,
         osAgentWorking: (() => { const os = hostRegistry.listAgents().find(isOsAgent); return os ? host.probe(os.id)?.turnState === 'working' : false; })(),
     }));
@@ -3771,7 +3790,8 @@ async function main(): Promise<void> {
                 syncAgentDocs: featureFiles.syncAgentDocs, syncConfig: featureConfig,
             }, effects: featureEffects, onChange: machineEvents,
             effectsFor: context => { const ui = featureCallers.presentation(context); return { ...featureEffects,
-                tynnAccount: { ...featureEffects.tynnAccount!, startSignIn: async () => { const answer = await (await tynnOpening).startSignIn(); if (ui?.openExternal) await ui.openExternal(answer.url); return answer; } },
+                tynnAccount: { ...featureEffects.tynnAccount!, startSignIn: async () => { const answer = await (await tynnOpening).startSignIn(); if (ui?.openExternal) await ui.openExternal(answer.url); return answer; },
+                    signIn: async code => { const answer = await (await tynnOpening).signIn(code); void addAgain.signedIn(answer, context); return answer; } },
                 githubAccount: { ...featureEffects.githubAccount!, startSignIn: async () => (await githubOpening).startSignIn(ui?.openExternal ?? null) },
                 tailscale: { ...featureEffects.tailscale!, up: async () => { const answer = await featureEffects.tailscale!.up(); if (answer.authUrl) { if (!ui?.openExternal) throw new Error('Tailscale needs a sign-in; open Genie on this machine and Connect there'); await ui.openExternal(answer.authUrl); } return answer; } },
             }; },

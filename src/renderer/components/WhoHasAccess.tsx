@@ -2,9 +2,11 @@ import { Avatar, Button, Card, Icon, Input, Modal, Skeleton, Toast, useToast } f
 import { useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { linkEnds, linkTitle, nameOfPerson, personWords, reachWords, severalWords, waitingWords, type AccessAnswer, type AccessReading, type LinkWithAccess, type PersonWithAccess, type Reach, type WhoHasAccessApi } from '../../core/who-has-access.js';
 import { momentDay } from '../day.js';
+import type { AskFeature } from './ActButton.js';
 import { HostButton } from './HostButton.js';
 import { LockAskLine } from './LockAskLine.js';
 import { NewShareLinkModal, useLinksSaid } from './ShareWorkspaceModal.js';
+import { TynnSignInByHand } from './TynnSignInByHand.js';
 import { TynnTooOldContext, TynnTooOldNotice } from './TynnTooOldNotice.js';
 
 /**
@@ -24,6 +26,10 @@ export interface WhoHasAccessProps {
     /** Who is signed in to Tynn here: another one is another list. */
     readonly signedInAs: string | null;
     readonly onSignIn: () => void;
+    /** Whether this machine is on Tynn, and what adding it again is at: the list is read again when it changes (Tynn #1790). */
+    readonly onTynn?: string | undefined;
+    /** For a sign-in where no browser opens or comes back: what sends its code, and why the last one was not taken. */
+    readonly byHand?: { readonly onAction: AskFeature } | undefined;
     /** Opens Remote access, when a device is paired with this machine by PIN; without one, nothing is said about those. */
     readonly pairedDevices?: (() => void) | undefined;
     readonly now?: () => number;
@@ -37,6 +43,7 @@ const listOf = (url: string): string => { try { return `${new URL(url).origin}/w
 const initials = (name: string): string => { const w = name.replace(/@.*/, '').split(/[ ._-]+/).filter(Boolean); return `${w[0]?.[0] ?? '?'}${w.length > 1 ? w.at(-1)![0] : ''}`.toUpperCase(); };
 const sentence = (words: string): string => `${words.trim().replace(/[.]+$/, '')}.`;
 const many = (n: number, one: string, more: string): string | null => (n === 0 ? null : `${n} ${n === 1 ? one : more}`);
+const ADDED = 'This computer is on Tynn again';
 const SECTION = 'flex flex-col border-b border-[var(--border-1)] px-6 py-4';
 const ROW = 'flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-[var(--border-1)] py-2.5';
 
@@ -48,7 +55,7 @@ function OnTynn({ url, children }: { url: string; children: ReactNode }) {
     return <Button variant="ghost" size="xs" href={url} target="_blank" rel="noreferrer" data-access-tynn="" className="inline h-auto p-0 align-baseline text-xs text-[var(--primary)] dark:text-[var(--primary)] hover:underline">{children}</Button>;
 }
 
-function Page({ api, workspaces, signedInAs, onSignIn, pairedDevices, now = Date.now }: WhoHasAccessProps) {
+function Page({ api, workspaces, signedInAs, onSignIn, onTynn = '', byHand, pairedDevices, now = Date.now }: WhoHasAccessProps) {
     const { toast } = useToast();
     const [reading, setReading] = useState<AccessReading | null>(null);
     const [kept, setKept] = useState<{ readonly shown: Shown; readonly at: number } | null>(null);
@@ -70,11 +77,30 @@ function Page({ api, workspaces, signedInAs, onSignIn, pairedDevices, now = Date
     }, []);
     useEffect(() => {
         // Another account's list is never left on screen while the new one's is read.
-        if (who.current !== null && who.current !== signedInAs) { setReading(null); setKept(null); setMaking(false); setAsking(null); }
+        if (who.current !== null && who.current !== signedInAs) { setReading((r) => (r?.state === 'removed' ? r : null)); setKept(null); setMaking(false); setAsking(null); }
         who.current = signedInAs;
         void read();
         return () => { turn.current += 1; };
     }, [read, signedInAs]);
+
+    // It was removed, or added again after a sign-in in the browser: the host says so, and the list is read again.
+    const was = useRef(onTynn), me = useRef(signedInAs);
+    me.current = signedInAs;
+    /** Whose it is now: the sign-in may have been another person's. */
+    const added = () => `${ADDED}${me.current ? `, as ${me.current}` : ''}`;
+    useEffect(() => {
+        const before = was.current;
+        was.current = onTynn;
+        if (before === onTynn) return;
+        void read().then((now) => { if (/^(now|browser)/.test(before) && (now.state === 'read' || now.state === 'links-only')) toast({ title: added(), variant: 'success' }); });
+    }, [read, onTynn]);
+
+    // The notice and what was pressed on it are gone: the focus stays on the page.
+    const page = useRef<HTMLDivElement | null>(null), notice = useRef(false), state = reading?.state;
+    useEffect(() => {
+        if (notice.current && (state === 'read' || state === 'links-only') && document.activeElement === document.body) page.current?.focus({ preventScroll: true });
+        if (state !== undefined) notice.current = state === 'removed';
+    }, [state]);
 
     const offline = reading?.state === 'offline';
     const shown = reading !== null && isShown(reading) ? reading : offline ? kept?.shown ?? null : null;
@@ -102,15 +128,14 @@ function Page({ api, workspaces, signedInAs, onSignIn, pairedDevices, now = Date
     const again = <HostButton action="access.read" size="sm" variant="ghost" className="border border-[var(--border-2)]" icon="refresh-cw" data-action="access-try-again" run={async () => { await read(); }}>Try again</HostButton>;
 
     return (
-        <div data-who-has-access={reading?.state ?? 'reading'} className="flex flex-col">
+        <div ref={page} tabIndex={-1} data-who-has-access={reading?.state ?? 'reading'} className="flex flex-col outline-none">
             <section className="flex flex-col gap-3 px-6 pt-0.5">
                 <p className="text-xs text-[var(--fg-3)]">{machine ? <>To <strong className="font-semibold text-[var(--fg-2)]">{machine.name}</strong>, the machine this Genie runs on.</> : 'To the machine this Genie runs on.'}</p>
                 {reading === null ? <div data-skeleton="" className="flex flex-col gap-2 pb-4">{[70, 62, 54].map((w) => <Skeleton key={w} shape="text" width={`${w}%`} />)}</div> : null}
                 {reading?.state === 'signed-out' ? <Notice title="You are signed out of Tynn" text="Tynn knows who has access to this machine. Sign in to see it." action={<Button size="sm" data-action="access-sign-in" onClick={onSignIn}>Sign in to Tynn</Button>} /> : null}
                 {reading?.state === 'not-registered' ? <Notice title="This machine is not on Tynn yet" text={sentence(reading.why)} action={again} /> : null}
                 {reading?.state === 'not-shown' ? <Notice title="Tynn does not show this machine to this Genie" text={<>It may have been removed there. See <OnTynn url={reading.tynnUrl}>{hostOf(reading.tynnUrl)}</OnTynn>.</>} action={again} /> : null}
-                {reading?.state === 'removed' ? <Notice title="This computer is not on Tynn" text="Nobody can reach it through Tynn, nor can you from your other machines. Genie, your workspaces and files are all here. Added again, it starts with nobody else having access."
-                    action={<HostButton action="access.add-again" size="sm" color="blue" data-action="access-add-again" run={() => settle(api.addAgain(), 'This computer is on Tynn again')}>Add it again</HostButton>} /> : null}
+                {reading?.state === 'removed' ? <Removed reading={reading} byHand={byHand} onAdd={async () => { const answer = await api.addAgain(); const now = await read(); if (answer.ok && isShown(now)) toast({ title: added(), variant: 'success' }); return answer; }} onOpen={() => api.openSignIn()} onCancel={async () => { const answer = await api.cancelAddAgain(); await read(); return answer; }} /> : null}
                 {/* Tynn was reached: it no longer answers this Genie. */}
                 {reading?.state === 'offline' && reading.tooOld ? (tooOld.tooOld ? <div className="pb-1"><TynnTooOldNotice tooOld={tooOld.tooOld} updates={tooOld.updates} compact /></div> : <Notice title="Genie needs an update" text={sentence(reading.why)} action={again} />) : null}
                 {reading?.state === 'offline' && !reading.tooOld ? <Notice title="Tynn could not be reached" text={`${sentence(reading.why)}${kept ? ` This is what it said at ${new Date(kept.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.` : ''}`} action={again} /> : null}
@@ -242,6 +267,37 @@ function RemoveDialog({ name, people, links, pairedDevices, onClose, run }: { na
             <ByPin open={pairedDevices} />
             <Input size="sm" label={`Type ${name} to remove it`} value={typed} onValueChange={setTyped} autoComplete="off" autoFocus data-remove-name="" />
         </MachineDialog>
+    );
+}
+
+/** Taken off Tynn (Tynn #1293). One press adds it again, and signs in first where that is needed (Tynn #1790). */
+function Removed({ reading, byHand, onAdd, onOpen, onCancel }: { reading: Extract<AccessReading, { state: 'removed' }>; byHand: WhoHasAccessProps['byHand']; onAdd: () => Promise<AccessAnswer>; onOpen: () => Promise<AccessAnswer>; onCancel: () => Promise<AccessAnswer> }) {
+    const waits = reading.adding?.step === 'browser' ? reading.adding.url : null;
+    // What was pressed while it waited is gone with the wait: the focus goes back to the button it began at.
+    const add = useRef<HTMLButtonElement | null>(null), waited = useRef(false), step = reading.adding?.step;
+    useEffect(() => {
+        if (step !== undefined) { waited.current = true; return; }
+        if (waited.current && document.activeElement === document.body) add.current?.focus({ preventScroll: true });
+        waited.current = false;
+    }, [step]);
+    return (
+        <Card padding="none" data-access-notice="" data-access-adding={reading.adding?.step ?? ''} className="mb-1 flex flex-col gap-3 px-3.5 py-3">
+            <div>
+                <p className="text-[13px] font-semibold">This computer was removed from Tynn</p>
+                <p className="text-xs text-[var(--fg-3)]">Nobody can reach it through Tynn, nor can you from your other machines. Genie, your workspaces and files are all here.</p>
+                <p className="text-xs text-[var(--fg-3)]">You sign in to Tynn in your browser if that is needed, and this computer is added. Nobody else has access until you give it.</p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+                <HostButton ref={add} action="access.add-again" size="sm" color="blue" data-action="access-add-again" underWay={reading.adding !== undefined} busyWords={waits !== null ? 'Waiting for your sign-in' : 'Adding it again'} run={onAdd}>Add it again</HostButton>
+                {waits !== null ? <HostButton action="access.open-sign-in" size="sm" variant="ghost" className="border border-[var(--border-2)]" icon="external-link" data-action="access-open-sign-in" run={onOpen}>Open Tynn again</HostButton> : null}
+                {waits !== null ? <HostButton action="access.cancel-add-again" size="sm" variant="ghost" className="border border-[var(--border-2)]" data-action="access-cancel-add-again" run={onCancel}>Cancel</HostButton> : null}
+            </div>
+            {/* In the page before it has words, or they are not read out. */}
+            <div role="status" className={waits !== null ? 'text-xs text-[var(--fg-2)]' : 'sr-only'}>{waits !== null ? 'Finish in the browser. This computer is added when you have signed in.' : null}</div>
+            {waits !== null && reading.said !== undefined ? <p role="alert" data-access-sign-in-said="" className="text-xs text-[var(--danger)]">{sentence(reading.said)}</p> : null}
+            {reading.why !== undefined ? <p role="alert" data-access-not-added="" className="text-xs text-[var(--danger)]">You are signed in, but this computer was not added. {sentence(reading.why)}</p> : null}
+            {waits !== null && byHand ? <div data-access-by-hand="" className="flex flex-col gap-2"><TynnSignInByHand url={waits} onAction={byHand.onAction} /></div> : null}
+        </Card>
     );
 }
 

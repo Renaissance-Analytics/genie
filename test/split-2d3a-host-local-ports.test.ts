@@ -196,7 +196,7 @@ describe('genie-host\'s local ports, from what it owns', () => {
 
     it('a terminal is listed and joined in its own workspace only', async () => {
         const port = hostLocalPorts(sources().s).localTerminals!;
-        expect(await port.invoke('list', ['tynn'])).toEqual([{ id: 't1', pid: 7, shell: 'bash' }]);
+        expect(await port.invoke('list', ['tynn'])).toEqual([{ id: 't1', pid: 7, shell: 'bash', number: 1 }]);
         expect(await port.snapshot('tynn', 't1')).toEqual({ value: { id: 't1', pid: 7, shell: 'bash', scrollback: 'hi' }, position: expect.anything() });
         expect(await port.snapshot('other', 't1')).toBeNull();
     });
