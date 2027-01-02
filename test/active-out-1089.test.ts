@@ -149,7 +149,7 @@ describe('ActiveOutService: the setting, acted on while an agent is held on the 
         expect(w.s.switched('claude')).toBeNull();
         await w.s.check();
         await w.s.check();
-        expect(w.s.switched('claude')).toEqual({ words: expect.stringContaining('so Genie switched to Account 3'), calm: true });
+        expect(w.s.switched('claude')).toEqual({ words: expect.stringContaining('so Genie switched to Account 3'), times: [expect.objectContaining({ at: expect.any(Number) })], calm: true });
         expect(w.s.switched('codex')).toBeNull();
         w.later(9 * 60_000);
         expect(w.s.switched('claude')).not.toBeNull();

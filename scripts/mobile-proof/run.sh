@@ -11,6 +11,8 @@
 #   MOBILE_PROOF=long … — a phone opens agents with a long history (drive-long.mjs, Tynn #1260). Evidence: mobile-evidence/long/.
 #   MOBILE_PROOF=pinned … — what is pinned, read, ticked and taken off on the phone (drive-pinned.mjs, Tynn #1611). Evidence:
 #   mobile-evidence/pinned/.
+#   MOBILE_PROOF=why … — the phone says why an agent did not start, for every cause (drive-why.mjs, Tynn #1220). Evidence:
+#   mobile-evidence/why/.
 #   MOBILE_PROOF=start … — the phone's page when its script does not arrive (drive-start.mjs). Evidence: mobile-evidence/start/.
 #
 # 1. Build Genie. 2. Give the VM a tailnet address: a CGNAT IPv4 on its loopback, and a `tailscale` on PATH whose
@@ -98,6 +100,10 @@ if [ "${MOBILE_PROOF:-}" = pinned ]; then
     node "$TREE/scripts/mobile-proof/seed-pinned.mjs" || exit 1
 fi
 
+if [ "${MOBILE_PROOF:-}" = why ]; then
+    node "$TREE/scripts/mobile-proof/seed-why.mjs" "$WS" || exit 1
+fi
+
 if [ "${MOBILE_PROOF:-}" = long ]; then
     node "$TREE/scripts/mobile-proof/seed-long.mjs" || exit 1
 fi
@@ -141,6 +147,17 @@ export GENIE2_CLAUDE_BINARY="$TREE/scripts/mobile-proof/stub-claude-chat.mjs"
 export GENIE2_CODEX_BINARY="$TREE/scripts/stub-codex.mjs"
 chmod +x "$GENIE2_CLAUDE_BINARY" "$GENIE2_CODEX_BINARY"
 rm -rf /tmp/genie-stub-claude-received
+if [ "${MOBILE_PROOF:-}" = why ]; then
+    # On the PATH, as a person has them: only so can one be broken, or not there. And a machine with a long name, put back at the end.
+    unset GENIE2_CLAUDE_BINARY GENIE2_CODEX_BINARY
+    # Genie updates a provider's program at its start: the real one would come in beside these, and be the one it runs.
+    export GENIE_TEST_MACHINE=1 GENIE_TEST_STARTUP_UPDATE_MS=1
+    for name in claude codex; do cp "$TREE/scripts/mobile-proof/stub-why.mjs" "$HOME/fakebin/$name" && chmod +x "$HOME/fakebin/$name"; done
+    echo '{ "type": "module" }' > "$HOME/fakebin/package.json"
+    NAME_BEFORE="$(cat /proc/sys/kernel/hostname)"
+    # The name it is set up with, not the kernel's alone: NetworkManager puts that one back within seconds.
+    sudo hostnamectl set-hostname riverside-print-works-warehouse-and-packing-station-02
+fi
 if [ "${MOBILE_PROOF:-}" = confirm ]; then
     # The confirm proof needs Genie's window ON SCREEN (its screenshots and hovers). A Wayland-native Electron window never
     # appears in this VM's Hyprland — `hyprctl clients` says "no open windows" while the page reports itself visible — and
@@ -170,12 +187,16 @@ elif [ "${MOBILE_PROOF:-}" = long ]; then
     TAILNET_IP="$IP" node scripts/mobile-proof/drive-long.mjs
 elif [ "${MOBILE_PROOF:-}" = pinned ]; then
     TAILNET_IP="$IP" node scripts/mobile-proof/drive-pinned.mjs
+elif [ "${MOBILE_PROOF:-}" = why ]; then
+    TAILNET_IP="$IP" node scripts/mobile-proof/drive-why.mjs
 elif [ "${MOBILE_PROOF:-}" = start ]; then
     TAILNET_IP="$IP" node scripts/mobile-proof/drive-start.mjs
 else
     MOBILE_WS="$WS" TAILNET_IP="$IP" node scripts/mobile-proof/drive.mjs
 fi
 DRIVE=$?
+[ "${MOBILE_PROOF:-}" != why ] || cp "$HOME/.genie/logs/genie-host.log" "$EVIDENCE/why/" 2>/dev/null || echo 'no log of genie-host'
+[ -z "${NAME_BEFORE:-}" ] || sudo hostnamectl set-hostname "$NAME_BEFORE"
 
 echo "=== what the remote socket is bound to (ss -ltn)"
 ss -ltn | grep -E ':7421\b' | tee "$EVIDENCE/bind.txt" || echo "nothing on 7421 (remote access is off after the device was removed? it stays on)" | tee "$EVIDENCE/bind.txt"

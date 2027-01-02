@@ -97,7 +97,7 @@ async function fullDigest(path: string): Promise<string> {
 }
 
 /** Run `jobs` with at most `limit` at once; the first failure stops new ones, waits for those in flight, then rejects. */
-async function pool<T>(items: readonly T[], limit: number, job: (item: T) => Promise<void>): Promise<void> {
+export async function pool<T>(items: readonly T[], limit: number, job: (item: T) => Promise<void>): Promise<void> {
     let next = 0;
     let failure: unknown = null;
     const worker = async (): Promise<void> => {
@@ -226,16 +226,27 @@ export async function scanTree(root: string): Promise<TreeManifest> {
     return { files, dirs, links: linkTargets.size, bytes, skipped, gitMarkers, entries: new Map(), linkTargets };
 }
 
-/** Recreate the link at `from` as `to`, pointing where the file's comment says; resolves to the target it was written with. */
-async function recreateLink(from: string, to: string, source: string, target: string, ci: boolean): Promise<string> {
-    const raw = await readlink(from);
-    const clean = cleanTarget(raw);
+/** What the link at `from` is written with in the copy: the file's comment says where it points. */
+async function linkFor(from: string, source: string, target: string, ci: boolean): Promise<string> {
+    const clean = cleanTarget(await readlink(from));
     const absolute = isAbsolute(clean) ? clean : resolve(dirname(from), clean);
     const rebased = rebasePath(absolute, source, target, ci);
+    return rebased !== null ? (!isAbsolute(clean) && !WIN ? clean : rebased) : absolute;
+}
+
+const sameLink = (a: string, b: string, ci: boolean): boolean => {
+    const [x, y] = [a, b].map((p) => cleanTarget(p).replace(/[\\/]+$/, '')) as [string, string];
+    return ci ? x.toLowerCase() === y.toLowerCase() : x === y;
+};
+/** Whether the link at `to` is the one the copy makes of the one at `from`. */
+export const linkInCopy = async (from: string, to: string, source: string, target: string, ci: boolean): Promise<boolean> => sameLink(await readlink(to), await linkFor(from, source, target, ci), ci);
+
+/** Recreate the link at `from` as `to`; resolves to the target it was written with. */
+async function recreateLink(from: string, to: string, source: string, target: string, ci: boolean): Promise<string> {
+    const written = await linkFor(from, source, target, ci);
     // What the link points at decides how Windows makes it (stat reads the target's kind; nothing under it is entered).
     let kind: 'dir' | 'file' | 'missing' = 'missing';
     try { kind = (await stat(from)).isDirectory() ? 'dir' : 'file'; } catch { /* a dangling link stays dangling */ }
-    const written = rebased !== null ? (!isAbsolute(clean) && !WIN ? clean : rebased) : absolute;
     try {
         if (WIN) await symlink(written, to, kind === 'file' ? 'file' : 'junction');
         else await symlink(written, to);
@@ -268,9 +279,7 @@ export async function verifyTree(manifest: TreeManifest, target: string, options
     for (const [rel, written] of manifest.linkTargets) {
         const now = seenLinks.get(rel);
         if (now === undefined) return { ok: false, reason: `the link "${rel}" is missing from the copy` };
-        const a = now.replace(/[\\/]+$/, '');
-        const b = cleanTarget(written).replace(/[\\/]+$/, '');
-        if ((options.caseInsensitive ?? WIN) ? a.toLowerCase() !== b.toLowerCase() : a !== b) return { ok: false, reason: `the link "${rel}" points at ${now}, not ${written}` };
+        if (!sameLink(now, written, options.caseInsensitive ?? WIN)) return { ok: false, reason: `the link "${rel}" points at ${now}, not ${written}` };
     }
     if (seenFiles.size !== manifest.files) return { ok: false, reason: `the copy has ${seenFiles.size} files; ${manifest.files} were copied` };
 

@@ -278,7 +278,7 @@ try {
 
     // T1
     await say1('T1483 a long piece of work');
-    const line = await waitFor('the line', async () => /The tools of tynn are not there yet: too many requests\. Genie connects again at \d\d:\d\d, after this turn, or in 5 minutes between two steps\./.exec(await chat())?.[0], 60_000);
+    const line = await waitFor('the line', async () => /The tools of tynn are not there yet: too many requests\. Genie connects again at \d{1,2}:\d\d\s[AP]M, after this turn, or in 5 minutes between two steps\./.exec(await chat())?.[0], 60_000);
     check(Boolean(line), 'T1a-the-chat-says-until-when-and-that-the-turn-is-not-cut', line ?? (await chat()).slice(-600));
     const [first] = tynn.asked;
     check(tynn.asked.length === 1 && first.mine && first.method === 'initialize', 'T1b-asked-once-with-the-key-of-atlas', tynn.asked);

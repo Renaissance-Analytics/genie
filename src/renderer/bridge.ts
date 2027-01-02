@@ -352,7 +352,7 @@ export interface GenieBridge {
      */
     onWorkspacePulse?(onPulse: (pulse: WorkspacePulse) => void): () => void;
     /** What an agent just did (Tynn #766 C), for its sound. Absent on a remote bridge for now: the host's own window plays it. */
-    onAction?(onAction: (action: { agentId: string | null; kind: string; to?: string; id?: string; ids?: readonly string[]; workspaceId?: string; terminalId?: string; agentName?: string; sound?: string; title?: string; body?: string; outcome?: unknown; retry?: unknown; about?: unknown; card?: boolean; alerts?: readonly SecurityAbout[]; context?: string; from?: string; station?: string; person?: boolean; forPerson?: boolean }) => void): () => void;
+    onAction?(onAction: (action: { agentId: string | null; kind: string; to?: string; id?: string; ids?: readonly string[]; workspaceId?: string; terminalId?: string; agentName?: string; sound?: string; title?: string; body?: string; times?: unknown; outcome?: unknown; retry?: unknown; about?: unknown; card?: boolean; alerts?: readonly SecurityAbout[]; context?: string; from?: string; station?: string; person?: boolean; forPerson?: boolean }) => void): () => void;
     /** Each provider's rate limit for the Dashboard header, buffered in main; the current ones at once, then each change. */
     onHeadroom?(onHeadroom: (limits: Readonly<Record<string, Headroom>>) => void): () => void;
 
@@ -756,7 +756,8 @@ export interface GenieBridge {
         check(): Promise<UpdateState>;
         download(): Promise<boolean>;
         install(): Promise<{ report: string } | null>;
-        forceDrain?(): Promise<boolean>;
+        /** The wait of a quit or an update ends now; `cancel-moves`: only the workspace moves it waits for (Tynn #1778). */
+        forceDrain?(how?: 'cancel-moves'): Promise<boolean>;
         /** Read the release notes again when what is held is empty, unavailable or partial (UpdateHost.refreshNotes). */
         notes?(): Promise<UpdateState | null>;
         /** Under the launcher (L6): its Updates window opened (a local window's only); `false` = not opened. */

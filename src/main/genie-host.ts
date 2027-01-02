@@ -112,7 +112,7 @@ import { notSavedDeckItem } from '../core/not-saved.js';
 import { AccountStaysNotices, type FailedMove } from '../core/account-stays.js';
 import { SWITCH_OFFER_WINDOWS_SETTING, SwitchOfferService } from '../core/switch-offer.js';
 import { saveNote, saveNoteChoice, SAVE_NOTE_SETTING } from '../core/save-note.js';
-import { accountRoom, activeOutView, ActiveOutService, ACTIVE_OUT_SETTING, SWITCHED_SAID_MS, type AccountRoom, type ActiveOutView } from '../core/active-out.js';
+import { accountRoom, activeOutView, ActiveOutService, ACTIVE_OUT_SETTING, SWITCHED_SAID_MS, asNotice, type AccountRoom, type ActiveOutView } from '../core/active-out.js';
 import { SwitchBackService } from '../core/switch-back.js';
 import { accountsView, type AccountsSnapshot } from '../core/accounts-view.js';
 import { pressOf, type AccountsAction, type AccountsActResult } from '../core/account-settings.js';
@@ -184,8 +184,10 @@ import { latestFailed } from '../core/update-failed.js';
 import { shareLinksOver } from './tynn-share-links.js';
 import { AgentShutdownDrain } from '../core/agent-shutdown-drain.js';
 import { drainedCliUpdate, resumeAfterCliUpdate } from '../core/cli-update-drain.js';
-import { resumeAfterMove, resumeAfterMoveRolledBack } from '../core/workspace-move.js';
+import { MovesOver } from '../core/moves-over.js';
+import { cutMoveItem, moveToldItem, resumeAfterMove, resumeAfterMoveRolledBack } from '../core/workspace-move.js';
 import { WorkspaceMoves, nodeMoveDisk } from './workspace-move-host.js';
+import { MoveRecords } from './workspace-move-records.js';
 import { claudeConfigPlace, repairClaudeConfig } from './claude-config-repair.js';
 import { CodexConfigOff, type CodexPlace } from './codex-config-off.js';
 import { carryClaudeSessions, carryClaudeTrust, claudeConfigFiles, claudeStores, fixGitPaths, relinkInside, type Undo } from './workspace-move-fixups.js';
@@ -1471,6 +1473,10 @@ async function main(): Promise<void> {
      */
     const runningVersion = build.split('+')[0] ?? build;
     /** No flow and no schedule starts work while Genie stops, and what came due runs once after it (Tynn #1535). */
+    /** The workspaces on their way to another folder (Tynn #1778), once there is something that moves them; an update waits for these. */
+    let movesNow: WorkspaceMoves | null = null;
+    const movingNames = (): string[] => (movesNow?.running() ?? []).map((id) => workspaceNamed(id) ?? 'a workspace');
+    const movesOver = new MovesOver(movingNames, { possible: () => movesNow?.cancellable() === true, now: () => { for (const id of movesNow?.running() ?? []) void movesNow?.cancel(id); } });
     const updateHold = new UpdateHold({ file: join(runtime, 'update-hold.json'), log: (line) => { say(line); lifecycleLog(line); } });
     /** Nor does mail start a stopped agent. */
     const heldWakes = new HeldWakes();
@@ -1526,16 +1532,17 @@ async function main(): Promise<void> {
             agents: hostDrainAgents({
                 agents: () => hostRegistry.listAgents(),
                 probe: probeAtStop,
-                waitForSafe: (reason, progress) => { updateHold.begin(reason); holdWaiting(); return agentShutdown.begin(reason, progress).then(async (outcome) => {
+                // A workspace on its way to another folder first (Tynn #1778): it can be cancelled in its dialog, and "proceed now" cuts it off.
+                waitForSafe: (reason, progress) => movesOver.wait(() => { progress({ waiting: [], moving: movingNames(), movesCancel: movesOver.canCancel(), deadline: 0 }); }).then((goesOn) => { if (!goesOn) return { interrupted: [], forced: false, timedOut: false }; updateHold.begin(reason); holdWaiting(); return agentShutdown.begin(reason, progress); }).then(async (outcome) => {
                     await comesBack.written();
                     if (outcome.interrupted.length) {
                         const line = `${reason}: stopping mid-turn: ${outcome.interrupted.map((a) => a.name).join(', ')}${outcome.timedOut ? ' (120-second wait expired)' : outcome.forced ? ' (proceed now chosen)' : ' (early acknowledgement)'}`;
                         say(line); lifecycleLog(line);
                     }
                     return outcome;
-                }); },
-                force: () => agentShutdown.force(),
-                release: () => agentShutdown.release(),
+                }),
+                force: (how) => { if (how === 'cancel-moves') return movesOver.cancel(); movesOver.force(); return agentShutdown.force(); },
+                release: () => { movesOver.release(); agentShutdown.release(); },
                 record: () => recordAtStop(),
                 // The upgrade stops every agent (Tynn #1085): said once, so the exits that follow are not read as restarts.
                 stopAll: async (onLeft) => { lifecycleLog(`agents stop why=upgrade count=${host.count}`); await host.stopAll(onLeft); await host.drained(2_000).catch(() => undefined); },
@@ -1817,7 +1824,7 @@ async function main(): Promise<void> {
     const hostSummary = hostSummaryFeed({
         read: () => hostSummaryOf(terminalHost.list(), hostFlows.list(), hostBook.kept(), { tynnAccountKey: tynnAccountNow ? accountKeyOf(tynnAccountNow.status()) : null, keychainReady: keychainNow?.state() === 'ready', githubBlocked: (githubAccountNow?.view().signal ?? null) !== null },
             // The processes, the services and the sites this host runs (Tynn #1045, 2g-4d-C): its own supervisor's and hosting's lists.
-            { processes: processSupervisor.list(), services: hostingStack?.engines.list() ?? [], routes: hostingStack?.routes() ?? [] }),
+            { processes: processSupervisor.list(), services: hostingStack?.engines.list() ?? [], routes: hostingStack?.routes() ?? [], moves: movingNames() }),
         onChange: (listener) => {
             summaryPokes.add(listener);
             const offs = [terminalHost.onChange(listener), flowsService.onEvent(() => listener()), processesService.onEvent(() => listener()), () => { summaryPokes.delete(listener); },
@@ -2683,7 +2690,7 @@ async function main(): Promise<void> {
             // Where each agent the last host stopped is now (Tynn #1153): the launcher's rollback screen says this, not a guess.
             restored: restoreStates.now(),
             // Whom an update waits for now (Tynn #1535): the launcher's window names those only.
-            waitingFor: ((now) => now && { ...now, stopped: agentShutdown.ended().flatMap((a) => hostRegistry.find(a.id)?.name ?? []) })(agentShutdown.now()),
+            waitingFor: ((now) => now && { ...now, moving: movesOver.now(), movesCancel: movesOver.canCancel(), stopped: agentShutdown.ended().flatMap((a) => hostRegistry.find(a.id)?.name ?? []) })(agentShutdown.now() ?? (movesOver.now().length > 0 ? { waiting: [], ready: 0 } : null)),
         }),
         heartbeat: hangWatchdog,
         crash: crashState,
@@ -2897,7 +2904,7 @@ async function main(): Promise<void> {
             if (out?.kind === 'switch') setTimeout(() => accountsChangedNow?.(), SWITCHED_SAID_MS + 1_000).unref();
             activeOutHost?.setActiveOut(provider, view);
             // It has happened, so nobody is held on the active account any more: the agents it was made for are told.
-            if (out?.kind === 'switch' && view !== null) for (const id of switchedFor) activeOutHost?.notice(id, view.words);
+            if (out?.kind === 'switch' && view !== null) for (const id of switchedFor) activeOutHost?.notice(id, view.words, asNotice(view));
             accountsChangedNow?.();
         },
         // Tynn #807: "no room" asks for the other accounts' usage again, as the Accounts panel opening does; each reading
@@ -2972,7 +2979,7 @@ async function main(): Promise<void> {
         now: () => Date.now(), later, random: Math.random, log: say,
     });
     const mcpRecovery = hostMcpRecovery({
-        notice: (id, text, names) => { host.notice(id as AgentId, text, { chat: true, tools: { state: 'missing', names } }); },
+        notice: (id, text, names, times) => { host.notice(id as AgentId, text, { chat: true, tools: { state: 'missing', names }, ...(times ? { times, whole: true } : {}) }); },
         back: (id, names, told) => { host.notice(id as AgentId, toolsBackWords(names), { level: told ? 'info' : 'debug', chat: true, tools: { state: 'back', names } }); },
         restart: (id) => trustRestart(id as AgentId, 'mcp-recovery'),
         noteSeen: (id, names) => { void phoneRegistryNow?.noteMcpSeen(id as AgentId, names).catch(() => undefined); },
@@ -3424,6 +3431,9 @@ async function main(): Promise<void> {
         const agent = hostRegistry.find(agentId);
         return agent ? [notSavedDeckItem({ agentId, agentName: agent.name, workspaceId: agent.workspaceId, state })] : [];
     });
+    // A move that was cut off and waits, and how one ended, until it is read (Tynn #1778).
+    const cutMoves = () => (movesNow?.cut() ?? []).map((cut) => cutMoveItem(cut, workspaceNamed(cut.workspaceId) ?? 'the workspace'));
+    const movesTold = () => (movesNow?.told() ?? []).map((told) => moveToldItem(told, workspaceNamed(told.workspaceId) ?? 'the workspace'));
     // The agents' mail, while it cannot be opened (Tynn #1257).
     const mailClosed = () => { const closed = own.inbox.closed(); return closed ? [mailClosedDeckItem(closed)] : []; };
     // That it was damaged, until the person closes it (Tynn #1684).
@@ -3443,7 +3453,7 @@ async function main(): Promise<void> {
         // What its hosting asks, and what waits for a window to ask it in (WindowElevation): before the split a window read the
         // latter from the hosting replica's dump; genie-host's own Deck says it now, to deck.watch and every client (2g-4d E2b).
         trust: [...(hostingStack?.trustDeckItems() ?? []), ...hostingElevation.deckItems()],
-        notices: [...attachHost.items(), ...limitNotices.items(Date.now()), ...playwrightInstaller.items(), ...phpPatchNotices.items(), ...notStarted.items(), ...stalledTurns.items(), ...chatsNotSaved(), ...mailClosed(), ...mailLost(), ...pairedDevices(), ...accountStays.items(), ...agentsWider(), ...diskNotices(), ...securityNotices.items(), ...complianceHeld.items(), ...councilNotices.notices()],
+        notices: [...attachHost.items(), ...limitNotices.items(Date.now()), ...playwrightInstaller.items(), ...phpPatchNotices.items(), ...notStarted.items(), ...cutMoves(), ...movesTold(), ...stalledTurns.items(), ...chatsNotSaved(), ...mailClosed(), ...mailLost(), ...pairedDevices(), ...accountStays.items(), ...agentsWider(), ...diskNotices(), ...securityNotices.items(), ...complianceHeld.items(), ...councilNotices.notices()],
         attention: own.attention,
         inbox: own.inbox,
         agents: phoneAgents(), workspaceColor: path => workspaceColors.colorOf(path),
@@ -3812,6 +3822,7 @@ async function main(): Promise<void> {
             attach: attachHost,
             playwrightNotices: { retry: (id) => playwrightInstaller.retry(id), dismiss: (id) => playwrightInstaller.dismiss(id) },
             notStarted,
+            cutMoves: { answerCut: (id, answer) => workspaceMoves.answerCut(id, answer), dismissTold: (id) => workspaceMoves.dismissTold(id) },
             phpPatchNotices: { dismiss: (id) => phpPatchNotices.dismiss(id), installRuntime: (id) => phpPatchNotices.installRuntime(id, { runtime: (version) => featureNative.php!.installVcRuntime!(version), pass: phpPatchPass }) },
             securityNotices: { dismiss: (id) => securityNotices.dismiss(id) },
             hostErrors,
@@ -3887,7 +3898,10 @@ async function main(): Promise<void> {
     };
     // A test row slows the copy so it can press Cancel in the middle of it (scripts/move-workspace-cdp.mjs); bounded, off by default.
     const moveFileDelay = Math.min(5_000, Math.max(0, Number(process.env.GENIE_MOVE_FILE_DELAY_MS) || 0));
-    const workspaceMoves = new WorkspaceMoves({
+    const workspaceMoves: WorkspaceMoves = new WorkspaceMoves({
+        refusal: () => movesOver.refusal(),
+        safeMode: safeNow,
+        records: new MoveRecords(join(runtime, 'workspace-moves.json'), (line) => { say(line); lifecycleLog(line); }),
         registry: {
             workspace: (id) => { const w = hostRegistry.workspaceStates().find((x) => x.id === id); return w ? { id: w.id, path: w.path, asleep: w.asleep === true } : null; },
             list: () => hostRegistry.workspaceStates().map((w) => ({ id: w.id, path: w.path })),
@@ -3993,7 +4007,13 @@ async function main(): Promise<void> {
         caseInsensitive: process.platform === 'win32',
         log: (line) => { say(line); lifecycleLog(line); },
     });
-    workspaceMoves.onChange(() => phoneTouch());
+    workspaceMoves.onChange(() => { phoneTouch(); movesOver.changed(); });
+    // One that waits for a disk goes on when that is there again.
+    setInterval(() => { void workspaceMoves.lookAgain(); }, 30_000).unref();
+    // Its notice (Tynn #1778): the same way a phone and a window hear of any other.
+    workspaceMoves.onCut(() => { phoneTouch(); pokeSummary(); });
+    workspaceMoves.onRunning(() => { movesOver.changed(); pokeSummary(); });
+    movesNow = workspaceMoves;
     phoneApi = hostAloneApi({
         hostName: hostname(),
         features: hostFeatures,
@@ -4838,8 +4858,8 @@ async function main(): Promise<void> {
             if (outcome === 'held') restoreStates.nothingStarts();
             // What came due over the update starts once its agents are back (Tynn #1535); one that waits long holds nobody up for ever.
             await Promise.race([Promise.all(comingBack), sleepFor(MAKE_UP_WAIT_MS)]);
-        }).finally(() => { if (!shuttingDown) { updateHold.back(); own.inbox.startIsOver(); } });
-    } else { restoreStates.nothingStarts(); updateHold.back(); own.inbox.startIsOver(); }
+        }).finally(() => { if (!shuttingDown) { updateHold.back(); own.inbox.startIsOver(); void workspaceMoves.takeUp(); } });
+    } else { restoreStates.nothingStarts(); updateHold.back(); own.inbox.startIsOver(); void workspaceMoves.takeUp(); }
     // Whoever connected before the list was read sees them starting now.
     phoneRegistryNow?.touch();
 
@@ -4954,7 +4974,7 @@ async function main(): Promise<void> {
     const idleMs = hostIdleMs(process.env.GENIE_HOST_IDLE_MS, managed !== null);
     if (idleMs !== null) {
         setInterval(() => {
-            const step = hostIdleStep({ agents: host.count + (hostContactsNow?.connections() ?? 0), windows: engine.clients, ptys: relay?.live() ?? 0, ...onTheClock(hostFlows.list(), hostBook.kept()) }, lastBusy, Date.now(), idleMs);
+            const step = hostIdleStep({ agents: host.count + (hostContactsNow?.connections() ?? 0), windows: engine.clients, ptys: relay?.live() ?? 0, moves: movesNow?.running().length ?? 0, ...onTheClock(hostFlows.list(), hostBook.kept()) }, lastBusy, Date.now(), idleMs);
             lastBusy = step.lastBusy;
             if (step.exit) void shutdown(`idle ${Math.round(idleMs / 1000)} s with nothing held and no window`);
         }, Math.min(30_000, Math.max(1_000, Math.floor(idleMs / 4)))).unref?.();

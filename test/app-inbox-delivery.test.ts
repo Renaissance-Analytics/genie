@@ -11,7 +11,10 @@ import { inboxNotices } from '../src/main/inbox-notices.js';
 import { wireInboxPush, type InboxPushPorts } from '../src/main/inbox-push.js';
 import { genieTools, type GenieToolsDeps } from '../src/main/mcp-tools.js';
 import { deliveryHeader, summarizeInboxPrompt } from './helpers/inbox-delivery.js';
-import { rmHome } from './helpers/mail.js';
+import { rmHome, waitsForTheCopy } from './helpers/mail.js';
+
+/** These tests start the worker that copies the mail. */
+waitsForTheCopy();
 
 /**
  * HOW AN APP'S MESSAGE REACHES THE AGENT (genie#1345; genie#1379 replaced D1 as built): EVERY agent is told without the

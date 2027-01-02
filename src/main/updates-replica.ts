@@ -73,7 +73,7 @@ export class UpdatesReplica {
     }
 
     prepareQuit(): Promise<AgentDrainOutcome> { return this.#call('prepareQuit', []) as Promise<AgentDrainOutcome>; }
-    async forceDrain(): Promise<boolean> { return (await this.#call('forceDrain', [])) === true; }
+    async forceDrain(how?: 'cancel-moves'): Promise<boolean> { return (await this.#call('forceDrain', how === undefined ? [] : [how])) === true; }
     async cancelDrain(): Promise<void> { await this.#call('cancelDrain', []); }
 
     install(): Promise<InstallResult> | null {

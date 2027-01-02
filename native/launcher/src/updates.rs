@@ -665,6 +665,13 @@ pub fn view(shared: &Shared, roots: &Roots) -> Value {
     v
 }
 
+/// What the person answers a host that waits for a workspace on its way to another folder (Tynn #1778): `cancelMoves` ends the
+/// move, and the update goes on when everything is back; `hostNow` waits for nothing more.
+pub fn end_wait(roots: &Roots, kind: &str) -> Result<Value, String> {
+    let args = if kind == "cancelMoves" { json!(["cancel-moves"]) } else { json!([]) };
+    host::call(roots, "engine.updates", json!(["forceDrain", args]), Duration::from_secs(10))
+}
+
 /// What the running host's updater says it is doing (`engine.updates state`): its phase and error, or None.
 fn host_updater(roots: &Roots) -> Option<Value> {
     if !host_running(roots) {
@@ -689,9 +696,9 @@ pub fn host_update_in_flight(shared: &Shared, roots: &Roots) -> bool {
     host_updater(roots).map_or(false, |u| u["phase"] == "installing" && u["scope"]["kind"] != "client-only")
 }
 
-/// The longest the launcher's own update waits for a host update to end. The host's drain is bounded (a 120 s safe-point
-/// wait, then the stops) and its swap by the new host's start; past this, something else holds the host, and the launcher
-/// updates as it always did rather than never.
+/// The longest the launcher's own update waits for a host update to end. The host's wait for its agents is bounded (120 s),
+/// and its swap by the new host's start; its wait for a workspace on its way to another folder is not (Tynn #1778). Past this
+/// the launcher updates all the same: no swap has begun then, and the new launcher takes the host's update up (`restore`).
 pub const SELF_UPDATE_WAITS: Duration = Duration::from_secs(10 * 60);
 
 /// A drain the launcher asked for that the host gave up (Tynn #1129): the host found, after its drain, that it could not
@@ -841,6 +848,9 @@ fn with_waiting(shared: &Shared, roots: &Roots, mut h: Value) -> Value {
     if let (Some((_, w)), true) = (kept.as_ref().filter(|(_, w)| !w.is_null()), h["agents"].is_object()) {
         h["agents"]["waiting"] = w["names"].clone();
         h["agents"]["ready"] = w["ready"].clone();
+        // Workspaces on their way to another folder (Tynn #1778): waited for before the agents.
+        h["agents"]["moving"] = w["moving"].clone();
+        h["agents"]["movesCancel"] = w["movesCancel"].clone();
     }
     h
 }

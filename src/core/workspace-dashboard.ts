@@ -1,4 +1,5 @@
 import { heartbeat, type ActivityFeed, type FeedItem } from './activity-feed.js';
+import { readTimed } from './timed-text.js';
 import { colourState, groupByWorkspace, shownState, statusOf, type AgentRow, type AgentState, type Fidelity, type StatusCell } from './dashboard-view.js';
 import { deckBand, isStale, type DeckItem } from './deck.js';
 import { ageOf } from './delivery.js';
@@ -97,7 +98,7 @@ export function workspaceDashboard(input: {
         const status = statusOf(row);
         // Stopped only when its feed SAYS it has no session — and an agent waiting or broken is that first.
         const stopped = feed !== null && !feed.running && !row.coming && row.state !== 'waiting' && row.state !== 'broken';
-        const items: LaneFeedItem[] = (feed?.items ?? []).map((i) => ({ ...i, age: ageOf(i.at, now) }));
+        const items: LaneFeedItem[] = (feed?.items ?? []).map((i) => ({ ...i, text: readTimed(i.text, i.times, now), age: ageOf(i.at, now) }));
         // A FILED handoff joins the feed at its time (it is shown only when one is filed).
         if (row.handoff) {
             const h = row.handoff;

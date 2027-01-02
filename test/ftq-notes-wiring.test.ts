@@ -10,6 +10,10 @@ import { type ComposedServices } from '../src/main/compose.js';
 import { handleFeatureAction } from '../src/main/feature-ipc.js';
 import type { QuestionWindow } from '../src/main/question-window.js';
 import type { PtyPort } from '../src/main/terminal-host.js';
+import { waitsForTheCopy } from './helpers/mail.js';
+
+/** These tests start the worker that copies the mail. */
+waitsForTheCopy();
 
 /**
  * EVERY QUESTION'S NOTE SURVIVES EVERY HOP (the owner, 2026-10-14, on beta.26: "I should have a note section for every

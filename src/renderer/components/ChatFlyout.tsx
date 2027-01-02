@@ -37,6 +37,7 @@ import { CHAT_LIVE_LINES, chatWindowStart } from '../../core/chat-window.js';
 import { personLine } from '../../core/person-text.js';
 import { withMailLines } from '../../core/mail-line.js';
 import { overloadRetryWords, waitingStepLabel, type ChatActivity, type ChatContext, type ChatMessage, type ChatWaitingOn } from '../../core/chat-view.js';
+import { readTimed, type TimeInText } from '../../core/timed-text.js';
 import { toolIcon } from '../../core/stream-view.js';
 import { AgentReadLine, AgentReadState, type AgentReadProblem } from './AgentReadState.js';
 import { ago } from '../../core/inbox-threads.js';
@@ -96,13 +97,13 @@ import { DANGER_IN_DARK, WARNING_IN_DARK } from './button-tints.js';
  */
 
 /** One message as the chat draws it (`core/chat-view.ts`'s `ChatMessage`, its optional parts optional). */
-export type ChatThreadMessage = Pick<ChatMessage, 'id' | 'from' | 'text' | 'delivered'> & Partial<Pick<ChatMessage, 'sendId' | 'send' | 'person' | 'ends' | 'subject' | 'oldest' | 'who' | 'at' | 'read' | 'attachments' | 'reason' | 'resend' | 'mailId' | 'mail' | 'waiting' | 'queued' | 'queuedForProvider' | 'queuedForStart' | 'queuedForReading' | 'queuedForUpdate' | 'queuedForBackground' | 'silentSince' | 'attachmentRefs' | 'promptId' | 'draftProblem' | 'draftHeld' | 'carried' | 'withdrawn' | 'unsure' | 'movingTo' | 'switchNamed' | 'queuedForReturn' | 'keptForStart' | 'putBackFrom' | 'switchedOff' | 'helper' | 'runsSince'>>;
+export type ChatThreadMessage = Pick<ChatMessage, 'id' | 'from' | 'text' | 'delivered'> & Partial<Pick<ChatMessage, 'times' | 'sendId' | 'send' | 'person' | 'ends' | 'subject' | 'oldest' | 'who' | 'at' | 'read' | 'attachments' | 'reason' | 'resend' | 'mailId' | 'mail' | 'waiting' | 'queued' | 'queuedForProvider' | 'queuedForStart' | 'queuedForReading' | 'queuedForUpdate' | 'queuedForBackground' | 'silentSince' | 'attachmentRefs' | 'promptId' | 'draftProblem' | 'draftHeld' | 'carried' | 'withdrawn' | 'unsure' | 'movingTo' | 'switchNamed' | 'queuedForReturn' | 'keptForStart' | 'putBackFrom' | 'switchedOff' | 'helper' | 'runsSince'>>;
 
 export interface ChatThread {
     /** Tynn #1084: the account the agent is really on, and the one it moves to (core/account-move.ts). */
     account?: { readonly label: string; readonly movesTo?: string; readonly after?: MoveAfter; readonly whenQuiet?: true; readonly withWork?: true; readonly holds?: MoveHold; readonly restarting?: true; readonly stays?: string } | undefined;
     /** Tynn #1089: the active account ran out — the line, and under Ask me the account `Switch to` names. */
-    activeOut?: { readonly words: string; readonly switchTo?: { readonly id: string; readonly label: string }; readonly back?: true; readonly failed?: true; readonly moveNow?: true; readonly calm?: true } | undefined;
+    activeOut?: { readonly words: string; readonly times?: readonly TimeInText[]; readonly switchTo?: { readonly id: string; readonly label: string }; readonly back?: true; readonly failed?: true; readonly moveNow?: true; readonly calm?: true } | undefined;
     agentId: string;
     name: string;
     fidelity: Fidelity;
@@ -702,7 +703,7 @@ function ChatFlyoutBody({
     /** Its helpers or its commands hold the move (Tynn #1542). */
     const held = thread?.account?.holds !== undefined && thread.account.stays === undefined && thread.account.restarting !== true;
     const moves = thread?.activeOut?.moveNow ? thread.activeOut.words : held ? `${accountLine(thread!.account!).words}.` : null, switchNow = moves !== null && onSwitchNow ? { words: moves, run: onSwitchNow } : null;
-    const asks = thread?.activeOut && (thread.activeOut.switchTo || !(thread.activeOut.moveNow || thread.activeOut.calm)) ? thread.activeOut : null;
+    const asks = thread?.activeOut && (thread.activeOut.switchTo || !(thread.activeOut.moveNow || thread.activeOut.calm)) ? { ...thread.activeOut, words: readTimed(thread.activeOut.words, thread.activeOut.times) } : null;
     /** One line, its words cut short where they do not fit (all of them are in the tooltips), unless it says what went wrong. */
     const oneLine = thread?.account !== undefined && thread.account.stays === undefined && (thread.account.movesTo !== undefined || thread.account.restarting === true || ['ok', 'cool'].includes(thread.context?.tone ?? 'ok'));
     // HELD FOR A LIMIT (Tynn #1735): with the day in it the time took a third line beside the account's column. One running text, two lines at most; whole on hover.
@@ -1410,7 +1411,7 @@ export function ChatMessages({ readProblem, messages, thread, refs: replyRefs, m
                         <div key={m.id} data-chat-message={m.id} data-who="system" className="flex items-center gap-2 font-mono text-[11px] text-[var(--fg-3)]">
                             {m.runsSince !== undefined ? <ChatRunning words={m.text} since={m.runsSince} /> : <>
                                 <span className="text-[var(--violet-400)]"><Icon name="arrow-right-left" size="xs" /></span>
-                                <span>{personLine(m.text)}</span>
+                                <span>{personLine(readTimed(m.text, m.times))}</span>
                             </>}
                         </div>
                     );

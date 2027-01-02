@@ -1,3 +1,5 @@
+import { timedText, type TimedText } from './timed-text.js';
+
 /**
  * A TOOL SERVER THAT SAYS "TOO MANY REQUESTS" (Tynn #1483): how long it said to wait, and the words for an agent that waits for its tools.
  * The provider tells Genie only that the server failed (prism-acp 0.48.0), so Genie asks the server itself (main/mcp-server-waits.ts).
@@ -34,12 +36,12 @@ export function refusedWaitMs(header: string | null, body: string, nowMs: number
 }
 
 /** The next full minute, so that it is never named before it is asked again. */
-const clock = (ms: number): string => { const d = new Date(Math.ceil(ms / 60_000) * 60_000), two = (n: number): string => String(n).padStart(2, '0'); return `${two(d.getHours())}:${two(d.getMinutes())}`; };
+const fullMinute = (ms: number): number => Math.ceil(ms / 60_000) * 60_000;
 /** When it is restarted: a turn is not cut for it at once. */
 export const whenBack = (inTurn: boolean): string => (inTurn ? ', after this turn, or in 5 minutes between two steps' : '');
 
-export const refusedWords = (name: string, untilMs: number, inTurn: boolean): string =>
-    `The tools of ${name} are not there yet: too many requests. Genie connects again at ${clock(untilMs)}${whenBack(inTurn)}.`;
+export const refusedWords = (name: string, untilMs: number, inTurn: boolean): TimedText =>
+    timedText(`The tools of ${name} are not there yet: too many requests. Genie connects again at `, { at: fullMinute(untilMs) }, `${whenBack(inTurn)}.`);
 /** In the place of the line before it, once they are. */
 export const toolsBackWords = (names: readonly string[]): string => `The tools of ${names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`} are there again.`;
 export const reconnectWords = (said: string, attempt: number, attempts: number, inTurn: boolean): string =>

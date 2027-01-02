@@ -1,6 +1,6 @@
 import { apartOf, noneWords, type AccountPayment } from './account-payment.js';
-import { shortDateTime } from './clock-words.js';
 import type { Headroom } from './headroom.js';
+import { timedText, type TimedText, type TimeInText } from './timed-text.js';
 
 /**
  * WHEN THE ACTIVE ACCOUNT RUNS OUT (Tynn #1089; the owner, 2026-11-27: his coordinator sat held on a spent week while other
@@ -101,21 +101,29 @@ export function whenActiveOut(input: ActiveOutInput): ActiveOut {
 const PROVIDER_NAMES: Readonly<Record<string, string>> = { claude: 'Claude', codex: 'Codex' };
 
 /** The line, the reset said plainly. `''` when nothing is out. */
-export function activeOutWords(out: ActiveOut, provider = 'claude'): string {
-    if (out.kind === 'fine') return '';
-    const until = out.resetsAtMs === null ? 'its reset' : shortDateTime(out.resetsAtMs);
+export function activeOutWords(out: ActiveOut, provider = 'claude'): string { return activeOutText(out, provider).text; }
+
+function activeOutText(out: ActiveOut, provider: string): TimedText {
+    if (out.kind === 'fine') return timedText();
+    const isOut = timedText(`${out.active.label} is out until `, out.resetsAtMs === null ? 'its reset' : { at: out.resetsAtMs });
     const name = PROVIDER_NAMES[provider] ?? provider;
-    const first = out.kind === 'no-room' && out.first ? ` ${out.first.label}’s limit resets first, ${shortDateTime(out.first.resetsAtMs)}.` : '';
-    if (out.kind === 'no-room' && out.signedOut) return `No ${out.perUse ? `other signed-in ${name} ${noneWords(out.perUse)}` : `signed-in ${name} account`} has room: ${out.active.label} is out until ${until}. ${out.signedOut.label} has room but is not signed in. What you send waits and goes then.${first}`;
-    if (out.kind === 'no-room') return `No ${out.perUse ? `other ${name} ${noneWords(out.perUse)}` : `${name} account`} has room: ${out.active.label} is out until ${until}. What you send waits and goes then.${first}`;
-    if (out.kind === 'failed') return `${out.active.label} is out until ${until}. Genie could not switch to ${out.other.label}: ${out.reason}`;
-    if (out.kind === 'ask') return `${out.active.label} is out until ${until} · ${out.other.label} has room.`;
-    return `${out.active.label} is out until ${until}, so Genie switched to ${out.other.label}, which has room (your setting: When the active account runs out).`;
+    if (out.kind === 'no-room') {
+        const who = out.signedOut ? (out.perUse ? `other signed-in ${name} ${noneWords(out.perUse)}` : `signed-in ${name} account`) : out.perUse ? `other ${name} ${noneWords(out.perUse)}` : `${name} account`;
+        return timedText(`No ${who} has room: `, isOut, `.${out.signedOut ? ` ${out.signedOut.label} has room but is not signed in.` : ''} What you send waits and goes then.`,
+            ...(out.first ? [` ${out.first.label}’s limit resets first, `, { at: out.first.resetsAtMs }, '.'] : []));
+    }
+    if (out.kind === 'failed') return timedText(isOut, `. Genie could not switch to ${out.other.label}: ${out.reason}`);
+    if (out.kind === 'ask') return timedText(isOut, ` · ${out.other.label} has room.`);
+    return timedText(isOut, `, so Genie switched to ${out.other.label}, which has room (your setting: When the active account runs out).`);
 }
 
 /** What the chat line and the Accounts chip are given: the words, and the account `Switch to` names (Ask me, or a switch that failed). */
 export interface ActiveOutView {
     readonly words: string;
+    /** The times in `words`, which the window words for its reader (core/timed-text.ts, Tynn #1735). Absent = none, or an older host. */
+    readonly times?: readonly TimeInText[];
+    /** Where in `words` the reason begins that another program gave. Absent = all Genie's own words. */
+    readonly foreignFrom?: number;
     readonly switchTo?: { readonly id: string; readonly label: string };
     /** `switchTo` is the way back to the account that was left (Tynn #1428, core/switch-back.ts). */
     readonly back?: true;
@@ -129,7 +137,8 @@ export interface ActiveOutView {
 
 export function activeOutView(out: ActiveOut, provider = 'claude'): ActiveOutView | null {
     if (out.kind === 'fine') return null;
-    return { words: activeOutWords(out, provider), ...(out.kind === 'ask' || out.kind === 'failed' ? { switchTo: { id: out.other.id, label: out.other.label } } : out.kind === 'switch' ? { calm: true as const } : {}) };
+    const said = activeOutText(out, provider);
+    return { words: said.text, times: said.times, ...(out.kind === 'failed' ? { foreignFrom: said.text.length - out.reason.length } : {}), ...(out.kind === 'ask' || out.kind === 'failed' ? { switchTo: { id: out.other.id, label: out.other.label } } : out.kind === 'switch' ? { calm: true as const } : {}) };
 }
 
 export interface ActiveOutPorts {
@@ -228,3 +237,7 @@ export class ActiveOutService {
         this.#ports.tell(provider, out);
     }
 }
+
+/** How its line goes into an agent's stream: Genie's own words are never cut, and its times go with it. */
+export const asNotice = (view: ActiveOutView): { readonly whole: true; readonly times?: readonly TimeInText[]; readonly foreignFrom?: number } =>
+    ({ whole: true, ...(view.times ? { times: view.times } : {}), ...(view.foreignFrom === undefined ? {} : { foreignFrom: view.foreignFrom }) });

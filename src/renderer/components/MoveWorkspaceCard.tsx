@@ -242,7 +242,11 @@ function MoveDialog({ of, workspaceName, path, ops, pollMs, following: followAtO
                                 </dl>
                             ) : null}
                             {problem ? <p data-move-problem="" className="text-[var(--danger)]">{problem}</p> : null}
-                            <p className="text-[var(--fg-4)]">The old folder is kept until the copy is checked file by file and Genie runs from the new one; then it goes to a .trash folder beside it, never deleted. If anything fails, the workspace stays where it is.</p>
+                            {preview && preview.ok ? (
+                                <p data-move-promise="" className="text-[var(--fg-4)]">{preview.sameDisk === true
+                                    ? 'Nothing goes to the trash. If a later step fails, the folder is renamed back. If the disk refuses the rename, Genie copies instead: the old folder then goes to a .trash folder beside it, never deleted.'
+                                    : 'The old folder is kept until the copy is checked file by file and Genie runs from the new one; then it goes to a .trash folder beside it, never deleted. If anything fails, the workspace stays where it is.'}</p>
+                            ) : null}
                         </>
                     ) : status === null ? (
                         <p className="text-[var(--fg-3)]">Starting…</p>

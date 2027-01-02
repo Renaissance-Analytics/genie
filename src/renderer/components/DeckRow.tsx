@@ -130,7 +130,7 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, o
         </ul>
     ) : null;
     /* The whole text, opened (its line breaks kept): instructions read step by step, not as one run-on line. */
-    const whole = expanded && !questions && !onCard ? <DeckItemBody item={item} /> : null;
+    const whole = expanded && !questions && !onCard ? <DeckItemBody item={says} /> : null;
     return (
         <div
             ref={focused ? focusRef : undefined}

@@ -1,3 +1,4 @@
+import { readTimed } from '../../core/timed-text.js';
 import { Badge, Button, Icon } from '@particle-academy/react-fancy';
 import { Flash } from './Flash.js';
 import { FlowCanvas, FlowEditor, buildNodeTypes, getNodeKind, type FlowEditorApi, type FlowGraph } from '@particle-academy/fancy-flow';
@@ -480,7 +481,7 @@ export function FlowRunOverlay({ flow, run, Viewer = RunCanvas as unknown as Any
                     {run.log && run.log.length > 0 ? (
                         <li className="px-3 py-1.5">
                             <span className="text-[var(--fg-3)]">Log lines</span>
-                            <pre data-flow-run-log className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap font-mono">{run.log.join('\n')}</pre>
+                            <pre data-flow-run-log className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap font-mono">{run.log.map((line, i) => readTimed(line, run.logTimes?.[i])).join('\n')}</pre>
                         </li>
                     ) : null}
                 </ol>

@@ -1,5 +1,6 @@
 import { terminalsWindowRoute } from '../core/workspace-window.js';
 import { ConnectWatch, connectNotice } from '../core/connected-here.js';
+import { limitAction } from '../core/limit-alerts.js';
 import { guestAskNotice, newGuestAsks } from '../core/pair-confirm.js';
 import { HeadroomFeed, headroomBufferMs } from '../core/headroom-board.js';
 import type { Headroom, ReadingStamp } from '../core/headroom.js';
@@ -342,9 +343,9 @@ function refreshAlerts(): void {
 }
 
 /** What waits on the host's clock, from genie-host's summary (core/tray-only.ts's rule). With no host, nothing outlives the window. */
-function onTheClockNow(): { armedFlows: number; scheduledTasks: number } {
-    if (agentEngineLink?.live !== true) return { armedFlows: 0, scheduledTasks: 0 };
-    return { armedFlows: hostSummaryNow.armedFlows.length, scheduledTasks: hostSummaryNow.scheduledTasks.length };
+function onTheClockNow(): { armedFlows: number; scheduledTasks: number; moves: readonly string[] } {
+    if (agentEngineLink?.live !== true) return { armedFlows: 0, scheduledTasks: 0, moves: [] };
+    return { armedFlows: hostSummaryNow.armedFlows.length, scheduledTasks: hostSummaryNow.scheduledTasks.length, moves: hostSummaryNow.moves };
 }
 
 /** The person closed the main window (its `close`, which a `destroy()` never emits): what may end the client. */
@@ -568,7 +569,7 @@ let activityFeeds: ActivityFeeds | null = null;
 
 /** The Dashboard's comms cell (§4.1): AgentInbox traffic since the session started, bounded to the newest 2000 mails. */
 /** The updater as this window reads and drives it: genie-host's, through a replica (P5b). */
-let updates: (Pick<UpdateHost, 'state' | 'check' | 'download' | 'install' | 'refreshNotes' | 'onChange' | 'setChannel'> & { prepareQuit?: () => Promise<unknown>; forceDrain?: () => boolean | Promise<boolean>; cancelDrain?: () => void | Promise<void> }) | null = null;
+let updates: (Pick<UpdateHost, 'state' | 'check' | 'download' | 'install' | 'refreshNotes' | 'onChange' | 'setChannel'> & { prepareQuit?: () => Promise<unknown>; forceDrain?: (how?: 'cancel-moves') => boolean | Promise<boolean>; cancelDrain?: () => void | Promise<void> }) | null = null;
 /** Repeated quit requests cannot skip the pending safe-point wait or overwrite its final record. */
 let quitPreparation: Promise<unknown> | null = null;
 let updateQuitReady = false;
@@ -1248,13 +1249,13 @@ async function boot(): Promise<void> {
         onOpenFileLater: (call: ForwardedToolCall) => { if (windowToolRun) void windowToolRun(call); else openFilesLater.push(call); },
         // A tool's moment, from the host's own tools: the glow, the thumbs-up, the action on the agent's row.
         onToolSignal: (raw: unknown) => {
-            const signal = raw as { kind?: string; terminalId?: string; agentId?: string; action?: string; tool?: string; reason?: string; workspaceId?: string; agentName?: string; sound?: string; title?: string; body?: string };
+            const signal = raw as { kind?: string; terminalId?: string; agentId?: string; action?: string; tool?: string; reason?: string; workspaceId?: string; agentName?: string; sound?: string; title?: string; body?: string; bodyTimes?: unknown };
             // A terminal an agent started needs the person (Tynn #722): a Show terminal notice in the window they are using — the
             // focused one, else the main window — and never a navigation (core/view-requests.ts).
             if (signal.kind === 'terminal-needs-you' && typeof signal.workspaceId === 'string' && typeof signal.terminalId === 'string') {
                 const target = BrowserWindow.getFocusedWindow() ?? window;
                 if (target && !target.isDestroyed()) target.webContents.send('genie:action', { agentId: null, kind: TERMINAL_NEEDS_YOU, workspaceId: signal.workspaceId, terminalId: signal.terminalId, agentName: signal.agentName ?? 'An agent', forPerson: (raw as { forPerson?: unknown }).forPerson === true });
-            } else if (signal.kind === 'limit-alert' && typeof signal.title === 'string' && typeof signal.body === 'string') broadcast('genie:action', { agentId: null, kind: 'limit-alert', sound: typeof signal.sound === 'string' ? signal.sound : 'synth', title: signal.title, body: signal.body });
+            } else if (signal.kind === 'limit-alert' && limitAction(signal) !== null) broadcast('genie:action', limitAction(signal));
             // How an account switch came out (Tynn #482): every window shows it, with Retry when nothing changed.
             else if (signal.kind === 'account-switch') broadcast('genie:action', { agentId: null, kind: 'account-switch', outcome: (raw as { outcome?: unknown }).outcome });
             // Something about the accounts changed in the host: windows read them again.
