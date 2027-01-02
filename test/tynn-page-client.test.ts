@@ -37,6 +37,7 @@ describe('reading a page of the tab', () => {
         expect(r).toMatchObject({ ok: true, page: 'releases', view: { totalSlices: 2, kind: null, waiting: [], releases: [{ id: 'r1', kind: 'roadmap', sliceCount: 2, slicesAccepted: 2, top: [{ number: '#1099', state: 'accepted' }] }] } });
         expect(calls).toEqual([
             { path: '/api/v1/projects/p1/releases/overview?product=prod1', method: 'GET' },
+            { path: '/api/v1/projects/p1/releases/published', method: 'GET' },
             { path: '/api/v1/projects/p1/releases?limit=100', method: 'GET' },
         ]);
     });

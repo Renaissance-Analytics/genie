@@ -1,5 +1,5 @@
 import { RELEASE_KINDS, type ReleaseKind } from '../core/release-kind.js';
-import { parseReleaseDecision, parseReleaseList, parseReleases, RELEASE_WAITING_STATUS, tynnPagePath, type ReleasesView, type WaitingRelease } from '../core/tynn-pages.js';
+import { parsePublishedEarlier, parseReleaseDecision, parseReleaseList, parseReleases, PUBLISHED_PATH, RELEASE_WAITING_STATUS, tynnPagePath, type ReleasesView, type WaitingRelease } from '../core/tynn-pages.js';
 import { bodyOf, NOT_LINKED, refusal, SIGNED_OUT, thrownRefusal, type TynnBoardPorts, type TynnBoardRefusal } from './tynn-board-client.js';
 import { readReleaseRows } from './tynn-release-list.js';
 
@@ -9,7 +9,8 @@ import { readReleaseRows } from './tynn-release-list.js';
  *   1. GET /releases/overview: the released releases, newest first (the cards);
  *   2. GET /releases (?kind=roadmap|hotfix when the page is narrowed), to its end: each release's kind and status. The overview names
  *      no kind, so this labels the cards, narrows them, and finds the releases waiting for their go (status `review`);
- *   3. GET /releases/{id}/decision for each waiting release: its decision, or Tynn's reason on that card alone.
+ *   3. GET /releases/{id}/decision for each waiting release: its decision, or Tynn's reason on that card alone;
+ *   4. GET /releases/published (Tynn #1819): what GitHub published that is still unfinished. Whatever else a Tynn answers there, the page is as without it.
  */
 export async function readTynnReleases(
     ports: TynnBoardPorts,
@@ -38,6 +39,7 @@ export async function readTynnReleases(
     const parsed = parseReleases(await bodyOf(overview.res));
     if (parsed === null) return { ok: false, state: 'error', reason: 'Tynn answered with something that is not its Releases page.' };
 
+    const published = get(PUBLISHED_PATH).then(async (r) => ('res' in r && r.res.ok ? parsePublishedEarlier(await bodyOf(r.res)) : null)).catch(() => null);
     const listed = await readReleaseRows(ports, projectId, kind);
     if (!listed.ok) return listed;
     const list = parseReleaseList({ data: listed.rows }) ?? [];
@@ -59,5 +61,5 @@ export async function readTynnReleases(
         }
         waiting.push({ id: r.id, number: r.number, title: r.title, kind: r.kind, decision, decisionRefused });
     }
-    return { ok: true, page: 'releases', view: { releases, totalSlices: releases.reduce((n, r) => n + r.sliceCount, 0), kind, waiting } };
+    return { ok: true, page: 'releases', view: { releases, totalSlices: releases.reduce((n, r) => n + r.sliceCount, 0), kind, waiting, published: await published } };
 }
