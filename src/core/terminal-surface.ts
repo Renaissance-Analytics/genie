@@ -39,7 +39,7 @@ export function showTerminalRoute(workspaceId: string): string {
 /** How much of a terminal's output is looked at: what it printed last. */
 export const ASKING_TAIL = 400;
 /** The marks a terminal draws with: colours, moves of the cursor, its title. */
-const MARKS = /\x1b(?:\[[0-9;?<=>]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?|[ -/]*[0-Z^-~])/g;
+const MARKS = /\x1b(?:\[[0-9;?<=>]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?|[ -/]*[0-9:;<=>?@A-Z^-~])/g;
 
 /** Empty lines; with a move of the cursor to a line and a column after them they are the rest of a screen that was drawn to its end. */
 const REST = /(?:\r?\n(?:\x1b\[[0-9;]*[Km])*)+(?:\x1b\[[0-9]+;([0-9]+)H)?/g;
