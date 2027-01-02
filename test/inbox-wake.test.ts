@@ -13,6 +13,10 @@ import { type ComposedServices } from '../src/main/compose.js';
 import { wireInboxPush, type InboxPushPorts } from '../src/main/inbox-push.js';
 import { SessionHost, type DriverFor } from '../src/main/session-host.js';
 import type { PtyPort } from '../src/main/terminal-host.js';
+import { waitsForTheCopy } from './helpers/mail.js';
+
+/** These tests start the worker that copies the mail. */
+waitsForTheCopy();
 
 /**
  * INBOX MAIL REACHES THE AGENT WITHOUT THE PERSON TYPING (genie#1379; the owner on beta.53, 2026-10-31: "I see it show
