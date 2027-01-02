@@ -634,6 +634,15 @@ describe('what the person decides', () => {
         ]);
     });
 
+    it('what the vote itself decided starts nobody: whoever started it reads that with its next work (Tynn #1868)', async () => {
+        const r = await rig({ workflow: {} });
+        const ref = await r.propose();
+        await r.vote('a', ref); await r.vote('b', ref); await r.vote('c', ref);
+        await r.told();
+        expect(r.store().proposal(r.council.id, ref)!.state).toBe('approved');
+        expect(r.mail().filter((m) => m.body.event === 'ruling').map((m) => [m.to, m.body.decided_by, m.from]).sort()).toEqual(['a', 'b', 'c'].map((n) => [`agent-${n}`, 'council', 'app:genie:councils']));
+    });
+
     it('and Reject ends it, with a signed ruling that checks out', async () => {
         const r = await rig({ workflow: { initiation: 'owner_gate' } });
         const ref = await r.propose();

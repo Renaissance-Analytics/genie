@@ -269,7 +269,7 @@ export class CouncilNotices {
         const { proposal: p } = news;
         const on = { ...about, ref: p.ref, project: p.project, kind: p.kind };
         const read = role === 'escalate_to' ? {} : { read_it: { tool: 'council', action: 'get', ref: p.ref } };
-        // Whoever started it may be waiting for what is decided (Tynn #1868).
+        // Whoever started it may be waiting for what a person decides. What the vote decides is read with its next work (Tynn #1868).
         const asked = role === 'initiator' ? { decides: true as const } : {};
         const start = (event: string, more: object): Readonly<Record<string, unknown>> => ({ event, ...on, ...more });
         const byInitiator = (more: object = {}) => this.#frame(p.initiator, { title: p.title, summary: p.summary, ...more });
@@ -302,7 +302,7 @@ export class CouncilNotices {
             };
             case 'ruled': return {
                 subject: `${p.ref} is ${news.state}`, level: news.state === 'approved' ? 'success' : 'failure',
-                body: start('ruling', { state: news.state, decided_by: news.by, ...(news.reason === null ? {} : { owner_says: news.reason }), ruling: { tool: 'council', action: 'ruling', ref: p.ref } }), ...asked,
+                body: start('ruling', { state: news.state, decided_by: news.by, ...(news.reason === null ? {} : { owner_says: news.reason }), ruling: { tool: 'council', action: 'ruling', ref: p.ref } }), ...(news.by === 'owner' ? asked : {}),
             };
         }
     }
