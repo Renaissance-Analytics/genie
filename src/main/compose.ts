@@ -1,3 +1,4 @@
+import { restsUntilWork } from '../core/app-inbox.js';
 import { describeMcpTool } from '../core/mcp-tool-summaries.js';
 import { featureWorkspaceFiles } from './feature-workspace-files.js';
 import { mkdir } from 'node:fs/promises';
@@ -389,7 +390,7 @@ export async function composeWith(input: ComposeInput): Promise<WindowServices> 
             flowsRunning: flowScheduler.inFlightCount(),
             ...flowPillSignals(flows.list(), Date.now()),
             // Mail agents have not collected: unread for every registered agent, the human excluded.
-            uncollectedMail: [...agents().keys()].reduce((n, id) => n + inbox.unread(id as never).length, 0),
+            uncollectedMail: [...agents().keys()].reduce((n, id) => n + inbox.unread(id as never).filter((m) => !restsUntilWork(m.from)).length, 0),
             githubBlocked,
             osAgentWorking,
         }),
